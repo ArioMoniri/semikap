@@ -19,14 +19,21 @@
  *   its own mark ("one reader only"), not as a bar of 0.
  * - With more than two readers a slice gets the lowest Dice over its pairs
  *   and the pair it came from; on a tie the first pair in reader order.
- * - "All labels" counts a voxel as agreed when both readers gave it the same
- *   non-zero label: 2·(same label) / (drawn by A + drawn by B). With one
- *   label this is that label's Dice.
+ * - "All labels" is, for each pair, the mean of its Dice over the labels
+ *   either reader drew (as `pairMacro`, on the slice or on the whole
+ *   volume), so the whole-volume "all labels" mean is the mean pairwise Dice
+ *   the panel reports. With one label this is that label's Dice.
  *
  * The whole volume is read once, one slice at a time; for every slice the
  * work is one pass over that slice in every mask.
  */
-import { formatValue, sliceNumber, type ChartTable, type HeatGridData } from '../plots/kit';
+import {
+  formatValue,
+  heatGridTable,
+  sliceNumber,
+  type ChartTable,
+  type HeatGridData,
+} from '../plots/kit';
 import type { ReaderMask } from './segmentation';
 
 export type SliceAxis = 0 | 1 | 2;
@@ -50,9 +57,9 @@ export interface SliceTrack {
   /** Drawn slices, in index order. */
   rows: SliceRow[];
   /**
-   * Whole-volume Dice averaged over the pairs where at least one reader drew
-   * (the same pairs and value as `segmentationAgreement`'s mean for a label);
-   * NaN when nobody drew.
+   * Whole-volume Dice averaged over the pairs where at least one reader drew:
+   * for a label, `segmentationAgreement`'s mean for it; for all labels, the
+   * mean of `pairMacro`'s values. NaN when nobody drew.
    */
   mean: number;
 }
@@ -111,28 +118,44 @@ export function sliceAgreementAll(
   const seen = new Uint8Array(LABELS);
   const totCnt = new Float64Array(R * LABELS);
   const totInter = new Float64Array(P * LABELS);
-  const totCntAll = new Float64Array(R);
-  const totInterAll = new Float64Array(P);
   const rowsAll: SliceRow[] = [];
   const rowsBy = new Map<number, SliceRow[]>();
-  const cntAll = new Float64Array(R);
-  const interAll = new Float64Array(P);
 
-  /** The slice's row from per-reader counts and per-pair overlaps, or null when nobody drew. */
+  /** Dice of pair `p` from counts, or null when neither reader drew. */
+  const diceOf = (a: number, b: number, both: number): number | null =>
+    a + b === 0 ? null : (2 * both) / (a + b);
+  /** Pair `p`'s Dice averaged over `labels` where either reader drew (as pairMacro), or null when neither drew any. */
+  const macro = (
+    p: number,
+    labels: readonly number[],
+    c: (r: number, v: number) => number,
+    x: (p: number, v: number) => number
+  ): number | null => {
+    let sum = 0;
+    let n = 0;
+    for (const v of labels) {
+      const d = diceOf(c(pa[p]!, v), c(pb[p]!, v), x(p, v));
+      if (d === null) continue;
+      sum += d;
+      n++;
+    }
+    return n ? sum / n : null;
+  };
+
+  /** The slice's row from who drew and each pair's Dice (null: neither drew), or null when nobody drew. */
   const rowOf = (
     k: number,
-    c: (r: number) => number,
-    x: (p: number) => number
+    drewR: (r: number) => boolean,
+    pairDice: (p: number) => number | null
   ): SliceRow | null => {
     const drew: string[] = [];
-    for (let r = 0; r < R; r++) if (c(r) > 0) drew.push(readers[r]!);
+    for (let r = 0; r < R; r++) if (drewR(r)) drew.push(readers[r]!);
     if (drew.length === 0) return null;
     let lowest = Infinity;
     let at = 0;
     for (let p = 0; p < P; p++) {
-      const sum = c(pa[p]!) + c(pb[p]!);
-      if (sum === 0) continue;
-      const d = (2 * x(p)) / sum;
+      const d = pairDice(p);
+      if (d === null) continue;
       if (d < lowest) {
         lowest = d;
         at = p;
@@ -145,6 +168,19 @@ export function sliceAgreementAll(
       pair: [readers[pa[at]!]!, readers[pb[at]!]!],
       oneReader: drew.length === 1,
     };
+  };
+
+  /** Mean over the pairs that have a value. */
+  const meanOver = (pairDice: (p: number) => number | null) => {
+    let sum = 0;
+    let n = 0;
+    for (let p = 0; p < P; p++) {
+      const d = pairDice(p);
+      if (d === null) continue;
+      sum += d;
+      n++;
+    }
+    return n ? sum / n : NaN;
   };
 
   for (let k = 0; k < plane.slices; k++) {
@@ -179,23 +215,13 @@ export function sliceAgreementAll(
     }
     if (touched.length === 0) continue;
     touched.sort((a, b) => a - b);
-    cntAll.fill(0);
-    interAll.fill(0);
     for (const v of touched) {
-      for (let r = 0; r < R; r++) {
-        const n = cnt[r * LABELS + v]!;
-        cntAll[r]! += n;
-        totCnt[r * LABELS + v]! += n;
-      }
-      for (let p = 0; p < P; p++) {
-        const n = inter[p * LABELS + v]!;
-        interAll[p]! += n;
-        totInter[p * LABELS + v]! += n;
-      }
+      for (let r = 0; r < R; r++) totCnt[r * LABELS + v]! += cnt[r * LABELS + v]!;
+      for (let p = 0; p < P; p++) totInter[p * LABELS + v]! += inter[p * LABELS + v]!;
       const row = rowOf(
         k,
-        (r) => cnt[r * LABELS + v]!,
-        (p) => inter[p * LABELS + v]!
+        (r) => cnt[r * LABELS + v]! > 0,
+        (p) => diceOf(cnt[pa[p]! * LABELS + v]!, cnt[pb[p]! * LABELS + v]!, inter[p * LABELS + v]!)
       );
       if (row) {
         const list = rowsBy.get(v) ?? [];
@@ -203,12 +229,16 @@ export function sliceAgreementAll(
         rowsBy.set(v, list);
       }
     }
-    for (let r = 0; r < R; r++) totCntAll[r]! += cntAll[r]!;
-    for (let p = 0; p < P; p++) totInterAll[p]! += interAll[p]!;
     const all = rowOf(
       k,
-      (r) => cntAll[r]!,
-      (p) => interAll[p]!
+      (r) => touched.some((v) => cnt[r * LABELS + v]! > 0),
+      (p) =>
+        macro(
+          p,
+          touched,
+          (r, v) => cnt[r * LABELS + v]!,
+          (q, v) => inter[q * LABELS + v]!
+        )
     );
     if (all) rowsAll.push(all);
     // Clear only what this slice used.
@@ -219,25 +249,17 @@ export function sliceAgreementAll(
     }
   }
 
-  const meanOf = (c: (r: number) => number, x: (p: number) => number) => {
-    let sum = 0;
-    let n = 0;
-    for (let p = 0; p < P; p++) {
-      const s = c(pa[p]!) + c(pb[p]!);
-      if (s === 0) continue;
-      sum += (2 * x(p)) / s;
-      n++;
-    }
-    return n ? sum / n : NaN;
-  };
   const labels = [...rowsBy.keys()].sort((a, b) => a - b);
   const byLabel: Record<number, SliceTrack> = {};
   for (const v of labels) {
     byLabel[v] = {
       rows: rowsBy.get(v)!,
-      mean: meanOf(
-        (r) => totCnt[r * LABELS + v]!,
-        (p) => totInter[p * LABELS + v]!
+      mean: meanOver((p) =>
+        diceOf(
+          totCnt[pa[p]! * LABELS + v]!,
+          totCnt[pb[p]! * LABELS + v]!,
+          totInter[p * LABELS + v]!
+        )
       ),
     };
   }
@@ -248,9 +270,13 @@ export function sliceAgreementAll(
     labels,
     all: {
       rows: rowsAll,
-      mean: meanOf(
-        (r) => totCntAll[r]!,
-        (p) => totInterAll[p]!
+      mean: meanOver((p) =>
+        macro(
+          p,
+          labels,
+          (r, v) => totCnt[r * LABELS + v]!,
+          (q, v) => totInter[q * LABELS + v]!
+        )
       ),
     },
     byLabel,
@@ -332,12 +358,20 @@ export function sliceTable(track: SliceTrack): ChartTable {
     ],
     rows: track.rows.map((r) => [
       sliceNumber(r.slice),
-      r.drew.join(', '),
+      r.drew.join('; '),
       r.lowest,
       pairText(r.pair),
       r.oneReader ? ONE_READER : '',
     ]),
   };
+}
+
+/**
+ * The pair grid's table: reader, other reader, mean Dice. The diagonal (a
+ * reader with itself) has no value: empty in the CSV, "–" in the table view.
+ */
+export function pairGridTable(data: HeatGridData): ChartTable {
+  return heatGridTable({ ...data, plain: undefined });
 }
 
 /** Readers at or under this many get a grid; more get a ranked table of pairs. */

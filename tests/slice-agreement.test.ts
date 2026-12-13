@@ -5,6 +5,7 @@
  * feature on masks drawn from a real CT.
  */
 import { describe, expect, it } from 'vitest';
+import { tableToCsv } from '../src/lib/plots/export';
 import {
   pairMacro,
   segmentationAgreement,
@@ -13,6 +14,7 @@ import {
 import {
   GRID_READERS,
   lowestRange,
+  pairGridTable,
   pairView,
   readerMeans,
   sliceAgreement,
@@ -111,7 +113,7 @@ describe('sliceAgreement', () => {
     ]);
   });
 
-  it('one label at a time, or all labels together counting a voxel when both gave it the same label', () => {
+  it('one label at a time, or all labels as the mean over the labels either reader drew', () => {
     // z0: A [1, 2, 0, 0], B [1, 1, 0, 0].
     const readers = [
       m('A', [1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
@@ -125,8 +127,9 @@ describe('sliceAgreement', () => {
       lowest: 0,
       oneReader: true,
     });
-    // All labels: one voxel agreed (voxel 0, label 1); A drew 2, B drew 2: 2·1 / 4 = 0.5.
-    expect(sliceAgreement(readers, D, 2)[0]!.lowest).toBe(0.5);
+    // All labels: the mean over labels 1 and 2 of the pair's Dice, (2/3 + 0) / 2 = 1/3
+    // (pooling the voxels into one Dice would give 2·1 / 4 = 0.5).
+    expect(sliceAgreement(readers, D, 2)[0]!.lowest).toBeCloseTo(1 / 3, 12);
     // A label nobody drew has no slices.
     expect(sliceAgreement(readers, D, 2, 7)).toEqual([]);
   });
@@ -147,6 +150,37 @@ describe('sliceAgreement', () => {
     expect(r.byLabel[1]!.mean).toBeCloseTo(whole.labels[0]!.summary.dice!.mean, 12);
     expect(r.labels).toEqual([1]);
     expect(r.slices).toBe(3);
+  });
+
+  it('the all-labels mean is the mean pairwise Dice of the notice (mean of pairMacro), not a pooled Dice', () => {
+    // A: label 1 on {0,1,2}, label 2 on {4}. B: label 1 on {0,1,2}, label 2 on {5}.
+    // Label 1: 1. Label 2: disjoint, 0. pairMacro AB = (1 + 0) / 2 = 0.5;
+    // pooled over labels it would be 2·3 / (4 + 4) = 0.75.
+    const readers = [
+      m('A', [1, 1, 1, 0, 2, 0, 0, 0, 0, 0, 0, 0]),
+      m('B', [1, 1, 1, 0, 0, 2, 0, 0, 0, 0, 0, 0]),
+    ];
+    const r = sliceAgreementAll(readers, D, 2);
+    expect(r.all.mean).toBeCloseTo(0.5, 12);
+    const pairs = pairMacro(segmentationAgreement(readers, { dims: D, spacing: [1, 1, 1] }));
+    expect(r.all.mean).toBeCloseTo(pairs.reduce((s, p) => s + p.value, 0) / pairs.length, 12);
+    // Slice 0 has label 1 only (Dice 1); slice 1 label 2 only (Dice 0).
+    expect(r.all.rows.map((x) => x.lowest)).toEqual([1, 0]);
+  });
+
+  it('a label one reader left out: pairs where neither drew it are not counted in its mean', () => {
+    // Label 2 is drawn by A only. AB 0, AC 0, BC neither drew: left out. Mean 0 (counting BC as 1 would give 1/3).
+    const readers = [
+      m('A', [1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+      m('B', [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+      m('C', [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+    ];
+    const r = sliceAgreementAll(readers, D, 2);
+    expect(r.byLabel[2]!.mean).toBe(0);
+    const whole = segmentationAgreement(readers, { dims: D, spacing: [1, 1, 1] });
+    expect(r.byLabel[2]!.mean).toBe(whole.labels.find((l) => l.label === 2)!.summary.dice!.mean);
+    // Label 1: everyone drew voxel 0 only: 1.
+    expect(r.byLabel[1]!.mean).toBe(1);
   });
 
   it('refuses fewer than two readers, masks off the grid and label values over 255', () => {
@@ -222,7 +256,7 @@ describe('the table behind the strip', () => {
       'Note',
     ]);
     expect(t.rows).toEqual([
-      [1, 'A, B', 0.25, 'A and B', ''],
+      [1, 'A; B', 0.25, 'A and B', ''],
       [5, 'A', 0, 'A and C', 'one reader only'],
     ]);
   });
@@ -263,6 +297,15 @@ describe('the pair grid', () => {
     expect(means[0]!.mean).toBeCloseTo((0.5 + 1 / 3) / 2, 12);
   });
 
+  it('its table leaves the diagonal empty, not a dash in a number column', () => {
+    const view = pairView(agreement.readers, pairMacro(agreement));
+    if (view.kind !== 'grid') throw new Error('grid expected');
+    const t = pairGridTable(view.data);
+    expect(t.rows.filter((r) => r[0] === r[1]).map((r) => r[2])).toEqual([null, null, null]);
+    expect(t.rows.find((r) => r[0] === 'A' && r[1] === 'C')![2]).toBeCloseTo(0.5, 12);
+    expect(tableToCsv(t)).not.toContain('–');
+  });
+
   it(`above ${GRID_READERS} readers is a table of pairs ranked from the lowest`, () => {
     const names = Array.from({ length: GRID_READERS + 1 }, (_, i) => `R${i + 1}`);
     const pairs = [
@@ -279,7 +322,8 @@ describe('the pair grid', () => {
 });
 
 describe('speed', () => {
-  it('reads 512 × 512 × 300 with three readers in one pass per slice', () => {
+  // The volume alone is 236 MB to fill: give the test room on a loaded machine.
+  it('reads 512 × 512 × 300 with three readers in one pass per slice', { timeout: 60_000 }, () => {
     const dims: [number, number, number] = [512, 512, 300];
     const n = dims[0] * dims[1] * dims[2];
     const boxes = [

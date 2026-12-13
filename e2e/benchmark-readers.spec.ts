@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { gunzipSync, gzipSync } from 'node:zlib';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Frame, type Page } from '@playwright/test';
 import { addModelInReview, example, ohifFrame, openCtAvm, waitForViewer } from './fixtures/ohif';
 
 /**
@@ -128,16 +128,16 @@ test('readers are compared, fused with STAPLE and set against a model', async ({
  * outline of the bright vessels and bone:
  *   Reader 1: over 120 on file slices z 60 to 71;
  *   Reader 2: over 120 on z 61 to 65, over 160 on z 66 to 71 (stricter);
- *   Reader 3: over 120 on z 61 to 71.
+ *   the third reader (named "Senior reader, neuroradiology"): over 120 on z 61 to 71.
  * So z 60 has one reader only, z 61 to 65 full agreement, z 66 to 71 partial
  * agreement, and every other slice nobody drew. Every number expected below
  * is worked out here from these masks with this file's own Dice, never read
  * from the app.
  *
- * The app numbers slices along its own grid for the series. Whether that
- * grid runs the same way as the file's z axis is the viewer's business (it
- * may change), so the expected rows are worked out for both directions and
- * the app must match one of them throughout.
+ * Slice numbers are pinned to the viewer: for every slice number the chart
+ * gives, the viewer's overlay at that position "I:<instance> (<n>/154)"
+ * names the file slice (instance = z + 1), and the chart's row must be the
+ * one worked out for that file slice.
  */
 const CT = (() => {
   const raw = gunzipSync(readFileSync('examples/CT_AVM.nii.gz'));
@@ -169,10 +169,11 @@ function niftiOf(mask: Uint8Array): Buffer {
   return gzipSync(Buffer.concat([header, Buffer.from(mask)]));
 }
 
+const SENIOR = 'Senior reader, neuroradiology';
 const SLICE_READERS = [
   { name: 'MRN123456_a.nii.gz', label: 'Reader 1', mask: thresholdMask((z) => (z >= 60 && z < 72 ? 120 : null)) },
   { name: 'MRN123456_b.nii.gz', label: 'Reader 2', mask: thresholdMask((z) => (z >= 61 && z < 66 ? 120 : z >= 66 && z < 72 ? 160 : null)) },
-  { name: 'MRN123456_c.nii.gz', label: 'Reader 3', mask: thresholdMask((z) => (z >= 61 && z < 72 ? 120 : null)) },
+  { name: 'MRN123456_c.nii.gz', label: SENIOR, mask: thresholdMask((z) => (z >= 61 && z < 72 ? 120 : null)) },
 ];
 
 /** This file's own Dice: 2|A∩B| / (|A| + |B|) over a range of voxel indexes; null when neither drew. */
@@ -189,18 +190,18 @@ function dice(a: Uint8Array, b: Uint8Array, from: number, to: number): number | 
 }
 
 interface Expected {
-  slice: number; // from 1, as the app prints it
+  z: number; // file slice, from 0
   drew: string[];
   lowest: number;
   pair: string;
   one: boolean;
 }
 
-/** The expected rows, by file slice z, with slice numbers for the app's grid running with z (`flip` false) or against it. */
-function expectedSlices(flip: boolean): Expected[] {
+/** The expected row of every file slice someone drew on. */
+function expectedByFileSlice(): Map<number, Expected> {
   const [nx, ny, nz] = CT.dims;
   const plane = nx * ny;
-  const rows: Expected[] = [];
+  const rows = new Map<number, Expected>();
   for (let z = 0; z < nz; z++) {
     const drew = SLICE_READERS.filter((r) => r.mask.subarray(z * plane, (z + 1) * plane).some((v) => v)).map((r) => r.label);
     if (!drew.length) continue;
@@ -211,9 +212,9 @@ function expectedSlices(flip: boolean): Expected[] {
         const d = dice(SLICE_READERS[i]!.mask, SLICE_READERS[j]!.mask, z * plane, (z + 1) * plane);
         if (d !== null && d < lowest) [lowest, pair] = [d, `${SLICE_READERS[i]!.label} and ${SLICE_READERS[j]!.label}`];
       }
-    rows.push({ slice: (flip ? nz - 1 - z : z) + 1, drew, lowest, pair, one: drew.length === 1 });
+    rows.set(z, { z, drew, lowest, pair, one: drew.length === 1 });
   }
-  return rows.sort((a, b) => a.slice - b.slice);
+  return rows;
 }
 
 /** Whole-volume Dice of each pair (one label, so the mean over labels is this). */
@@ -228,20 +229,57 @@ function pairDice(): Array<{ a: string; b: string; value: number }> {
 /** How the chart's table view prints a number: at most 3 decimals, trailing zeros dropped. */
 const shown3 = (v: number) => String(Number(v.toFixed(3)));
 
+/** The viewer overlay's "I:<InstanceNumber> (<position>/<count>)" at viewer position `k` (from 0), as e2e/label-volumes.spec.ts reads it. */
+async function overlayAt(frame: Frame, k: number): Promise<string> {
+  await frame.evaluate(async (k) => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const s = (window as any).services;
+    await s.cornerstoneViewportService.getCornerstoneViewport(s.viewportGridService.getActiveViewportId()).setImageIdIndex(k);
+  }, k);
+  let text = '';
+  await expect
+    .poll(async () => {
+      text = await frame.evaluate(() => {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const s = (window as any).services;
+        let el: Element | null = s.cornerstoneViewportService.getCornerstoneViewport(s.viewportGridService.getActiveViewportId()).element;
+        while (el && !/I:\d+ \(/.test(el.textContent ?? '')) el = el.parentElement;
+        return (el?.textContent ?? '').match(/I:\d+ \(\d+\/\d+\)/)?.[0] ?? '';
+      });
+      return text;
+    })
+    .toMatch(new RegExp(`\\(${k + 1}/`));
+  return text;
+}
+
 test('agreement by slice: which slices the readers differ on, and the reader-pair grid', async ({ page }) => {
-  test.setTimeout(240_000);
-  const z = expectedSlices(false);
+  test.setTimeout(300_000);
+  const expected = expectedByFileSlice();
   // The masks are what the comment above says they are.
-  expect(z.map((r) => r.slice - 1)).toEqual([60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71]);
-  expect(z.filter((r) => r.one).map((r) => r.slice - 1)).toEqual([60]);
-  expect(z.filter((r) => !r.one && r.lowest === 1).map((r) => r.slice - 1)).toEqual([61, 62, 63, 64, 65]);
-  expect(z.filter((r) => r.lowest > 0 && r.lowest < 1)).toHaveLength(6);
+  expect([...expected.keys()]).toEqual([60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71]);
+  expect([...expected.values()].filter((r) => r.one).map((r) => r.z)).toEqual([60]);
+  expect([...expected.values()].filter((r) => !r.one && r.lowest === 1).map((r) => r.z)).toEqual([61, 62, 63, 64, 65]);
+  expect([...expected.values()].filter((r) => r.lowest > 0 && r.lowest < 1).map((r) => r.z)).toEqual([66, 67, 68, 69, 70, 71]);
   const pairs = pairDice();
   const mean = pairs.reduce((s, p) => s + p.value, 0) / pairs.length;
 
+  // Further down a comparison is made to hang or to fail: while window.__metricsWorker holds a script, the metrics
+  // worker is started from that script instead (a blob: worker, which the app's policy allows).
+  await page.addInitScript(() => {
+    const Real = window.Worker;
+    const w = window as unknown as { __metricsWorker?: string; Worker: typeof Worker };
+    w.Worker = class extends Real {
+      constructor(url: string | URL, options?: WorkerOptions) {
+        const body = String(url).includes('metrics.worker') ? w.__metricsWorker : undefined;
+        super(body ? URL.createObjectURL(new Blob([body], { type: 'text/javascript' })) : url, options);
+      }
+    } as typeof Worker;
+  });
+  const workerBody = (body: string | null) =>
+    page.evaluate((b) => ((window as unknown as { __metricsWorker?: string }).__metricsWorker = b ?? undefined), body);
   await page.goto('/#/radiology');
   await waitForViewer(page);
-  await openCtAvm(page);
+  const frame = await openCtAvm(page);
   await page.getByRole('navigation', { name: 'Workspaces' }).getByRole('button', { name: 'Evaluate' }).click();
   await page.evaluate(() => (location.hash = '#/evaluate/new/cases?kind=readers'));
   await page.getByRole('button', { name: 'Reader masks on the open study' }).click();
@@ -255,42 +293,37 @@ test('agreement by slice: which slices the readers differ on, and the reader-pai
   const chosen = readers.getByRole('list', { name: 'Chosen readers' });
   await expect(chosen.getByRole('listitem')).toHaveCount(1, { timeout: 60_000 });
   await expect(empty).toContainText('Add masks from at least two readers');
-  await expect(page.getByRole('button', { name: /^Agreement by slice/ })).toHaveCount(0);
+  const toggle = page.getByRole('button', { name: /^Agreement by slice/ });
+  await expect(toggle).toHaveCount(0);
   await readers.locator('input[type=file]').setInputFiles(SLICE_READERS.slice(1).map(file));
   await expect(chosen.getByRole('listitem')).toHaveCount(3, { timeout: 60_000 });
+  await chosen.getByLabel('Name of reader 3').fill(SENIOR);
 
-  await readers.getByRole('button', { name: 'Compare readers' }).click();
-  await expect(readers.getByRole('status').filter({ hasText: 'mean pairwise Dice' })).toContainText('3 readers', { timeout: 60_000 });
+  const compare = async () => {
+    await readers.getByRole('button', { name: 'Compare readers' }).click();
+    await expect(readers.getByRole('status').filter({ hasText: 'mean pairwise Dice' })).toContainText('3 readers', { timeout: 60_000 });
+  };
+  await compare();
+  // The notice's mean pairwise Dice is the mean the strip draws its dashed line at.
+  await expect(readers.getByRole('status').filter({ hasText: 'mean pairwise Dice' })).toContainText(`mean pairwise Dice ${mean.toFixed(3)}`);
 
-  // Closed by default; the row names the slices with the lowest agreement.
-  const toggle = page.getByRole('button', { name: /^Agreement by slice/ });
+  // Closed by default.
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await toggle.click();
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
 
-  // The table view: one row per drawn slice. Which direction the app's slice numbers run is read off once, then held to.
+  // The table view: one row per drawn slice.
   const stripFrame = page.getByTestId('chart-frame').filter({ has: page.getByRole('heading', { name: 'Lowest Dice by slice' }) });
   await stripFrame.getByRole('button', { name: 'More for Lowest Dice by slice' }).click();
   await page.getByRole('menuitem', { name: 'Show as table', exact: true }).click();
   const table = stripFrame.getByRole('region', { name: 'Lowest Dice by slice, as a table' });
-  await expect(table.locator('tbody tr')).toHaveCount(z.length);
+  await expect(table.locator('tbody tr')).toHaveCount(expected.size);
   const got = await table.locator('tbody tr').evaluateAll((trs) => trs.map((tr) => Array.from(tr.querySelectorAll('td')).map((td) => td.textContent ?? '')));
-  const asRows = (rows: Expected[]) => rows.map((r) => [String(r.slice), r.drew.join(', '), shown3(r.lowest), r.pair, r.one ? 'one reader only' : '']);
-  const flipped = got[0]![0] !== String(z[0]!.slice);
-  const want = expectedSlices(flipped);
-  expect(got).toEqual(asRows(want));
-
-  // The lowest run: the worst slice drawn by two or more readers, widened while its neighbours stay under the whole-volume mean.
-  const scored = want.filter((r) => !r.one);
-  const worst = scored.reduce((w, r) => (r.lowest < w.lowest ? r : w));
-  expect(worst.lowest).toBeLessThan(mean);
-  let [from, to] = [worst.slice, worst.slice];
-  const at = (s: number) => scored.find((r) => r.slice === s);
-  while (at(from - 1) && at(from - 1)!.lowest < mean) from--;
-  while (at(to + 1) && at(to + 1)!.lowest < mean) to++;
-  // That is the stricter reader's six slices.
-  expect(to - from).toBe(5);
-  await expect(toggle).toContainText(`lowest on slices ${from} to ${to}`);
+  const shownSlices = got.map((r) => Number(r[0]));
+  const rowText = (e: Expected, n: number) => [String(n), e.drew.join('; '), shown3(e.lowest), e.pair, e.one ? 'one reader only' : ''];
+  const summary = (await toggle.textContent()) ?? '';
+  const [, from, to] = summary.match(/lowest on slices (\d+) to (\d+)/) ?? [];
+  expect(from && to, summary).toBeTruthy();
 
   // The CSV through the chart frame: the same rows, every number in full, no file name.
   await stripFrame.getByRole('button', { name: 'More for Lowest Dice by slice' }).click();
@@ -301,26 +334,33 @@ test('agreement by slice: which slices the readers differ on, and the reader-pai
   const lines = csv.trim().split(/\r?\n/);
   expect(lines[0]).toBe('Slice,Readers who drew,Lowest Dice,Pair,Note');
   const csvRows = lines.slice(1).map((l) => [...l.matchAll(/("([^"]|"")*"|[^,]*)(,|$)/g)].map((m) => m[1]!.replace(/^"|"$/g, '')).slice(0, 5));
-  expect(csvRows.map((r) => [r[0], r[1], r[3], r[4]])).toEqual(want.map((r) => [String(r.slice), r.drew.join(', '), r.pair, r.one ? 'one reader only' : '']));
-  csvRows.forEach((r, i) => expect(Number(r[2])).toBeCloseTo(want[i]!.lowest, 12));
+  expect(csvRows.map((r) => [r[0], r[1], r[3], r[4]])).toEqual(got.map((r) => [r[0], r[1], r[3], r[4]]));
 
-  // Back to the chart: one bar per drawn slice, the one-reader slice a dot with its words.
+  // Back to the chart: one bar per drawn slice, the one-reader slice a dot that names its reader.
   await stripFrame.getByRole('button', { name: 'More for Lowest Dice by slice' }).click();
   await page.getByRole('menuitem', { name: 'Show as chart', exact: true }).click();
   const strip = stripFrame.locator('svg[data-chart]').first();
-  await expect(strip.locator('[data-kind="solid"]')).toHaveCount(want.filter((r) => !r.one).length);
+  await expect(strip.locator('[data-kind="solid"]')).toHaveCount([...expected.values()].filter((r) => !r.one).length);
   const dot = strip.locator('[data-kind="dot"]');
   await expect(dot).toHaveCount(1);
   await dot.focus();
-  await expect(stripFrame.getByTestId('chart-tip')).toContainText('one reader only');
-  await expect(stripFrame.getByTestId('chart-tip')).toContainText(`Slice ${want.find((r) => r.one)!.slice}`);
+  await expect(stripFrame.getByTestId('chart-tip')).toContainText('one reader only (Reader 1)');
   await expect(stripFrame.locator('[data-chart-key] text')).toContainText(['Lowest Dice', 'One reader only']);
-  await expect(stripFrame).toContainText("along the series grid's slice axis (axial)");
+  await expect(stripFrame).toContainText("Slice numbers are the viewer's position (n of 154), axial.");
+  await expect(stripFrame).toContainText('dashed line: the mean pairwise Dice of the whole volume, as reported above');
 
-  // The pair grid prints each pair's whole-volume Dice (pairMacro over the one label) in its cells.
+  // The pair grid prints each pair's whole-volume Dice (pairMacro over the one label) in its cells, and names every reader in full.
   const gridFrame = page.getByTestId('chart-frame').filter({ has: page.getByRole('heading', { name: 'Agreement between readers' }) });
-  const cellTexts = await gridFrame.locator('svg[data-chart] text').allTextContents();
-  for (const p of pairs) expect(cellTexts.filter((t) => t === p.value.toFixed(2)).length).toBeGreaterThanOrEqual(2);
+  const gridTexts = await gridFrame.locator('svg[data-chart] text').allTextContents();
+  for (const p of pairs) expect(gridTexts.filter((t) => t === p.value.toFixed(2)).length).toBeGreaterThanOrEqual(2);
+  for (const r of SLICE_READERS) expect(gridTexts.filter((t) => t === r.label).length, r.label).toBeGreaterThanOrEqual(1);
+  expect(gridTexts.filter((t) => t.includes('…'))).toEqual([]);
+  await gridFrame.getByRole('button', { name: 'More for Agreement between readers' }).click();
+  const [gridCsv] = await Promise.all([page.waitForEvent('download'), page.getByRole('menuitem', { name: 'Download data (CSV)', exact: true }).click()]);
+  const gridLines = readFileSync(await gridCsv.path(), 'utf8').replace(/^\uFEFF/, '').trim().split(/\r?\n/);
+  // The diagonal has no value: an empty field, not a dash.
+  expect(gridLines.filter((l) => l.startsWith('Reader 1,Reader 1,'))).toEqual(['Reader 1,Reader 1,']);
+  expect(gridLines.join('\n')).not.toContain('–');
   await gridFrame.getByRole('button', { name: 'More for Agreement between readers' }).click();
   await page.getByRole('menuitem', { name: 'Show as table', exact: true }).click();
   const gridRows = await gridFrame
@@ -333,4 +373,55 @@ test('agreement by slice: which slices the readers differ on, and the reader-pai
   }
   // The file names are shown in the list of chosen readers only, never in this section.
   await expect(page.getByTestId('slice-agreement')).not.toContainText(/MRN|\.nii/);
+
+  // Old results never stay on screen. A comparison that is cancelled:
+  const perLabel = page.getByRole('table', { name: 'Agreement between readers per label' });
+  await workerBody('self.onmessage = () => {};');
+  await readers.getByRole('button', { name: 'Compare readers' }).click();
+  await expect(toggle).toHaveCount(0);
+  await expect(perLabel).toHaveCount(0);
+  await readers.getByRole('button', { name: 'Cancel' }).click();
+  await expect(readers.getByRole('status').filter({ hasText: 'Cancelled' })).toBeVisible();
+  await expect(empty).toHaveText('Agreement by slice: Compare readers to see it.');
+  await expect(perLabel).toHaveCount(0);
+  await workerBody(null);
+  // A comparison whose worker fails:
+  await compare();
+  await expect(toggle).toBeVisible();
+  await workerBody("throw new Error('stopped for the test');");
+  await readers.getByRole('button', { name: 'Compare readers' }).click();
+  await expect(readers.getByText(/The worker stopped/)).toBeVisible({ timeout: 30_000 });
+  await expect(empty).toHaveText('Agreement by slice: Compare readers to see it.');
+  await expect(perLabel).toHaveCount(0);
+  await workerBody(null);
+  // Readers removed down to one:
+  await compare();
+  await expect(toggle).toBeVisible();
+  await chosen.getByRole('button', { name: `Remove ${SENIOR}` }).click();
+  await expect(empty).toHaveText('Agreement by slice: Compare readers to see it.');
+  await expect(perLabel).toHaveCount(0);
+  await chosen.getByRole('button', { name: 'Remove Reader 2' }).click();
+  await expect(empty).toHaveText('Agreement by slice: Add masks from at least two readers to see where they differ.');
+
+  // Pinned to the viewer: chart slice n is the viewer's position n; its instance number names the file slice.
+  await page.getByRole('navigation', { name: 'Workspaces' }).getByRole('button', { name: 'Review' }).click();
+  const fileSliceAt = new Map<number, number>();
+  for (const n of new Set([...shownSlices, Number(from), Number(to)])) {
+    const overlay = await overlayAt(frame, n - 1);
+    const m = overlay.match(/^I:(\d+) \((\d+)\/154\)$/);
+    expect(m, overlay).not.toBeNull();
+    expect(Number(m![2])).toBe(n);
+    fileSliceAt.set(n, Number(m![1]) - 1);
+  }
+  // Every chart row is the row worked out for the file slice the viewer shows at that position, and every drawn file slice is there.
+  for (const n of shownSlices) expect(expected.has(fileSliceAt.get(n)!), `chart slice ${n} is file slice ${fileSliceAt.get(n)}`).toBe(true);
+  expect(got).toEqual(shownSlices.map((n) => rowText(expected.get(fileSliceAt.get(n)!)!, n)));
+  expect(shownSlices.map((n) => fileSliceAt.get(n)).sort((a, b) => a! - b!)).toEqual([...expected.keys()]);
+  csvRows.forEach((r, i) => expect(Number(r[2])).toBeCloseTo(expected.get(fileSliceAt.get(shownSlices[i]!)!)!.lowest, 12));
+  // The lowest range is the stricter reader's six file slices, z 66 to 71: they are all under the mean, the others are not.
+  const zs = [fileSliceAt.get(Number(from))!, fileSliceAt.get(Number(to))!].sort((a, b) => a - b);
+  expect(zs).toEqual([66, 71]);
+  expect(Math.abs(Number(to) - Number(from))).toBe(5);
+  for (const z of [66, 67, 68, 69, 70, 71]) expect(expected.get(z)!.lowest).toBeLessThan(mean);
+  for (const z of [61, 62, 63, 64, 65]) expect(expected.get(z)!.lowest).toBeGreaterThan(mean);
 });

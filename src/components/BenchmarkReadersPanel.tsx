@@ -21,6 +21,7 @@ import { pairMacro, segmentationAgreement, type SegmentationAgreement } from '..
 import {
   GRID_READERS,
   ONE_READER,
+  pairGridTable,
   pairText,
   pairView,
   readerMeans,
@@ -55,7 +56,7 @@ import { useRememberedOpen } from './ui/useRememberedOpen';
 import { ChartFrame } from './plots/ChartFrame';
 import { HeatGrid } from './plots/HeatGrid';
 import { SliceStrip } from './plots/SliceStrip';
-import { formatValue, heatGridTable, type SliceStripCell, type SliceStripRow } from '../lib/plots/kit';
+import { formatValue, type SliceStripCell, type SliceStripRow } from '../lib/plots/kit';
 
 interface ReaderInput {
   reader: string;
@@ -153,7 +154,9 @@ export function BenchmarkReadersPanel({ onUseAsReference }: { onUseAsReference(r
   const [files, setFiles] = useState<ReaderFile[]>([]);
   // Names typed for chosen readers, by segmentation id or file key.
   const [typed, setTyped] = useState<Record<string, string>>({});
-  const [agreement, setAgreement] = useState<{
+  const [agreementRaw, setAgreement] = useState<{
+    /** The readers the results are for: chosen keys in order. */
+    readerSet: string;
     result: SegmentationAgreement;
     names: Array<LabelNames | undefined>;
     slices: SliceAgreementResult;
@@ -178,6 +181,9 @@ export function BenchmarkReadersPanel({ onUseAsReference }: { onUseAsReference(r
     ...files.map((f) => ({ key: f.key, source: f.fileName, file: true })),
   ];
   const labels = readerLabels(chosen.map((c) => typed[c.key]));
+  const readerSet = chosen.map((c) => c.key).join('\u0000');
+  // Results are shown only for the readers they were worked out for: adding or removing a reader hides them.
+  const agreement = agreementRaw && agreementRaw.readerSet === readerSet ? agreementRaw : null;
   const readerCount = chosen.length;
   const band = readerBand(readerCases);
 
@@ -269,6 +275,9 @@ export function BenchmarkReadersPanel({ onUseAsReference }: { onUseAsReference(r
   }
 
   function onAgreement() {
+    // Earlier results go at once: after an error or a Cancel nothing old is left on screen.
+    setAgreement(null);
+    const forSet = readerSet;
     return withRun('Comparing readers…', async (signal) => {
       // The case is keyed on its series UID or file hash, pseudonymised under
       // the profile's salt; without an open case nothing is saved.
@@ -284,7 +293,7 @@ export function BenchmarkReadersPanel({ onUseAsReference }: { onUseAsReference(r
         () => ({ agreement: segmentationAgreement(masks, grid), slices: sliceAgreementAll(masks, grid.dims, 2) }),
         signal
       );
-      setAgreement({ result, names, slices, orientation });
+      setAgreement({ readerSet: forSet, result, names, slices, orientation });
       const pairs = pairMacro(result);
       const mean = pairs.reduce((s, p) => s + p.value, 0) / Math.max(1, pairs.length);
       if (!pairs.length) {
@@ -720,6 +729,7 @@ interface SliceData {
   orientation: string | null;
 }
 
+const NO_OVERLAP = 'No overlap (Dice 0)';
 const SLICES_EMPTY = 'Add masks from at least two readers to see where they differ.';
 
 /**
@@ -760,15 +770,19 @@ export function SliceAgreementView({ data, label, onLabel }: { data: SliceData; 
   const readers = slices.readers.length;
   const track: SliceTrack = label === null ? slices.all : (slices.byLabel[label] ?? { rows: [], mean: NaN });
   const labelTitle = label === null ? 'All labels' : labelName(label, data.names);
-  const cells: SliceStripCell[] = track.rows.map((r) =>
-    r.oneReader
-      ? { index: r.slice, mark: 'dot', note: ONE_READER }
-      : { index: r.slice, value: r.lowest, note: r.drew.length < readers ? `${pairText(r.pair)}; ${r.drew.length} of ${readers} drew` : pairText(r.pair) }
-  );
+  const cells: SliceStripCell[] = track.rows.map((r) => {
+    if (r.oneReader) return { index: r.slice, mark: 'dot', note: `${ONE_READER} (${r.drew[0]})` };
+    const who = `lowest: ${pairText(r.pair)}${r.drew.length < readers ? `; ${r.drew.length} of ${readers} drew` : ''}`;
+    // A bar of 0 would be a sliver that reads as an empty slice: no overlap gets its own full-height mark.
+    return r.lowest === 0
+      ? { index: r.slice, mark: 'hatch', note: `no overlap (Dice 0), ${who}` }
+      : { index: r.slice, value: r.lowest, note: who };
+  });
   const rows: SliceStripRow[] = cells.length ? [{ id: 'lowest', label: labelTitle, cells }] : [];
   const range: [number, number] = track.rows.length ? [track.rows[0]!.slice, track.rows.at(-1)!.slice] : [0, Math.max(0, slices.slices - 1)];
   const sentence = trackSummary(track);
-  const axis = `Slice numbers run 1 to ${slices.slices} along the series grid's slice axis${data.orientation ? ` (${data.orientation})` : ''}.`;
+  const axis = `Slice numbers are the viewer's position (n of ${slices.slices})${data.orientation ? `, ${data.orientation}` : ''}.`;
+  const overLabels = label === null && slices.labels.length > 1;
   const reference = Number.isFinite(track.mean) ? { value: track.mean, label: `mean ${formatValue(track.mean)}` } : undefined;
 
   const view = pairView(slices.readers, data.pairs);
@@ -782,7 +796,7 @@ export function SliceAgreementView({ data, label, onLabel }: { data: SliceData; 
       <ChartFrame
         title="Lowest Dice by slice"
         level={4}
-        caption={`Bars: the lowest Dice of any two readers on the slice; dashed line: the whole-volume mean. ${axis}`}
+        caption={`Bars: the lowest Dice of any two readers on the slice${overLabels ? ', averaged over labels' : ''}; dashed line: the mean pairwise Dice of the whole volume${label === null ? ', as reported above' : ' for this label'}. ${axis}`}
         table={sliceTable(track)}
         fileName="reader-agreement-by-slice"
         actions={
@@ -810,12 +824,12 @@ export function SliceAgreementView({ data, label, onLabel }: { data: SliceData; 
           rowTitle="Label"
           valueTitle="Lowest Dice"
           reference={reference}
-          markTitles={{ solid: 'Lowest Dice', dot: 'One reader only', outline: 'Nobody drew' }}
+          markTitles={{ solid: 'Lowest Dice', hatch: NO_OVERLAP, dot: 'One reader only', outline: 'Nobody drew' }}
           empty="No reader drew this label."
         />
       </ChartFrame>
       {view.kind === 'grid' ? (
-        <ChartFrame title="Agreement between readers" level={4} caption={pairCaption} table={heatGridTable(view.data)} fileName="reader-pair-agreement">
+        <ChartFrame title="Agreement between readers" level={4} caption={pairCaption} table={pairGridTable(view.data)} fileName="reader-pair-agreement">
           <HeatGrid
             {...view.data}
             summary={`Mean Dice of each pair of readers${lowestPair ? `; lowest ${formatValue(lowestPair.value)}, ${pairText([lowestPair.a, lowestPair.b])}` : ''}.`}

@@ -45,13 +45,33 @@ describe('the open section', () => {
     expect(count(html, /data-kind="solid"/g)).toBe(2);
     expect(count(html, /data-kind="dot"/g)).toBe(1);
     // The dot's name carries the words; slices are numbered from 1.
-    expect(html).toMatch(/aria-label="All labels: Slice 4, one reader only"[^>]*data-kind="dot"/);
+    expect(html).toMatch(
+      /aria-label="All labels: Slice 4, one reader only \(Reader 1\)"[^>]*data-kind="dot"/
+    );
     // Slice 3, which nobody drew, has no mark: with one slice a column the track shows through.
     expect(count(html, /data-kind="outline"/g)).toBe(0);
     expect(count(html, /data-kind="(solid|outline|hatch|dot)"/g)).toBe(3);
     // The key names the dot in words, not by colour.
     expect(html).toContain('One reader only');
-    expect(html).toContain('along the series grid&#x27;s slice axis (axial)');
+    // Slice numbers are the viewer's position; the axis is named.
+    expect(html).toContain('Slice numbers are the viewer&#x27;s position (n of 4), axial.');
+    // The dashed line is the same mean pairwise Dice the panel reports, and the caption says so.
+    expect(html).toContain('dashed line: the mean pairwise Dice of the whole volume');
+    // A bar's tooltip names the lowest pair.
+    expect(html).toMatch(/aria-label="All labels · Slice 2: 0\.67, lowest: Reader 1 and Reader 2"/);
+  });
+
+  it('draws a slice where the lowest pair does not overlap at all as a hatched mark, not an empty-looking bar', () => {
+    // z0: A {0}, B {1}: Dice 0 with both drawing.
+    const html = view([
+      m('Reader 1', [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+      m('Reader 2', [0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+    ]);
+    expect(count(html, /data-kind="hatch"/g)).toBe(1);
+    expect(html).toMatch(
+      /aria-label="All labels: Slice 1, no overlap \(Dice 0\), lowest: Reader 1 and Reader 2"[^>]*data-kind="hatch"/
+    );
+    expect(html).toContain('No overlap (Dice 0)');
   });
 
   it('prints mean pairwise Dice in the pair grid, the value pairMacro gives', () => {

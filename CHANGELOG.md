@@ -10,16 +10,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - **Evaluate › Readers: agreement by slice, and a reader-pair grid (#132).** After "Compare
   readers", a closed row "Agreement by slice" names the slices with the lowest agreement. Opened,
-  it shows a bar per drawn slice (the lowest Dice of any two readers there, with a dashed line at
-  the whole-volume mean), a dot for a slice only one reader drew ("one reader only"), nothing for
-  a slice nobody drew, and a label chooser when there are several labels. Slice numbers count
-  from 1 along the series grid's own slice axis, named (axial, coronal or sagittal) in the
-  caption. A pair where one reader drew and the other did not has Dice 0; a pair where neither
-  drew is left out. Under it, a grid of mean pairwise Dice per pair of readers (the same values
-  as the reader range), with the number in every cell and the reader who agrees least named;
-  above 8 readers, a table of pairs ranked from the lowest. Both have a table view and image and
-  CSV downloads; the CSV holds slice numbers, reader names as typed and numbers only. The work is
-  one pass per slice over the masks in the metrics worker, with the whole-volume agreement.
+  it shows a bar per drawn slice (the lowest Dice of any two readers there; with several labels,
+  each pair's Dice averaged over the labels either drew, as the reader range does), a dashed line
+  at the mean pairwise Dice of the whole volume (the number the "Compare readers" line reports), a
+  hatched mark for a slice where the lowest pair does not overlap at all, a dot for a slice only
+  one reader drew ("one reader only", naming the reader), nothing for a slice nobody drew, and a
+  label chooser when there are several labels. Slice numbers are the viewer's position (n of N)
+  and the axis is named. A pair where one reader drew and the other did not has Dice 0; a pair
+  where neither drew is left out. Under it, a grid of mean pairwise Dice per pair of readers, with
+  the number in every cell and the reader who agrees least named; above 8 readers, a table of
+  pairs ranked from the lowest. Both have a table view and image and CSV downloads; the CSV holds
+  slice numbers, reader names as typed ("; " between names) and numbers only, and leaves the
+  grid's diagonal empty. Results are cleared when a new comparison starts, fails or is cancelled
+  and hidden when the chosen readers change. The work is one pass per slice over the masks in the
+  metrics worker. Chart kit: a heat grid's row labels get the room they measure (up to about a
+  third of the width) and a cut label keeps its full name as a tooltip.
 
 - **Review › Run: match a model's labels to your label list (#128).** With a label list in use, a
   model of two or more labels opens "Match labels" when you press Run. Each of your labels gets a
