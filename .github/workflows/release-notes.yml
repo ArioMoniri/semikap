@@ -1,0 +1,99 @@
+name: Release notes backfill
+
+# Rewrites the notes of every published vX.Y.Z release from its CHANGELOG.md section plus
+# download links for the assets actually attached (scripts/release/release_notes.py), and
+# deletes stale vX.Y.Z draft releases (at or below the latest published version). Tags,
+# assets, pre-releases and other drafts are never touched. The old notes are saved first, as
+# the run's artifact `release-notes-before`.
+# Run by hand only (Actions > Release notes backfill > Run workflow), from a branch whose
+# CHANGELOG.md has a section for every published release: a release without one gets a
+# pointer to CHANGELOG.md instead of its notes (v0.3.0, v0.4.0 and v0.5.1 have none today).
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Type "rewrite all release notes" to go ahead'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: tauri-release
+  cancel-in-progress: false
+
+jobs:
+  notes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Read releases and save the current notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          [ "$CONFIRM" = "rewrite all release notes" ] || { echo "::error::confirm must be 'rewrite all release notes'"; exit 1; }
+          mkdir -p /tmp/notes/before
+          gh api --paginate "repos/$REPO/releases?per_page=100" | jq -s 'add // []' > /tmp/notes/releases.json
+          jq -c '.[] | {id, tag_name, draft, body}' /tmp/notes/releases.json > /tmp/notes/before/bodies.jsonl
+
+      # Saved before any repo script runs, so the copy cannot be altered.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-notes-before
+          path: /tmp/notes
+          retention-days: 90
+
+      # No token in this step (clean env, no git credentials). Every new body is written and
+      # length-checked before any release is changed.
+      - name: Prepare the new notes
+        env:
+          REPO: ${{ github.repository }}
+        run: |
+          mkdir -p /tmp/notes/after /tmp/notes/assets
+          # Both fail closed on an empty or unreadable list.
+          TOP=$(env -i PATH="$PATH" python3 -I -B scripts/release/release_guard.py highest --releases /tmp/notes/releases.json) || { echo "$TOP"; exit 1; }
+          env -i PATH="$PATH" python3 -I -B scripts/release/release_guard.py stale-drafts --tag "$TOP" --releases /tmp/notes/releases.json > /tmp/notes/stale.txt
+          echo "$TOP" > /tmp/notes/top.txt
+          jq -r '.[] | select((.draft|not) and (.tag_name|test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))) | "\(.id) \(.tag_name)"' /tmp/notes/releases.json > /tmp/notes/targets.txt
+          while read -r id tag; do
+            jq --argjson id "$id" '[.[] | select(.id==$id) | .assets[]]' /tmp/notes/releases.json > "/tmp/notes/assets/$id.json"
+            env -i PATH="$PATH" python3 -I -B scripts/release/release_notes.py --tag "$tag" --repo "$REPO" --assets "/tmp/notes/assets/$id.json" --max-chars 125000 > "/tmp/notes/after/$tag.md"
+          done < /tmp/notes/targets.txt
+
+      # The lists above passed through a step that ran repo scripts, so each id is checked
+      # again against the API before it is changed.
+      - name: Delete stale drafts, rewrite notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          SEMVER='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          TOP=$(cat /tmp/notes/top.txt)
+          [ "$(gh api "repos/$REPO/releases/latest" --jq .tag_name)" = "$TOP" ] || { echo "::error::$TOP is not the latest release"; exit 1; }
+          while read -r id tag; do
+            [[ "$id" =~ ^[0-9]+$ ]] || { echo "::error::bad id '$id'"; exit 1; }
+            r=$(gh api "repos/$REPO/releases/$id" --jq '"\(.draft) \(.tag_name)"')
+            t=${r#* }
+            [[ "$r" == "true "* && "$t" =~ $SEMVER && "$t" != "$TOP" ]] && [ "$(printf '%s\n%s\n' "${t#v}" "${TOP#v}" | sort -V | tail -1)" = "${TOP#v}" ] ||
+              { echo "::error::$id ($t) is not a stale vX.Y.Z draft"; exit 1; }
+            echo "deleting stale draft $id ($t)"; gh api -X DELETE "repos/$REPO/releases/$id"
+          done < /tmp/notes/stale.txt
+          while read -r id tag; do
+            [[ "$id" =~ ^[0-9]+$ ]] || { echo "::error::bad id '$id'"; exit 1; }
+            [ "$(gh api "repos/$REPO/releases/$id" --jq '"\(.draft) \(.tag_name)"')" = "false $tag" ] || { echo "::error::$id is not the published release of $tag"; exit 1; }
+            gh api -X PATCH "repos/$REPO/releases/$id" -F body=@"/tmp/notes/after/$tag.md" --jq '.tag_name' >/dev/null
+            echo "notes updated: $tag"
+          done < /tmp/notes/targets.txt
