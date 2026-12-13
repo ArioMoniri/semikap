@@ -20,7 +20,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   to a model run's percentage: nothing until 3 progress samples at least a second apart and 10
   percent are done, then the pace of the last 5 steps; rounded to minutes ("under a minute left",
   "about 15 min left", "more than 12 h left"), never negative, hidden when the run stalls or the
-  estimate passes two days.
+  estimate passes two days; within a stage it only comes down unless the run really slows, and it
+  starts afresh when progress comes back after an outage. Copy escapes cells that would run as a
+  spreadsheet formula, as the CSV does.
 - **Evaluate: label statistics across cases (#134).** A closed section "Labels in this set" under
   a comparison's Subgroups › More analysis (and Evaluate › Analysis, pooled over every result set
   there, labels matched by name) with a one-line summary. Open, it shows per label the cases that
