@@ -31,6 +31,8 @@ const CREDIT_LINE = 'Chest CT: Lung-PET-CT-Dx (Li et al. 2020, TCIA) via NCI Ima
 /** The first row's button: each of the six buttons is named with its row (review of #173, M3). */
 const OPEN_SHIPPED = `Open ${EXAMPLE_CT.rowName}`;
 const PROGRESS_TEXT = /\d+ (KB|MB) of \d+ (KB|MB)/;
+/** The status bar's line for a download: either order (#168 puts the percentage first), with a space between. */
+const DOWNLOADING_PCT = /\d+% Downloading example|Downloading example \d+%/;
 
 const home = (page: Page) => page.getByRole('main', { name: 'Home' });
 const study = (page: Page) => page.getByRole('status', { name: 'Study' });
@@ -410,7 +412,9 @@ test.describe('Open › Examples', () => {
     await expect(abdo.getByRole('button', { name: 'Cancel' })).toBeVisible({ timeout: 1_000 });
     await expect(abdo.getByRole('button')).toHaveCount(1);
     await expect(statusBar(page)).toContainText('Downloading example', { timeout: 1_000 });
-    await expect(statusBar(page)).toContainText(/Downloading example \d+%/);
+    // "7% Downloading example": the percentage first since the status bar is one flat row (#168,
+    // N4), with a space between; the stage first before it.
+    await expect(statusBar(page)).toContainText(DOWNLOADING_PCT);
     // Said once to screen readers, with the size.
     await expect(announcement(page)).toHaveText('Downloading Abdominal CT, 7.4 MB.');
     await expect(announcement(page)).toHaveAttribute('aria-live', 'polite');
@@ -505,7 +509,7 @@ test.describe('Open › Examples', () => {
     const later = await now();
     expect(later).toBeGreaterThan(early);
     expect(later).toBeLessThanOrEqual(100);
-    await expect(statusBar(page)).toContainText(/Downloading example \d+%/);
+    await expect(statusBar(page)).toContainText(DOWNLOADING_PCT);
     // The bar's own text says the same to assistive technology.
     await expect(bar).toHaveAttribute('aria-valuetext', /^\d+ %, \d+ KB of 464 KB/);
 

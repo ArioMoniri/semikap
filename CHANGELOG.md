@@ -608,6 +608,64 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- **Notices: nothing floats over the work (#138).** Every notice is now in the status bar, and
+  nothing is laid over the viewer or a control. The card that sat bottom left beside the rail is
+  gone. In its place the status bar has items that appear only while they apply: "Offline use: app
+  only", "incomplete" or "ready" (a link to Settings › Storage, reading the same state as that
+  page; "ready" only when the viewer and both model runtimes are saved), "Update ready", "Not
+  saving" and "1 problem" / "N problems". An item opens a small dialog above itself when pressed;
+  Esc, "Close", "Not now" or a press outside close it and focus goes back to the item. A new item
+  is highlighted for 2 s and said once to a screen reader; nothing that needs an action is removed
+  on a timer.
+  - Errors: the newest error is one line in the status bar for 8 s (it waits while it has focus or
+    the pointer), marked with an icon and the word "Error", with "Details" and a dismiss button.
+    Identical errors are one problem with a count ("4 times"). A long path or file name is
+    shortened in the middle; the Problems list has the whole text, "Copy" and "Dismiss" for each
+    problem, "Technical details" when there are any, and "Dismiss all". Esc closes the newest
+    notice (an open Problems list first). An error is announced once (the alert is no longer
+    inside a polite live region), and a burst is announced at most once every 2 s: the first at
+    once, then how many different problems came meanwhile ("4 more problems", the same count as
+    the bar; repeats of one problem are not counted again). Counts are true past 10: "15 times", "50 problems" (the list
+    shows the latest 10, then "and 40 earlier"; a problem that comes back after it was pushed out
+    of the list is still one problem, and its count goes on). After "Dismiss error" or Esc on the line, focus
+    goes to "N problems", or to the page when none is left. Text from a file is shown as written:
+    direction controls in a file name are shown as "�" and cannot reverse the sentence. Going to
+    another workspace folds the line into "N problems": an error no longer follows the user to
+    Home and lies on its cards.
+  - At every size down to 683x384 and at 125 and 150 % zoom, nothing in the status bar overlaps or
+    is cut: an error keeps its icon, "Error", "Details" and its dismiss button, and only the text
+    is shortened with "…"; the left items and the rail hint give way first, and the hint waits
+    while an error is shown. "Offline use" gives way before the error text and the running job:
+    "Saving 42%", then its icon alone (its name stays "Offline use: saving 42%"). A running job
+    shows its percentage first ("42% Running…"), and the percentage is never cut. Status-bar items
+    are 24 px tall. "Offline" stays visible while an
+    error takes the room of the facts on the right.
+  - Messages ("Added … to Library.") are one line in the same place; "Show all" opens a message
+    that does not fit. "Model run finished." has one action, "Show result".
+  - Updates: the web and desktop dialogs say only what a reload or restart really loses: the
+    open study's segmentations ("Its 2 segmentations will be lost unless you exported them.") and
+    measurements, the work on an open slide, and a job under way. A study with nothing on it is
+    "closed; open it again afterwards", and with nothing open there is no warning at all (and no
+    "when you are done with this study"). Settings › About says how a web update is applied: it waits for "Update ready" or for
+    every TAMIAS tab to be closed (a reload alone no longer does it). The desktop dialog is titled with the short version ("TAMIAS 0.16.0-rc.1 is ready to
+    install", the full string in the tooltip), says what restarting loses as the web dialog does, keeps the whole release notes under "What changed" and has one way out,
+    "Not now".
+  - Storage: the strip for a window that cannot save files has a warning tone and icon, reads "This
+    window cannot save files. Models and results are lost when you close it.", and leaves "Not
+    saving" in the status bar once dismissed. The app's first frame does not wait for the storage
+    check; the strip comes when it answers, just above the status bar, so nothing in the workspace
+    moves down.
+  - Offline use says "saving 42%" while "Make available offline" runs, and "unavailable" no longer
+    names one reason ("a private window, or storage is blocked").
+  - The status bar says where models run in plain words, "Runs on this computer's CPU" or "…
+    graphics card"; WebGPU, WASM and the thread count are in the tooltip. In a narrow window the
+    facts on the right (Research use only, No network uploads, Profile, version) give way first.
+  - The rail's keyboard shortcut hint ("Alt+Shift+1 Radiology · Alt+Shift+2 Pathology") is shown
+    at the left end of the status bar, under the rail, instead of beside the rail on the side
+    panel's first rows.
+  - A Playwright helper, `expectNothingFloatsOverWork`, checks the rule, and
+    `e2e/notices-layout.spec.ts` runs it at every window size and zoom of the first-use test and
+    the radiologist simulation (683x512 to 1920x1080) in both themes.
 - **Surface distances (HD95, ASSD) are much faster on large masks (ported from 0.16.2).** They
   now come from an exact distance transform instead of comparing every pair of surface voxels:
   on the example CT's grid (256 × 242 × 154) with a shifted copy of a thresholded mask, about 2 s
@@ -778,6 +836,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **A new app version no longer reloads the page by itself (#138).** In the browser, a new build
+  used to take over as soon as it was downloaded and the page reloaded 1 to 2 s later, closing the
+  open study, slide or run. The new build now waits: the status bar shows "Update ready", and the
+  page reloads only on "Reload now". Another tab applying the update does not reload this one; it
+  says "Out of date" instead ("This tab is out of date. Reload it to keep working."), and an
+  error from loading a part of the app says the same instead of "Failed to fetch dynamically
+  imported module". If a version throws while it renders, "Reload app" on the error screen first
+  lets a waiting version take over, and with none waiting asks the server once, so a fixed build
+  replaces a broken one. While it looks (up to about 12 s) the button says "Reloading…" and cannot
+  be pressed again; if the page is still there 10 s after the reload was asked for, it says "The
+  app did not reload. Close this tab and open TAMIAS again." and can be pressed again.
+  **Upgrading:** after this update, close every TAMIAS tab or window once to finish updating. A
+  tab still on the previous version does not reload by itself any more.
+- **A link opened while the app was starting could be lost (#138).** An address change that
+  landed between the app's first frame and its first effects (a link opened right after load) was
+  written back to the first address. The app now shows the address it was given. The first frame
+  also no longer waits for the storage check.
 - **Sliding-window runs on a large CT use about half the memory (#194, ported from 0.16.2).**
   The blended model output is kept for one patch depth of slices at a time instead of the whole
   volume, so a 6-class model on the chest CT at 0.72 × 0.72 × 1 mm (468 × 358 × 205) holds 337 MB
@@ -878,6 +953,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   window into drawers with a study open closes the side panel or Details (and says so) instead of
   laying it over the image. A drawer takes focus when opened, Escape closes it from anywhere on the
   page, and focus goes back to what opened it. The drawer's scrim is dark in both themes, and the
+  side panel's resize handle reports the widest it can go in the window. (The rail's shortcut
+  hint is now shown in the status bar, #138; it keeps the 600 ms wait and goes away on click.)
   side panel's resize handle reports the widest it can go in the window.
 
 - **NIfTI studies open the right way round (#150).** A NIfTI whose voxels are not stored in DICOM

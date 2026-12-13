@@ -88,6 +88,19 @@ export function useNav({
   shortcutsKey.current = onShortcutsKey;
 
   useEffect(() => {
+    // The address changed between the first render and this effect (the app
+    // was still starting; the hashchange listener below is not attached yet,
+    // so the event is not heard). Show that address instead of writing the
+    // first one back over it.
+    if (prev.current === null && window.location.hash !== initialHash.current) {
+      initialHash.current = window.location.hash;
+      address.read();
+      const next = navFromHash(nav, window.location.hash);
+      if (next !== nav) {
+        setNav(next);
+        return;
+      }
+    }
     current.current = nav;
     storeNav(nav);
     applyHistory(historyUpdate(window.location.hash, prev.current, nav));
