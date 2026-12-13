@@ -5,7 +5,7 @@ import { onViewerLoaded, syncActiveSeries, syncSegmentations } from '../lib/ohif
 import { pickFiles, readDroppedFiles, type PickedFile } from '../lib/fs/filesystem';
 import { Button } from './ui/Button';
 import { EmptyState } from './ui/EmptyState';
-import { CONNECT_ONCE, offlineExplanation, viewerMissingOffline, viewerReloadDelayMs } from '../lib/offline/assets';
+import { CONNECT_ONCE, offlineExplanation, viewerMissingOffline, viewerReloadDelayMs, watchViewerStart } from '../lib/offline/assets';
 import { isTauri } from '../lib/desktop/updater';
 
 /** How long the viewer may take to start offline before the shell checks why. */
@@ -83,8 +83,8 @@ export function OhifViewer({ onFilesDropped, onOpenExamples, onSearchIdc }: Prop
     let cancelled = false;
     let off: (() => void) | undefined;
     setViewerReady(false);
-    ohifBridge
-      .waitForReady(120_000)
+    const started = ohifBridge.waitForReady(120_000);
+    started
       .then(() => {
         if (cancelled) return;
         setViewerReady(true);
@@ -106,14 +106,17 @@ export function OhifViewer({ onFilesDropped, onOpenExamples, onSearchIdc }: Prop
         if (await offlineExplanation(e)) markUnavailable(true);
         else pushError(`Viewer: ${e.message}`);
       });
-    const check = window.setTimeout(() => {
-      void viewerMissingOffline().then((missing) => {
-        if (missing && !cancelled && !ohifBridge.isReady()) markUnavailable(true);
-      });
-    }, OFFLINE_START_CHECK_MS);
+    // Only until this document has started: a restart for the next study is not a viewer that cannot start.
+    const stopCheck = watchViewerStart({
+      delayMs: OFFLINE_START_CHECK_MS,
+      started,
+      isReady: () => ohifBridge.isReady(),
+      missing: viewerMissingOffline,
+      onCannotStart: () => markUnavailable(true),
+    });
     return () => {
       cancelled = true;
-      window.clearTimeout(check);
+      stopCheck();
       off?.();
     };
   }, [loadKey, setViewerReady, pushError, markUnavailable]);

@@ -327,6 +327,39 @@ export async function viewerMissingOffline(): Promise<boolean> {
   return !(await packStatus(pack, lookup).catch(() => ({ viewer: false }))).viewer;
 }
 
+/**
+ * The check a viewer document gets when it loads: offline, a document that
+ * has not started after `delayMs`, with viewer files missing, cannot start
+ * (`onCannotStart`). Returns a function that drops the check.
+ *
+ * The check ends once the document has started. Opening a study offline
+ * restarts the viewer; a check still running from the earlier document
+ * would otherwise fire while the new one starts and say "Connect once…",
+ * though every file the viewer used is cached (#124). The new document's
+ * load sets its own check.
+ */
+export function watchViewerStart(opts: {
+  delayMs: number;
+  /** Settles when this document has started (or failed to). */
+  started: Promise<unknown>;
+  isReady(): boolean;
+  missing(): Promise<boolean>;
+  onCannotStart(): void;
+}): () => void {
+  let stopped = false;
+  const timer = setTimeout(() => {
+    void opts.missing().then((missing) => {
+      if (missing && !stopped && !opts.isReady()) opts.onCannotStart();
+    });
+  }, opts.delayMs);
+  const stop = () => {
+    stopped = true;
+    clearTimeout(timer);
+  };
+  opts.started.then(stop, () => undefined);
+  return stop;
+}
+
 const ASSET_FAILURE = [
   /create (an )?inference session/i,
   /create a session on any provider/i,

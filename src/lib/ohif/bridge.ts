@@ -628,7 +628,11 @@ export class OhifBridge {
     const wanted = seriesUIDs.length ? ofStudy.filter((d) => seriesUIDs.includes(d.SeriesInstanceUID)) : ofStudy;
     const errors = [...new Set(this.viewerErrors)].slice(-3).join('; ');
     const waited = `${Math.round(waitedMs / 1000)} s`;
-    if (wanted.length > 0 && wanted.every((d) => OVERLAY_MODALITIES.has(String(d.Modality)) && !d.imageIds?.length)) {
+    // A requested series that has not arrived yet may be the image series an
+    // annotation labels: on a slow connection the SEG's few instances arrive
+    // well before the CT's (#124).
+    const allArrived = seriesUIDs.every((u) => ofStudy.some((d) => d.SeriesInstanceUID === u));
+    if (allArrived && wanted.length > 0 && wanted.every((d) => OVERLAY_MODALITIES.has(String(d.Modality)) && !d.imageIds?.length)) {
       const kinds = [...new Set(wanted.map((d) => (d.Modality === 'SEG' ? 'DICOM-SEG' : String(d.Modality))))].join(' / ');
       return `the viewer loaded only a ${kinds} series, which has no images of its own. Open it together with the image series it labels.`;
     }
@@ -697,8 +701,8 @@ export class OhifBridge {
       if (waited > timeoutMs) {
         throw new Error(`Timed out waiting for OHIF to display the study: ${this.stallReason(studyUID, seriesUIDs, waited)}`);
       }
-      // Only annotation series and no image: waiting longer will not help.
-      if (waited > 5_000 && this.stallReason(studyUID, seriesUIDs, waited).includes('no images of its own')) {
+      // Only annotation series and no image, and nothing new for 5 s: waiting longer will not help.
+      if (Date.now() - movedAt > 5_000 && this.stallReason(studyUID, seriesUIDs, waited).includes('no images of its own')) {
         throw new Error(`The study cannot be shown: ${this.stallReason(studyUID, seriesUIDs, waited)}`);
       }
       await sleep(150);

@@ -469,6 +469,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **A study opened offline after using the viewer online no longer says "Connect once" (#124).**
+  Opening a study restarts the viewer. The check for a viewer that cannot start offline, set when
+  the earlier viewer document loaded, could fire while the new one was starting, and the open
+  failed with "Connect once to download the viewer and model runtime" although every file the
+  viewer used was cached. The check now ends once its document has started.
+- **An IDC DICOM-SEG opens on a slow connection (#124).** Opened with its CT, the SEG's own data
+  can arrive well before the CT's. After 5 s the viewer took it for a SEG opened alone and failed
+  with "the viewer loaded only a DICOM-SEG series, which has no images of its own". It now waits
+  while a series it asked for has not arrived, and only gives up when nothing new came for 5 s.
 - **An opened study is drawn, or the app says it was not (#112).** Under load the viewer could
   finish an open with the image loaded but nothing drawn, and the app named the study over a black
   viewport. Each open now checks that the viewport drew the image; if not, the viewer restarts and

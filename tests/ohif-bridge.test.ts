@@ -451,6 +451,22 @@ describe('OhifBridge', () => {
     expect(Date.now() - t0).toBeLessThan(10_000);
   }, 15_000);
 
+  it('a SEG that arrives before the image series it is opened with is waited for, not taken for a SEG alone (#124)', async () => {
+    const { win, ds, state } = fakeOhif();
+    const { bridge } = bridgeWith(win);
+    // A slow connection: the SEG's display set is there at once, the CT's only after 6 s.
+    state.frozen = true;
+    const seg = { displaySetInstanceUID: 'DS9', StudyInstanceUID: 'ST', SeriesInstanceUID: 'SEG1', Modality: 'SEG' };
+    win.services!.displaySetService.getActiveDisplaySets = () => [seg];
+    setTimeout(() => {
+      ds.StudyInstanceUID = 'ST';
+      ds.SeriesInstanceUID = 'CT1';
+      win.services!.displaySetService.getActiveDisplaySets = () => [ds, seg];
+    }, 6_000);
+    const shown = await bridge.openIdcStudy('ST', ['CT1', 'SEG1'], { timeoutMs: 60_000, jumpToMiddle: false });
+    expect(shown.SeriesInstanceUID).toBe('CT1');
+  }, 15_000);
+
   it('shows a SEG on the image series it labels and waits for its segmentation', async () => {
     const { win, ds } = fakeOhif();
     const { bridge } = bridgeWith(win);
