@@ -19,6 +19,7 @@ import { EmptyState } from './ui/EmptyState';
 import { Field, Select } from './ui/Input';
 import { Table, THead, Th, Tr, Td } from './ui/Table';
 import { Term } from './ui/Term';
+import { LabelInsights } from './evaluate/LabelInsights';
 
 const ADJ_STATUSES: AdjudicationStatus[] = ['pending', 'agree-ai', 'agree-reference', 'indeterminate'];
 const ADJ_REASONS: DiscordanceReason[] = ['ai-false-positive', 'ai-false-negative', 'labeling-error', 'borderline', 'protocol-difference', 'other'];
@@ -333,6 +334,9 @@ export function BenchmarkAnalysisPanel({
         )}
       </div>
 
+      {/* One slot with the audit line, so the section's other children keep the ids React gives them. */}
+      <>
+      <LabelInsights records={records} id={subgroups ? 'analysis' : 'comparison'} />
       {/* Network audit from this session's resource timings (doc §4.10). */}
       <p className={netAudit.uploadedExternally ? 'text-body-sm text-danger' : 'text-body-sm text-muted'}>
         Network this session: {count(netAudit.total, 'request')},{' '}
@@ -340,6 +344,7 @@ export function BenchmarkAnalysisPanel({
         {netAudit.uploadedExternally ? 'An external upload was detected.' : 'No images or results were uploaded.'}
         {netAudit.externalHosts.length > 0 ? ` External hosts: ${netAudit.externalHosts.slice(0, 5).join(', ')}.` : ''}
       </p>
+      </>
     </section>
   );
 }

@@ -4,7 +4,7 @@ Three files that let you verify your TAMIAS install end-to-end without hunting f
 
 | File | Size | What it is | Source |
 |---|---|---|---|
-| [`CT_AVM.nii.gz`](CT_AVM.nii.gz) | 463 KB | Compressed NIfTI of a real CT angiogram of the head, with everything but the vessels removed (256 × 242 × 154 voxels, 0.72 × 0.72 × 1.0 mm) | [niivue-demo-images](https://github.com/niivue/niivue-demo-images), BSD 2-Clause. See [Sources and licences](#sources-and-licences) |
+| [`CT_AVM.nii.gz`](CT_AVM.nii.gz) | 463 KB | Compressed NIfTI of a real CT angiogram of the head, with everything but the vessels removed (256 × 242 × 154 voxels, 0.72 × 0.72 × 1.0 mm) | [niivue-demo-images](https://github.com/niivue/niivue-demo-images): repository BSD 2-Clause; image licence not stated. See [Sources and licences](#sources-and-licences) |
 | [`threshold_seg.onnx`](threshold_seg.onnx) | 310 B | Trivial ONNX segmentation model: marks every voxel above the normalised midpoint as `bright_voxels` | Hand-built for this repo |
 | [`threshold_seg.json`](threshold_seg.json) | 531 B | Manifest matching the ONNX model | Hand-written |
 
@@ -77,7 +77,7 @@ If you want larger / more diverse images to play with, all of the below are free
 
 | Source | What | License | Size |
 |---|---|---|---|
-| **[niivue-demo-images](https://github.com/niivue/niivue-demo-images)** | 30+ small CT/MR/fMRI NIfTI files (the source of `CT_AVM.nii.gz`) | BSD 2-Clause for the repository; each image has its own origin, listed in that repository's README | ~80 MB total |
+| **[niivue-demo-images](https://github.com/niivue/niivue-demo-images)** | 30+ small CT/MR/fMRI NIfTI files (the source of `CT_AVM.nii.gz`) | repository BSD 2-Clause; image licences not stated (each image has its own origin, listed in that repository's README) | ~80 MB total |
 | **[Medical Decathlon](http://medicaldecathlon.com/)** | 10 organ-segmentation tasks (Spleen smallest, ~1.5 GB) | CC BY-SA 4.0 | 1.5–60 GB per task |
 | **[TCIA — The Cancer Imaging Archive](https://www.cancerimagingarchive.net/collections/)** | Hundreds of de-identified DICOM collections | varies (mostly CC-BY) | varies |
 | **[OpenNeuro](https://openneuro.org/)** | Neuroimaging datasets in BIDS format (NIfTI + JSON) | CC0 / PDDL | varies |
@@ -96,7 +96,7 @@ Swap the toy threshold model for a real medical AI:
 - **[nnU-Net pre-trained models](https://github.com/MIC-DKFZ/nnUNet)** — DKFZ's task-specific models. Convert via `nnUNet_export_model_to_onnx`.
 - **[Hugging Face](https://huggingface.co/models?search=medical+onnx)** — search "medical onnx".
 
-Pair any of these with a matching modality + spacing + normalisation in your manifest, and TAMIAS will run them. See **[Bring your own model](../README.md#-bring-your-own-model)** for the full manifest schema.
+Pair any of these with a matching modality + spacing + normalisation in your manifest, and TAMIAS will run them. See **[Bring your own model](../README.md#bring-your-own-model)** for the full manifest schema.
 
 ## Comes with the app (no download)
 
@@ -187,7 +187,7 @@ Review › Radiology › Open › Examples › Manage downloads.
 | Image | Where it is from | Licence | Attribution |
 |---|---|---|---|
 | `real/chest_ct.nii.gz` (comes with the app) | One CT series of the collection [Lung-PET-CT-Dx](https://doi.org/10.7937/TCIA.2020.NNC2-0461) (The Cancer Imaging Archive), read from the NCI Imaging Data Commons and cropped and averaged by `scripts/build_real_example_ct.py`. | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The evidence is in [`real/SOURCES.json`](real/SOURCES.json); the collection page behind the DOI has still to be opened once by a person. | The text in [`real/README.md`](real/README.md), which the app shows word for word. |
-| `CT_AVM.nii.gz` (download) | [niivue/niivue-demo-images](https://github.com/niivue/niivue-demo-images). Its README names [IbisNeuronav/PRISMDatabase](https://github.com/IbisNeuronav/PRISMDatabase) as the origin ("an example for IBIS"); the file's NIfTI description field holds that address. | BSD 2-Clause for the niivue-demo-images repository. The PRISMDatabase repository states no terms of its own that we could find, so the upstream terms of the image are not stated. | © 2022 Chris Rorden (niivue-demo-images). |
+| `CT_AVM.nii.gz` (download) | [niivue/niivue-demo-images](https://github.com/niivue/niivue-demo-images). Its README names [IbisNeuronav/PRISMDatabase](https://github.com/IbisNeuronav/PRISMDatabase) as the origin ("an example for IBIS"); the file's NIfTI description field holds that address. | BSD 2-Clause for the niivue-demo-images repository. The PRISMDatabase repository states no terms of its own that we could find, so the upstream terms of the image are not stated, and it is an interim test image only. | © 2022 Chris Rorden (niivue-demo-images). |
 | `CT_Abdo.nii.gz` (download) | niivue/niivue-demo-images. Its README says the image was provided by Steve Pieper and comes from a 3D Slicer example dataset (CTA-cardio). | BSD 2-Clause for the niivue-demo-images repository. No separate terms are given for the image. | © 2022 Chris Rorden (niivue-demo-images); image provided by Steve Pieper. |
 | `mni152.nii.gz` (download) | niivue/niivue-demo-images. Its README says it is derived from the [ICBM 152 Nonlinear atlases, version 2009](https://www.bic.mni.mcgill.ca/ServicesAtlases/ICBM152NLin2009). | BSD 2-Clause for the niivue-demo-images repository. The ICBM atlases have their own copyright notice and terms on that page; they were not re-read for this list. | © 2022 Chris Rorden (niivue-demo-images); derived from the ICBM 152 Nonlinear atlases 2009 (McConnell Brain Imaging Centre, Montreal Neurological Institute, McGill University). |
 
