@@ -15,6 +15,7 @@ import { describe, expect, it } from 'vitest';
 import { EXAMPLE_CT } from '../e2e/fixtures/example-ct';
 import { SHIPPED_EXAMPLE, exampleHint } from '../src/lib/fs/shipped-example';
 import { EXAMPLES } from '../src/lib/fs/examples';
+import { formatMl, mlDecimals } from '../src/lib/export/stats';
 import { parseManifest } from '../src/lib/inference/manifest';
 import { affineSpacing } from '../src/lib/inference/orientation';
 import { preparePreprocessing } from '../src/lib/inference/preprocess';
@@ -143,6 +144,8 @@ describe('shipped example: the numbers the specs expect', () => {
     const ml = (marked * EXAMPLE_CT.spacing[0] * EXAMPLE_CT.spacing[1] * EXAMPLE_CT.spacing[2]) / 1000;
     expect(ml).toBeCloseTo(EXAMPLE_CT.model.volumeMl, 2);
     expect(EXAMPLE_CT.model.volumeText).toBe(`${ml.toFixed(2)} mL`);
+    // What Export's "Label volumes" table shows for it.
+    expect(formatMl(ml, mlDecimals([ml]))).toBe(EXAMPLE_CT.model.volumeCell);
     // A sensible share of the image: bone and contrast, not the whole chest.
     expect(marked / input.data.length).toBeGreaterThan(0.02);
     expect(marked / input.data.length).toBeLessThan(0.08);

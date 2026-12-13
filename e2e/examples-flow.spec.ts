@@ -184,7 +184,7 @@ test.describe('from Home', () => {
     // The numbers are the file's own (tests/shipped-example.test.ts recomputes them).
     const line = result.getByRole('row', { name: new RegExp(EXAMPLE_CT.model.label) });
     await expect(line).toContainText(EXAMPLE_CT.model.voxelsText);
-    await expect(line).toContainText(String(EXAMPLE_CT.model.volumeMl));
+    await expect(line).toContainText(EXAMPLE_CT.model.volumeCell);
     await expect(page.getByText('Example result. Not a clinical model.')).toBeVisible();
     await expect(frame.getByText(EXAMPLE_CT.model.label).first()).toBeVisible();
 

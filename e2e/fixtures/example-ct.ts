@@ -32,5 +32,7 @@ export const EXAMPLE_CT = {
     /** voxels × 1.316406 × 1.316406 × 5 mm³. */
     volumeMl: 776.73,
     volumeText: '776.73 mL',
+    /** As Export's "Label volumes" table writes it: one decimal from 100 mL up (lib/export/stats.ts, formatMl). */
+    volumeCell: '776.7',
   },
 } as const;

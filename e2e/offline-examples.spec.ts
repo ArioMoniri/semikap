@@ -96,7 +96,7 @@ test.describe('with no third-party hosts', () => {
     // The numbers are the file's own (tests/shipped-example.test.ts recomputes them).
     const result = page.getByRole('row', { name: new RegExp(EXAMPLE_CT.model.label) });
     await expect(result).toContainText(EXAMPLE_CT.model.voxelsText);
-    await expect(result).toContainText(String(EXAMPLE_CT.model.volumeMl));
+    await expect(result).toContainText(EXAMPLE_CT.model.volumeCell);
     await page.getByRole('tab', { name: 'Run' }).click();
     await expect(page.getByText(/^Finished on (wasm|webgpu|webnn)/)).toBeVisible();
     await expect(page.getByRole('button', { name: /Run model on this series/ })).toBeEnabled();
@@ -403,7 +403,7 @@ test.describe('offline, with the service worker installed', () => {
       await expect(page.getByText('Example result. Not a clinical model.')).toBeVisible();
       const result = page.getByRole('row', { name: new RegExp(EXAMPLE_CT.model.label) });
       await expect(result).toContainText(EXAMPLE_CT.model.voxelsText);
-      await expect(result).toContainText(String(EXAMPLE_CT.model.volumeMl));
+      await expect(result).toContainText(EXAMPLE_CT.model.volumeCell);
     } finally {
       await context.setOffline(false);
     }
