@@ -1,16 +1,22 @@
 """Unit tests for the release scripts. Run: python3 -m unittest discover -s scripts/release -p 'test_*.py'"""
+import io
+import json
 import os
 import re
+import subprocess
 import sys
+import tempfile
 import unittest
+from contextlib import redirect_stdout
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
-from release_guard import check, highest_published  # noqa: E402
-from release_notes import changelog_section, downloads  # noqa: E402
+import release_guard as g  # noqa: E402
+from release_notes import changelog_section, downloads, too_long  # noqa: E402
 
-CHANGELOG = os.path.join(HERE, "..", "..", "CHANGELOG.md")
+ROOT = os.path.join(HERE, "..", "..")
+CHANGELOG = os.path.join(ROOT, "CHANGELOG.md")
 
 SAMPLE = """# Changelog
 
@@ -39,6 +45,27 @@ class ChangelogSection(unittest.TestCase):
         title, body = changelog_section(SAMPLE, "0.16.2")
         self.assertEqual(title, "Reliable import")
         self.assertEqual(body, "### Fixed\n\n- one")
+
+    def test_hyphen_or_en_dash_before_the_title(self):
+        for dash in ("-", "\u2013", "\u2014"):
+            self.assertEqual(changelog_section(f"## [1.2.3] {dash} Title\n\nx\n", "1.2.3"), ("Title", "x"))
+
+    def test_notes_length_limit(self):
+        self.assertIsNone(too_long("x" * 120_000, 120_000))
+        reason = too_long("x" * 120_001, 120_000)
+        self.assertIn("120,001 characters", reason)
+        self.assertIn("shorten", reason)
+
+    def test_too_long_notes_exit_1_and_print_nothing(self):
+        with tempfile.TemporaryDirectory() as d:
+            cl = os.path.join(d, "CHANGELOG.md")
+            with open(cl, "w", encoding="utf-8") as f:
+                f.write("## [9.9.9] \u2014 Big\n\n" + "word " * 30_000 + "\n")
+            r = subprocess.run([sys.executable, "-I", "-B", os.path.join(HERE, "release_notes.py"), "--tag", "v9.9.9",
+                                "--repo", "o/r", "--changelog", cl, "--max-chars", "120000"], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 1)
+            self.assertEqual(r.stdout, "")
+            self.assertIn("shorten", r.stderr)
 
     def test_heading_without_title(self):
         self.assertEqual(changelog_section(SAMPLE, "0.10.2"), ("", "- three"))
@@ -72,40 +99,180 @@ class ChangelogSection(unittest.TestCase):
         self.assertNotIn(".sig", table)
 
 
-def rel(tag, draft=False, prerelease=False):
-    return {"tag_name": tag, "draft": draft, "prerelease": prerelease}
+def rel(tag, draft=False, prerelease=False, assets=(), rid=None):
+    return {"id": rid or tag, "tag_name": tag, "draft": draft, "prerelease": prerelease,
+            "assets": [{"name": n} for n in assets]}
 
 
-PUBLISHED = [rel("v0.16.2"), rel("v0.16.1"), rel("zenodo-models-v1", prerelease=True), rel("v0.15.0"), rel("v0.10.20")]
+FINISHED = ("Tamias_amd64.AppImage", "latest.json")
+PUBLISHED = [rel("v0.16.2", assets=FINISHED), rel("v0.16.1", assets=FINISHED),
+             rel("zenodo-models-v1", prerelease=True), rel("benchmark-results-v1", prerelease=True),
+             rel("v0.15.0", assets=FINISHED), rel("v0.10.20", assets=FINISHED)]
 
 
-class ReleaseGuard(unittest.TestCase):
-    def test_highest_published_ignores_drafts_prereleases_and_other_tags(self):
-        self.assertEqual(highest_published(PUBLISHED + [rel("v9.9.9", draft=True), rel("v9.9.8", prerelease=True)]), "v0.16.2")
-        self.assertEqual(highest_published([rel("v0.10.20"), rel("v0.10.3")]), "v0.10.20")
-        self.assertEqual(highest_published([]), "")
+def versions(v):
+    return {k: v for k in ("package.json", "package-lock.json", "src-tauri/tauri.conf.json",
+                           "src-tauri/Cargo.toml [package]", "src-tauri/Cargo.lock tamias")}
 
+
+def refused(fn, *args):
+    try:
+        fn(*args)
+    except g.Refused as e:
+        return str(e)
+    return None
+
+
+class VersionFiles(unittest.TestCase):
+    def test_repo_files_agree(self):
+        found = g.read_versions(ROOT)
+        self.assertEqual(len(set(found.values())), 1, found)
+
+    def test_a_forgotten_tauri_conf_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "src-tauri"))
+            def put(name, text):
+                with open(os.path.join(d, name), "w", encoding="utf-8") as f:
+                    f.write(text)
+            put("package.json", json.dumps({"version": "0.17.0"}))
+            put("package-lock.json", json.dumps({"version": "0.17.0", "packages": {"": {"version": "0.17.0"}}}))
+            put("src-tauri/tauri.conf.json", json.dumps({"version": "0.15.0"}))
+            put("src-tauri/Cargo.toml", '[package]\nname = "tamias"\nversion = "0.17.0"\n\n[dependencies]\nx = { version = "1" }\n')
+            put("src-tauri/Cargo.lock", '[[package]]\nname = "x"\nversion = "1.0.0"\n\n[[package]]\nname = "tamias"\nversion = "0.17.0"\n')
+            msg = refused(g.check_build, "v0.17.0", g.read_versions(d), PUBLISHED)
+            self.assertIn("src-tauri/tauri.conf.json says 0.15.0", msg)
+            self.assertNotIn("Cargo", msg)
+
+    def test_every_file_is_compared(self):
+        vs = versions("0.17.0")
+        vs["src-tauri/Cargo.lock tamias"] = "0.15.0"
+        self.assertIn("Cargo.lock", refused(g.check_versions, "v0.17.0", vs))
+
+
+class BuildGuard(unittest.TestCase):
     def test_next_minor_passes(self):
-        self.assertTrue(check("v0.17.0", "0.17.0", PUBLISHED)[0])
+        self.assertIn("above", g.check_build("v0.17.0", versions("0.17.0"), PUBLISHED))
+
+    def test_numeric_not_lexical(self):
+        self.assertTrue(g.check_build("v0.16.10", versions("0.16.10"), PUBLISHED))
 
     def test_lower_or_older_line_is_refused(self):
-        self.assertFalse(check("v0.15.1", "0.15.1", PUBLISHED)[0])
-        self.assertFalse(check("v0.16.0", "0.16.0", PUBLISHED)[0])
-        self.assertFalse(check("v0.16.1", "0.16.1", PUBLISHED)[0])
+        for v in ("0.15.1", "0.16.0", "0.10.21"):
+            self.assertIn("not above", refused(g.check_build, f"v{v}", versions(v), PUBLISHED))
+        self.assertIn("finished release", refused(g.check_build, "v0.16.1", versions("0.16.1"), PUBLISHED))
 
-    def test_rerun_of_the_latest_passes(self):
-        self.assertTrue(check("v0.16.2", "0.16.2", PUBLISHED)[0])
+    def test_equal_only_while_unfinished(self):
+        unfinished = PUBLISHED + [rel("v0.17.0", assets=("Tamias_amd64.AppImage",))]
+        self.assertIn("unfinished", g.check_build("v0.17.0", versions("0.17.0"), unfinished))
+        done = PUBLISHED + [rel("v0.17.0", assets=FINISHED)]
+        self.assertIn("finished release", refused(g.check_build, "v0.17.0", versions("0.17.0"), done))
+        self.assertIn("finished release", refused(g.check_build, "v0.16.2", versions("0.16.2"), PUBLISHED))
 
-    def test_tag_must_match_package_json(self):
-        self.assertFalse(check("v0.17.0", "0.15.0", PUBLISHED)[0])
-        self.assertFalse(check("v0.17.0", "0.15.0")[0])
+    def test_a_draft_with_latest_json_is_not_finished(self):
+        self.assertTrue(g.check_build("v0.17.0", versions("0.17.0"), PUBLISHED + [rel("v0.17.0", draft=True, assets=FINISHED)]))
 
-    def test_tag_must_be_semver(self):
-        for tag in ("0.17.0", "v0.17", "v0.17.0-rc1", "claude/modest-meitner-wf8k6h", "zenodo-models-v1"):
-            self.assertFalse(check(tag, "0.17.0", PUBLISHED)[0], tag)
+    def test_tag_must_match(self):
+        self.assertIn("does not match", refused(g.check_build, "v0.17.0", versions("0.15.0"), PUBLISHED))
 
-    def test_first_release(self):
-        self.assertTrue(check("v0.1.0", "0.1.0", [])[0])
+    def test_tag_must_be_strict_semver(self):
+        for tag in ("0.17.0", "v0.17", "v0.17.0-rc1", "v0.017.0", "v0.16.02", "v01.0.0", "claude/x", "zenodo-models-v1", ""):
+            self.assertIn("not a vX.Y.Z tag", refused(g.check_build, tag, versions(tag[1:]), PUBLISHED), tag)
+
+    def test_fails_closed_on_a_bad_release_list(self):
+        # What `gh api | jq -s 'add // []'` gives when the API call fails without pipefail,
+        # an error object, and lists without any published vX.Y.Z release.
+        for bad in ([], {"message": "Bad credentials"}, None, "x", [1],
+                    [rel("v9.0.0", draft=True)], [rel("zenodo-models-v1", prerelease=True)]):
+            self.assertIn("release list", refused(g.check_build, "v0.17.0", versions("0.17.0"), bad), bad)
+
+    def test_cli_fails_closed(self):
+        with tempfile.TemporaryDirectory() as d:
+            for content in ("[]", "", '{"message": "Bad credentials"}'):
+                p = os.path.join(d, "rels.json")
+                with open(p, "w") as f:
+                    f.write(content)
+                with redirect_stdout(io.StringIO()) as out:
+                    code = g.main(["build", "--tag", "v0.15.0", "--releases", p, "--root", ROOT])
+                self.assertEqual(code, 1, content)
+                self.assertIn("::error::", out.getvalue())
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(g.main(["build", "--tag", "v0.15.0", "--releases", os.path.join(d, "missing.json")]), 1)
+
+
+class PromoteGuard(unittest.TestCase):
+    def test_finished_highest_release_passes(self):
+        rels = PUBLISHED + [rel("v0.17.0", assets=FINISHED, rid=17)]
+        self.assertEqual(g.check_promote("v0.17.0", versions("0.17.0"), rels), 17)
+
+    def test_refusals(self):
+        no_json = PUBLISHED + [rel("v0.17.0", assets=("Tamias_amd64.AppImage",))]
+        self.assertIn("no latest.json", refused(g.check_promote, "v0.17.0", versions("0.17.0"), no_json))
+        draft = PUBLISHED + [rel("v0.17.0", draft=True, assets=FINISHED)]
+        self.assertIn("not the highest", refused(g.check_promote, "v0.17.0", versions("0.17.0"), draft))
+        higher = PUBLISHED + [rel("v0.17.0", assets=FINISHED), rel("v0.17.1", assets=FINISHED)]
+        self.assertIn("not the highest", refused(g.check_promote, "v0.17.0", versions("0.17.0"), higher))
+        self.assertIn("not the highest", refused(g.check_promote, "v0.15.0", versions("0.15.0"), PUBLISHED))
+        self.assertIn("release list", refused(g.check_promote, "v0.17.0", versions("0.17.0"), []))
+        self.assertIn("does not match", refused(g.check_promote, "v0.16.2", versions("0.15.0"), PUBLISHED))
+
+
+REPO = "o/r"
+BASE = "https://github.com/o/r/releases/download/v0.17.0/"
+BUNDLES = {"darwin-aarch64": "Tamias_aarch64.app.tar.gz", "darwin-x86_64": "Tamias_x64.app.tar.gz",
+           "linux-x86_64": "Tamias_0.17.0_amd64.AppImage", "windows-x86_64": "Tamias_0.17.0_x64-setup.exe"}
+ASSETS = [{"name": n} for n in BUNDLES.values()] + [{"name": n + ".sig"} for n in BUNDLES.values()] + [{"name": "latest.json"}]
+
+
+def latest(**changes):
+    doc = {"version": "0.17.0", "platforms": {k: {"signature": "dW50cnVzdGVk", "url": BASE + n} for k, n in BUNDLES.items()}}
+    doc.update(changes)
+    return doc
+
+
+class LatestJson(unittest.TestCase):
+    def test_complete_passes(self):
+        self.assertIn("covers", g.check_latest_json("v0.17.0", REPO, latest(), ASSETS))
+
+    def test_refusals(self):
+        self.assertIn("version", refused(g.check_latest_json, "v0.17.0", REPO, latest(version="0.15.0"), ASSETS))
+        two = latest()
+        del two["platforms"]["linux-x86_64"], two["platforms"]["windows-x86_64"]
+        self.assertIn("expected exactly", refused(g.check_latest_json, "v0.17.0", REPO, two, ASSETS))
+        extra = latest()
+        extra["platforms"]["linux-aarch64"] = extra["platforms"]["linux-x86_64"]
+        self.assertIn("expected exactly", refused(g.check_latest_json, "v0.17.0", REPO, extra, ASSETS))
+        blank = latest()
+        blank["platforms"]["darwin-x86_64"]["signature"] = " "
+        self.assertIn("no signature", refused(g.check_latest_json, "v0.17.0", REPO, blank, ASSETS))
+        gone = [a for a in ASSETS if a["name"] != "Tamias_0.17.0_x64-setup.exe"]
+        self.assertIn("not an asset", refused(g.check_latest_json, "v0.17.0", REPO, latest(), gone))
+        elsewhere = latest()
+        elsewhere["platforms"]["linux-x86_64"]["url"] = "https://example.org/Tamias_0.17.0_amd64.AppImage"
+        self.assertIn("not an asset", refused(g.check_latest_json, "v0.17.0", REPO, elsewhere, ASSETS))
+        self.assertIn("could not be read", refused(g.check_latest_json, "v0.17.0", REPO, [], ASSETS))
+
+
+class StaleDrafts(unittest.TestCase):
+    def test_only_older_vxyz_drafts_other_than_this_tag(self):
+        rels = PUBLISHED + [rel("v0.16.3", draft=True, rid=1), rel("v0.17.0", draft=True, rid=2),
+                            rel("v0.17.1", draft=True, rid=3), rel("zenodo-models-v2", draft=True, rid=4),
+                            rel("v0.17.0-rc1", draft=True, rid=5), rel("v0.15.0", rid=6)]
+        self.assertEqual(g.stale_drafts("v0.17.0", rels), [(1, "v0.16.3")])
+
+    def test_fails_closed(self):
+        self.assertIn("release list", refused(g.stale_drafts, "v0.17.0", []))
+
+
+class Highest(unittest.TestCase):
+    def test_cli(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "rels.json")
+            for rels, code, text in ((PUBLISHED, 0, "v0.16.2\n"), ([], 1, "::error::")):
+                with open(p, "w") as f:
+                    json.dump(rels, f)
+                with redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(g.main(["highest", "--releases", p]), code)
+                self.assertIn(text, out.getvalue())
 
 
 if __name__ == "__main__":

@@ -9,13 +9,19 @@ This is the same pattern Sparkle popularised on macOS, implemented via Tauri's o
 ```mermaid
 flowchart LR
   App[installed app<br/>Tauri WebView] -- /releases/latest/<br/>download/latest.json --> Releases[GitHub Releases]
-  Releases -- TAMIAS_x64.dmg.sig<br/>TAMIAS_x64.msi.sig<br/>tamias_amd64.AppImage.sig<br/>latest.json (signed) --> App
+  Releases -- latest.json + Tamias_aarch64.app.tar.gz / Tamias_x64.app.tar.gz /<br/>Tamias_X.Y.Z_amd64.AppImage / Tamias_X.Y.Z_x64-setup.exe<br/>with their .sig files --> App
   App -- verify Ed25519 sig<br/>install + relaunch --> Done[on the new version]
 
   Push[branch push of<br/>.github/release-tag] --> TagWf[tag-release.yml<br/>creates vX.Y.Z]
-  TagWf -- workflow_dispatch --> Action[tauri-release.yml]
-  Action -- build + sign + publish --> Releases
+  TagWf -- workflow_dispatch --> Action[tauri-release.yml<br/>build, sign, attach]
+  Action -- public, not latest --> Releases
+  Person[person checks the release] --> Publish[release-publish.yml<br/>confirm: vX.Y.Z]
+  Publish -- mark latest --> Releases
 ```
+
+The updater bundles are the macOS `.app.tar.gz`, the Linux AppImage and the Windows NSIS
+`setup.exe`. **`.deb`, `.rpm` and `.msi` installs are never updated automatically**: their users
+install each new version by hand.
 
 ## From zero on a brand-new machine
 
@@ -132,9 +138,11 @@ Commit the public-key change and push. Done.
 
 ## Cutting a release
 
-A release needs no local machine: one commit on `claude/modest-meitner-wf8k6h` or `main` starts
-everything, and the release is published and marked latest at the end without anyone clicking
-Publish.
+A release needs no local machine. One commit on `claude/modest-meitner-wf8k6h` (and on `main`,
+once these workflows are on `main`; GitHub runs the copy on the pushed branch) builds, signs and
+attaches the release. It is then public but **not latest**: installed apps are not offered it
+until a person checks it and runs **Publish release (mark latest)**. That run is the inspection
+point.
 
 ### The version rule
 
@@ -148,69 +156,117 @@ So the next release from this line is **0.17.0**: `scripts/release.mjs patch` (0
 
 ### Steps
 
-1. **The release commit.** In one commit, pushed to (or merged into) `claude/modest-meitner-wf8k6h`
-   or `main`:
+1. **The release commit.** In one commit, pushed to (or merged into) `claude/modest-meitner-wf8k6h`:
    - set the version in `package.json`, `package-lock.json` (its top-level `version` and
      `packages[""].version`), `src-tauri/Cargo.toml`, the `tamias` entry in `src-tauri/Cargo.lock`
-     and `src-tauri/tauri.conf.json`;
+     and `src-tauri/tauri.conf.json`. All six must equal the tag, or every workflow refuses;
    - in `CHANGELOG.md`, rename `## [Unreleased]` to `## [X.Y.Z] — <short title>` and add a new,
-     empty `## [Unreleased]` above it. The release notes are this section, so write it for users;
+     empty `## [Unreleased]` above it. The release notes are this section, so write it for users,
+     and keep it short: GitHub refuses release notes over 125,000 characters, and the workflows
+     refuse anything over 120,000 before building. Move the long developer detail elsewhere;
    - set the first line of `.github/release-tag` to `vX.Y.Z`.
 2. **The tag.** The push changes `.github/release-tag`, which starts
-   [`tag-release.yml`](../.github/workflows/tag-release.yml). It checks the tag against
-   `package.json` and the latest published release, creates the annotated tag `vX.Y.Z` at the
-   pushed commit and starts the desktop release on that tag. (A tag pushed with the workflow's
-   own token starts no workflow by itself; a `workflow_dispatch` sent with it does.)
+   [`tag-release.yml`](../.github/workflows/tag-release.yml). It runs the same guard as the
+   desktop release (below), creates the annotated tag `vX.Y.Z` at the pushed commit and starts
+   the desktop release on that tag. (A tag pushed with the workflow's own token starts no
+   workflow by itself; a `workflow_dispatch` sent with it does.)
 3. **The desktop release.** [`tauri-release.yml`](../.github/workflows/tauri-release.yml) runs:
-   - `guard`: refuses anything but a `vX.Y.Z` tag that matches `package.json` and is above the
-     latest published release;
-   - `create-draft`: one draft release for the tag;
+   - `guard`: see [Safety checks](#safety-checks);
+   - `create-draft`: creates a draft release for the tag, or reuses the release the tag already
+     has (a re-run; the guard has made sure it is not a finished one);
    - `build`: installers for macOS arm64, macOS x64, Linux x64 and Windows x64. Each updater
      bundle is signed with the private key from the GitHub secret. `tauri.conf.json` has
      `bundle.createUpdaterArtifacts: false`; the workflow passes
      `--config src-tauri/tauri.updater.conf.json`, which turns it on for the release build only;
    - `alias-assets`: un-drafts the release without marking it latest (the following `gh release`
      commands cannot see drafts), writes the notes from the CHANGELOG section, adds
-     version-less copies of the installers (`Tamias_aarch64.dmg` and so on), builds `latest.json`
-     from the `.sig` files fetched by asset id, and attaches the smoke-test kit;
-   - `publish`: checks the guard again, requires `latest.json` on the release, writes the notes
-     plus a download table, marks the release latest and deletes any other draft release.
+     version-less copies of the installers (`Tamias_aarch64.dmg` and so on), attaches the
+     smoke-test kit, then builds `latest.json` from the `.sig` files fetched by asset id. It
+     fails, instead of attaching it, unless `latest.json` has exactly the four platforms, each
+     signed and pointing at an asset of this release.
+
+   **From the un-draft on, the release is public.** If anything after it fails, the release
+   stays public, unfinished and not latest; a re-run, or a new commit with `retag` (below),
+   replaces it. Installed apps are not affected: they keep the current latest release.
+4. **Check, then publish.** Look at the release: the assets, the notes, `latest.json`; install a
+   bundle if you like. Then run **Actions → Publish release (mark latest) → Run workflow**, with
+   "Use workflow from" set to the tag `vX.Y.Z` (not a branch) and `confirm` set to `vX.Y.Z`.
+   [`release-publish.yml`](../.github/workflows/release-publish.yml) checks the guard again
+   (version files, highest published release, exactly one published release for the tag, with
+   `latest.json`), downloads `latest.json` and checks it again, writes the notes plus a download
+   table, marks the release latest and deletes stale drafts (only `vX.Y.Z` drafts at or below
+   this version, never this tag's and never drafts of other kinds).
 
    From then on `releases/latest/download/latest.json` serves the new version, and every
-   installed app offers the update on its next check (at launch, then every 6 hours).
+   installed app (except `.deb`/`.rpm`/`.msi` installs) offers the update on its next check (at
+   launch, then every 6 hours).
 
 If step 2 could not start the desktop release, start it by hand: **Actions → Desktop release →
 Run workflow**, and pick the tag (not a branch) under "Use workflow from".
 
+### The `release` environment (owner, one-time)
+
+The `build` job and the publish workflow name the environment `release`. Until it exists, GitHub
+creates it on first use with no protection, and the only human step is the publish run above.
+To make it a real gate, in **Settings → Environments → New environment** create `release` and:
+
+- add a required reviewer (the owner);
+- under deployment branches and tags, allow only tags matching `v*`;
+- move the secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` from the
+  repository secrets into the environment. A workflow on an unreviewed commit then cannot sign,
+  and every build and every publish waits for the reviewer.
+
 ### From a local machine
 
-`node scripts/release.mjs X.Y.Z` still works: it bumps the version files (not
-`package-lock.json` or the CHANGELOG), commits, tags and pushes. A tag pushed with your own
-credentials starts `tauri-release.yml` directly, and the same guard and publish job apply. It
-refuses to run off `main` unless you pass `--any-branch`.
+`node scripts/release.mjs X.Y.Z` bumps the version files (all six above, not the CHANGELOG),
+commits, tags and pushes. A tag pushed with your own credentials starts `tauri-release.yml`
+directly; the same guard applies, and the publish step (4) is still needed. It refuses to run
+off `main` unless you pass `--any-branch`; the guard refuses a tag that is not on
+`claude/modest-meitner-wf8k6h` or `main`.
 
 ### Moving a tag
 
-If a release failed before it was finished, fix the problem in a new commit and add a line
-`retag` to `.github/release-tag` in the same push. `tag-release.yml` then deletes the unfinished
-release and moves the tag to the new commit. It refuses once the release has `latest.json`: a
-finished release is never rewritten; cut the next version instead.
+If a release failed before it was finished (no `latest.json`), fix the problem in a new commit
+and add a line `retag` to `.github/release-tag` in the same push. `tag-release.yml` then
+deletes the unfinished releases for the tag and moves the tag to the new commit. Once the
+release has `latest.json` the guard refuses to move or rebuild it; to replace a finished but
+unpublished release, delete it by hand in the GitHub UI, or cut the next version.
 
 ### Safety checks
 
 - `tag-release.yml` only runs for pushes to `claude/modest-meitner-wf8k6h` and `main` that change
   `.github/release-tag`. If the tag already exists (and there is no `retag` line), it does
   nothing. The file names v0.15.0 until the next release commit, so it does nothing today.
-- `tauri-release.yml` runs nothing past `guard` unless it runs for a `vX.Y.Z` tag that equals
-  `package.json`'s version and is above the latest published release (or is that release, for a
-  re-run). `publish` checks again right before marking latest.
+- The guard (`scripts/release/release_guard.py build`, in `tag-release.yml` and as the first job
+  of `tauri-release.yml`) refuses unless:
+  - the run is for a tag matching `vX.Y.Z` (no leading zeros);
+  - the tag's commit is on `claude/modest-meitner-wf8k6h` or `main`;
+  - `package.json`, `package-lock.json` (both fields), `src-tauri/tauri.conf.json`,
+    `src-tauri/Cargo.toml` and the `tamias` entry in `src-tauri/Cargo.lock` all equal the tag;
+  - the release list could be read and holds at least one published `vX.Y.Z` release;
+  - the tag has no finished release (published with `latest.json`) and is above the latest
+    published release, or equal to it only while that release is unfinished (a re-run);
+  - the notes are at most 120,000 characters.
+- Nothing in `tauri-release.yml` marks a release latest. Only the hand-run publish workflow
+  does, after its own checks and the typed confirmation.
+- All three release workflows run their shell steps with `bash -eo pipefail`: a failed API
+  call stops the job instead of reading as "no releases".
+- One release run at a time: `tauri-release.yml`, `release-publish.yml` and the notes backfill
+  share one concurrency group.
 - The notes backfill ([`release-notes.yml`](../.github/workflows/release-notes.yml)) only runs by
-  hand. It rewrites the notes of every published `vX.Y.Z` release from its CHANGELOG section and
-  deletes draft releases. Releases without a section (v0.3.0, v0.4.0, v0.5.1) get a pointer to
-  the CHANGELOG instead.
+  hand, with `confirm` = `rewrite all release notes`. It saves the current notes as an artifact,
+  rewrites the notes of every published `vX.Y.Z` release from its CHANGELOG section, and deletes
+  `vX.Y.Z` drafts at or below the latest published version. Releases without a section (v0.3.0,
+  v0.4.0, v0.5.1) get a pointer to the CHANGELOG instead.
 - Pull requests that change `src-tauri/` run
   [`desktop-build-check.yml`](../.github/workflows/desktop-build-check.yml): a release-profile
-  build on all four targets plus `cargo test`, nothing published.
+  build on all four targets plus `cargo test`, nothing published. Run by hand with `bundle`
+  ticked, it also bundles with the updater config, signed with a key generated in the job, and
+  checks the four updater bundle names.
+- `tauri-apps/tauri-action` is pinned to a commit.
+- Not covered: running the workflow by hand on an old tag (v0.16.2 or earlier) runs that tag's
+  own, older workflow file, which has none of these checks. Only the `release` environment
+  with its secrets (above) closes that.
 
 ## Local builds and debug builds
 

@@ -9,9 +9,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Added
 
 - **Release tooling from v0.16.2 (#192).** A release can be cut from a branch push of
-  `.github/release-tag`; notes come from this file; a publish job marks the release latest only
-  for a tag above the latest published version; pull requests touching `src-tauri/` build the
-  desktop app on all four targets. The 0.16.0 to 0.16.2 entries below are copied in.
+  `.github/release-tag`; it is built, signed and attached with notes from this file, then marked
+  latest only by a hand-run, confirmed publish step, and only for a tag above the latest
+  published version whose version files all agree. Pull requests touching `src-tauri/` build
+  the desktop app on all four targets. The 0.16.0 to 0.16.2 entries below are copied in.
 - **Evaluate: label statistics across cases (#134).** A closed section "Labels in this set" under
   a comparison's Subgroups › More analysis (and Evaluate › Analysis, pooled over every result set
   there, labels matched by name) with a one-line summary. Open, it shows per label the cases that

@@ -1,41 +1,59 @@
 name: Desktop release
 
+# Builds, signs and attaches a release for a vX.Y.Z tag, and stops there: the release ends up
+# public but NOT latest, with latest.json attached. Installed apps keep updating from the
+# current latest release until a person runs "Publish release (mark latest)"
+# (release-publish.yml) for the tag. See docs/UPDATER.md, "Cutting a release".
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
-# Serialise simultaneous runs against the same tag so two parallel workflow
-# invocations can't race on the same draft release (which is what created the
-# orphaned v0.5.0 + missing macOS Intel .dmg + corrupted latest.json mess).
+defaults:
+  run:
+    shell: bash
+
+# One release run at a time, across tags and across this workflow and release-publish.yml,
+# so no run can touch another run's draft or latest.json (the v0.5.0 orphaned-draft mess).
 concurrency:
-  group: tauri-release-${{ github.ref }}
+  group: tauri-release
   cancel-in-progress: false
 
 jobs:
-  # Nothing below runs unless this passes. It refuses a run that is not for a vX.Y.Z tag, whose
-  # version is not package.json's, or that is not above the latest published release
-  # (scripts/release/release_guard.py). Installed apps only take a strictly higher version, so
-  # a lower one marked latest would leave every newer install without updates.
+  # Nothing below runs unless this passes (scripts/release/release_guard.py build). It refuses a
+  # run that is not for a vX.Y.Z tag; whose commit is not on claude/modest-meitner-wf8k6h or main;
+  # whose version files (package.json, package-lock.json, tauri.conf.json, Cargo.toml,
+  # Cargo.lock) do not all equal the tag; that is not above the latest published release (equal
+  # only while that release is unfinished, i.e. has no latest.json); or whose notes are too long.
   guard:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
-      - name: Check tag, package.json and the latest published release
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check tag, version files, branch and the published releases
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REF: ${{ github.ref }}
           TAG: ${{ github.ref_name }}
           REPO: ${{ github.repository }}
         run: |
-          set -e
+          set -euo pipefail
           [[ "$REF" == refs/tags/v* ]] || { echo "::error::run this workflow on a vX.Y.Z tag, not $REF"; exit 1; }
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/claude/modest-meitner-wf8k6h 2>/dev/null &&
+             ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main 2>/dev/null; then
+            echo "::error::$TAG ($GITHUB_SHA) is not on claude/modest-meitner-wf8k6h or main"; exit 1
+          fi
           gh api --paginate "repos/$REPO/releases?per_page=100" | jq -s 'add // []' > /tmp/rels.json
-          python3 scripts/release/release_guard.py --tag "$TAG" --releases /tmp/rels.json
+          python3 scripts/release/release_guard.py build --tag "$TAG" --releases /tmp/rels.json
+          python3 scripts/release/release_notes.py --tag "$TAG" --repo "$REPO" --max-chars 120000 > /dev/null
 
   # v0.8.6 — single-job draft creation. Pre-v0.8.6 each matrix
   # platform job called tauri-action with `releaseDraft: true`, and
@@ -86,6 +104,12 @@ jobs:
 
   build:
     needs: create-draft
+    # Signing. Until the owner creates the `release` environment (required reviewer, `v*` tag
+    # rule, TAURI_SIGNING_* secrets moved into it) GitHub makes an unprotected one; the gate
+    # that holds either way is that nothing here marks the release latest.
+    environment: release
+    permissions:
+      contents: write
     strategy:
       fail-fast: false
       matrix:
@@ -108,6 +132,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@v4
         with:
@@ -154,7 +180,8 @@ jobs:
         run: npm run build
 
       - name: Tauri build (signed + notarised)
-        uses: tauri-apps/tauri-action@v0
+        # v0 = v0.6.2 when pinned. Pinned so a change in its asset naming cannot reach a release unseen.
+        uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -255,8 +282,9 @@ jobs:
   # so the README download buttons always point at
   #   /releases/latest/download/TAMIAS_<arch>.<ext>
   # without needing a per-release README edit. Also attach the example test
-  # kit as release artifacts so the in-app "Download examples" button has a
-  # consistent fetch URL.
+  # kit, then latest.json last. The release is un-drafted (public, not latest)
+  # at the start of this job: from here on a failure leaves a public,
+  # unfinished release that a re-run or a `retag` can still replace.
   alias-assets:
     needs: build
     runs-on: ubuntu-latest
@@ -265,6 +293,8 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Resolve release id (works for draft + published)
         id: rel
@@ -306,7 +336,7 @@ jobs:
         run: |
           set -e
           # CHANGELOG section now (latest.json's notes read it); download links are added by `publish`.
-          python3 scripts/release/release_notes.py --tag "$TAG" --repo "${{ github.repository }}" > /tmp/body.md
+          python3 scripts/release/release_notes.py --tag "$TAG" --repo "${{ github.repository }}" --max-chars 120000 > /tmp/body.md
           gh api -X PATCH "repos/${{ github.repository }}/releases/$RELEASE_ID" -F body=@/tmp/body.md --jq '.id' >/dev/null
 
       - name: Mirror versioned bundles → versionless aliases
@@ -358,6 +388,22 @@ jobs:
             rm -f "/tmp/dl/$alias"
           done < /tmp/assets.txt
 
+      - name: Attach example test kit to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -e
+          # Pack the smoke-test kit into a single zip + upload individual files
+          # so the in-app downloader has a stable URL.
+          mkdir -p /tmp/kit
+          cp examples/CT_AVM.nii.gz examples/threshold_seg.onnx examples/threshold_seg.json /tmp/kit/
+          (cd /tmp/kit && zip -j tamias-examples.zip CT_AVM.nii.gz threshold_seg.onnx threshold_seg.json)
+          for f in tamias-examples.zip CT_AVM.nii.gz threshold_seg.onnx threshold_seg.json; do
+            gh release upload "$TAG" "/tmp/kit/$f" --repo "${{ github.repository }}" --clobber
+            echo "  uploaded $f"
+          done
+
       # Single-writer reassembly of latest.json from every .sig produced by the
       # matrix builds. This replaces tauri-action's per-job latest.json upload
       # (disabled above with includeUpdaterJson:false) which races across the
@@ -401,7 +447,8 @@ jobs:
                 '.[$k] = {signature: $s, url: $u}')
               echo "  + $key → $bundle"
             else
-              echo "  - $key → $sig_file MISSING (skipped)"
+              echo "::error::$key: $sig_file is not on the release; not writing an incomplete latest.json"
+              exit 1
             fi
           }
 
@@ -413,22 +460,16 @@ jobs:
           # mirror + this latest.json reassembly silently no-op'd because
           # the patterns no longer matched. Derive it from the AppImage
           # .sig (Linux always builds, has a fully-versioned filename).
-          PREFIX=$(ls /tmp/sigs/ 2>/dev/null \
-            | grep -E "_${VERSION}_amd64\.AppImage\.sig$" \
-            | head -1 \
-            | sed -E "s|_${VERSION}_amd64\.AppImage\.sig||")
+          PREFIX=""
+          for f in /tmp/sigs/*_"${VERSION}"_amd64.AppImage.sig; do
+            [ -e "$f" ] || continue
+            PREFIX=$(basename "$f" "_${VERSION}_amd64.AppImage.sig"); break
+          done
           if [ -z "$PREFIX" ]; then
-            # Fallback — try the macOS .app.tar.gz.sig (versionless).
-            PREFIX=$(ls /tmp/sigs/ 2>/dev/null \
-              | grep -E '_aarch64\.app\.tar\.gz\.sig$' \
-              | head -1 \
-              | sed -E 's|_aarch64\.app\.tar\.gz\.sig$||')
+            echo "::error::no *_${VERSION}_amd64.AppImage.sig on the release (version files and bundle names disagree?)"
+            exit 1
           fi
-          if [ -z "$PREFIX" ]; then
-            echo "::warning::could not derive productName prefix from .sig files; latest.json will be empty"
-          else
-            echo "  resolved productName prefix: '$PREFIX'"
-          fi
+          echo "  resolved productName prefix: '$PREFIX'"
 
           # Tauri v2 platform keys + their updater bundles. .dmg files are NOT
           # the updater target on macOS — .app.tar.gz is. On Linux the AppImage
@@ -450,57 +491,16 @@ jobs:
           echo "--- latest.json platform keys ---"
           jq '.platforms | keys' /tmp/latest.json
 
-          gh release upload "$TAG" /tmp/latest.json --repo "$REPO" --clobber
-
-      - name: Attach example test kit to the release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.ref_name }}
-        run: |
-          set -e
-          # Pack the smoke-test kit into a single zip + upload individual files
-          # so the in-app downloader has a stable URL.
-          mkdir -p /tmp/kit
-          cp examples/CT_AVM.nii.gz examples/threshold_seg.onnx examples/threshold_seg.json /tmp/kit/
-          (cd /tmp/kit && zip -j tamias-examples.zip CT_AVM.nii.gz threshold_seg.onnx threshold_seg.json)
-          for f in tamias-examples.zip CT_AVM.nii.gz threshold_seg.onnx threshold_seg.json; do
-            gh release upload "$TAG" "/tmp/kit/$f" --repo "${{ github.repository }}" --clobber
-            echo "  uploaded $f"
-          done
-
-  # Publish the finished release (it stays a draft until every asset and
-  # latest.json are attached), mark it latest, and delete stale drafts left by
-  # earlier interrupted runs so the release list only shows published versions
-  # in chronological order. Tags are never deleted. The guard is checked again
-  # right before marking latest: the builds take long enough for another
-  # release to have been published meanwhile.
-  publish:
-    needs: alias-assets
-    if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Publish, mark latest, clean stale drafts
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.ref_name }}
-          REPO: ${{ github.repository }}
-        run: |
-          set -e
-          gh api --paginate "repos/$REPO/releases?per_page=100" | jq -s 'add // []' > /tmp/rels.json
-          python3 scripts/release/release_guard.py --tag "$TAG" --releases /tmp/rels.json
-          RELEASE_ID=$(jq -r --arg t "$TAG" '[.[] | select(.tag_name==$t)] | sort_by(.created_at) | reverse | .[0].id' /tmp/rels.json)
-          [ -n "$RELEASE_ID" ] && [ "$RELEASE_ID" != "null" ] || { echo "::error::no release for $TAG"; exit 1; }
+          # Refuse to attach an incomplete latest.json: exactly the four platforms, each signed,
+          # each pointing at an asset of this release. latest.json is attached last, so a
+          # release with latest.json is a finished one (release_guard.py relies on that).
           gh api "repos/$REPO/releases/$RELEASE_ID/assets?per_page=100" > /tmp/assets.json
-          jq -e '.[] | select(.name=="latest.json")' /tmp/assets.json >/dev/null || { echo "::error::$TAG has no latest.json; not publishing"; exit 1; }
-          python3 scripts/release/release_notes.py --tag "$TAG" --repo "$REPO" --assets /tmp/assets.json > /tmp/body.md
-          gh api -X PATCH "repos/$REPO/releases/$RELEASE_ID" -F draft=false -f make_latest=true -F body=@/tmp/body.md --jq '.html_url'
-          jq -r --arg id "$RELEASE_ID" '.[] | select(.draft and ((.id|tostring) != $id)) | "\(.id) \(.tag_name)"' /tmp/rels.json |
-            while read -r id tag; do
-              echo "deleting stale draft $id ($tag)"
-              gh api -X DELETE "repos/$REPO/releases/$id"
-            done
+          python3 scripts/release/release_guard.py latest-json --tag "$TAG" --repo "$REPO" --latest /tmp/latest.json --assets /tmp/assets.json
+
+          gh release upload "$TAG" /tmp/latest.json --repo "$REPO" --clobber
+          {
+            echo "### $TAG is built: public, not latest"
+            echo ""
+            echo "Installed apps are not offered it yet. Check the release and its latest.json, then run"
+            echo "**Actions → Publish release (mark latest)** with \"Use workflow from\" = tag \`$TAG\` and confirm = \`$TAG\`."
+          } >> "$GITHUB_STEP_SUMMARY"

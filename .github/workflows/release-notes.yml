@@ -2,36 +2,79 @@ name: Release notes backfill
 
 # Rewrites the notes of every published vX.Y.Z release from its CHANGELOG.md section plus
 # download links for the assets actually attached (scripts/release/release_notes.py), and
-# deletes leftover draft releases. Tags and assets are never touched.
+# deletes stale vX.Y.Z draft releases (at or below the latest published version). Tags,
+# assets, pre-releases and other drafts are never touched. The old notes are saved first, as
+# the run's artifact `release-notes-before`.
 # Run by hand only (Actions > Release notes backfill > Run workflow), from a branch whose
 # CHANGELOG.md has a section for every published release: a release without one gets a
 # pointer to CHANGELOG.md instead of its notes (v0.3.0, v0.4.0 and v0.5.1 have none today).
 on:
   workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Type "rewrite all release notes" to go ahead'
+        required: true
+        type: string
 
 permissions:
-  contents: write
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: tauri-release
+  cancel-in-progress: false
 
 jobs:
   notes:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
-      - name: Rewrite release notes, delete drafts
+        with:
+          persist-credentials: false
+
+      - name: Read releases, save the current notes, prepare the new ones
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          set -euo pipefail
+          [ "$CONFIRM" = "rewrite all release notes" ] || { echo "::error::confirm must be 'rewrite all release notes'"; exit 1; }
+          mkdir -p /tmp/notes/before /tmp/notes/after /tmp/notes/assets
+          gh api --paginate "repos/$REPO/releases?per_page=100" | jq -s 'add // []' > /tmp/notes/releases.json
+          # Both fail closed on an empty or unreadable list.
+          TOP=$(python3 scripts/release/release_guard.py highest --releases /tmp/notes/releases.json) || { echo "$TOP"; exit 1; }
+          python3 scripts/release/release_guard.py stale-drafts --tag "$TOP" --releases /tmp/notes/releases.json > /tmp/notes/stale.txt
+          jq -r '.[] | select((.draft|not) and (.tag_name|test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))) | "\(.id) \(.tag_name)"' /tmp/notes/releases.json > /tmp/notes/targets.txt
+          # Every new body is written and length-checked before any release is changed.
+          while read -r id tag; do
+            jq -r --argjson id "$id" '.[] | select(.id==$id) | .body // ""' /tmp/notes/releases.json > "/tmp/notes/before/$tag.md"
+            jq --argjson id "$id" '[.[] | select(.id==$id) | .assets[]]' /tmp/notes/releases.json > "/tmp/notes/assets/$id.json"
+            python3 scripts/release/release_notes.py --tag "$tag" --repo "$REPO" --assets "/tmp/notes/assets/$id.json" --max-chars 125000 > "/tmp/notes/after/$tag.md"
+          done < /tmp/notes/targets.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-notes-before
+          path: /tmp/notes
+          retention-days: 90
+
+      - name: Delete stale drafts, rewrite notes
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
         run: |
-          set -e
-          gh api --paginate "repos/$REPO/releases?per_page=100" | jq -s 'add // []' > /tmp/rels.json
-          jq -r '.[] | select(.draft) | "\(.id) \(.tag_name)"' /tmp/rels.json | while read -r id tag; do
-            echo "deleting draft $id ($tag)"; gh api -X DELETE "repos/$REPO/releases/$id"
-          done
-          jq -r '.[] | select((.draft|not) and (.tag_name|test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))) | "\(.id) \(.tag_name)"' /tmp/rels.json |
-            while read -r id tag; do
-              gh api "repos/$REPO/releases/$id/assets?per_page=100" > /tmp/assets.json
-              python3 scripts/release/release_notes.py --tag "$tag" --repo "$REPO" --assets /tmp/assets.json > /tmp/body.md
-              gh api -X PATCH "repos/$REPO/releases/$id" -F body=@/tmp/body.md --jq '.tag_name' >/dev/null
-              echo "notes updated: $tag"
-            done
+          set -euo pipefail
+          while read -r id tag; do
+            echo "deleting stale draft $id ($tag)"; gh api -X DELETE "repos/$REPO/releases/$id"
+          done < /tmp/notes/stale.txt
+          while read -r id tag; do
+            gh api -X PATCH "repos/$REPO/releases/$id" -F body=@"/tmp/notes/after/$tag.md" --jq '.tag_name' >/dev/null
+            echo "notes updated: $tag"
+          done < /tmp/notes/targets.txt

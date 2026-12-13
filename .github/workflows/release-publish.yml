@@ -1,0 +1,74 @@
+name: Publish release (mark latest)
+
+# The human step of a release. tauri-release.yml leaves the release public but not latest, with
+# latest.json attached; installed apps are offered it only once this marks it latest.
+# Run by hand: Actions → Publish release (mark latest) → Run workflow, with "Use workflow from"
+# set to the tag (not a branch) and `confirm` set to the same tag.
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'The tag picked under "Use workflow from", typed again (e.g. v0.17.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: tauri-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Until the owner creates the `release` environment with a required reviewer and a `v*` tag
+    # rule, GitHub makes an unprotected one; the typed confirmation is the gate that holds today.
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check, then mark latest and delete stale drafts
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REF: ${{ github.ref }}
+          TAG: ${{ github.ref_name }}
+          CONFIRM: ${{ inputs.confirm }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          [[ "$REF" == refs/tags/v* ]] || { echo "::error::run this on the release tag (Use workflow from), not $REF"; exit 1; }
+          [ "$CONFIRM" = "$TAG" ] || { echo "::error::confirm is '$CONFIRM', not the tag $TAG"; exit 1; }
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/claude/modest-meitner-wf8k6h 2>/dev/null &&
+             ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main 2>/dev/null; then
+            echo "::error::$TAG ($GITHUB_SHA) is not on claude/modest-meitner-wf8k6h or main"; exit 1
+          fi
+          gh api --paginate "repos/$REPO/releases?per_page=100" | jq -s 'add // []' > /tmp/rels.json
+          # Version files equal the tag; the tag is the highest published release, exactly one
+          # published release for it, with latest.json.
+          RELEASE_ID=$(python3 scripts/release/release_guard.py promote --tag "$TAG" --releases /tmp/rels.json) ||
+            { echo "$RELEASE_ID"; exit 1; }
+          gh api "repos/$REPO/releases/$RELEASE_ID/assets?per_page=100" > /tmp/assets.json
+          LATEST_ID=$(jq -r '[.[] | select(.name=="latest.json")][0].id // empty' /tmp/assets.json)
+          [ -n "$LATEST_ID" ] || { echo "::error::$TAG has no latest.json"; exit 1; }
+          gh api "repos/$REPO/releases/assets/$LATEST_ID" -H "Accept: application/octet-stream" > /tmp/latest.json
+          python3 scripts/release/release_guard.py latest-json --tag "$TAG" --repo "$REPO" --latest /tmp/latest.json --assets /tmp/assets.json
+          python3 scripts/release/release_notes.py --tag "$TAG" --repo "$REPO" --assets /tmp/assets.json --max-chars 125000 > /tmp/body.md
+          gh api -X PATCH "repos/$REPO/releases/$RELEASE_ID" -F draft=false -f make_latest=true -F body=@/tmp/body.md --jq '.html_url'
+          # Only vX.Y.Z drafts below or at this version, other than this tag: never a draft
+          # someone made by hand for another kind of release.
+          python3 scripts/release/release_guard.py stale-drafts --tag "$TAG" --releases /tmp/rels.json > /tmp/stale.txt
+          while read -r id tag; do
+            echo "deleting stale draft $id ($tag)"
+            gh api -X DELETE "repos/$REPO/releases/$id"
+          done < /tmp/stale.txt

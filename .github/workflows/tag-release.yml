@@ -8,9 +8,14 @@ name: Tag release
 # No-op cases (exit 0, nothing created):
 #   - the tag already exists and the file has no `retag` line. The committed file names v0.15.0,
 #     which exists, so merging the change that added this workflow does nothing.
-# Refused (job fails, nothing created):
-#   - the tag is not vX.Y.Z, does not match package.json, or is not above the latest published
-#     release (scripts/release/release_guard.py; the desktop release checks the same again).
+# Refused (job fails, nothing created): scripts/release/release_guard.py build, the same check
+# the desktop release runs first (strict vX.Y.Z; package.json, package-lock.json,
+# tauri.conf.json, Cargo.toml and Cargo.lock all equal the tag; above the latest published
+# release, or equal to it only while that release is unfinished; the release list must read).
+# The desktop release then stops before marking latest; a person does that (release-publish.yml).
+#
+# Only pushes to these branches count, and GitHub runs the copy of this file on the pushed
+# branch: on `main` this applies once this file is on `main`.
 on:
   push:
     branches: [claude/modest-meitner-wf8k6h, main]
@@ -19,6 +24,10 @@ on:
 permissions:
   contents: write
   actions: write
+
+defaults:
+  run:
+    shell: bash
 
 concurrency:
   group: tag-release
@@ -40,25 +49,25 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          set -e
-          TAG=$(head -n1 .github/release-tag | tr -d '[:space:]')
-          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::bad tag '$TAG'"; exit 1; }
+          set -euo pipefail
+          tr -d '\r' < .github/release-tag > /tmp/release-tag
+          TAG=$(head -n1 /tmp/release-tag | tr -d '[:space:]')
+          [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "::error::bad tag '$TAG'"; exit 1; }
           EXISTING=$(git ls-remote origin "refs/tags/$TAG^{}" | cut -f1)
           [ -n "$EXISTING" ] || EXISTING=$(git ls-remote origin "refs/tags/$TAG" | cut -f1)
-          if [ -n "$EXISTING" ] && { [ "$EXISTING" = "$GITHUB_SHA" ] || ! grep -qx retag .github/release-tag; }; then
+          if [ -n "$EXISTING" ] && { [ "$EXISTING" = "$GITHUB_SHA" ] || ! grep -qx retag /tmp/release-tag; }; then
             echo "$TAG already exists at $EXISTING — nothing to do (add a 'retag' line to move it)"; exit 0
           fi
           gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -s 'add // []' > /tmp/rels.json
-          python3 scripts/release/release_guard.py --tag "$TAG" --releases /tmp/rels.json
+          # Refuses a finished release for this tag (published with latest.json), so a retag
+          # below only ever replaces unfinished ones.
+          python3 scripts/release/release_guard.py build --tag "$TAG" --releases /tmp/rels.json
           if [ -n "$EXISTING" ]; then
-            # Move the tag only while its release is unfinished: a draft, or missing latest.json
-            # (the release workflow attaches latest.json last). Never rewrite a finished release.
-            for id in $(jq -r --arg t "$TAG" '.[] | select(.tag_name==$t) | .id' /tmp/rels.json); do
-              if gh api "repos/$GITHUB_REPOSITORY/releases/$id/assets?per_page=100" --jq '.[].name' | grep -qx latest.json; then
-                echo "::error::$TAG release $id is finished (has latest.json) — not moving it"; exit 1
-              fi
+            # Every release for the tag was checked above before any is deleted.
+            jq -r --arg t "$TAG" '.[] | select(.tag_name==$t) | .id' /tmp/rels.json > /tmp/ids.txt
+            while read -r id; do
               echo "deleting unfinished release $id for $TAG"; gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id"
-            done
+            done < /tmp/ids.txt
             git push origin ":refs/tags/$TAG"
             echo "moved $TAG from $EXISTING"
           fi
