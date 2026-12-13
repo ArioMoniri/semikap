@@ -19,18 +19,9 @@ import { appendRecords } from '../lib/benchmark/store';
 import { Button } from './ui/Button';
 import { FilePicker } from './ui/FilePicker';
 import { count } from '../lib/ui/format';
+import { downloadText } from '../lib/ui/download';
 
 const metricLabel = (k: FractionMetric): string => (k === 'dice' ? 'Dice' : 'IoU');
-
-function download(name: string, text: string, type: string): void {
-  const blob = new Blob([text], { type });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = name;
-  a.click();
-  URL.revokeObjectURL(url);
-}
 
 /** `example`: offer the bundled example file (not where the results must name other cases). */
 export function BenchmarkResultsImportPanel({ example = true }: { example?: boolean } = {}) {
@@ -110,7 +101,7 @@ export function BenchmarkResultsImportPanel({ example = true }: { example?: bool
         <Button
           size="sm"
           variant="ghost"
-          onClick={() => download(RESULTS_TEMPLATE.name, RESULTS_TEMPLATE.text, RESULTS_TEMPLATE.type)}
+          onClick={() => downloadText(RESULTS_TEMPLATE.name, RESULTS_TEMPLATE.text, RESULTS_TEMPLATE.type)}
         >
           <FileSpreadsheet className="h-3 w-3" /> Download template
         </Button>

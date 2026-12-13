@@ -66,6 +66,7 @@ import { ComparisonsList } from './evaluate/ComparisonsList';
 import { ComparisonPage, type ComparisonViews } from './evaluate/ComparisonPage';
 import { NewComparison } from './evaluate/NewComparison';
 import { count } from '../lib/ui/format';
+import { downloadText } from '../lib/ui/download';
 import { alignToLabelSchema, labelName, segmentNameMap, type LabelNames } from '../lib/benchmark/label-names';
 import { describeMatches } from '../lib/labels/schema';
 import { useLabelSchemaStore } from '../lib/labels/store';
@@ -150,16 +151,6 @@ async function runScoring(input: ScoreInputs, signal: AbortSignal): Promise<Mult
   } finally {
     worker.terminate();
   }
-}
-
-function download(name: string, text: string, type: string): void {
-  const blob = new Blob([text], { type });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = name;
-  a.click();
-  URL.revokeObjectURL(url);
 }
 
 /** The stage times a benchmark record keeps from a logged run. */
@@ -603,19 +594,19 @@ const ResultsDetails = memo(function ResultsDetails({
     });
   }
   function downloadReport() {
-    void fullReport().then((html) => download('tamias-benchmark-report.html', html, 'text/html'));
+    void fullReport().then((html) => downloadText('tamias-benchmark-report.html', html, 'text/html'));
   }
   // One set of counts per task, so every block describes the same records the same way.
   const byTask = useMemo(() => summarizeByTask(records), [records]);
   const exportButtons = records.length > 0 && (
     <>
-      <Button variant="ghost" size="xs" onClick={() => download('tamias-benchmark.csv', recordsToCsv([...all]), 'text/csv')}>
+      <Button variant="ghost" size="xs" onClick={() => downloadText('tamias-benchmark.csv', recordsToCsv([...all]), 'text/csv')}>
         <Download /> CSV
       </Button>
       <Button
         variant="ghost"
         size="xs"
-        onClick={() => download('tamias-benchmark.json', recordsToJson([...all]), 'application/json')}
+        onClick={() => downloadText('tamias-benchmark.json', recordsToJson([...all]), 'application/json')}
       >
         <Download /> JSON
       </Button>

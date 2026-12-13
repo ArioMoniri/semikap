@@ -25,6 +25,7 @@ import { environmentRows, listRuntimeSamples, runtimeEnvironment } from '../../l
 import { reportDataset } from '../../lib/datasets/store';
 import type { RegistryEntry } from '../../lib/registry/registry';
 import { useAppStore } from '../../lib/state/store';
+import { downloadBlob } from '../../lib/ui/download';
 import { count, formatBytes } from '../../lib/ui/format';
 import { identifierKinds } from '../../lib/ui/identifiers';
 import { profileSalt } from '../../lib/workspace/profiles';
@@ -110,12 +111,10 @@ export function BundleSheet({
 
   function save() {
     if (stage.kind !== 'ready') return;
-    const url = URL.createObjectURL(new Blob([stage.zip as Uint8Array<ArrayBuffer>], { type: 'application/zip' }));
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `tamias-comparison-bundle-${frozen.at.slice(0, 10)}.zip`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadBlob(
+      `tamias-comparison-bundle-${frozen.at.slice(0, 10)}.zip`,
+      new Blob([stage.zip as Uint8Array<ArrayBuffer>], { type: 'application/zip' })
+    );
     onClose();
   }
 
