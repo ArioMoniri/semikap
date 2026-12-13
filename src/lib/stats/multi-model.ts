@@ -144,6 +144,28 @@ export function imanDavenport(fr: FriedmanResult): ImanDavenportResult {
   return { statistic: f, df1, df2, pValue };
 }
 
+/** The omnibus test that gates the Nemenyi post-hoc (Demšar 2006), as the report and the page both read it. */
+export interface FriedmanOmnibus {
+  friedman: FriedmanResult;
+  imanDavenport: ImanDavenportResult;
+  /** Exact permutation p when it can be enumerated (./friedmanExactP), else null. */
+  exactP: number | null;
+  /** The p that decides: the exact one when there is one, else Iman-Davenport's (NaN when neither is estimable). */
+  p: number;
+  method: 'exact' | 'iman-davenport';
+  /** Whether the omnibus test rejects at 0.05, so the Nemenyi post-hoc is applied. */
+  rejects: boolean;
+}
+
+/** Friedman, Iman-Davenport and the exact permutation p of a cases × models matrix, and whether they reject. */
+export function friedmanOmnibus(matrix: readonly (readonly number[])[], higherIsBetter = true): FriedmanOmnibus {
+  const friedman = friedmanTest(matrix, higherIsBetter);
+  const id = imanDavenport(friedman);
+  const exactP = friedmanExactP(matrix);
+  const p = exactP ?? id.pValue;
+  return { friedman, imanDavenport: id, exactP, p, method: exactP !== null ? 'exact' : 'iman-davenport', rejects: p < 0.05 };
+}
+
 /** Most rank configurations {@link friedmanExactP} enumerates. */
 const FRIEDMAN_EXACT_CAP = 1_000_000;
 
