@@ -75,6 +75,7 @@ import { scorePrerequisites } from '../lib/ui/prerequisites';
 import { alphaOptions } from '../lib/ui/options-summary';
 import { RESULTS_TEMPLATE } from '../lib/ui/templates';
 import { addExampleResults } from '../lib/benchmark/example-import';
+import { mappedResult } from '../lib/benchmark/batch-pair';
 import { MaskDiffCanvas } from './MaskDiffCanvas';
 import { Button } from './ui/Button';
 import { PrerequisiteLink, Prerequisites } from './ui/Prerequisites';
@@ -1000,18 +1001,20 @@ export function BenchmarkWorkspace({
             elapsedMs: result!.elapsedMs,
             names: model?.manifest.output.labels as LabelNames | undefined,
           };
+      // The model's result under the label mapping saved for it in Review is the list's labels (#170).
+      const mapped = !predSegId && model ? await mappedResult(profileId!, model, scoringList, raw.mask) : null;
       // Under a label schema both sides are mapped onto its values first.
-      let pred = raw;
+      let pred = mapped ? { ...raw, mask: mapped.mask, names: mapped.names } : raw;
       let ref = { mask: reference.mask, names: reference.segmentNames as LabelNames | undefined };
       if (labelSchema) {
         const [p, r] = alignToLabelSchema(
           [
-            { mask: raw.mask, ...(raw.names ? { names: raw.names } : {}) },
+            { mask: pred.mask, ...(pred.names ? { names: pred.names } : {}) },
             { mask: reference.mask, ...(reference.segmentNames ? { names: reference.segmentNames } : {}) },
           ],
           labelSchema
         );
-        pred = { ...raw, mask: p!.mask, names: p!.names };
+        pred = { ...pred, mask: p!.mask, names: p!.names };
         ref = { mask: r!.mask, names: r!.names };
       }
       const labelSet = new Set<number>([...uniqueLabels(ref.mask), ...uniqueLabels(pred.mask)]);
@@ -1059,6 +1062,7 @@ export function BenchmarkWorkspace({
         },
         segmentation: metrics.perLabel,
         ...labelListStamp(scoringList),
+        ...(mapped ? { labelMapping: mapped.record } : {}),
         env: captureEnv(backend, __APP_VERSION__),
         createdAt: new Date().toISOString(),
         appVersion: __APP_VERSION__,
@@ -1067,7 +1071,8 @@ export function BenchmarkWorkspace({
       addRecord(record);
       setLastScore({ result: metrics, names: [pred.names, ref.names] });
       setNotice(
-        `Scored ${count(labels.length, 'label')}: mean Dice ${fmt(metrics.macroDice)}. Saved to the leaderboard.`
+        `Scored ${count(labels.length, 'label')}: mean Dice ${fmt(metrics.macroDice)}. Saved to the leaderboard.` +
+          (mapped ? ` Scored as ${mapped.record.list} labels, with the saved label mapping.` : '')
       );
     } catch (e) {
       if (e instanceof ScoringCancelled) setNotice('Scoring cancelled. Nothing was saved.');

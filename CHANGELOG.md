@@ -579,6 +579,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **Evaluate's batch runs feed a model what Review feeds it (#167).** The Batch tool and New
+  comparison › Run on images gave a model the file's voxels in the order they are stored, while
+  Review › Run turns them to the order the model's settings ask for (`orientation`, such as RAS).
+  For a model whose answer depends on that order, the batch mask, its Dice and its volumes could
+  differ from a single run on the same file; on the real chest CT (stored LPS) a stand-in model
+  asking for RAS input differed in 126,812 voxels. Batch runs now read the file with the viewer's
+  reader, turn it as Review does, and put the labels back on the image's own grid before scoring;
+  a batch run now gives the single run's mask voxel for voxel. Run again: batch results and
+  comparisons from Run on images for models whose settings ask for an orientation other than
+  "native" (RAS, LPS…), on files stored in another orientation. Models set to "native" are not
+  affected.
+- **Evaluate scores a model under its saved label mapping (#170).** Score cases and batch runs
+  ignored the mapping saved in Review › Run, so a model could be named one way in Review and
+  scored another way in Evaluate. Under the active label list they now apply it, by label name
+  as Review does: merged model labels are scored as one list label, labels left out are not
+  scored, and the score table shows the list's names. A saved mapping that is out of date (the
+  list or the model's labels changed) is never applied: scoring or the run stops and says so in
+  one sentence, as Review asks again before it runs. With no mapping saved, the model's own
+  labels are scored and Run on images says so before you run. Each result records the mapping it
+  was scored under (the list's name and label names only). Run again: evaluations of models with
+  a saved mapping.
 - **NIfTI studies open the right way round (#150).** A NIfTI whose voxels are not stored in DICOM
   order (CT_AVM and most converters write RAS) opened turned 180°: P at the top, the patient's left
   on screen left, and only an MPR round trip showed A at the top. The viewer's first (stack) view
