@@ -640,7 +640,9 @@ describe('OhifBridge', () => {
     expect(settled).toBe(false);
     await vi.advanceTimersByTimeAsync(21_000);
     const said = await outcome;
-    expect(said).toMatch(/^Timed out waiting for OHIF to display the study: only the DICOM-SEG series arrived within 30 s; 1 of the 2 series asked for did not \(CT1\)/);
+    expect(said).toMatch(/^Timed out waiting for OHIF to display the study: only the DICOM-SEG series arrived within 30 s; 1 of the 2 series asked for did not, so there is no image to show it on\. Try again\.$/);
+    // Series identifiers stay out of the message.
+    expect(said).not.toContain('CT1');
     expect(said).not.toMatch(/image server|no images of its own/);
   });
 

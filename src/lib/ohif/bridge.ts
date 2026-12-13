@@ -668,8 +668,8 @@ export class OhifBridge {
       if (missing.length === 0) {
         return `the viewer loaded only a ${kinds} series, which has no images of its own. Open it together with the image series it labels.`;
       }
-      const which = missing.slice(0, 2).join(', ') + (missing.length > 2 ? ` and ${missing.length - 2} more` : '');
-      return `only the ${kinds} series arrived within ${waited}; ${missing.length} of the ${seriesUIDs.length} series asked for did not (${which}), so there is no image to show it on. Try again.`;
+      // Counts only: series identifiers stay out of messages, which can end up in a log.
+      return `only the ${kinds} series arrived within ${waited}; ${missing.length} of the ${seriesUIDs.length} series asked for did not, so there is no image to show it on. Try again.`;
     }
     if (errors) return `the viewer failed while loading the study (${errors}).`;
     if (ofStudy.length === 0) {
