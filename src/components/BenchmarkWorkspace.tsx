@@ -35,7 +35,7 @@ import { appendRecord, listRecords, clearRecords } from '../lib/benchmark/store'
 import { readNiftiMask } from '../lib/datasets/nifti-mask';
 import { alignToPrediction } from '../lib/metrics/align';
 import { diffVolume, maxDisagreementSlice, type DiffSlice } from '../lib/metrics/mask-diff';
-import { readDicomSeg } from '../lib/datasets/dicom-seg-import';
+import { isDicomSeg, readDicomSeg } from '../lib/datasets/dicom-seg-import';
 import { readRtStruct } from '../lib/datasets/rtstruct-import';
 import { segReferenceProblem } from '../lib/datasets/seg-reference';
 import { isRoutePanel, navToHash, selectRoute, type NavState, type PanelId } from '../lib/ui/workspace';
@@ -587,10 +587,11 @@ const ResultsDetails = memo(function ResultsDetails({
   const backend = useAppStore((s) => s.backend);
   // The paired comparison: its answer sits at the top, its details further down.
   const answer = useComparisonAnswer(paired, active);
-  const summary = summarizeSegmentation(records);
+  // Kept until the records or the reader cases change, not redone on every show (issue #161).
+  const summary = useMemo(() => summarizeSegmentation(records), [records]);
   // Reader-to-reader agreement from Score cases, and each model set against it.
-  const band = readerBand(readerCases);
-  const againstReaders = band ? modelsAgainstReaders(records, readerCases) : [];
+  const band = useMemo(() => readerBand(readerCases), [readerCases]);
+  const againstReaders = useMemo(() => (band ? modelsAgainstReaders(records, readerCases) : []), [band, records, readerCases]);
 
   /** The full report: models, data, metrics, case-level outputs, runtime and this environment. */
   async function fullReport(): Promise<string> {
@@ -617,7 +618,7 @@ const ResultsDetails = memo(function ResultsDetails({
     void fullReport().then((html) => download('tamias-benchmark-report.html', html, 'text/html'));
   }
   // One set of counts per task, so every block describes the same records the same way.
-  const byTask = summarizeByTask(records);
+  const byTask = useMemo(() => summarizeByTask(records), [records]);
   const exportButtons = records.length > 0 && (
     <>
       <Button variant="ghost" size="xs" onClick={() => download('tamias-benchmark.csv', recordsToCsv([...all]), 'text/csv')}>
@@ -882,20 +883,24 @@ export function BenchmarkWorkspace({
           dims: [number, number, number];
           spacing?: [number, number, number];
           segmentNames?: Record<number, string>;
+          note?: string;
         };
-        if (volume) {
-          const problem = segReferenceProblem(bytes, {
-            seriesInstanceUID: volume.seriesInstanceUID,
-            frameOfReferenceUID: frameOfReferenceOf(ohifBridge.findDisplaySetForSeries(volume.seriesInstanceUID)?.instance),
-          });
+        const open = volume && {
+          seriesInstanceUID: volume.seriesInstanceUID,
+          frameOfReferenceUID: frameOfReferenceOf(ohifBridge.findDisplaySetForSeries(volume.seriesInstanceUID)?.instance),
+        };
+        if (open) {
+          const problem = segReferenceProblem(bytes, open);
           if (problem) {
             setError(problem);
             return;
           }
         }
-        try {
-          out = readDicomSeg(bytes);
-        } catch {
+        if (isDicomSeg(bytes)) {
+          // Placed by its own geometry onto the grid of the open series (issue #174).
+          const ds = volume ? ohifBridge.findDisplaySetForSeries(volume.seriesInstanceUID) ?? ohifBridge.tryActiveDisplaySet() : null;
+          out = readDicomSeg(bytes, ds ? await ohifBridge.geometryOf(ds) : undefined, open || undefined);
+        } else {
           if (!volume) throw new Error('RTSTRUCT needs the reference image loaded first (for its grid).');
           const rt = readRtStruct(bytes, {
             origin: volume.meta.origin,
@@ -913,7 +918,7 @@ export function BenchmarkWorkspace({
             spacing: out.spacing ?? (volume?.meta.spacing ?? [1, 1, 1]),
             ...(out.segmentNames && Object.keys(out.segmentNames).length ? { segmentNames: out.segmentNames } : {}),
           },
-          `Loaded DICOM reference "${file.name}" (${out.dims.join('×')}).`
+          `Loaded DICOM reference "${file.name}" (${out.dims.join('×')}).${out.note ? ` ${out.note}` : ''}`
         );
         return;
       }

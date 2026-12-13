@@ -10,6 +10,7 @@ import type { StoredDicomDataset } from '../datasets/dicom-manifest';
 import { summarizeDicomManifest } from '../datasets/dicom-manifest';
 import type { RuntimeSummaryRow } from '../benchmark/runtime-log';
 import type { BenchmarkModelRef, BenchmarkRecord } from '../benchmark/types';
+import { pushTo } from '../collections/group';
 
 export interface AddendumInput {
   model: BenchmarkModelRef;
@@ -107,7 +108,7 @@ export function modelCardAddendum(input: AddendumInput): string {
         m.contrast !== undefined && `Contrast: ${m.contrast ? 'yes' : 'no'}`,
         m.sex && `Sex: ${m.sex}`,
       ].filter((k): k is string => !!k);
-      for (const k of keys) groups.set(k, [...(groups.get(k) ?? []), c.dice]);
+      for (const k of keys) pushTo(groups, k, c.dice);
     }
     if (groups.size) {
       out.push('### By subgroup', '');

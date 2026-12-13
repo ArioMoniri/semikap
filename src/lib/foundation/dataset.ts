@@ -15,6 +15,7 @@
 
 import type { ImageItem, ImageSource } from './image-source';
 import { sha256OfBlob } from './sha256';
+import { pushTo } from '../collections/group';
 
 function parseCsvRows(text: string): string[][] {
   const rows: string[][] = [];
@@ -146,7 +147,7 @@ export async function findDuplicateImages(files: readonly (Blob & PickedImage)[]
   const byHash = new Map<string, string[]>();
   for (const f of files) {
     const h = await sha256OfBlob(f);
-    byHash.set(h, [...(byHash.get(h) ?? []), relativePath(f)]);
+    pushTo(byHash, h, relativePath(f));
   }
   return [...byHash.values()].filter((g) => g.length > 1).map((g) => g.sort());
 }

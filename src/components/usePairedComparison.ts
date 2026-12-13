@@ -134,28 +134,39 @@ export function usePairedComparison(records: BenchmarkRecord[], fixed: Compariso
 }
 
 /**
+ * Answers already worked out, by the leaderboard they read (a new leaderboard
+ * object whenever the records or a setting change), with the other inputs
+ * they were computed from. Weak, so a leaderboard no longer shown is dropped.
+ */
+const answers = new WeakMap<object, { deps: readonly unknown[]; answer: Answer | null }>();
+
+/**
  * The Level 0 answer for the paired comparison, computed only while `active`
- * (the page is shown; hidden pages stay mounted).
+ * (the page is shown; hidden pages stay mounted). Showing the page again with
+ * the same inputs reuses the answer instead of redoing the bootstrap (issue
+ * #161); any changed input computes it again.
  */
 export function useComparisonAnswer(paired: PairedComparison, active: boolean): Answer | null {
   const { records, lb, metric, metricOptions, models, mode, base, adjust, alpha, margin, clusterOf } = paired;
-  return useMemo(
-    () =>
-      active && lb
-        ? comparisonAnswer({
-            records,
-            lb,
-            metric,
-            metricOptions,
-            models,
-            mode,
-            baseline: base,
-            adjust,
-            alpha,
-            margin,
-            clusterOf,
-          })
-        : null,
-    [active, records, lb, metric, metricOptions, models, mode, base, adjust, alpha, margin, clusterOf],
-  );
+  return useMemo(() => {
+    if (!active || !lb) return null;
+    const deps = [records, metric, metricOptions, models, mode, base, adjust, alpha, margin, clusterOf];
+    const kept = answers.get(lb);
+    if (kept && kept.deps.every((d, i) => Object.is(d, deps[i]))) return kept.answer;
+    const answer = comparisonAnswer({
+      records,
+      lb,
+      metric,
+      metricOptions,
+      models,
+      mode,
+      baseline: base,
+      adjust,
+      alpha,
+      margin,
+      clusterOf,
+    });
+    answers.set(lb, { deps, answer });
+    return answer;
+  }, [active, records, lb, metric, metricOptions, models, mode, base, adjust, alpha, margin, clusterOf]);
 }

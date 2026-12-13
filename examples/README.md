@@ -4,7 +4,7 @@ A self-contained 3-file bundle that lets you verify your TAMIAS install end-to-e
 
 | File | Size | What it is | Source |
 |---|---|---|---|
-| [`CT_AVM.nii.gz`](CT_AVM.nii.gz) | 463 KB | Compressed NIfTI of a small CT scan (head/neck arteriovenous malformation) | [niivue-demo-images](https://github.com/niivue/niivue-demo-images) — CC-BY-SA |
+| [`CT_AVM.nii.gz`](CT_AVM.nii.gz) | 463 KB | Compressed NIfTI of a small CT scan (head/neck arteriovenous malformation) | [niivue-demo-images](https://github.com/niivue/niivue-demo-images) — repository BSD 2-Clause; image licence not stated |
 | [`threshold_seg.onnx`](threshold_seg.onnx) | 310 B | Trivial ONNX segmentation model: marks every voxel above the normalised midpoint as `bright_voxels` | Hand-built for this repo |
 | [`threshold_seg.json`](threshold_seg.json) | 531 B | Manifest matching the ONNX model | Hand-written |
 
@@ -77,7 +77,7 @@ If you want larger / more diverse images to play with, all of the below are free
 
 | Source | What | License | Size |
 |---|---|---|---|
-| **[niivue-demo-images](https://github.com/niivue/niivue-demo-images)** | 30+ small CT/MR/fMRI NIfTI files (the source of `CT_AVM.nii.gz`) | CC-BY-SA | ~80 MB total |
+| **[niivue-demo-images](https://github.com/niivue/niivue-demo-images)** | 30+ small CT/MR/fMRI NIfTI files (the source of `CT_AVM.nii.gz`) | repository BSD 2-Clause; image licences not stated | ~80 MB total |
 | **[Medical Decathlon](http://medicaldecathlon.com/)** | 10 organ-segmentation tasks (Spleen smallest, ~1.5 GB) | CC-BY-SA | 1.5–60 GB per task |
 | **[TCIA — The Cancer Imaging Archive](https://www.cancerimagingarchive.net/collections/)** | Hundreds of de-identified DICOM collections | varies (mostly CC-BY) | varies |
 | **[OpenNeuro](https://openneuro.org/)** | Neuroimaging datasets in BIDS format (NIfTI + JSON) | CC0 / PDDL | varies |
@@ -96,7 +96,7 @@ Swap the toy threshold model for a real medical AI:
 - **[nnU-Net pre-trained models](https://github.com/MIC-DKFZ/nnUNet)** — DKFZ's task-specific models. Convert via `nnUNet_export_model_to_onnx`.
 - **[Hugging Face](https://huggingface.co/models?search=medical+onnx)** — search "medical onnx".
 
-Pair any of these with a matching modality + spacing + normalisation in your manifest, and TAMIAS will run them. See **[Bring your own model](../README.md#-bring-your-own-model)** for the full manifest schema.
+Pair any of these with a matching modality + spacing + normalisation in your manifest, and TAMIAS will run them. See **[Bring your own model](../README.md#bring-your-own-model)** for the full manifest schema.
 
 ## Bundled with the app (no download)
 
@@ -148,5 +148,5 @@ Their reference statistics (paired t, DeLong ΔAUC and AUC CIs, per-case Brier) 
 
 ## License
 
-- `CT_AVM.nii.gz` — CC-BY-SA (from `niivue-demo-images`)
+- `CT_AVM.nii.gz` — from `niivue-demo-images` (repository BSD 2-Clause); the image licence is not stated, so it is an interim test image only
 - `threshold_seg.onnx` and `threshold_seg.json` — CC0
