@@ -69,30 +69,27 @@ export function PathologySlidePicker({ onPicked, onError, current }: Props) {
       onDrop={(e) => void handleDrop(e)}
       className={cn(
         'space-y-2 rounded-sm border border-dashed p-2 text-body-sm transition-colors',
-        dragOver
-          ? 'border-accent '
-          : 'border-line'
+        dragOver ? 'border-accent' : 'border-line'
       )}
     >
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-muted">
-          OME-TIFF, TIFF, SVS, NDPI, SCN, MRXS, CZI, JPEG 2000, PNG, JPEG
-        </span>
-        <div className="flex shrink-0 gap-1">
-          <Button size="sm" variant="outline" onClick={handlePick} className="gap-1.5" data-reopen="pathology-slide">
-            <FileImage className="h-3.5 w-3.5" /> Open slide
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => void handlePickFolder()}
-            className="gap-1.5"
-            title="For MRXS: choose the folder that holds the .mrxs file and its data folder"
-          >
-            <FolderOpen className="h-3.5 w-3.5" /> Open folder
-          </Button>
-        </div>
+      {/* Buttons first and free to wrap, so they stay inside the box at any panel width. */}
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" variant="outline" onClick={handlePick} className="gap-1.5" data-reopen="pathology-slide">
+          <FileImage className="h-3.5 w-3.5" /> Open slide
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => void handlePickFolder()}
+          className="gap-1.5"
+          title="For MRXS: choose the folder that holds the .mrxs file and its data folder"
+        >
+          <FolderOpen className="h-3.5 w-3.5" /> Open folder
+        </Button>
       </div>
+      <p className="text-caption text-subtle" data-testid="pathology-slide-formats">
+        OME-TIFF, TIFF, SVS, NDPI, SCN, MRXS, CZI, JPEG 2000, PNG, JPEG
+      </p>
       {current ? (
         <div
           className="space-y-0.5 text-fg"
@@ -102,7 +99,10 @@ export function PathologySlidePicker({ onPicked, onError, current }: Props) {
             <Badge variant="outline" className="">
               {current.format === 'unknown' ? 'file' : current.format}
             </Badge>
-            <span className="truncate font-medium" title={current.hint}>
+            <span
+              className="truncate font-medium"
+              title={current.hint.startsWith('example:') ? 'Example that comes with the app' : current.hint}
+            >
               {current.name}
             </span>
           </div>

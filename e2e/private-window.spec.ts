@@ -69,8 +69,8 @@ test('Pathology, the bundled example kit loads with no storage', async ({ page }
   const errors = await blockStorage(page);
   await page.goto('/#/review/pathology/open');
   await page.getByRole('radio', { name: 'Examples' }).click();
-  await page.getByRole('button', { name: 'Load example slide and model' }).click();
-  await expect(page.getByRole('status', { name: 'Slide metadata' })).toContainText('synthetic_he_512.png');
+  await page.getByTestId('example-row').getByRole('button', { name: 'Open', exact: true }).click();
+  await expect(page.getByRole('status', { name: 'Slide metadata' })).toContainText('colon_he_cptac_coad.jpg');
   await expect(page.getByTestId('pathology-model-current')).toContainText('Tissue mask');
   expect(errors).toEqual([]);
 });
