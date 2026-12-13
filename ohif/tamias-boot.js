@@ -32,6 +32,10 @@
  *    Offline, that is the evidence that the viewer cannot start; a document
  *    that finished loading without this script having run cannot start
  *    either (#124).
+ * 7. Gives a drawn viewport whose orientation letters are missing one
+ *    camera event (the camera set to itself), so OHIF draws them: OHIF only
+ *    draws them on a camera event, and under load all of a new viewport's
+ *    camera events can come before its marker overlay listens.
  */
 (function () {
   // 6. This script ran; viewer files that fail to load.
@@ -120,6 +124,80 @@
     var guardTimer = setInterval(function () {
       if (guardDestroyedStack() || ++guardTries > 1200) clearInterval(guardTimer);
     }, 50);
+  }
+
+  // 7. Orientation markers that missed their camera event. OHIF draws a
+  //    viewport's letters (A, R, …) only when a camera-modified event reaches
+  //    its marker overlay; when the viewport's camera events all come before
+  //    the overlay listens (a drop-open, a DICOM-SEG shown on its series),
+  //    the letters stay away until the person scrolls or zooms. After a
+  //    viewport draws, a marker box left empty gets one camera event: the
+  //    camera set to itself, so nothing moves. At most a few per series.
+  var MARKER_NUDGES = 3;
+  var markerState = typeof WeakMap === 'function' ? new WeakMap() : null;
+  function markerBox(el) {
+    var node = el;
+    for (var i = 0; node && i < 8; i++, node = node.parentElement) {
+      var box = node.querySelector && node.querySelector('.ViewportOrientationMarkers');
+      if (box) return box;
+    }
+    return null;
+  }
+  function viewportKey(vp) {
+    try {
+      if (typeof vp.getImageIds === 'function') {
+        var ids = vp.getImageIds();
+        if (ids && ids.length) return 'stack:' + ids[0];
+      }
+      if (typeof vp.getActors === 'function') {
+        var actors = vp.getActors();
+        if (actors && actors.length) return 'actors:' + actors.map(function (a) { return a.uid; }).join(',');
+      }
+    } catch (e) {
+      /* a viewport being torn down */
+    }
+    return '';
+  }
+  function checkMarkers(el) {
+    var cs = window.cornerstone;
+    if (!markerState || !cs || typeof cs.getEnabledElement !== 'function' || !el.isConnected) return;
+    var box = markerBox(el);
+    // No overlay (markers turned off) or letters already shown.
+    if (!box || box.querySelector('.orientation-marker')) return;
+    var enabled = cs.getEnabledElement(el);
+    var vp = enabled && enabled.viewport;
+    if (!vp || typeof vp.getCamera !== 'function' || typeof vp.setCamera !== 'function') return;
+    var key = viewportKey(vp);
+    if (!key) return;
+    var state = markerState.get(el);
+    if (!state || state.key !== key) state = { key: key, count: 0 };
+    if (state.count >= MARKER_NUDGES) return;
+    state.count++;
+    markerState.set(el, state);
+    vp.setCamera(vp.getCamera());
+  }
+  if (markerState && typeof window.addEventListener === 'function') {
+    var markerTimers = new WeakMap();
+    window.addEventListener(
+      'CORNERSTONE_IMAGE_RENDERED',
+      function (e) {
+        var el = e && e.target;
+        if (!el || el.nodeType !== 1) return;
+        clearTimeout(markerTimers.get(el));
+        // After the burst of renders that opens a viewport, once React has mounted the overlay.
+        markerTimers.set(
+          el,
+          setTimeout(function () {
+            try {
+              checkMarkers(el);
+            } catch (err) {
+              /* never let this break a render */
+            }
+          }, 300)
+        );
+      },
+      true
+    );
   }
 
   var originalFetch = window.fetch;

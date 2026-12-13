@@ -160,4 +160,63 @@ describe('ohif/tamias-boot.js', () => {
     expect(failures.map((f) => f.url)).toEqual(['http://app.test/ohif/app-config.js', 'http://app.test/ohif/app.bundle.css']);
     expect(failures.every((f) => typeof f.at === 'number')).toBe(true);
   });
+  describe('orientation markers that missed their camera event (section 7)', () => {
+    /** A viewport element inside a cell whose marker box is empty, or shows letters. */
+    function setup() {
+      const listeners: Array<{ type: string; fn: (e: unknown) => void; capture?: boolean }> = [];
+      const box = { letters: false, querySelector: (sel: string) => (sel === '.orientation-marker' && box.letters ? {} : null) };
+      const cell = { querySelector: (sel: string) => (sel === '.ViewportOrientationMarkers' && cell.hasBox ? box : null), parentElement: null, hasBox: true };
+      const el = { nodeType: 1, isConnected: true, parentElement: cell, querySelector: () => null };
+      const camera = { focalPoint: [1, 2, 3] };
+      const setCamera: unknown[] = [];
+      const vp = { imageIds: ['img:a1', 'img:a2'], getImageIds: () => vp.imageIds, getCamera: () => camera, setCamera: (c: unknown) => setCamera.push(c) };
+      const win: Record<string, unknown> = {
+        location: { href: 'http://app.test/ohif/', origin: 'http://app.test' },
+        fetch: () => Promise.resolve(new Response('')),
+        addEventListener: (type: string, fn: (e: unknown) => void, capture?: boolean) => listeners.push({ type, fn, capture }),
+        cornerstone: { getEnabledElement: (e: unknown) => (e === el ? { viewport: vp } : undefined) },
+      };
+      win.parent = {};
+      runInNewContext(SRC, { window: win, URL, Response, Promise, Date, XMLHttpRequest: FakeXhr, setInterval, clearInterval, setTimeout, clearTimeout });
+      const rendered = listeners.filter((l) => l.type === 'CORNERSTONE_IMAGE_RENDERED' && l.capture);
+      expect(rendered).toHaveLength(1);
+      const render = async () => {
+        rendered[0]!.fn({ target: el });
+        await new Promise((r) => setTimeout(r, 350));
+      };
+      return { box, cell, vp, camera, setCamera, render };
+    }
+
+    it('sends one camera event, the camera set to itself, when a drawn viewport shows no letters', async () => {
+      const { setCamera, camera, render } = setup();
+      await render();
+      expect(setCamera).toEqual([camera]);
+    });
+
+    it('leaves a viewport alone that shows its letters, or whose markers are turned off', async () => {
+      const shown = setup();
+      shown.box.letters = true;
+      await shown.render();
+      expect(shown.setCamera).toEqual([]);
+      const off = setup();
+      off.cell.hasBox = false;
+      await off.render();
+      expect(off.setCamera).toEqual([]);
+    });
+
+    it('waits for the burst of renders, and gives up on a series after three tries', async () => {
+      const { setCamera, render, vp } = setup();
+      // Renders close together (a viewport opening) are one check.
+      void render();
+      void render();
+      await render();
+      expect(setCamera).toHaveLength(1);
+      for (let i = 0; i < 4; i++) await render();
+      expect(setCamera).toHaveLength(3);
+      // The next series in the same viewport gets its own tries.
+      vp.imageIds = ['img:b1'];
+      await render();
+      expect(setCamera).toHaveLength(4);
+    });
+  });
 });
