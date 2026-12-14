@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Download } from 'lucide-react';
 import {
+  DOWNLOAD_STOPPED,
   PACK_PARTS,
   STORAGE_FULL,
   cacheStorageLookup,
@@ -19,10 +20,10 @@ import { useNotices } from '../lib/ui/notice-store';
 import { failureMessage } from '../lib/ui/templates';
 import { Button } from './ui/Button';
 import { DemoPackSection } from './DemoPackSection';
+import { settingsSizeLine } from '../lib/offline/demo-pack';
 import { InlineMessage } from './ui/Panel';
 import { Progress } from './ui/Progress';
 
-const STOPPED = 'Stopped. What was downloaded is kept.';
 /** "Save everything for a demo" sits under the row's own control, set off by a line. */
 const DEMO_PLACE = 'border-t border-line pt-2';
 
@@ -78,7 +79,7 @@ export function OfflineAvailabilitySection() {
       if (ctl.signal.aborted) {
         // A late Stop: the last files may have arrived anyway. Say "Stopped" only if something is still missing.
         const after = await packStatus(state.pack, lookup).catch(() => null);
-        if (!after || !PACK_PARTS.every((p) => after[p])) setError(STOPPED);
+        if (!after || !PACK_PARTS.every((p) => after[p])) setError(DOWNLOAD_STOPPED);
         else setWarning(null);
       } else {
         setError(failureMessage('make the app available offline', e));
@@ -147,16 +148,22 @@ export function OfflineAvailabilitySection() {
         </InlineMessage>
       )}
       {missing.length > 0 && !progress ? (
-        // "Make available offline" and "Save everything for a demo" side by side, each with its line.
+        // "Make available offline" and "Save everything for a demo" side by side, with one short line
+        // of sizes; each button's full sentence is its description.
         <DemoPackSection
           disabled={progress !== null}
           beside={
-            <Button ref={startRef} onClick={() => void start()} disabled={demoSaving}>
+            <Button ref={startRef} onClick={() => void start()} disabled={demoSaving} aria-describedby="offline-pack-help">
               <Download />
               Make available offline
             </Button>
           }
-          besideHelp={<p className="text-body-sm text-muted">{downloadLine(parts)}</p>}
+          besideHelp={
+            <span id="offline-pack-help" className="sr-only">
+              {downloadLine(parts)}
+            </span>
+          }
+          sharedLine={(demoLeft) => settingsSizeLine(size, demoLeft)}
         />
       ) : (
         <DemoPackSection className={DEMO_PLACE} disabled={progress !== null} />

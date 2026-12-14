@@ -21,6 +21,7 @@ import {
   itemStatusText,
   planDemo,
   runDemo,
+  settingsSizeLine,
   type DemoDeps,
   type DemoEnv,
   type DemoItem,
@@ -91,6 +92,32 @@ describe('planDemo', () => {
     expect(demoHelper(plan)).toBe(
       `Saves all examples on this device (${formatMegabytes(exampleBytes())}). The viewer and model runtime come with the desktop app.`,
     );
+  });
+
+  it('says what is left in the helper once part of it is kept (review of #203)', () => {
+    const parts = none(PACK);
+    parts.viewer.kept = 50_000_000;
+    parts.runtime.kept = 26_000_000;
+    parts.foundation.kept = 500_000;
+    const plan = planDemo({ pack: PACK, parts, saved: nothingSaved(), desktop: false });
+    expect(demoHelper(plan)).toBe(
+      `Saves the viewer, the model runtime and all examples on this device (${formatMegabytes(76_500_000 + exampleBytes())}, ${formatMegabytes(exampleBytes())} still to download). Then it works without a network.`,
+    );
+  });
+
+  it('a little left is said in KB, never "0 MB still to download"', () => {
+    const saved = new Map(nothingSaved());
+    for (const k of saved.keys()) saved.set(k, 1);
+    saved.set('threshold_seg.onnx', null);
+    saved.set('threshold_seg.json', null);
+    const parts = none(PACK);
+    for (const p of ['viewer', 'runtime', 'foundation'] as const) parts[p].kept = parts[p].total;
+    expect(demoHelper(planDemo({ pack: PACK, parts, saved, desktop: false }))).toContain('1 KB still to download');
+  });
+
+  it('Settings says both sizes in one short line: what each button still downloads', () => {
+    expect(settingsSizeLine(76_500_000, 89_000_000)).toBe('Viewer and runtime 77 MB; with all examples 89 MB.');
+    expect(settingsSizeLine(400_000, 12_900_000)).toBe('Viewer and runtime 0.4 MB; with all examples 13 MB.');
   });
 
   it('says the total in the helper', () => {
@@ -197,6 +224,22 @@ describe('runDemo', () => {
     expect(result.items.slice(1).filter((i) => i.state !== 'saved').every((i) => i.state === 'stopped')).toBe(true);
   });
 
+  it('the bar of a partly saved example starts where it is, never lower (review of #203)', async () => {
+    const items = freshItems().map((i) => (i.id === 'avm-threshold' ? { ...i, done: 474_370 } : i));
+    const { deps } = fakeDeps();
+    const seen: number[] = [];
+    await runDemo(items, { ...deps, download: async (id, o) => {
+      o.onProgress({ loaded: 0, total: 841, dataMs: 0, stalled: false });
+      o.onProgress({ loaded: 310, total: 841, dataMs: 0, stalled: false });
+      return 'done';
+    } }, {
+      signal: new AbortController().signal,
+      only: ['avm-threshold'],
+      onChange: (next) => seen.push(next.find((i) => i.id === 'avm-threshold')!.done),
+    });
+    expect(Math.min(...seen)).toBeGreaterThanOrEqual(474_370);
+  });
+
   it('with `only`, saves just that item', async () => {
     const { deps, asked } = fakeDeps();
     const result = await runDemo(freshItems(), deps, { signal: new AbortController().signal, only: ['brain-mr-mni'], onChange: () => undefined });
@@ -219,7 +262,8 @@ describe('item text', () => {
     expect(itemStatusText(item({ state: 'stopped' }))).toBe('Not saved');
     expect(itemStatusText(item({ state: 'failed', failure: 'No.' }))).toBe('No.');
     expect(DEMO_READY).toBe('Demo ready. Works without a network.');
-    expect(DEMO_STOPPED).toBe('Stopped. What was saved is kept.');
+    // One wording with "Make available offline" (review of #203).
+    expect(DEMO_STOPPED).toBe('Stopped. What was downloaded is kept.');
   });
 });
 
@@ -274,6 +318,42 @@ describe('demoController', () => {
     delete fail['brain-mr-mni'];
     await c.start(['brain-mr-mni']);
     expect(last!.outcome).toBe('ready');
+  });
+
+  it('a full run starts every row afresh: no failure of the last run shows while it runs', async () => {
+    const fail: Record<string, unknown> = { 'brain-mr-mni': new ExampleDownloadError({ kind: 'server', status: 404 }) };
+    const fake = fakeDeps({ fail });
+    const snaps: DemoSnapshot[] = [];
+    const c = demoController(env(fake), (s) => snaps.push(s));
+    await c.start();
+    expect(snaps.at(-1)!.outcome).toBe('partial');
+    delete fail['brain-mr-mni'];
+    snaps.length = 0;
+    await c.start();
+    const during = snaps.filter((s) => s.running && s.items);
+    expect(during.length).toBeGreaterThan(0);
+    for (const s of during) expect(s.items!.filter((i) => i.state === 'failed')).toEqual([]);
+    expect(snaps.at(-1)!.outcome).toBe('ready');
+  });
+
+  it('a plan read later never replaces one read after it (load race)', async () => {
+    const fake = fakeDeps();
+    const base = env(fake);
+    const resolvers: ((p: ReturnType<typeof planDemo>) => void)[] = [];
+    const e = { ...base, plan: () => new Promise<ReturnType<typeof planDemo>>((r) => resolvers.push(r)) };
+    let last: DemoSnapshot | null = null;
+    const c = demoController(e, (s) => (last = s));
+    const first = c.load();
+    const second = c.load();
+    const old = planDemo({ pack: PACK, parts: none(PACK), saved: nothingSaved(), desktop: false });
+    const saved = new Map(nothingSaved());
+    for (const k of saved.keys()) saved.set(k, 1);
+    const fresh = planDemo({ pack: PACK, parts: none(PACK), saved, desktop: false });
+    resolvers[1]!(fresh);
+    await second;
+    resolvers[0]!(old);
+    await first;
+    expect(last!.items!.filter((i) => i.kind === 'example').every((i) => i.state === 'saved')).toBe(true);
   });
 
   it('stop() cancels the run in progress', async () => {

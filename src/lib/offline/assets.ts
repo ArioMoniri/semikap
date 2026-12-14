@@ -183,6 +183,9 @@ export async function freeStorage(
   }
 }
 
+/** Said when a download is stopped part way ("Make available offline", "Save everything for a demo"). */
+export const DOWNLOAD_STOPPED = 'Stopped. What was downloaded is kept.';
+
 export const STORAGE_FULL = 'Some files could not be kept. Storage may be full.';
 
 /** A warning when the browser says there is less room than the download needs. */

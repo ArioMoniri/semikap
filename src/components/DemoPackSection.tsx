@@ -2,7 +2,7 @@ import { useEffect, useRef, type MutableRefObject, type ReactNode } from 'react'
 import { Check, Download } from 'lucide-react';
 import { useOfflineAvailability } from '../lib/offline/useOfflineAvailability';
 import { loadDemoPlan, startDemo, stopDemo, useDemoPack } from '../lib/offline/useDemoPack';
-import { DEMO_READY, DEMO_STOPPED, demoHelper, demoReady, demoSummary, itemStatusText, type DemoItem } from '../lib/offline/demo-pack';
+import { DEMO_READY, DEMO_STOPPED, demoHelper, demoReady, demoRemaining, demoSummary, itemStatusText, type DemoItem } from '../lib/offline/demo-pack';
 import { useNotices } from '../lib/ui/notice-store';
 import { useOnline } from '../lib/ui/useOnline';
 import { cn } from '../lib/ui/cn';
@@ -17,20 +17,25 @@ import { Progress } from './ui/Progress';
  * Cancel, and "Try again" on an item that could not be saved. Both places
  * show the same run (lib/offline/useDemoPack.ts).
  *
- * `beside` and `besideHelp` (Settings: "Make available offline" and its
- * line) share the start button's row and its helper's block, so the row adds
- * one line, not a second block (Settings › This computer fits one screen).
+ * In Settings, `beside` ("Make available offline") shares the start
+ * button's row, `besideHelp` is its description (for screen readers), and
+ * `sharedLine` is the one short line both buttons show, given what the demo
+ * still downloads; the demo's full sentence is then its description only.
+ * So the row adds no block of its own (Settings › This computer fits one
+ * screen). "Manage downloads" shows the full sentence.
  */
 export function DemoPackSection({
   disabled = false,
   className,
   beside,
   besideHelp,
+  sharedLine,
 }: {
   disabled?: boolean;
   className?: string;
   beside?: ReactNode;
   besideHelp?: ReactNode;
+  sharedLine?: (demoLeft: number) => string;
 }) {
   const [availability] = useOfflineAvailability();
   const { items, desktop, running, outcome, warning } = useDemoPack();
@@ -47,6 +52,7 @@ export function DemoPackSection({
   const startRef = useRef<HTMLButtonElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const endRef = useRef<HTMLParagraphElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
   const hadFocus = useRef(false);
   /** Cancel has focus (it goes when the run ends, and focus with it, so it is given on). */
   const cancelFocused = useRef(false);
@@ -54,7 +60,9 @@ export function DemoPackSection({
     if (running ? !hadFocus.current : !hadFocus.current && !cancelFocused.current) return;
     hadFocus.current = false;
     cancelFocused.current = false;
-    (running ? cancelRef.current : (startRef.current ?? endRef.current))?.focus();
+    // After a run where something failed, the first "Try again" is the next thing to press.
+    const retry = useDemoPack.getState().outcome === 'partial' ? rootRef.current?.querySelector<HTMLElement>('[data-demo-retry]') : null;
+    (running ? cancelRef.current : (retry ?? startRef.current ?? endRef.current))?.focus();
   }, [running]);
 
   const own = (
@@ -70,10 +78,11 @@ export function DemoPackSection({
   const summary = !running && outcome === 'partial' ? demoSummary(items) : null;
 
   return (
-    <div className={cn('space-y-2', className)} data-testid="demo-pack">
+    <div ref={rootRef} className={cn('space-y-2', className)} data-testid="demo-pack">
       {(ready || running) && (beside || besideHelp) && <div className="space-y-1">{own}</div>}
       {ready ? (
-        <p ref={endRef} tabIndex={-1} role="status" className="flex items-center gap-1.5 text-body text-fg outline-none" data-testid="demo-status">
+        // Said when a run has just ended, not each time the page shows it.
+        <p ref={endRef} tabIndex={-1} role={outcome === 'ready' ? 'status' : undefined} className="flex items-center gap-1.5 text-body text-fg outline-none" data-testid="demo-status">
           <Check className="size-4 shrink-0 text-success" aria-hidden="true" />
           {DEMO_READY}
         </p>
@@ -111,9 +120,20 @@ export function DemoPackSection({
             </Button>
           </div>
           {besideHelp}
-          <p id="demo-pack-help" className="text-body-sm text-muted">
-            {online ? demoHelper({ items, desktop }) : 'Needs a network connection.'}
-          </p>
+          {sharedLine && online ? (
+            <>
+              <p className="text-body-sm text-muted" data-testid="offline-sizes">
+                {sharedLine(demoRemaining(items))}
+              </p>
+              <span id="demo-pack-help" className="sr-only">
+                {demoHelper({ items, desktop })}
+              </span>
+            </>
+          ) : (
+            <p id="demo-pack-help" className="text-body-sm text-muted">
+              {online ? demoHelper({ items, desktop }) : 'Needs a network connection.'}
+            </p>
+          )}
         </div>
       )}
       {showList && <DemoList items={items} running={running} online={online} hadFocus={hadFocus} />}
@@ -178,6 +198,7 @@ function DemoList({
                   className="shrink-0"
                   disabled={running || !online}
                   id={`${id}-retry`}
+                  data-demo-retry=""
                   aria-labelledby={`${id}-retry ${id}`}
                   onClick={(e) => {
                     hadFocus.current = document.activeElement === e.currentTarget;

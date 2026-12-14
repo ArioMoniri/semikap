@@ -17,7 +17,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   server error, no network, browser storage full) and has its own "Try again", which saves only
   that item. A second click while it runs starts nothing new, and both places show the same run.
   The desktop app ships the viewer and runtime, so there it saves the examples only. It uses the
-  existing downloads, with no new network host.
+  existing downloads, with no new network host. In Settings it sits beside "Make available
+  offline", with one line of sizes for both ("Viewer and runtime 77 MB; with all examples 90 MB.");
+  "Manage downloads" says how much is still to download once part of it is saved.
 - **Evaluate › Many models (#192).** A new Evaluate page ranks every model scored on the same
   cases, dataset by dataset: a one-line verdict (Friedman test, Nemenyi groups only when it
   rejects), a table and a rank diagram. Scores per case, how sure the ranking is, pairs of models

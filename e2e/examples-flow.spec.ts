@@ -13,6 +13,10 @@ import { ohifFrame, shippedExampleRow, viewportInk, waitForViewer } from './fixt
  * of this repository. Every download that finishes is the head CT angiogram,
  * whose three files are here; the two images that are not in the repository
  * (CT_Abdo.nii.gz and mni152.nii.gz) are only started, cancelled or failed.
+ * The one exception in the suite is the first test of e2e/demo-pack.spec.ts
+ * ("Save everything for a demo", then offline): it must finish every
+ * download, so the test runner (never the page) fetches those two images
+ * once, checks their SHA-256 and caches them (CI caches the folder).
  * No test says which way up an image is drawn (issue #150).
  *
  * Criterion 12 (offline before the viewer is saved) needs the service worker:

@@ -16,6 +16,7 @@
 import { EXAMPLES, ExampleDownloadError, type DownloadProgress, type Example } from '../fs/examples';
 import { failureText } from '../ui/example-copy';
 import {
+  DOWNLOAD_STOPPED,
   STORAGE_FULL,
   formatMegabytes,
   storageWarning,
@@ -51,7 +52,8 @@ export interface DemoPlan {
 }
 
 export const DEMO_READY = 'Demo ready. Works without a network.';
-export const DEMO_STOPPED = 'Stopped. What was saved is kept.';
+/** The same words "Make available offline" says when it is stopped. */
+export const DEMO_STOPPED = DOWNLOAD_STOPPED;
 
 const RUNTIME_PARTS: readonly PackPart[] = ['runtime', 'foundation'];
 
@@ -95,6 +97,7 @@ export function planDemo(o: {
 
 export const demoTotal = (items: readonly DemoItem[]): number => items.reduce((s, i) => s + i.total, 0);
 const demoDone = (items: readonly DemoItem[]): number => items.reduce((s, i) => s + (i.state === 'saved' ? i.total : Math.min(i.done, i.total)), 0);
+export const demoRemaining = (items: readonly DemoItem[]): number => demoTotal(items) - demoDone(items);
 export const demoReady = (items: readonly DemoItem[]): boolean => items.every((i) => i.state === 'saved');
 
 /** 0 to 1: how much of the demo is on this device. */
@@ -103,12 +106,23 @@ export function demoFraction(items: readonly DemoItem[]): number {
   return total > 0 ? demoDone(items) / total : 1;
 }
 
-/** The line under the button. */
+/** The line under the button: the total, and what is still to download once part of it is kept. */
 export function demoHelper(plan: DemoPlan): string {
-  const size = formatMegabytes(demoTotal(plan.items));
+  const total = demoTotal(plan.items);
+  const left = demoRemaining(plan.items);
+  const amount = left > 0 && left < total ? `${formatMegabytes(total)}, ${size(left)} still to download` : formatMegabytes(total);
   return plan.desktop
-    ? `Saves all examples on this device (${size}). The viewer and model runtime come with the desktop app.`
-    : `Saves the viewer, the model runtime and all examples on this device (${size}). Then it works without a network.`;
+    ? `Saves all examples on this device (${amount}). The viewer and model runtime come with the desktop app.`
+    : `Saves the viewer, the model runtime and all examples on this device (${amount}). Then it works without a network.`;
+}
+
+/**
+ * Settings › Offline use shows "Make available offline" and "Save everything
+ * for a demo" side by side, with one short line for both: what each still
+ * downloads (each button's full sentence is its description for screen readers).
+ */
+export function settingsSizeLine(packLeft: number, demoLeft: number): string {
+  return `Viewer and runtime ${formatMegabytes(packLeft)}; with all examples ${formatMegabytes(demoLeft)}.`;
 }
 
 /** "7.8 MB", "475 KB": the list's sizes, in the units of the helper's total. */
@@ -192,7 +206,8 @@ export async function runDemo(
       set(id, { state: 'stopped' });
       continue;
     }
-    const before = item.kind === 'example' ? 0 : item.done;
+    // What is kept of it already: the bar starts there (an example's saved files, part of the viewer).
+    const before = item.done;
     set(id, { state: 'saving', done: before, failure: undefined });
     const progress = (loaded: number) => {
       if (!o.signal.aborted) set(id, { done: Math.min(item.total, before + loaded) });
@@ -262,10 +277,13 @@ export function demoController(env: DemoEnv, publish: (s: DemoSnapshot) => void)
   };
 
   /** Read the plan again (nothing runs). Failures of the last run stay on their rows. */
+  /** Each read of the plan is numbered: an answer that comes after a later one is dropped. */
+  let reads = 0;
   const load = async (): Promise<void> => {
     if (running) return;
+    const n = ++reads;
     const plan = await env.plan();
-    if (running) return;
+    if (running || n !== reads) return;
     update({ items: plan ? carry(plan.items, snap.items, false) : null, desktop: plan?.desktop ?? false });
   };
 
@@ -274,7 +292,10 @@ export function demoController(env: DemoEnv, publish: (s: DemoSnapshot) => void)
     const c = new AbortController();
     ctl = c;
     running = (async () => {
-      update({ running: true, outcome: null, warning: null });
+      ++reads;
+      // A full run starts every row afresh; "Try again" on one row keeps the others as they were.
+      const fresh = (i: DemoItem): DemoItem => (i.state === 'failed' || i.state === 'stopped' ? { ...i, state: 'waiting', failure: undefined } : i);
+      update({ running: true, outcome: null, warning: null, ...(snap.items && !only ? { items: snap.items.map(fresh) } : {}) });
       let outcome: DemoOutcome = 'stopped';
       try {
         const plan = await env.plan();

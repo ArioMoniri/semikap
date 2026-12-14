@@ -43,7 +43,7 @@ import { InlineMessage } from './ui/Panel';
 import { Progress } from './ui/Progress';
 import { useRememberedOpen } from './ui/useRememberedOpen';
 import { DemoPackSection } from './DemoPackSection';
-import { useDemoPack } from '../lib/offline/useDemoPack';
+import { loadDemoPlan, useDemoPack } from '../lib/offline/useDemoPack';
 
 /** What the status bar says while an example downloads (it adds the per cent). */
 const STATUS_STAGE = 'Downloading example';
@@ -115,7 +115,11 @@ export function ExamplesPanel({ onOpenPanel }: { onOpenPanel?(p: 'run' | 'segmen
 
   const current = openExampleOf(volume, model);
 
-  const refresh = useCallback(async () => setSaved(await savedExampleFiles()), []);
+  const refresh = useCallback(async () => {
+    setSaved(await savedExampleFiles());
+    // "Save everything for a demo" reads the same files: a delete here makes it "not ready" again.
+    void loadDemoPlan();
+  }, []);
   // "Save everything for a demo" saved examples: the rows read their files again when it ends.
   const examplesVersion = useDemoPack((s) => s.examplesVersion);
   const demoRunning = useDemoPack((s) => s.running);
