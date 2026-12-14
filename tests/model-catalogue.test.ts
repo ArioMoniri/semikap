@@ -9,6 +9,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { catalogueDownloadBytes, catalogueFileUrl, catalogueModel, MODEL_CATALOGUE } from '../src/lib/catalogue/models';
+import { formatBytes } from '../src/lib/ui/format';
 
 const webCsp = readFileSync('index.html', 'utf8').match(/http-equiv="Content-Security-Policy"\s+content="([^"]+)"/)?.[1] ?? '';
 const desktopCsp = (JSON.parse(readFileSync('src-tauri/tauri.conf.json', 'utf8')) as { app: { security: { csp: string } } }).app.security.csp;
@@ -96,5 +97,22 @@ describe('model catalogue', () => {
       expect(m.citation.length).toBeGreaterThan(40);
       expect(m.limitations).toMatch(/research/i);
     }
+  });
+
+  it('says it in plain words: no command names, run counts or TTA, and no size other than the pinned one', () => {
+    for (const m of MODEL_CATALOGUE) {
+      for (const text of [m.name, m.summary, m.limitations]) {
+        expect(text).not.toMatch(/nnUNetv2_predict|runs per patch|TTA/);
+        // The sheet says the size from the pins (formatBytes of catalogueDownloadBytes); the texts give none of their own.
+        expect(text).not.toMatch(/\d\s*[MG]B/);
+      }
+    }
+    expect(formatBytes(catalogueDownloadBytes(catalogueModel('nnunet_liver_lits_ens5')!))).toBe('595.1 MB');
+    expect(formatBytes(catalogueDownloadBytes(catalogueModel('nnunet_liver_lits')!))).toBe('119.0 MB');
+    // The changelog gives the same sizes.
+    const unreleased = readFileSync('CHANGELOG.md', 'utf8').split('## [0.17.0]')[0]!;
+    expect(unreleased).toContain('595.1 MB');
+    expect(unreleased).toContain('119.0 MB');
+    expect(unreleased).not.toMatch(/625 MB|125 MB/);
   });
 });

@@ -23,7 +23,12 @@ export interface InferenceInputs {
   /** The model's ONNX bytes; for an ensemble, member 1's (the members run from `memberBytes`). */
   modelBytes: Bytes;
   manifest: ModelManifest;
-  /** Ensemble manifests: every member's ONNX bytes, in `manifest.ensemble.members` order. */
+  /**
+   * Ensemble manifests: every member's ONNX bytes, in `manifest.ensemble.members` order.
+   * Copied to the worker (structured clone), not transferred: the caller's store keeps these
+   * buffers for the next run, and transferring would empty them there; a copy made to be
+   * transferred would cost the same as the clone.
+   */
   memberBytes?: Bytes[];
   /** Ensemble manifests: turn the manifest's mirror TTA off (false) or on (true); default as the manifest says. */
   ensembleTta?: boolean;
@@ -217,12 +222,17 @@ async function sha256Hex(bytes: Bytes): Promise<string> {
  * runtime): every member's bytes are checked against the manifest's SHA-256
  * before any is loaded; the sessions are released after the run, also when it
  * fails. Messages name members by number only.
+ *
+ * Every member runs on the same provider: member 1 picks it, the others are
+ * pinned to it. When one of them lands elsewhere anyway (a model WebGPU cannot
+ * run), the whole ensemble falls back to wasm; when even that splits them, the
+ * run stops. The run reports that one provider.
  */
 async function runEnsemble(
   inputs: InferenceInputs,
   pre: ReturnType<typeof preparePreprocessing>,
   onFraction: (f: number) => void
-): Promise<{ mask: Bytes; dims: [number, number, number]; session: CreatedSession; loadMs: number }> {
+): Promise<{ mask: Bytes; dims: [number, number, number]; session: Pick<CreatedSession, 'provider' | 'attempted' | 'nativeError'>; loadMs: number }> {
   const spec = inputs.manifest.ensemble!;
   const inf = inputs.manifest.inference;
   if (inf.type !== 'sliding_window') throw new Error('An ensemble runs with a sliding window.');
@@ -238,20 +248,65 @@ async function runEnsemble(
   const t0 = performance.now();
   const ep = inputs.manifest.preferredEP ?? 'auto';
   const total = bytes.reduce((s, b) => s + b.byteLength, 0);
-  const created: CreatedSession[] = [];
+  // Every session made for this run, and those released already: the rest are released at the end, also when it fails.
+  const made: CreatedSession[] = [];
+  const released = new Set<CreatedSession>();
+  const make = async (b: Bytes, provider: 'auto' | Provider, native: boolean) => {
+    const c = await createSession(b, provider, { native });
+    made.push(c);
+    return c;
+  };
+  const releaseAll = async (cs: readonly CreatedSession[]) => {
+    // A release that fails (already released, a lost GPU device) must not fail the run.
+    for (const c of cs) {
+      if (released.has(c)) continue;
+      released.add(c);
+      await c.session.release?.().catch(() => {});
+    }
+  };
+  /** Member 1 on `provider`, then every other member pinned to the provider member 1 got. */
+  const loadAll = async (provider: 'auto' | Provider, native: boolean): Promise<CreatedSession[]> => {
+    const out = [await make(bytes[0]!, provider, native)];
+    const got = out[0]!.provider;
+    for (let i = 1; i < bytes.length; i++) {
+      out.push(await make(bytes[i]!, got, got === 'native'));
+      if (out[i]!.provider !== got) break;
+    }
+    return out;
+  };
+  const providersOf = (cs: readonly CreatedSession[]) => [...new Set(cs.map((c) => c.provider))];
+  const notOneRuntime = (ps: readonly string[]) => new Error(`The models of this ensemble could not all run on the same runtime (${ps.join(', ')}), so it did not run.`);
   let first: CreatedSession;
   let members: EnsembleMemberSource;
+  let loaded: CreatedSession[];
   try {
     if (total <= ENSEMBLE_PRELOAD_MAX_BYTES) {
-      for (const b of bytes) created.push(await createSession(b, ep, { native: true }));
-      first = created[0]!;
-      members = preloadedMembers(created.map((c) => c.session));
+      loaded = await loadAll(ep, true);
+      const ps = providersOf(loaded);
+      if (ps.length > 1) {
+        // One member fell back to another provider: the whole ensemble falls back, to wasm, so
+        // every member runs on the same one; if even that splits them, the run stops.
+        await releaseAll(loaded);
+        loaded = await loadAll('wasm', false);
+        if (loaded.length !== bytes.length || providersOf(loaded).length > 1 || loaded[0]!.provider !== 'wasm') throw notOneRuntime(ps);
+      }
+      first = loaded[0]!;
+      members = preloadedMembers(loaded.map((c) => c.session));
     } else {
       // One member at a time, on the provider the first one got, so the members agree.
-      first = await createSession(bytes[0]!, ep, { native: true });
-      await first.session.release?.().catch(() => {});
+      first = await make(bytes[0]!, ep, true);
+      await releaseAll([first]);
       const provider = first.provider;
-      members = sequentialMembers(bytes.length, async (i) => (await createSession(bytes[i]!, provider, { native: provider === 'native' })).session);
+      members = sequentialMembers(bytes.length, async (i) => {
+        const c = await make(bytes[i]!, provider, provider === 'native');
+        if (c.provider !== provider) {
+          await releaseAll([c]);
+          throw notOneRuntime([provider, c.provider]);
+        }
+        // sequentialMembers releases it after its turn.
+        released.add(c);
+        return c.session;
+      });
     }
     const loadMs = performance.now() - t0;
     const tta = inputs.ensembleTta ?? spec.tta === 'mirror';
@@ -261,10 +316,12 @@ async function runEnsemble(
       tta: tta ? 'mirror' : null,
       onProgress: onFraction,
     });
-    return { mask: sw.mask, dims: sw.dims, session: first, loadMs };
+    // The provider of the ensemble as a whole (every member ran on it), and every provider tried for any member.
+    const attempted = [...new Set(made.flatMap((c) => c.attempted))];
+    const session = { provider: first.provider, attempted, ...(first.nativeError ? { nativeError: first.nativeError } : {}) };
+    return { mask: sw.mask, dims: sw.dims, session, loadMs };
   } finally {
-    // A release that fails (already released, a lost GPU device) must not fail the run.
-    for (const c of created) await c.session.release?.().catch(() => {});
+    await releaseAll(made);
   }
 }
 

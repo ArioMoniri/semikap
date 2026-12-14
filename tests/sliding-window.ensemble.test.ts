@@ -243,3 +243,46 @@ describe('flipPatch', () => {
     expect(Array.from(flipPatch(src, new Float32Array(24), ...P, 4).subarray(0, 6))).toEqual([18, 19, 20, 21, 22, 23]);
   });
 });
+
+describe('summation order (the byte-for-byte claim against v0.16.2)', () => {
+  // Member by member, each member's mirror variants in the order 0..7, in float32, then one
+  // multiply by 1 / (members × variants). The values are chosen so that float32 rounding gives
+  // another sum for the variants reversed and for the members reversed.
+  const P: [number, number, number] = [3, 3, 2];
+  const V = [
+    [2 ** 26, 3, -(2 ** 26), 5, 7, 1, 9, 2],
+    [1, 2 ** 25, 3, -(2 ** 25), 11, 1, 13, 1],
+  ];
+  const sum = (members: number[], variants: number[]) => {
+    let a = 0;
+    for (const m of members) for (const v of variants) a = Math.fround(a + V[m]![v]!);
+    return a;
+  };
+  const ORDER = [0, 1, 2, 3, 4, 5, 6, 7];
+  // The volume is the patch, voxel i holding i: the first voxel a model is given says which flip it got.
+  const vol = Float32Array.from({ length: P[0] * P[1] * P[2] }, (_, i) => i);
+  const flipOf = (first: number) => ORDER.find((f) => (f & 1 ? 2 : 0) + 3 * ((f & 2 ? 2 : 0) + 3 * (f & 4 ? 1 : 0)) === first)!;
+
+  it('is member by member, then mirror variant 0..7, as v0.16.2 adds them', async () => {
+    const expected = sum([0, 1], ORDER);
+    expect(expected).not.toBe(sum([0, 1], [...ORDER].reverse()));
+    expect(expected).not.toBe(sum([1, 0], ORDER));
+    const seen: number[][] = [[], []];
+    const members = [0, 1].map(() => fakeSession(2, () => 0).session).map((s, m) => ({
+      ...s,
+      run: async (feeds: Feeds) => {
+        const flip = flipOf(feeds.x!.data[0]!);
+        seen[m]!.push(flip);
+        const n = vol.length;
+        return { y: { data: new Float32Array(2 * n).fill(V[m]![flip]!), dims: [1, 2, P[2], P[1], P[0]] } };
+      },
+    }));
+    const ens = await slidingWindowEnsembleScores(preloadedMembers(members as never), vol, P, { patch: P, overlap: 0, aggregation: 'logit-mean', tta: 'mirror' });
+    expect(seen).toEqual([ORDER, ORDER]);
+    // The same blend of one model whose output is that sum / 16 (exact: a power of two).
+    const one = fakeSession(2, () => expected / 16).session;
+    const single = await slidingWindowScores(one as never, vol, P, { patch: P, overlap: 0 });
+    expect(Array.from(ens.sums)).toEqual(Array.from(single.sums));
+    expect(Array.from(ens.weights)).toEqual(Array.from(single.weights));
+  });
+});

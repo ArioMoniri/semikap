@@ -14,9 +14,11 @@ import type { InferenceApi, InferenceInputs } from '../src/workers/inference.wor
 
 const h = vi.hoisted(() => ({
   api: null as unknown as InferenceApi,
-  created: [] as Array<{ bytes: Uint8Array; opts: unknown; released: number }>,
-  ensembleCalls: [] as Array<{ count: number; opts: Record<string, unknown> }>,
+  created: [] as Array<{ bytes: Uint8Array; ep: unknown; opts: unknown; released: number; provider: string }>,
+  ensembleCalls: [] as Array<{ count: number; opts: Record<string, unknown>; acquired: number[] }>,
   swFail: false,
+  /** The provider a member's session gets, by its first byte (and the provider asked for); else the one asked for ('auto': 'native'). */
+  providerOf: {} as Record<number, string | ((ep: string) => string)>,
 }));
 
 vi.mock('comlink', () => ({ expose: (a: InferenceApi) => (h.api = a) }));
@@ -26,8 +28,10 @@ vi.mock('../src/lib/inference/preprocess', () => ({
 }));
 
 vi.mock('../src/lib/inference/ort', () => ({
-  createSession: async (bytes: Uint8Array, _ep: unknown, opts: unknown) => {
-    const rec = { bytes, opts, released: 0 };
+  createSession: async (bytes: Uint8Array, ep: string, opts: unknown) => {
+    const given = h.providerOf[bytes[0]!];
+    const provider = typeof given === 'function' ? given(ep) : (given ?? (ep === 'auto' ? 'native' : ep));
+    const rec = { bytes, ep, opts, released: 0, provider };
     h.created.push(rec);
     return {
       session: {
@@ -37,8 +41,8 @@ vi.mock('../src/lib/inference/ort', () => ({
           rec.released++;
         },
       },
-      provider: 'native',
-      attempted: ['native'],
+      provider,
+      attempted: [provider],
     };
   },
 }));
@@ -46,9 +50,25 @@ vi.mock('../src/lib/inference/ort', () => ({
 vi.mock('../src/lib/inference/sliding-window', () => ({
   manifestWindowOptions: () => ({ patch: [2, 2, 2], overlap: 0.5, padding: { mode: 'constant', value: 0 } }),
   preloadedMembers: (sessions: unknown[]) => ({ count: sessions.length, acquire: async (i: number) => sessions[i] }),
-  sequentialMembers: (count: number) => ({ count, acquire: async () => null }),
-  slidingWindowEnsembleInference: async (members: { count: number }, _d: Float32Array, dims: [number, number, number], opts: Record<string, unknown>) => {
-    h.ensembleCalls.push({ count: members.count, opts });
+  sequentialMembers: (count: number, load: (i: number) => Promise<{ release?: () => Promise<void> }>) => ({
+    count,
+    acquire: load,
+    release: async (_i: number, s: { release?: () => Promise<void> }) => s.release?.(),
+  }),
+  slidingWindowEnsembleInference: async (
+    members: { count: number; acquire(i: number): Promise<unknown>; release?(i: number, s: unknown): Promise<void> },
+    _d: Float32Array,
+    dims: [number, number, number],
+    opts: Record<string, unknown>
+  ) => {
+    const call = { count: members.count, opts, acquired: [] as number[] };
+    h.ensembleCalls.push(call);
+    // As the real one: each member acquired (and released) in order, on the first patch.
+    for (let i = 0; i < members.count; i++) {
+      const s = await members.acquire(i);
+      call.acquired.push(i);
+      await members.release?.(i, s);
+    }
     if (h.swFail) throw new Error('boom');
     return { mask: new Uint8Array(dims[0] * dims[1] * dims[2]).fill(1), dims, numClasses: 2 };
   },
@@ -90,6 +110,7 @@ describe('inference worker: ensembles', () => {
     h.created.length = 0;
     h.ensembleCalls.length = 0;
     h.swFail = false;
+    h.providerOf = {};
   });
 
   it('loads every member (native runtime first), runs the ensemble with the manifest settings and releases every session', async () => {
@@ -137,5 +158,65 @@ describe('inference worker: ensembles', () => {
     bad.memberBytes![0] = new Uint8Array([7]);
     const err = (await h.api.run(bad, () => {}).catch((e: Error) => e)) as Error;
     expect(err.message).not.toMatch(/fold0/);
+  });
+
+  /** Members whose bytes report this size, without allocating it. */
+  function large(inp: InferenceInputs, each: number): InferenceInputs {
+    for (const b of inp.memberBytes!) Object.defineProperty(b, 'byteLength', { value: each });
+    return inp;
+  }
+
+  it('over 1 GiB: one member at a time, each on the provider member 1 got, and every session released', async () => {
+    const r = await h.api.run(large(inputs(), 400 * 1024 * 1024), () => {});
+    // Member 1 once to find the provider (released before the run), then each member per patch.
+    expect(h.created.map((c) => c.bytes[0])).toEqual([1, 1, 2, 3]);
+    expect(h.created[0]!.released).toBe(1);
+    expect(h.created.slice(1).map((c) => c.ep)).toEqual(['native', 'native', 'native']);
+    expect(h.ensembleCalls[0]!.acquired).toEqual([0, 1, 2]);
+    expect(h.created.every((c) => c.released === 1)).toBe(true);
+    expect(r.provider).toBe('native');
+  });
+
+  it('up to 1 GiB: all members loaded first, members 2.. pinned to the provider member 1 got', async () => {
+    h.providerOf = { 1: 'webgpu' };
+    const r = await h.api.run(inputs(), () => {});
+    expect(h.created.map((c) => c.ep)).toEqual(['auto', 'webgpu', 'webgpu']);
+    expect(h.created.map((c) => c.provider)).toEqual(['webgpu', 'webgpu', 'webgpu']);
+    // Preloaded: no session is made again during the run.
+    expect(h.created).toHaveLength(3);
+    expect(r.provider).toBe('webgpu');
+    expect(r.attempted).toEqual(['webgpu']);
+  });
+
+  it('a member that falls back to another provider: the whole ensemble falls back to wasm', async () => {
+    // Member 1 on WebGPU, member 3 cannot: it lands on wasm. All three then run on wasm.
+    h.providerOf = { 1: (ep) => (ep === 'wasm' ? 'wasm' : 'webgpu'), 3: 'wasm' };
+    const r = await h.api.run(inputs(), () => {});
+    expect(r.provider).toBe('wasm');
+    const last = h.created.slice(-3);
+    expect(last.map((c) => [c.bytes[0], c.ep])).toEqual([
+      [1, 'wasm'],
+      [2, 'wasm'],
+      [3, 'wasm'],
+    ]);
+    expect(r.attempted).toEqual(['webgpu', 'wasm']);
+    expect(h.created.every((c) => c.released === 1)).toBe(true);
+    expect(h.ensembleCalls).toHaveLength(1);
+  });
+
+  it('members that cannot all run on one provider: the run fails, plainly, and nothing is left loaded', async () => {
+    h.providerOf = { 1: 'webgpu', 2: 'webnn' };
+    // Even on wasm member 2 lands elsewhere.
+    const err = (await h.api.run(inputs({ manifest: { ...inputs().manifest, preferredEP: 'wasm' } }), () => {}).catch((e: Error) => e)) as Error;
+    expect(err.message).toBe('The models of this ensemble could not all run on the same runtime (webgpu, webnn), so it did not run.');
+    expect(h.created.every((c) => c.released === 1)).toBe(true);
+    expect(h.ensembleCalls).toHaveLength(0);
+  });
+
+  it('over 1 GiB, a member that lands on another provider than member 1 stops the run plainly', async () => {
+    h.providerOf = { 1: 'webgpu', 2: 'wasm' };
+    const err = (await h.api.run(large(inputs(), 400 * 1024 * 1024), () => {}).catch((e: Error) => e)) as Error;
+    expect(err.message).toBe('The models of this ensemble could not all run on the same runtime (webgpu, wasm), so it did not run.');
+    expect(h.created.every((c) => c.released === 1)).toBe(true);
   });
 });

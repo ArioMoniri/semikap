@@ -22,9 +22,11 @@ const foldSha = folds.map(sha);
 
 const files = new Map<string, Bytes>();
 const deleted: string[] = [];
+/** Files browser storage refuses to keep (a full quota): cacheModel returns as it does then, without the file. */
+const refused = new Set<string>();
 vi.mock('../src/lib/fs/opfs', () => ({
   cacheModel: vi.fn(async (b: Bytes) => {
-    files.set(sha(b), b);
+    if (!refused.has(sha(b))) files.set(sha(b), b);
     return { hash: sha(b) };
   }),
   cachePathologyModel: vi.fn(async () => true),
@@ -100,6 +102,7 @@ describe('catalogue models in Library', () => {
     mem.clear();
     files.clear();
     deleted.length = 0;
+    refused.clear();
   });
 
   it('an ensemble is one entry under its run identity, its members kept by their own SHA-256', async () => {
@@ -180,5 +183,55 @@ describe('catalogue models in Library', () => {
     expect(e.intendedUse).toBe('Research.');
     const r = await loadTaskModel('local', foldSha[0]!);
     expect(r.kind === 'loaded' && r.model.members).toBeUndefined();
+  });
+
+  it('the ONNX check runs on every member: one that fails is on the Library card', async () => {
+    const broken = [folds[0]!, new TextEncoder().encode('this is not an ONNX model') as Bytes, folds[2]!];
+    const shas = broken.map(sha);
+    const dg = sha(`${shas.join('\n')}\ntta=mirror`);
+    const manifest = parseManifest({
+      ...base,
+      ensemble: { members: shas.map((s, i) => ({ id: `fold${i}`, sha256: s })), aggregation: 'logit-mean', tta: 'mirror' },
+    });
+    await addCatalogueModel('local', { entry: entryOf('ensemble'), manifest, files: broken, hash: dg });
+    const v = getEntry('local', dg)!.validation;
+    // Member 1 alone passes: the card says "Problems found" for member 2's.
+    expect(v.ok).toBe(false);
+    expect(v.errorCount).toBeGreaterThan(0);
+    expect(row('local', dg).check).toBe('failed');
+  });
+
+  it('members with other inputs or outputs than member 1 are a problem on the card', async () => {
+    const other = new Uint8Array(readFileSync('examples/threshold_seg.onnx')) as Bytes;
+    const mixed = [folds[0]!, other];
+    const shas = mixed.map(sha);
+    const dg = sha(`${shas.join('\n')}\ntta=mirror`);
+    const manifest = parseManifest({
+      ...base,
+      ensemble: { members: shas.map((s, i) => ({ id: `fold${i}`, sha256: s })), aggregation: 'logit-mean', tta: 'mirror' },
+    });
+    await addCatalogueModel('local', { entry: entryOf('ensemble'), manifest, files: mixed, hash: dg });
+    const v = getEntry('local', dg)!.validation;
+    expect(v).toMatchObject({ ok: false, errorCount: 1 });
+  });
+
+  it('a member browser storage will not keep: nothing is added, and the members kept for it are removed again', async () => {
+    refused.add(foldSha[1]!);
+    await expect(addCatalogueModel('local', ensemble)).rejects.toThrow(
+      'This browser could not keep all the models of this ensemble (its storage may be full), so it was not added.'
+    );
+    expect(getEntry('local', digest)).toBeNull();
+    expect([...files.keys()]).toEqual([]);
+    for (const s of foldSha) expect(profileModelHashes('local')).not.toContain(s);
+  });
+
+  it('cleaning up after a refused member keeps a file the profile already used', async () => {
+    await addCatalogueModel('local', single);
+    refused.add(foldSha[2]!);
+    await expect(addCatalogueModel('local', ensemble)).rejects.toThrow(/could not keep all the models/);
+    expect(getEntry('local', digest)).toBeNull();
+    expect([...files.keys()]).toEqual([foldSha[0]]);
+    expect(profileModelHashes('local')).toContain(foldSha[0]);
+    expect((await loadTaskModel('local', foldSha[0]!)).kind).toBe('loaded');
   });
 });

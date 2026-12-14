@@ -77,3 +77,13 @@ test('the 5-fold ensemble: summary shown, a network of the wrong size refused, n
   await expect(library(page).getByText('No models yet')).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+test('an ensemble manifest chosen from files is refused: it comes from Download', async ({ page }) => {
+  await page.goto('/#/library/models');
+  await library(page).getByTestId('library-add').click();
+  const sheet = addModelSheet(page);
+  await expect(sheet).toBeVisible();
+  await sheet.getByTestId('model-files').setInputFiles(['e2e/fixtures/catalogue/nnunet_liver_lits_ens5.json', 'tests/fixtures/onnx/ens_fold0.onnx']);
+  await expect(sheet.getByText('This is an ensemble of several models. Add it from Add a model › Download.')).toBeVisible();
+  await expect(sheet.getByTestId('add-model-save')).toBeDisabled();
+});

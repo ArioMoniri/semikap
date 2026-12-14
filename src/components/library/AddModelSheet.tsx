@@ -522,7 +522,7 @@ function SheetBody({ req }: { req: AddModelRequest }) {
               <optgroup label="Segmentation (catalogue)">
                 {MODEL_CATALOGUE.map((m) => (
                   <option key={m.id} value={`${CATALOGUE_PREFIX}${m.id}`}>
-                    {m.name} · {formatBytes(catalogueDownloadBytes(m))} · CC-BY-4.0
+                    {m.name} · {formatBytes(catalogueDownloadBytes(m))} · {m.license}
                   </option>
                 ))}
               </optgroup>

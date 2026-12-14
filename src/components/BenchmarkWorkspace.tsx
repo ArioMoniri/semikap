@@ -17,6 +17,7 @@ import { memo, useCallback, useEffect, useId, useMemo, useState, type ReactNode 
 import * as Comlink from 'comlink';
 import { Crosshair, Download, Play, Printer, Trash2, Upload, X } from 'lucide-react';
 import { useAppStore, type VolumeRecord } from '../lib/state/store';
+import { runModelOf } from '../lib/inference/run-inputs';
 import { useBenchmarkStore, type ReferenceSnapshot } from '../lib/state/benchmarkStore';
 import { ohifBridge } from '../lib/ohif/instance';
 import { resampleLabelsToGeometry } from '../lib/ohif/bridge-core';
@@ -1019,11 +1020,8 @@ export function BenchmarkWorkspace({
         profileId: profileId!,
         datasetName: reference.label,
         task: 'segmentation',
-        model: {
-          name: model?.manifest.name ?? 'current-model',
-          version: model?.manifest.version ?? 'unknown',
-          sha256: model?.hash ?? '',
-        },
+        // The run's identity: an ensemble run without its mirror TTA is another model than one with it.
+        model: runModelOf(model, runMeta?.model) ?? { name: 'current-model', version: 'unknown', sha256: '' },
         case: {
           caseId: volume?.name ?? 'current-case',
           imageName: volume?.name ?? 'current-case',

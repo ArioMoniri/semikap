@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import type { RuntimeTimings } from '../benchmark/runtime-log';
 import type { NativeOrtStatus } from '../inference/native-backend';
+import type { RecordedRun } from '../inference/run-inputs';
 import type {
   BackendInfo,
   Bytes,
@@ -64,6 +65,12 @@ export interface RunMeta {
   startedAt: string;
   /** Time per stage of the run (absent before the run finishes). */
   timings?: RuntimeTimings;
+  /**
+   * The identity the run's result is recorded under (src/lib/inference/run-inputs.ts): an
+   * ensemble run without its mirror TTA is another model than one with it, in Score, Export
+   * and Details too.
+   */
+  model?: RecordedRun;
 }
 
 interface AppState {

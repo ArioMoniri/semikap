@@ -20,8 +20,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   before it loads them, so a model cannot make the app read a file from disk.
 - **Model catalogue with the 5-fold nnU-Net liver model and mirror test-time augmentation
   (#192).** Ported from 0.16.2. Library › Add a model › Download now also lists the nnU-Net v2
-  liver and lesion model (Zenodo 11582728): one fold (about 125 MB), or all five folds as an
-  ensemble (about 625 MB). The ensemble runs the way nnU-Net runs it: on each patch every fold
+  liver and lesion model (Zenodo 11582728): one fold (119.0 MB), or all five folds as an
+  ensemble (595.1 MB). The ensemble runs the way nnU-Net runs it: on each patch every fold
   also sees the 7 mirrored copies of the patch, each output is flipped back, and the outputs are
   averaged before the patches are blended. Review › Run has a switch to turn the mirroring off
   for a faster run; such a run is recorded as a different model. The files come from

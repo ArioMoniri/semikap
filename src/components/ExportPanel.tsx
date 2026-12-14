@@ -5,6 +5,7 @@ import { gzipBytes, writeNifti1Uint8 } from '../lib/export/nifti';
 import { useLabelSchemaStore } from '../lib/labels/store';
 import { maskExportName } from '../lib/export/filenames';
 import { buildReproducibilityBundle, bundleToBytes } from '../lib/export/repro';
+import { runModelOf } from '../lib/inference/run-inputs';
 import { saveBytes } from '../lib/fs/filesystem';
 import { appendAudit } from '../lib/fs/audit';
 import { ohifBridge } from '../lib/ohif/instance';
@@ -136,6 +137,8 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
   const volume = useAppStore((s) => s.volume);
   const model = useAppStore((s) => s.model);
   const runMeta = useAppStore((s) => s.runMeta);
+  /** The identity the latest run is recorded under (an ensemble with or without its mirror TTA). */
+  const ran = useMemo(() => runModelOf(model, runMeta?.model), [model, runMeta]);
   const segmentations = useAppStore((s) => s.segmentations);
   const pushError = useAppStore((s) => s.pushError);
   const labelSchema = useLabelSchemaStore((s) => s.schema);
@@ -244,8 +247,8 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
           message: `Exported mask ${suggested} (${meta.dims.join('×')}, ${(bytes.byteLength / 1024).toFixed(1)} KB)`,
           details: {
             segmentation: segLabel,
-            model: model?.manifest.name,
-            modelHash: model?.hash,
+            model: ran?.name,
+            modelHash: ran?.sha256,
             dims: meta.dims,
             spacing: meta.spacing,
           },
@@ -256,7 +259,7 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
     } finally {
       setBusy(null);
     }
-  }, [segmentationId, segLabel, seriesNameOf, modelOf, model, pushError]);
+  }, [segmentationId, segLabel, seriesNameOf, modelOf, ran, pushError]);
 
   // Colours and codes of the labels: from the label list a segment was made
   // from, else by name in the active list, else the colours the model declares.
@@ -299,7 +302,7 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
         await appendAudit({
           kind: 'export',
           message: `Saved labels file ${suggested} (${file.labels.length} labels)`,
-          details: { segmentation: segLabel, model: model?.manifest.name, modelHash: model?.hash, labels: file.labels.length },
+          details: { segmentation: segLabel, model: ran?.name, modelHash: ran?.sha256, labels: file.labels.length },
         });
       }
     } catch (e) {
@@ -307,7 +310,7 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
     } finally {
       setBusy(null);
     }
-  }, [segmentationId, segLabel, seriesNameOf, modelOf, model, detailsOf, pushError]);
+  }, [segmentationId, segLabel, seriesNameOf, modelOf, ran, detailsOf, pushError]);
 
   // A NIfTI / NRRD source is shown as a DICOM series TAMIAS converted (UIDs
   // derived from the file). DICOM-SEG references that series, so offer it
@@ -355,13 +358,13 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
         await appendAudit({
           kind: 'export',
           message: `Exported DICOM-SEG ${suggested} for "${segLabel}"`,
-          details: { segmentation: segLabel, model: model?.manifest.name, modelHash: model?.hash },
+          details: { segmentation: segLabel, model: ran?.name, modelHash: ran?.sha256 },
         });
       }
     } catch (e) {
       pushError(`DICOM-SEG export failed: ${(e as Error).message}`);
     }
-  }, [segmentationId, segLabel, seriesNameOf, table, modelOf, model, pushError]);
+  }, [segmentationId, segLabel, seriesNameOf, table, modelOf, ran, pushError]);
 
   const handleExportRepro = useCallback(async () => {
     if (!result || !volume || !model) return;
@@ -374,6 +377,9 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
         inputBytes: volume.source?.bytes ?? new TextEncoder().encode(idcRef),
         modelManifest: model.manifest,
         modelBytes: model.bytes,
+        // Ensembles: every member, and whether this run used mirror TTA.
+        ...(model.members ? { members: model.members } : {}),
+        ...(runMeta?.model?.modelHash === model.hash && runMeta.model.tta !== undefined ? { tta: runMeta.model.tta } : {}),
         result,
         provider: runMeta?.provider ?? 'unknown',
         attempted: runMeta?.attempted ?? [],
@@ -387,7 +393,7 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
         await appendAudit({
           kind: 'export',
           message: `Saved run details ${suggested}`,
-          details: { model: model.manifest.name, modelHash: model.hash },
+          details: { model: ran?.name, modelHash: ran?.sha256 },
         });
       }
     } catch (e) {
@@ -395,7 +401,7 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
     } finally {
       setBusy(null);
     }
-  }, [result, volume, model, runMeta, baseName, modelTag, pushError]);
+  }, [result, volume, model, runMeta, ran, baseName, modelTag, pushError]);
 
   useEffect(() => {
     if (result) {
@@ -403,8 +409,8 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
         kind: 'inference',
         message: `Inference complete in ${(result.elapsedMs / 1000).toFixed(2)}s`,
         details: {
-          model: model?.manifest.name,
-          modelHash: model?.hash,
+          model: ran?.name,
+          modelHash: ran?.sha256,
           provider: runMeta?.provider,
           attempted: runMeta?.attempted,
           dims: result.dims,

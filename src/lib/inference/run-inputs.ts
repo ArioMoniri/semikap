@@ -50,3 +50,53 @@ export async function modelRunIdentity(model: RunnableModel, opts: { tta?: boole
     sha256: asAdded ? model.hash : await sha256Hex(ensembleDigestInput(spec, tta)),
   };
 }
+
+/** The name, version and SHA-256 a result is recorded under. */
+export interface RunIdentity {
+  name: string;
+  version: string;
+  sha256: string;
+}
+
+/**
+ * What a Review run keeps with its result (store `runMeta.model`): the identity it is recorded
+ * under, the Library model it ran (`modelHash`, to tell a kept run from another model's) and,
+ * for an ensemble, whether its mirror TTA ran.
+ */
+export interface RecordedRun extends RunIdentity {
+  modelHash: string;
+  tta?: boolean;
+}
+
+/** The {@link RecordedRun} of a run of `model` with the given TTA choice. */
+export async function recordedRun(model: RunnableModel, opts: { tta?: boolean } = {}): Promise<RecordedRun> {
+  const spec = model.manifest.ensemble;
+  const id = await modelRunIdentity(model, opts);
+  return { ...id, modelHash: model.hash, ...(spec ? { tta: opts.tta ?? spec.tta === 'mirror' } : {}) };
+}
+
+/**
+ * The identity a result of `model` is recorded under (Evaluate › Score, Export, Details): the
+ * kept run's when it was a run of this model, else the model as added (an ensemble with the
+ * TTA its manifest asks for).
+ */
+export function runModelOf(model: Pick<RunnableModel, 'manifest' | 'hash'> | null, recorded: RecordedRun | null | undefined): RunIdentity | null {
+  if (!model) return null;
+  if (recorded && recorded.modelHash === model.hash) return { name: recorded.name, version: recorded.version, sha256: recorded.sha256 };
+  const spec = model.manifest.ensemble;
+  return {
+    name: spec ? ensembleRunName(model.manifest, spec.tta === 'mirror') : model.manifest.name,
+    version: model.manifest.version,
+    sha256: model.hash,
+  };
+}
+
+/**
+ * Review › Run's mirror TTA switch for `model`: undefined when its manifest has no mirror TTA;
+ * otherwise the reader's choice when it was made for this model, else on (the manifest's
+ * default), so choosing another model starts from that model's default.
+ */
+export function ttaFor(choice: { hash: string; on: boolean } | null, model: Pick<RunnableModel, 'manifest' | 'hash'> | null): boolean | undefined {
+  if (model?.manifest.ensemble?.tta !== 'mirror') return undefined;
+  return choice && choice.hash === model.hash ? choice.on : true;
+}

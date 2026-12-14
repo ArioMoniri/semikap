@@ -61,7 +61,7 @@ import { logReadFailure, logRun, type RuntimeTimings } from './runtime-log';
 import { count } from '../ui/format';
 import { watchWorker } from '../diagnostics/crash-log';
 import { useBenchmarkStore } from '../state/benchmarkStore';
-import { modelRunIdentity, modelRunInputs } from '../inference/run-inputs';
+import { modelRunIdentity, modelRunInputs, type RunIdentity } from '../inference/run-inputs';
 
 interface LoadedModel {
   hash: string;
@@ -71,6 +71,8 @@ interface LoadedModel {
   manifest: ModelManifest;
   /** Ensembles: the members, in manifest order. */
   members?: Bytes[];
+  /** The identity its records and runtime log name (an ensemble: its run identity). */
+  ref: RunIdentity;
   /** The saved label mapping the run applies, or null. */
   mapping: BatchMapping | null;
   /** What the records say about it: absent when none was applied. */
@@ -183,7 +185,7 @@ async function infer(
   const noop = Comlink.proxy((_e: InferenceProgressEvent) => {});
   const at = new Date().toISOString();
   const t0 = performance.now();
-  const ref = model.manifest.ensemble ? await modelRunIdentity(model) : { name: model.name, version: model.version, sha256: model.hash };
+  const ref = model.ref;
   const voxelCount = image.dims[0] * image.dims[1] * image.dims[2];
   try {
     const { mask, dims, spacing, result: res } = await runOnImage((inputs) => api.run(inputs, noop), image, model, model.mapping);
@@ -303,7 +305,9 @@ async function pairModel(
     bytes = cached.bytes;
     manifest = profileManifest(profileId, hash, cached.meta.manifest);
   }
-  return { hash, name: manifest.name, version: manifest.version, bytes, ...(members ? { members } : {}), manifest: manifest as LoadedModel['manifest'], mapping: null };
+  const runnable = { hash, bytes, manifest, ...(members ? { members } : {}) };
+  const ref = manifest.ensemble ? await modelRunIdentity(runnable) : { name: manifest.name, version: manifest.version, sha256: hash };
+  return { hash, name: manifest.name, version: manifest.version, bytes, ...(members ? { members } : {}), ref, manifest: manifest as LoadedModel['manifest'], mapping: null };
 }
 
 /** What a record keeps of a mapping: the list's name and label names only. */
@@ -462,7 +466,8 @@ export async function runModelPair(opts: ModelPairRun): Promise<ModelPairResult>
               profileId,
               datasetName: `batch (${count(opts.images.length, 'image')})`,
               task: 'segmentation',
-              model: { name: model.name, version: model.version, sha256: model.hash },
+              // The same identity the runtime log gives (`infer`): an ensemble under its run identity.
+              model: model.ref,
               case: { caseId: bc.caseId, imageName: bc.imageName, referenceName: bc.referenceName },
               runtime: {
                 provider: res.provider,

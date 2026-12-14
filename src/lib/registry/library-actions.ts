@@ -20,7 +20,7 @@ import {
   sha256Hex,
 } from '../fs/opfs';
 import { bundledModel, bundledPathologyExample, isBundledModelHash } from '../fs/bundled-examples';
-import { addProfileModel, removeProfileModel } from '../state/model-cache-index';
+import { addProfileModel, profileModelHashes, removeProfileModel } from '../state/model-cache-index';
 import type { ModelRecord } from '../state/store';
 import { buildModelRecord, type PathologyModelRecord } from '../pathology/model-record';
 import { parsePathologyManifest } from '../pathology/manifest';
@@ -64,11 +64,36 @@ export async function addTaskModel(
   return hash;
 }
 
+/** Said when browser storage does not keep every member of an ensemble. */
+const ENSEMBLE_NOT_KEPT = 'This browser could not keep all the models of this ensemble (its storage may be full), so it was not added.';
+
+/**
+ * The ONNX check of an ensemble: every member checked, member 1's details shown. A member
+ * whose check finds problems, or whose inputs or outputs differ from member 1's, makes the
+ * whole ensemble's check fail; its problems are named by member number.
+ */
+function ensembleValidation(files: readonly Bytes[]): OnnxValidation {
+  const checks = files.map((f) => validateOnnx(f));
+  const first = checks[0]!;
+  const io = (v: OnnxValidation) => JSON.stringify([v.inputs, v.outputs]);
+  const errors = [...first.errors.map((e) => (files.length > 1 ? `Member 1: ${e}` : e))];
+  const warnings = [...first.warnings.map((w) => (files.length > 1 ? `Member 1: ${w}` : w))];
+  for (const [i, v] of checks.entries()) {
+    if (i === 0) continue;
+    errors.push(...v.errors.map((e) => `Member ${i + 1}: ${e}`));
+    warnings.push(...v.warnings.map((w) => `Member ${i + 1}: ${w}`));
+    if (v.ok && first.ok && io(v) !== io(first)) errors.push(`Member ${i + 1} has other inputs or outputs than member 1.`);
+  }
+  return { ...first, ok: errors.length === 0 && checks.every((v) => v.ok), errors, warnings };
+}
+
 /**
  * Add a downloaded catalogue model (src/lib/catalogue) to the profile's Library. A single
  * network is added as any model. An ensemble is one entry under its run identity, with the
  * ensemble manifest; each member's network is kept in the shared cache by its own SHA-256
- * and listed for the profile, so it stays while any profile uses it.
+ * and listed for the profile, so it stays while any profile uses it. Every member must be
+ * kept (Review loads them from browser storage): when one is not, nothing is added and the
+ * member files kept for it are removed again, unless something else uses them.
  */
 export async function addCatalogueModel(profileId: string, dl: DownloadedCatalogueModel): Promise<string> {
   const { entry, manifest, files } = dl;
@@ -77,15 +102,27 @@ export async function addCatalogueModel(profileId: string, dl: DownloadedCatalog
     return addTaskModel(profileId, { bytes: files[0]!, manifest, validation: validateOnnx(files[0]!), hash: dl.hash, notes });
   }
   const { ensemble: _e, ...memberManifest } = manifest;
-  for (const [i, member] of manifest.ensemble.members.entries()) {
-    // The sidecar of a member file describes that file: the ensemble's settings without the ensemble.
-    await cacheModel(files[i]!, { ...memberManifest, name: `${manifest.name} · member ${i + 1}`, sha256: member.sha256 }).catch((e) =>
-      console.warn('[TAMIAS] Could not keep an ensemble member file:', e)
-    );
-    addProfileModel(profileId, member.sha256);
+  const listedBefore = new Set(profileModelHashes(profileId));
+  const added: string[] = [];
+  try {
+    for (const [i, member] of manifest.ensemble.members.entries()) {
+      // The sidecar of a member file describes that file: the ensemble's settings without the ensemble.
+      await cacheModel(files[i]!, { ...memberManifest, name: `${manifest.name} · member ${i + 1}`, sha256: member.sha256 });
+      addProfileModel(profileId, member.sha256);
+      added.push(member.sha256);
+      // cacheModel keeps going when storage refuses a file (a single model still runs): ask whether it is there.
+      if (!(await loadCachedModelBytes(member.sha256))) throw new Error(ENSEMBLE_NOT_KEPT);
+    }
+  } catch (e) {
+    const inEnsembles = ensembleMemberHashes(profileId);
+    for (const hash of added) {
+      if (listedBefore.has(hash) || !!getEntry(profileId, hash) || inEnsembles.has(hash)) continue;
+      const { usedElsewhere } = removeProfileModel(profileId, hash);
+      if (!usedElsewhere) await deleteCachedModel(hash).catch(() => undefined);
+    }
+    throw e instanceof Error && e.message === ENSEMBLE_NOT_KEPT ? e : new Error(ENSEMBLE_NOT_KEPT);
   }
-  // The members are folds of one network: the first one's check stands for them all.
-  registerModel(profileId, { hash: dl.hash, manifest, validation: validateOnnx(files[0]!), ...notes });
+  registerModel(profileId, { hash: dl.hash, manifest, validation: ensembleValidation(files), ...notes });
   return dl.hash;
 }
 

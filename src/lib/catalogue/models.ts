@@ -108,7 +108,7 @@ export const MODEL_CATALOGUE: readonly CatalogueModel[] = [
     id: 'nnunet_liver_lits',
     kind: 'single',
     name: 'nnU-Net v2 liver and lesions, fold 0',
-    summary: 'One cross-validation fold of the published model (3d_fullres). About 125 MB.',
+    summary: 'One of the five folds of the published model, run on its own: faster, a little less accurate than all five.',
     manifest: { path: 'nnunet_liver_lits.json', sha256: '88141244e1eae2c06673f69185efd5558a282779dd923da820ebe69e93af38dd', bytes: 1032 },
     onnx: FOLDS[0]!,
     limitations: `${NNUNET_LIMITS} One fold of five, without the ensemble.`,
@@ -117,10 +117,10 @@ export const MODEL_CATALOGUE: readonly CatalogueModel[] = [
     ...NNUNET,
     id: 'nnunet_liver_lits_ens5',
     kind: 'ensemble',
-    name: 'nnU-Net v2 liver and lesions, 5-fold ensemble with mirror TTA',
+    name: 'nnU-Net v2 liver and lesions, 5-fold ensemble',
     summary:
-      'All five folds, averaged as nnUNetv2_predict does, on each patch and its 7 mirrored copies: ' +
-      "nnU-Net's published way of running it. About 625 MB, and 40 runs per patch: slow without the desktop app.",
+      'All five folds of the published model, averaged on each patch and on its mirror images, the way nnU-Net runs it. ' +
+      'Slow in a browser; much faster in the desktop app.',
     manifest: { path: 'nnunet_liver_lits_ens5.json', sha256: '878259716f892637d6221827e762fef2a1d1b4adf5fa54375e3062887e48822e', bytes: 1941 },
     members: FOLDS,
     aggregation: 'logit-mean',
