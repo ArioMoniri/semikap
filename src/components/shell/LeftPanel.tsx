@@ -26,6 +26,7 @@ export function LeftPanel({
   label,
   children,
   className,
+  stackWhenNarrow = false,
 }: {
   width: number;
   onWidth?(w: number): void;
@@ -35,6 +36,8 @@ export function LeftPanel({
   label: string;
   children: ReactNode;
   className?: string;
+  /** Below 1024 px, sit on top of the page at full width (see lib/ui/narrow). */
+  stackWhenNarrow?: boolean;
 }) {
   const dragging = useRef(false);
   const onPointerDown = useCallback(
@@ -68,7 +71,7 @@ export function LeftPanel({
       <aside
         aria-label={label}
         hidden={collapsed}
-        className={cn('flex min-h-0 shrink-0 flex-col overflow-hidden bg-panel', !onWidth && 'border-r border-line', className, collapsed && 'hidden')}
+        className={cn('flex min-h-0 shrink-0 flex-col overflow-hidden bg-panel', !onWidth && 'border-r border-line', stackWhenNarrow && 'max-lg:!w-full max-lg:flex-none max-lg:border-b max-lg:border-r-0', className, collapsed && 'hidden')}
         style={{ width }}
       >
         {children}

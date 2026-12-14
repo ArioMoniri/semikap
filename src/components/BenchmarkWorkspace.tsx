@@ -126,6 +126,8 @@ import { LeftPanel } from './shell/LeftPanel';
 import { addressNames, redirectAddress } from './shell/useNav';
 import { SideNav } from './shell/SideNav';
 import { watchWorker } from '../lib/diagnostics/crash-log';
+import { NARROW_CONTENT, NARROW_MAIN } from '../lib/ui/narrow';
+import { cn } from '../lib/ui/cn';
 
 /** Thrown when the user cancels scoring. */
 class ScoringCancelled extends Error {}
@@ -1189,10 +1191,10 @@ export function BenchmarkWorkspace({
   };
 
   return (
-    <main hidden={hidden} data-view="evaluate" tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 outline-none" aria-label="Evaluate">
+    <main hidden={hidden} data-view="evaluate" tabIndex={-1} className={cn('flex min-h-0 min-w-0 flex-1 outline-none', NARROW_MAIN)} aria-label="Evaluate">
       {/* New comparison has its own step list where the page list would be. */}
       {!setup && (
-        <LeftPanel width={NAV_WIDTH} collapsed={nav.collapsed.evaluate} label="Evaluate navigation">
+        <LeftPanel width={NAV_WIDTH} collapsed={nav.collapsed.evaluate} label="Evaluate navigation" stackWhenNarrow>
           <SideNav
             title="Evaluate"
             items={NAV}
@@ -1221,7 +1223,7 @@ export function BenchmarkWorkspace({
           onDone={(id) => (shownNow() ? onRoute('result', id) : onRemember('result', id))}
         />
       )}
-      <div hidden={!!setup} className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-canvas">
+      <div hidden={!!setup} className={cn('min-h-0 min-w-0 flex-1 overflow-y-auto bg-canvas', NARROW_CONTENT)}>
         {page === 'comparisons' && (
           <ComparisonsList
             list={comparisons}

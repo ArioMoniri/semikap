@@ -6,6 +6,8 @@ import { MonitoringPanel } from './MonitoringPanel';
 import { LeftPanel } from './shell/LeftPanel';
 import { SideNav } from './shell/SideNav';
 import { PageHeader } from './ui/Panel';
+import { NARROW_CONTENT, NARROW_MAIN } from '../lib/ui/narrow';
+import { cn } from '../lib/ui/cn';
 
 /** Page titles and hints come from the command registry, so the palette names them alike. */
 const NAV = panelNav('monitor');
@@ -41,11 +43,11 @@ export function MonitorWorkspace({
   const title = NAV.find((n) => n.id === tab)!.label;
 
   return (
-    <main hidden={hidden} data-view="monitor" tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 outline-none" aria-label="Monitor">
-      <LeftPanel width={240} collapsed={nav.collapsed.monitor} label="Monitor navigation">
+    <main hidden={hidden} data-view="monitor" tabIndex={-1} className={cn('flex min-h-0 min-w-0 flex-1 outline-none', NARROW_MAIN)} aria-label="Monitor">
+      <LeftPanel width={240} collapsed={nav.collapsed.monitor} label="Monitor navigation" stackWhenNarrow>
         <SideNav title="Monitor" items={NAV} value={tab} onChange={onOpenPanel} />
       </LeftPanel>
-      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-canvas">
+      <div className={cn('min-h-0 min-w-0 flex-1 overflow-y-auto bg-canvas', NARROW_CONTENT)}>
         <div role="region" aria-labelledby={titleId} className="mx-auto max-w-[1280px] px-6 py-5">
           <PageHeader title={title} description={DESCRIPTIONS[tab]} titleId={titleId} />
           <MonitoringPanel key={`monitoring-${profileId ?? ''}`} records={records} profileId={profileId} tab={tab} onTab={onOpenPanel} />

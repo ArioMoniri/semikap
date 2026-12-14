@@ -33,6 +33,7 @@ import { Tag } from '../ui/Tag';
 import { CheckChip, ModelDetails } from './ModelDetails';
 import { DatasetsPage } from './DatasetsPage';
 import { LabelListsPage } from './LabelListsPage';
+import { NARROW_CONTENT, NARROW_MAIN } from '../../lib/ui/narrow';
 
 /** Page titles and hints come from the command registry, so the palette names them alike. */
 const NAV = panelNav('library');
@@ -72,8 +73,8 @@ const WIDE_ONLY = 'hidden xl:table-cell';
 export function LibraryWorkspace({ nav, hidden, onGo }: { nav: NavState; hidden: boolean; onGo(to: NavTarget): void }) {
   const page = nav.panel.library ?? 'models';
   return (
-    <main hidden={hidden} data-view="library" tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 outline-none" aria-label="Library">
-      <LeftPanel width={240} collapsed={nav.collapsed.library} label="Library navigation">
+    <main hidden={hidden} data-view="library" tabIndex={-1} className={cn('flex min-h-0 min-w-0 flex-1 outline-none', NARROW_MAIN)} aria-label="Library">
+      <LeftPanel width={240} collapsed={nav.collapsed.library} label="Library navigation" stackWhenNarrow>
         <SideNav title="Library" items={NAV} value={page} onChange={(p: PanelId<'library'>) => onGo({ view: 'library', panel: p })} />
       </LeftPanel>
       {page === 'datasets' ? <DatasetsPage /> : page === 'labels' ? <LabelListsPage /> : <ModelsPage nav={nav} onGo={onGo} />}
@@ -119,7 +120,7 @@ function ModelsPage({ nav, onGo }: { nav: NavState; onGo(to: NavTarget): void })
 
   return (
     <>
-      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-canvas">
+      <div className={cn('min-h-0 min-w-0 flex-1 overflow-y-auto bg-canvas', NARROW_CONTENT)}>
         <div role="region" aria-labelledby={titleId} className="mx-auto max-w-[1200px] px-6 py-5">
           <PageHeader
             titleId={titleId}
@@ -274,7 +275,7 @@ function ModelsPage({ nav, onGo }: { nav: NavState; onGo(to: NavTarget): void })
         </div>
       </div>
       {!empty && (
-        <InspectorFrame label="Details">
+        <InspectorFrame label="Details" stackWhenNarrow>
           {current ? (
             <ModelDetails
               key={selected}

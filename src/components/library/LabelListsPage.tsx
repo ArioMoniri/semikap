@@ -25,6 +25,7 @@ import { Sheet } from '../ui/Sheet';
 import { Table, THead, Td, Th, Tr } from '../ui/Table';
 import { toast } from '../ui/Toast';
 import { LabelListDetails } from './LabelListDetails';
+import { NARROW_CONTENT } from '../../lib/ui/narrow';
 
 const rowButton = (id: string) => document.querySelector<HTMLElement>(`[data-list-id="${CSS.escape(id)}"]`);
 const now = () => new Date().toISOString();
@@ -162,7 +163,7 @@ export function LabelListsPage() {
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1" onKeyDown={onKey}>
-      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-canvas">
+      <div className={cn('min-h-0 min-w-0 flex-1 overflow-y-auto bg-canvas', NARROW_CONTENT)}>
         <div role="region" aria-labelledby={titleId} className="mx-auto max-w-[1200px] px-6 py-5">
           <PageHeader
             titleId={titleId}
@@ -236,7 +237,7 @@ export function LabelListsPage() {
         </div>
       </div>
       {!empty && (
-        <InspectorFrame label="Details">
+        <InspectorFrame label="Details" stackWhenNarrow>
           {current ? (
             <LabelListDetails
               key={current.id}

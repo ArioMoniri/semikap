@@ -34,6 +34,7 @@ import { AddPublicDatasetSheet } from './AddPublicDatasetSheet';
 import { CatalogueRunSheet } from './CatalogueRunSheet';
 import { DatasetCheckChip, DatasetDetails } from './DatasetDetails';
 import { useDatasets } from './useDatasets';
+import { NARROW_CONTENT } from '../../lib/ui/narrow';
 
 const rowButton = (id: string) => document.querySelector<HTMLElement>(`[data-dataset-id="${CSS.escape(id)}"]`);
 
@@ -91,7 +92,7 @@ export function DatasetsPage() {
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1" onKeyDown={onKey}>
-      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-canvas">
+      <div className={cn('min-h-0 min-w-0 flex-1 overflow-y-auto bg-canvas', NARROW_CONTENT)}>
         <div role="region" aria-labelledby={titleId} className="mx-auto max-w-[1200px] px-6 py-5">
           <PageHeader
             titleId={titleId}
@@ -201,7 +202,7 @@ export function DatasetsPage() {
         </div>
       </div>
       {!empty && ready && (
-        <InspectorFrame label="Details">
+        <InspectorFrame label="Details" stackWhenNarrow>
           {current && profileId ? (
             <DatasetDetails
               key={current.id}
