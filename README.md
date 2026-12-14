@@ -80,8 +80,9 @@ tools are OHIF's own. Public studies can be searched and opened from the NCI
 **Running a model.** The model runs on the open series with WebGPU where available, then
 WebNN, then multi-threaded WASM. When a sliding-window model's patch is larger than the
 study on some axis, the study is centred in a padded patch and only its own voxels are
-written back. (Earlier versions gave a wrong mask in that case; the CHANGELOG entry for #148
-says which results to run again.) The output becomes an OHIF segmentation you can edit.
+written back. (Earlier versions gave a wrong mask in that case; the entry for #148 in
+[docs/CHANGELOG-0.17.0-details.md](docs/CHANGELOG-0.17.0-details.md) says which results to run
+again.) The output becomes an OHIF segmentation you can edit.
 
 **Label lists and label mapping.** Library › Label lists holds lists of label names, values,
 colours and guidelines; four example lists come with the app. With a list in use, a model
@@ -133,6 +134,12 @@ the same cases:
 
 The **Leaderboard** ranks every model scored in the profile with the same paired tests and
 says which results files it counts; you can change the choice.
+
+**Many models** ranks every model scored on the same cases, dataset by dataset: a one-line
+verdict (Friedman test, with Nemenyi groups only when it rejects), a table and a rank diagram,
+with Holm-corrected pairwise tests and a comparison across datasets on request. Each figure
+downloads as a 300-dpi PNG, an SVG or a CSV, made from pseudonymised records. Results files
+exported by TAMIAS 0.16 or later (NDJSON or JSON) can be added here, several at once.
 
 **Freeze.** A comparison's Report tab has "Freeze and reproduce". Freezing pins the results
 it counts (by SHA-256), the reference set, the label lists and the settings. A frozen
@@ -246,10 +253,23 @@ ensembles are run elsewhere.
 ## Install
 
 **Desktop.** Installers for macOS, Windows and Linux are published on the
-[GitHub Releases page](https://github.com/ArioMoniri/semikap/releases). The latest published
-release is v0.16.2 (September 2026). It comes from an older line of the code and does not
-include the viewer and workflow described in this README. A new release is in preparation.
-Installed apps update themselves from signed releases ([docs/UPDATER.md](docs/UPDATER.md)).
+[GitHub Releases page](https://github.com/ArioMoniri/semikap/releases). 0.17.0 is the first
+release with the viewer and workflow described in this README. The links below always fetch the
+release marked latest:
+
+| Platform | Installer |
+|---|---|
+| macOS, Apple Silicon | [`Tamias_aarch64.dmg`](https://github.com/ArioMoniri/semikap/releases/latest/download/Tamias_aarch64.dmg) |
+| macOS, Intel | [`Tamias_x64.dmg`](https://github.com/ArioMoniri/semikap/releases/latest/download/Tamias_x64.dmg) |
+| Windows | [`Tamias_x64-setup.exe`](https://github.com/ArioMoniri/semikap/releases/latest/download/Tamias_x64-setup.exe) or [`Tamias_x64_en-US.msi`](https://github.com/ArioMoniri/semikap/releases/latest/download/Tamias_x64_en-US.msi) |
+| Linux | [`Tamias_amd64.AppImage`](https://github.com/ArioMoniri/semikap/releases/latest/download/Tamias_amd64.AppImage), [`Tamias_amd64.deb`](https://github.com/ArioMoniri/semikap/releases/latest/download/Tamias_amd64.deb) or [`Tamias_x86_64.rpm`](https://github.com/ArioMoniri/semikap/releases/latest/download/Tamias_x86_64.rpm) |
+
+Installed apps update themselves from signed releases ([docs/UPDATER.md](docs/UPDATER.md)),
+except `.deb`, `.rpm` and `.msi` installs. **Updating the desktop app from 0.16.x:** the app now
+runs from a local address, so its storage starts empty (profiles, settings, saved results,
+cached models). Export your results in 0.16.2 first (Benchmark › Comparison › JSON) and add the
+file in Evaluate › Many models after the update; see the 0.17.0 entry in
+[CHANGELOG.md](CHANGELOG.md).
 
 **Web, for a department.** To serve it from one machine:
 
