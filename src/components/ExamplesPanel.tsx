@@ -42,6 +42,8 @@ import { CollapsibleSection } from './ui/Collapsible';
 import { InlineMessage } from './ui/Panel';
 import { Progress } from './ui/Progress';
 import { useRememberedOpen } from './ui/useRememberedOpen';
+import { DemoPackSection } from './DemoPackSection';
+import { loadDemoPlan, useDemoPack } from '../lib/offline/useDemoPack';
 
 /** What the status bar says while an example downloads (it adds the per cent). */
 const STATUS_STAGE = 'Downloading example';
@@ -113,8 +115,15 @@ export function ExamplesPanel({ onOpenPanel }: { onOpenPanel?(p: 'run' | 'segmen
 
   const current = openExampleOf(volume, model);
 
-  const refresh = useCallback(async () => setSaved(await savedExampleFiles()), []);
-  useEffect(() => void refresh(), [refresh]);
+  const refresh = useCallback(async () => {
+    setSaved(await savedExampleFiles());
+    // "Save everything for a demo" reads the same files: a delete here makes it "not ready" again.
+    void loadDemoPlan();
+  }, []);
+  // "Save everything for a demo" saved examples: the rows read their files again when it ends.
+  const examplesVersion = useDemoPack((s) => s.examplesVersion);
+  const demoRunning = useDemoPack((s) => s.running);
+  useEffect(() => void refresh(), [refresh, examplesVersion]);
   useEffect(() => () => abort.current?.abort(), []);
 
   /** Bytes still to download for an example (0: everything is on this device). */
@@ -282,7 +291,8 @@ export function ExamplesPanel({ onOpenPanel }: { onOpenPanel?(p: 'run' | 'segmen
     else focusRow(ex.id); // not on this device: its button, with the size, is the next thing to press
   }, [requested, active, saved, current, missingBytes, viewerUnavailable, open, focusRow]);
 
-  const busy = active !== null;
+  // While the demo saves, the rows wait: two downloads of one file would race.
+  const busy = active !== null || demoRunning;
 
   return (
     <div data-testid="examples-panel">
@@ -328,7 +338,7 @@ export function ExamplesPanel({ onOpenPanel }: { onOpenPanel?(p: 'run' | 'segmen
       <p role="status" aria-live="polite" className="sr-only" data-testid="examples-announcement">
         {announcement}
       </p>
-      <ManageDownloads saved={saved} busy={busy} onChanged={refresh} />
+      <ManageDownloads saved={saved} busy={busy} rowBusy={active !== null} onChanged={refresh} />
     </div>
   );
 }
@@ -539,10 +549,13 @@ function ExampleRow({
 function ManageDownloads({
   saved,
   busy,
+  rowBusy,
   onChanged,
 }: {
   saved: Map<string, number | null> | null;
   busy: boolean;
+  /** A row is downloading or opening (not the demo). */
+  rowBusy: boolean;
   onChanged(): Promise<void>;
 }) {
   const profileId = useBenchmarkStore((s) => s.currentProfileId);
@@ -561,6 +574,7 @@ function ManageDownloads({
       className="border-t"
       contentClassName="space-y-3"
     >
+      <DemoPackSection disabled={rowBusy} />
       <div className="space-y-2">
         <h4 className="text-caption font-medium tracking-[0.02em] text-muted">Saved on this device</h4>
         {kept.length === 0 ? (

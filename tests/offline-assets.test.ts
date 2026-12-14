@@ -71,6 +71,21 @@ describe('offline pack', () => {
     expect(status).toEqual({ viewer: true, runtime: true, foundation: true });
   });
 
+  it('can fetch only some parts (the demo saves the viewer, then the runtimes, each with its own bar)', async () => {
+    const cache = memoryCache();
+    const asked: string[] = [];
+    const fetcher = async (url: string) => {
+      asked.push(url);
+      cache.urls.add(url);
+      return new Response(new Uint8Array(Object.values(PACK).flat().find((f) => `/${f.url}` === url)!.size));
+    };
+    const seen: number[] = [];
+    const status = await warmOfflinePack(PACK, { fetcher, lookup: cache, parts: ['viewer'], onProgress: (p) => seen.push(p.total), base: '/' });
+    expect(asked.sort()).toEqual(['/ohif/app.bundle.0123456789abcdef.js', '/ohif/index.html']);
+    expect(seen.at(-1)).toBe(10_000);
+    expect(status).toEqual({ viewer: true, runtime: false, foundation: false });
+  });
+
   it('stops with a plain message when a file cannot be downloaded', async () => {
     const fetcher = async () => new Response('no', { status: 404 });
     await expect(warmOfflinePack(PACK, { fetcher, lookup: memoryCache(), base: '/' })).rejects.toThrow(

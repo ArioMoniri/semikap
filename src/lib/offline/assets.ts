@@ -183,6 +183,9 @@ export async function freeStorage(
   }
 }
 
+/** Said when a download is stopped part way ("Make available offline", "Save everything for a demo"). */
+export const DOWNLOAD_STOPPED = 'Stopped. What was downloaded is kept.';
+
 export const STORAGE_FULL = 'Some files could not be kept. Storage may be full.';
 
 /** A warning when the browser says there is less room than the download needs. */
@@ -204,12 +207,21 @@ export interface WarmProgress {
  */
 export async function warmOfflinePack(
   pack: OfflinePack,
-  opts: { fetcher?: Fetcher; lookup: CacheLookup; onProgress?: (p: WarmProgress) => void; signal?: AbortSignal; base?: string },
+  opts: {
+    fetcher?: Fetcher;
+    lookup: CacheLookup;
+    onProgress?: (p: WarmProgress) => void;
+    signal?: AbortSignal;
+    base?: string;
+    /** Only these parts (all of them by default): "Save everything for a demo" gives each its own bar. */
+    parts?: readonly PackPart[];
+  },
 ): Promise<PackStatus> {
   const base = opts.base ?? appBase();
   const fetcher = opts.fetcher ?? ((u, i) => fetch(u, i));
+  const parts = opts.parts ?? PACK_PARTS;
   const have = await cachedFiles(pack, opts.lookup, base);
-  const todo = PACK_PARTS.flatMap((p) => pack[p]).filter((f) => !have.has(`${base}${f.url}`));
+  const todo = parts.flatMap((p) => pack[p]).filter((f) => !have.has(`${base}${f.url}`));
   const total = todo.reduce((s, f) => s + f.size, 0);
   let done = 0;
   opts.onProgress?.({ done, total });
@@ -242,7 +254,7 @@ export async function warmOfflinePack(
   await Promise.all(lanes);
   // The service worker stores each response just after handing it over.
   let status = await packStatus(pack, opts.lookup, base);
-  for (let i = 0; i < 25 && !PACK_PARTS.every((p) => status[p]); i++) {
+  for (let i = 0; i < 25 && !parts.every((p) => status[p]); i++) {
     await new Promise((r) => setTimeout(r, 200));
     status = await packStatus(pack, opts.lookup, base);
   }
