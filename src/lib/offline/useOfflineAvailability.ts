@@ -74,7 +74,7 @@ const watchers = new Set<() => void>();
 let last: Promise<void> = Promise.resolve();
 
 /** Check again. Runs after any check already under way, so its answer is never an older one. */
-function refreshShared(): Promise<void> {
+export function refreshShared(): Promise<void> {
   last = last.then(async () => {
     shared = await check();
     for (const w of [...watchers]) w();
