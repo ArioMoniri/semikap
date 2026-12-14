@@ -45,7 +45,7 @@ export interface LoadedCase {
 /** A case from its files: the CT series (one acquisition when given) and the SEG on it. */
 export function caseFromFiles(ct: ReadonlyArray<{ bytes: Uint8Array }>, seg: Uint8Array, acquisition?: number): LoadedCase {
   const image = readDicomCtSeries(ct, acquisition === undefined ? {} : { acquisition });
-  const ref = readDicomSeg(seg, image.geometry, undefined, (_n, name) => classifySegment(name));
+  const ref = readDicomSeg(seg, image.geometry, undefined, { relabel: (_n, name) => classifySegment(name), onto: 'case' });
   const { geometry: _g, ...volume } = image;
   return { image: volume, reference: ref.mask, labels: REFERENCE_LABELS };
 }

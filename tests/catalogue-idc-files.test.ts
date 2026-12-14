@@ -60,7 +60,11 @@ interface Served {
   fetchImpl: (url: string, init: RequestInit) => Promise<Response>;
 }
 
-function serve(listing: string[] | ((url: string) => string), bodies: Record<string, Uint8Array>, opts: { chunk?: number; lengthOf?: (name: string) => number | null; extra?: Record<string, Uint8Array> } = {}): Served {
+function serve(
+  listing: string[] | ((url: string) => string),
+  bodies: Record<string, Uint8Array>,
+  opts: { chunk?: number; lengthOf?: (name: string) => number | null; extra?: Record<string, Uint8Array>; delayMs?: number } = {}
+): Served {
   const calls: Served['calls'] = [];
   const cancelled: string[] = [];
   let page = 0;
@@ -77,7 +81,8 @@ function serve(listing: string[] | ((url: string) => string), bodies: Record<str
     const chunk = opts.chunk ?? 65536;
     let off = 0;
     const stream = new ReadableStream<Uint8Array>({
-      pull(c) {
+      async pull(c) {
+        if (opts.delayMs) await new Promise((r) => setTimeout(r, opts.delayMs));
         if (off >= body.length) return c.close();
         c.enqueue(body.slice(off, off + chunk));
         off += chunk;
@@ -229,5 +234,44 @@ describe('fetchSeries', () => {
   it('only reads series ids of the pinned form', async () => {
     const pin = { ...pinOf(objects(1)), uuid: '../x' };
     await expect(fetchSeries(pin, { fetchImpl: () => Promise.reject(new Error('no')) })).rejects.toThrow(/not a series id/);
+  });
+
+  it('stops reading a file mid-stream when cancelled, without reading the rest of it', async () => {
+    const objs = objects(1);
+    const ac = new AbortController();
+    const s = serve([listingXml(objs)], bodiesOf(objs), { chunk: 4096 });
+    let reports = 0;
+    const err = (await fetchSeries(pinOf(objs), {
+      fetchImpl: s.fetchImpl,
+      signal: ac.signal,
+      onProgress: () => {
+        reports++;
+        ac.abort();
+      },
+    }).catch((e: Error) => e)) as Error;
+    expect(err.name).toBe('AbortError');
+    // One chunk read, then the stream is cut off.
+    expect(reports).toBe(1);
+    expect(s.cancelled).toEqual([objs[0]!.name]);
+  });
+
+  it('the first failing file cuts off the files still being read', async () => {
+    const objs = objects(2);
+    const [missing, slow] = [...objs].sort((a, b) => (a.name < b.name ? -1 : 1));
+    // The first file (by name) is not on the server; the other streams slowly.
+    const s = serve([listingXml(objs)], { [slow!.name]: slow!.bytes }, { chunk: 1024, delayMs: 2 });
+    const err = (await fetchSeries(pinOf(objs), { fetchImpl: s.fetchImpl, concurrency: 2 }).catch((e: Error) => e)) as Error;
+    expect(err.message).toMatch(/HTTP 404/);
+    expect(missing).toBeDefined();
+    expect(s.cancelled).toEqual([slow!.name]);
+  });
+
+  it('refuses a listing page larger than 4 MiB, without reading it all or any file', async () => {
+    const objs = objects(2);
+    const huge = listingXml(objs) + ' '.repeat(4 * 1024 * 1024);
+    const s = serve([huge], bodiesOf(objs));
+    const err = (await fetchSeries(pinOf(objs), { fetchImpl: s.fetchImpl }).catch((e: Error) => e)) as Error;
+    expect(err.message).toMatch(/not the one the catalogue pins/);
+    expect(s.calls.filter((c) => !c.url.includes('list-type'))).toHaveLength(0);
   });
 });

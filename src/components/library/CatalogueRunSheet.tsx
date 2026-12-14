@@ -28,6 +28,7 @@ import { buildReportFiles, reportZip } from '../../lib/benchmark/report-tables';
 import type { BenchmarkRecord } from '../../lib/benchmark/types';
 import { catalogueModelProblem, runCatalogueBatch, type CatalogueCaseResult, type CatalogueFailure, type CatalogueProgress } from '../../lib/catalogue/batch';
 import { caseBytes, type CatalogueDataset } from '../../lib/catalogue/datasets';
+import { labelsByMaskName } from '../../lib/catalogue/mask-grid';
 import type { DatasetEntry } from '../../lib/datasets/store';
 import { loadTaskModel } from '../../lib/registry/library-actions';
 import { useRegistry } from '../../lib/registry/useRegistry';
@@ -96,16 +97,6 @@ export function CatalogueRunSheet({
   const reason =
     chosen.length === 0 ? 'Choose at least one model.' : n === 0 ? `Choose between 1 and ${dataset.cases.length} cases.` : null;
 
-  const modelLabels = useMemo(() => {
-    const out = new Map<string, Record<number, string>>();
-    for (const m of models) {
-      if (!m.manifest) continue;
-      out.set(m.name, m.manifest.output.labels);
-      out.set(`${m.name} ${m.version}`, m.manifest.output.labels);
-    }
-    return out;
-  }, [models]);
-
   async function start() {
     if (reason || running) return;
     const controller = new AbortController();
@@ -155,6 +146,10 @@ export function CatalogueRunSheet({
 
   const shown = outcome?.results ?? live;
   const records = outcome?.records ?? live.flatMap((r) => r.records);
+  const modelLabels = labelsByMaskName(
+    models.flatMap((m) => (m.manifest ? [{ hash: m.hash, name: m.name, version: m.version, labels: m.manifest.output.labels }] : [])),
+    shown.flatMap((r) => r.tiles)
+  );
   const position = progress ? cases.indexOf(progress.caseIndex) + 1 : 0;
 
   return (
@@ -214,7 +209,9 @@ export function CatalogueRunSheet({
             data-testid="catalogue-cases"
           />
         </Field>
-        <Checkbox label="Surface distances (HD95, ASSD, NSD; slower)" checked={surface} disabled={running} onChange={(e) => setSurface(e.target.checked)} />
+        <Checkbox
+          label="Distances between the outlines (95% Hausdorff distance, HD95; average surface distance, ASSD; surface Dice, NSD): slower"
+          checked={surface} disabled={running} onChange={(e) => setSurface(e.target.checked)} />
       </div>
       {reason && !running && <p className="text-caption text-subtle">{reason}</p>}
 

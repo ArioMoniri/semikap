@@ -23,6 +23,8 @@ import {
   encodeRle,
   importedMaskScores,
   parseMaskFileName,
+  planMaskImport,
+  labelsByMaskName,
   predictionTile,
   TILE_MAX,
 } from '../src/lib/catalogue/mask-grid';
@@ -138,12 +140,59 @@ describe('run-length reference', () => {
 });
 
 describe('imported masks', () => {
+  const CASES = ['hcc-tace-seg-003', 'crlm-010', 'crlm-011'];
   it.each([
     ['nnU-Net fold 0__hcc-tace-seg-003.nii.gz', { model: 'nnU-Net fold 0', caseId: 'hcc-tace-seg-003' }],
     ['dir/m__crlm-010.nii', { model: 'm', caseId: 'crlm-010' }],
-    ['no-separator.nii.gz', null],
-    ['m__c.png', null],
-  ])('%s', (name, want) => expect(parseMaskFileName(name)).toEqual(want));
+    // The case is what follows the last "__": a model name may hold "__" itself.
+    ['my__model__crlm-011.nii.gz', { model: 'my__model', caseId: 'crlm-011' }],
+    ['LiverNet 2.0 (+mirror TTA)__crlm-010.NII.GZ', { model: 'LiverNet 2.0 (+mirror TTA)', caseId: 'crlm-010' }],
+  ])('%s', (name, want) => expect(parseMaskFileName(name, CASES)).toEqual(want));
+
+  it.each([
+    ['no-separator.nii.gz', /not named <model>__<case>\.nii\.gz/],
+    ['m__crlm-010.png', /not a NIfTI file/],
+    ['m__crlm-010.nii.gz.nii.gz', /doubled extension/],
+    ['m__crlm-010.nii.nii', /doubled extension/],
+    ['m___crlm-010.nii.gz', /underscore/],
+    ['__crlm-010.nii.gz', /no model name/],
+    ['m__crlm-01.nii.gz', /names a case this run does not have/],
+    ['m__CRLM-010.nii.gz', /names a case this run does not have/],
+  ])('%s is refused with a plain reason', (name, want) => {
+    const got = parseMaskFileName(name, CASES);
+    expect(got).toHaveProperty('problem');
+    expect((got as { problem: string }).problem).toMatch(want);
+  });
+
+  it('one import keeps the last file of each model and case, says so, and lists the rest by number', () => {
+    const plan = planMaskImport(['a__crlm-010.nii.gz', 'b__crlm-010.nii.gz', 'x.png', 'a__crlm-010.nii', 'a__crlm-011.nii.gz'], CASES);
+    expect(plan.files).toEqual([
+      { file: 2, model: 'b', caseId: 'crlm-010' },
+      { file: 4, model: 'a', caseId: 'crlm-010' },
+      { file: 5, model: 'a', caseId: 'crlm-011' },
+    ]);
+    expect(plan.notes).toEqual([
+      'File 3 is not a NIfTI file (.nii or .nii.gz); it was skipped.',
+      'Files 1 and 4 are both a on case crlm-010; file 4, the last, is used.',
+    ]);
+  });
+
+  it('find a run model’s labels by any name a file may give it, the run’s own name included', () => {
+    const liver = { 0: 'background', 1: 'liver' };
+    const both = { 0: 'background', 1: 'liver', 2: 'liver tumour' };
+    const names = labelsByMaskName(
+      [
+        { hash: 'h1', name: 'Band', version: '1.0', labels: liver },
+        { hash: 'h2', name: 'Ens', version: '2.0', labels: both },
+      ],
+      [{ modelHash: 'h2', model: { name: 'Ens (+mirror TTA)', version: '2.0' } }]
+    );
+    expect(names.get('Band')).toBe(liver);
+    expect(names.get('Band 1.0')).toBe(liver);
+    expect(names.get('Ens (+mirror TTA)')).toBe(both);
+    expect(names.get('Ens (+mirror TTA) 2.0')).toBe(both);
+    expect(names.has('Other')).toBe(false);
+  });
 
   it('are scored as the batch scores a prediction', () => {
     const ref = regions(chest, 0, 100, 40, 60);

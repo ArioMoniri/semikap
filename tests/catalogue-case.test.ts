@@ -146,4 +146,71 @@ describe('caseFromFiles', () => {
     expect(checked).toBe(nx * ny * nz);
     expect(c.labels).toEqual({ 1: 'liver', 2: 'liver tumour' });
   });
+
+  /** The chest CT as a series, its grid in LPS, and a frame position on slice k. */
+  async function chestGrid() {
+    const { display, files } = await series('examples/real/chest_ct.nii.gz');
+    const ct = readDicomCtSeries(files);
+    const lps = affineRasToLps(ct.affineRas);
+    const at = (k: number, shift = 0) => [0, 1, 2].map((r) => lps[r]![2]! * k + lps[r]![3]! + (r === 2 ? shift : 0));
+    const sp = ct.geometry.spacing;
+    const orient = [lps[0]![0]! / sp[0], lps[1]![0]! / sp[0], lps[2]![0]! / sp[0], lps[0]![1]! / sp[1], lps[1]![1]! / sp[1], lps[2]![1]! / sp[1]];
+    return { display, files, ct, at, orient, plane: ct.dims[0] * ct.dims[1] };
+  }
+
+  it('maps a LABELMAP SEG by segment name too: liver 1, mass 2, vein left out', async () => {
+    const { display, files, ct, at, orient, plane } = await chestGrid();
+    const [nx, ny, nz] = ct.dims;
+    // One value per voxel, the segment number: 1 Liver (soft tissue), 2 Mass (inside it), 3 Portal vein.
+    const value = (v: number) => (v > 150 ? 3 : v >= 40 && v <= 60 ? 2 : v >= 0 && v <= 100 ? 1 : 0);
+    const ks = [12, 25];
+    const seg = segFile({
+      type: 'LABELMAP',
+      rows: ny,
+      columns: nx,
+      pixelSpacing: [ct.geometry.spacing[1], ct.geometry.spacing[0]],
+      sharedOrientation: orient,
+      // Numbered against the names on purpose: the labels come from the names.
+      segments: [
+        { number: 1, label: 'Liver' },
+        { number: 2, label: 'Mass' },
+        { number: 3, label: 'Portal vein' },
+      ],
+      frames: ks.map((k) => ({ position: at(k), pixels: Array.from({ length: plane }, (_, p) => value(display.voxels[k * plane + p]!)) })),
+    });
+    const c = caseFromFiles(files, seg);
+    let veins = 0;
+    for (let k = 0; k < nz; k++) {
+      for (let p = 0; p < plane; p++) {
+        const v = display.voxels[k * plane + p]!;
+        const want = !ks.includes(k) ? 0 : [0, 1, 2, 0][value(v)]!;
+        if (ks.includes(k) && value(v) === 3) veins++;
+        if (c.reference[k * plane + p] !== want) throw new Error(`voxel ${k}/${p}: ${c.reference[k * plane + p]} ≠ ${want}`);
+      }
+    }
+    // The vein segment was there, and is left out.
+    expect(veins).toBeGreaterThan(0);
+  });
+
+  it('a SEG that lies off the CT is refused in words about this case’s CT, not the viewer', async () => {
+    const { display, files, ct, at, orient, plane } = await chestGrid();
+    const [nx, ny] = ct.dims;
+    const seg = segFile({
+      type: 'BINARY',
+      rows: ny,
+      columns: nx,
+      pixelSpacing: [ct.geometry.spacing[1], ct.geometry.spacing[0]],
+      sharedOrientation: orient,
+      segments: [{ number: 1, label: 'Liver' }],
+      frames: [{ segment: 1, position: at(10, 5000), pixels: Array.from({ length: plane }, (_, p) => (display.voxels[10 * plane + p]! > 0 ? 1 : 0)) }],
+    });
+    let msg = '';
+    try {
+      caseFromFiles(files, seg);
+    } catch (e) {
+      msg = (e as Error).message;
+    }
+    expect(msg).toMatch(/this case’s CT/);
+    expect(msg).not.toMatch(/viewer|open the series/);
+  });
 });

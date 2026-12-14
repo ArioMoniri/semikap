@@ -185,10 +185,84 @@ export function decodeRle(rle: Uint32Array, length: number): Uint8Array {
   return out;
 }
 
-/** `<model>__<case>.nii[.gz]`: a mask a run elsewhere wrote for a case. */
-export function parseMaskFileName(name: string): { model: string; caseId: string } | null {
-  const m = /^(.+?)__(.+?)\.nii(\.gz)?$/i.exec(name.split(/[\\/]/).pop() ?? '');
-  return m ? { model: m[1]!, caseId: m[2]! } : null;
+/**
+ * `<model>__<case>.nii[.gz]`: a mask a run elsewhere wrote for a case. The
+ * case is what follows the last `__` and must be one of `caseIds` exactly; a
+ * model name may hold `__` itself. Otherwise a plain reason, naming no file.
+ */
+export function parseMaskFileName(name: string, caseIds: readonly string[]): { model: string; caseId: string } | { problem: string } {
+  const base = name.split(/[\\/]/).pop() ?? '';
+  const ext = /\.nii(\.gz)?$/i.exec(base);
+  if (!ext) return { problem: 'is not a NIfTI file (.nii or .nii.gz)' };
+  const stem = base.slice(0, ext.index);
+  if (/\.(nii|gz)$/i.test(stem)) return { problem: 'has a doubled extension (like .nii.gz.nii.gz); name it <model>__<case>.nii.gz' };
+  const cut = stem.lastIndexOf('__');
+  if (cut < 0) return { problem: 'is not named <model>__<case>.nii.gz' };
+  const model = stem.slice(0, cut);
+  const caseId = stem.slice(cut + 2);
+  if (model.endsWith('_')) return { problem: 'has an extra underscore before the case; use exactly two: <model>__<case>.nii.gz' };
+  if (!model.trim()) return { problem: 'has no model name before the "__"' };
+  if (!caseIds.includes(caseId)) return { problem: 'names a case this run does not have' };
+  return { model, caseId };
+}
+
+/**
+ * The files of one mask import, by their number (1-based) in the pick: the
+ * last file of each model and case is used, the others are said, and files
+ * that cannot be used are skipped with their reason.
+ */
+export function planMaskImport(
+  names: readonly string[],
+  caseIds: readonly string[]
+): { files: Array<{ file: number; model: string; caseId: string }>; notes: string[] } {
+  const skipped: string[] = [];
+  const byKey = new Map<string, { files: number[]; model: string; caseId: string }>();
+  names.forEach((name, i) => {
+    const p = parseMaskFileName(name, caseIds);
+    if ('problem' in p) {
+      skipped.push(`File ${i + 1} ${p.problem}; it was skipped.`);
+      return;
+    }
+    const key = `${p.model}\u0000${p.caseId}`;
+    const had = byKey.get(key);
+    if (had) had.files.push(i + 1);
+    else byKey.set(key, { files: [i + 1], ...p });
+  });
+  const files: Array<{ file: number; model: string; caseId: string }> = [];
+  const notes = [...skipped];
+  for (const g of byKey.values()) {
+    const last = g.files[g.files.length - 1]!;
+    files.push({ file: last, model: g.model, caseId: g.caseId });
+    if (g.files.length > 1) {
+      const list = g.files.length === 2 ? `${g.files[0]} and ${g.files[1]}` : `${g.files.slice(0, -1).join(', ')} and ${last}`;
+      notes.push(`Files ${list} are ${g.files.length === 2 ? 'both' : 'all'} ${g.model} on case ${g.caseId}; file ${last}, the last, is used.`);
+    }
+  }
+  files.sort((a, b) => a.file - b.file);
+  return { files, notes };
+}
+
+/**
+ * The label names of a run's models by every name a mask file may give them:
+ * the Library name, the name and version, and the name the run recorded it
+ * under (an ensemble's "(+mirror TTA)" included), with and without version.
+ */
+export function labelsByMaskName(
+  models: ReadonlyArray<{ hash: string; name: string; version: string; labels: Record<number, string> }>,
+  tiles: ReadonlyArray<{ modelHash: string; model: { name: string; version: string } }>
+): Map<string, Record<number, string>> {
+  const out = new Map<string, Record<number, string>>();
+  for (const m of models) {
+    out.set(m.name, m.labels);
+    out.set(`${m.name} ${m.version}`, m.labels);
+  }
+  for (const t of tiles) {
+    const m = models.find((x) => x.hash === t.modelHash);
+    if (!m) continue;
+    out.set(t.model.name, m.labels);
+    out.set(`${t.model.name} ${t.model.version}`, m.labels);
+  }
+  return out;
 }
 
 /** Whole-liver and tumour Dice of an imported mask (on the case's grid) against the kept reference. */

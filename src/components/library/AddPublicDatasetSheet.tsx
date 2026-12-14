@@ -7,7 +7,7 @@
  * until a run (Details › Run models).
  */
 
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { ExternalLink, Plus } from 'lucide-react';
 import { DATASET_CATALOGUE, datasetBytes, type CatalogueDataset } from '../../lib/catalogue/datasets';
 import { addCatalogueDataset, type DatasetEntry } from '../../lib/datasets/store';
@@ -17,29 +17,55 @@ import { InlineMessage, KeyValue } from '../ui/Panel';
 import { Sheet } from '../ui/Sheet';
 import { Tag } from '../ui/Tag';
 
+/** The citation as written, each DOI in it a link to doi.org. */
+function Citation({ text }: { text: string }) {
+  const parts: ReactNode[] = [];
+  let at = 0;
+  for (const m of text.matchAll(/doi:(10\.\S+?)(?=\.?(?:\s|$))/g)) {
+    parts.push(text.slice(at, m.index));
+    parts.push(
+      <a key={m.index} href={`https://doi.org/${m[1]}`} target="_blank" rel="noreferrer noopener" className="underline">
+        {m[0]}
+      </a>
+    );
+    at = m.index + m[0].length;
+  }
+  parts.push(text.slice(at));
+  return (
+    <p className="whitespace-normal break-words text-body-sm text-fg [overflow-wrap:anywhere]" data-testid="dataset-citation">
+      {parts}
+    </p>
+  );
+}
+
 export function DatasetLicence({ d }: { d: CatalogueDataset }) {
   return (
-    <KeyValue
-      rows={[
-        [
-          'Licence',
-          <span>
-            <a href={d.licenseUrl} target="_blank" rel="noreferrer noopener" className="underline">
-              {d.license}
-            </a>
-            {d.researchOnly && <span className="ml-1 text-warning">Research only</span>}
-          </span>,
-        ],
-        ['Cite', <span className="text-body-sm">{d.citation}</span>],
-        [
-          'Source',
-          <a href={d.pageUrl} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-1 underline">
-            The Cancer Imaging Archive <ExternalLink aria-hidden className="h-3 w-3" />
-          </a>,
-        ],
-        ['Downloaded from', <span className="font-mono text-caption">{d.host}</span>],
-      ]}
-    />
+    <div className="space-y-2">
+      <KeyValue
+        rows={[
+          [
+            'Licence',
+            <span>
+              <a href={d.licenseUrl} target="_blank" rel="noreferrer noopener" className="underline">
+                {d.license}
+              </a>
+              {d.researchOnly && <span className="ml-1 text-warning">Research only</span>}
+            </span>,
+          ],
+          [
+            'Source',
+            <a href={d.pageUrl} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-1 underline">
+              The Cancer Imaging Archive <ExternalLink aria-hidden className="h-3 w-3" />
+            </a>,
+          ],
+          ['Downloaded from', <span className="font-mono text-caption">{d.host}</span>],
+        ]}
+      />
+      <div>
+        <div className="text-body-sm text-muted">Cite</div>
+        <Citation text={d.citation} />
+      </div>
+    </div>
   );
 }
 

@@ -68,7 +68,8 @@ export interface CatalogueCaseResult {
   /** The reference, run-length coded, for masks imported later. */
   reference: Uint32Array;
   grid: Pick<LoadedCase['image'], 'dims' | 'affineRas'>;
-  tiles: Array<{ model: RunIdentity; liverLabels: number[]; tile: PredictionTile }>;
+  /** One per model that ran: keyed by its Library id (`modelHash`), with its record's id. */
+  tiles: Array<{ modelHash: string; recordId: string; model: RunIdentity; liverLabels: number[]; tile: PredictionTile }>;
   records: BenchmarkRecord[];
 }
 
@@ -128,10 +129,13 @@ export function catalogueModelProblem(labels: Record<number, string>): string | 
   try {
     groupsForModelLabels(labels);
     return null;
-  } catch (e) {
-    return message(e);
+  } catch {
+    return NO_LIVER;
   }
 }
+
+const NO_LIVER = 'It has no label named liver, so it cannot be scored against the liver reference.';
+const noLiver = 'it has no label named liver, so it cannot be scored against the liver reference.';
 
 export async function runCatalogueBatch(opts: CatalogueBatchOptions): Promise<CatalogueBatchResult> {
   const { profileId, backend, dataset, signal } = opts;
@@ -197,6 +201,11 @@ export async function runCatalogueBatch(opts: CatalogueBatchOptions): Promise<Ca
         continue;
       }
       const { image, reference } = loaded;
+      if (!reference.includes(1)) {
+        failures.push({ caseIndex: index, message: `Case ${index}: the reference has no liver segment, so it was not scored.` });
+        done += opts.models.length;
+        continue;
+      }
       const slices = buildCaseSlices(image, reference);
       const result: CatalogueCaseResult = {
         index,
@@ -232,15 +241,15 @@ export async function runCatalogueBatch(opts: CatalogueBatchOptions): Promise<Ca
         }
         try {
           groups = groupsForModelLabels(m.manifest.output.labels);
-        } catch (e) {
-          loadFailed.set(hash, { name: nameOf(m), error: message(e) });
-          failures.push({ caseIndex: index, model: nameOf(m), message: `Case ${index}, ${nameOf(m)}: ${message(e)}` });
+        } catch {
+          loadFailed.set(hash, { name: nameOf(m), error: noLiver });
+          failures.push({ caseIndex: index, model: nameOf(m), message: `Case ${index}, ${nameOf(m)}: ${noLiver}` });
           done++;
           continue;
         }
         try {
           progress({ caseIndex: index, stage: 'run', model: m.ref.name });
-          const res = await inferOnImage(api, image, m, { profileId, backend, readMs: 0 });
+          const res = await inferOnImage(api, image, m, { profileId, backend, readMs: 0, ...(signal ? { signal } : {}) });
           const scored = scoreLiverTumourCase(reference, res.mask, res.dims, res.spacing, groups, { surface: opts.surface });
           const rec: BenchmarkRecord = {
             schema: 'tamias.benchmark.v1',
@@ -261,15 +270,16 @@ export async function runCatalogueBatch(opts: CatalogueBatchOptions): Promise<Ca
             createdAt: new Date().toISOString(),
             appVersion: __APP_VERSION__,
           };
-          records.push(rec);
           result.records.push(rec);
-          result.tiles.push({ model: m.ref, liverLabels: groups[0]!.predMembers, tile: predictionTile(slices, image, res.mask, groups[0]!.predMembers, reference) });
+          result.tiles.push({ modelHash: hash, recordId: rec.id, model: m.ref, liverLabels: groups[0]!.predMembers, tile: predictionTile(slices, image, res.mask, groups[0]!.predMembers, reference) });
         } catch (e) {
           if (signal?.aborted || isAbort(e)) throw cancelled();
           failures.push({ caseIndex: index, model: nameOf(m), message: `Case ${index}, ${nameOf(m)}: ${message(e)}` });
         }
         done++;
       }
+      // Records are kept only for a finished case: a cancel drops the case under way.
+      records.push(...result.records);
       opts.onCase?.(result);
     }
     return { runId, records, failures, cancelled: false };

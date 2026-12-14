@@ -42,10 +42,12 @@ vi.mock('../src/lib/inference/ort', () => ({
     return { session: await ort.InferenceSession.create(bytes, { executionProviders: ['wasm'] }), provider: 'wasm', attempted: ['wasm'] };
   },
 }));
-vi.mock('../src/lib/benchmark/runtime-log', () => ({ logRun: async () => {}, logReadFailure: async () => {} }));
+const logged = vi.hoisted(() => [] as Array<{ ok: boolean; error?: string }>);
+vi.mock('../src/lib/benchmark/runtime-log', () => ({ logRun: async (_p: string, _b: unknown, e: { ok: boolean; error?: string }) => void logged.push(e), logReadFailure: async () => {} }));
 
 await import('../src/workers/inference.worker');
-const { runCatalogueBatch } = await import('../src/lib/catalogue/batch');
+const { runCatalogueBatch, catalogueModelProblem } = await import('../src/lib/catalogue/batch');
+const { inferOnImage, loadBatchModel } = await import('../src/lib/benchmark/batch-pair');
 const { catalogueDataset, catalogueCaseId } = await import('../src/lib/catalogue/datasets');
 const { readNifti } = await import('../src/lib/ohif/volume-readers');
 const { parseManifest } = await import('../src/lib/inference/manifest');
@@ -93,6 +95,9 @@ const record = (hash: string): ModelRecord => ({
   manifest: manifests[hash]!,
   ...(hash === ENS ? { members: folds as ModelRecord['bytes'][] } : {}),
 });
+const SINGLE2 = sha('band-two');
+const loadWithSecond = async (hash: string): Promise<ModelLoad<ModelRecord>> =>
+  hash === SINGLE2 ? { kind: 'loaded', model: { ...record(SINGLE), hash: SINGLE2, manifest: { ...manifests[SINGLE]!, name: 'Band model two' } } } : loadModel(hash);
 const loadModel = async (hash: string): Promise<ModelLoad<ModelRecord>> => (manifests[hash] ? { kind: 'loaded', model: record(hash) } : { kind: 'missing' });
 
 const regions = (v: ScalarVolume, lo: number, hi: number, tlo: number, thi: number) => {
@@ -229,7 +234,7 @@ describe('runCatalogueBatch', () => {
         [3, 'Vessels only 1.0.0'],
         [3, 'A selected model'],
       ]);
-      expect(r.failures[0]!.message).toMatch(/^Case 1, Vessels only 1\.0\.0: .*liver/);
+      expect(r.failures[0]!.message).toBe('Case 1, Vessels only 1.0.0: it has no label named liver, so it cannot be scored against the liver reference.');
     } finally {
       delete manifests[NO_LIVER];
     }
@@ -250,6 +255,7 @@ describe('runCatalogueBatch', () => {
     });
     expect(r.cancelled).toBe(true);
     expect(r.records).toEqual([]);
+    expect(r.failures).toEqual([]);
     expect(loader.seen).toEqual([1]);
     expect(w.made).toHaveLength(1);
     expect(w.made[0]!.terminated).toBe(true);
@@ -261,8 +267,128 @@ describe('runCatalogueBatch', () => {
       ...base({ cases: [1], models: [SINGLE, ENS], surface: false }),
       loadCase: caseLoader().load,
       createWorker: workers().create,
-      onCase: (c) => tiles.push({ index: c.index, models: c.tiles.map((t) => t.model.name) }),
+      onCase: (c) => {
+        tiles.push({ index: c.index, models: c.tiles.map((t) => t.model.name) });
+        // Each tile is keyed by the Library model and points at its record.
+        expect(c.tiles.map((t) => t.modelHash)).toEqual([SINGLE, ENS]);
+        expect(c.tiles.map((t) => t.recordId)).toEqual(c.records.map((x) => x.id));
+      },
     });
     expect(tiles).toEqual([{ index: 1, models: ['Band model', 'Toy ensemble (+mirror TTA)'] }]);
   }, 300_000);
+
+  it('a case whose reference has no liver is not scored, and says so', async () => {
+    const empty = { ...cases[0]!, reference: cases[0]!.reference.map((v) => (v === 1 ? 0 : v)) };
+    let runs = 0;
+    const r = await runCatalogueBatch({
+      ...base({ cases: [1, 3], models: [SINGLE], surface: false }),
+      loadCase: async (c) => (c.index === 1 ? empty : cases[c.index - 1]!),
+      createWorker: () => {
+        const w = workers().create();
+        return { ...w, api: { run: (i: InferenceInputs, p: (e: InferenceProgressEvent) => void) => (runs++, w.api.run(i, p)) } as InferenceApi };
+      },
+    });
+    expect(r.failures).toEqual([{ caseIndex: 1, message: 'Case 1: the reference has no liver segment, so it was not scored.' }]);
+    expect(r.records.map((x) => x.case.caseId)).toEqual(['hcc-tace-seg-003']);
+    expect(runs).toBe(1);
+  }, 300_000);
+
+  it('a cancel keeps only finished cases: the case under way is dropped, and nothing is logged as failed', async () => {
+    const ac = new AbortController();
+    const done: number[] = [];
+    logged.length = 0;
+    const r = await runCatalogueBatch({
+      ...base({ cases: [1, 3], models: [SINGLE, SINGLE2], surface: false }),
+      loadModel: loadWithSecond,
+      loadCase: caseLoader().load,
+      createWorker: workers().create,
+      signal: ac.signal,
+      onCase: (c) => done.push(c.index),
+      onProgress: (p) => {
+        // Case 3's second model: case 1 is finished, case 3 half done.
+        if (p.stage === 'run' && p.caseIndex === 3 && p.model === 'Band model two') ac.abort();
+      },
+    });
+    expect(r.cancelled).toBe(true);
+    expect(done).toEqual([1]);
+    expect(r.records.map((x) => [x.case.caseId, x.model.name])).toEqual([
+      ['hcc-tace-seg-001', 'Band model'],
+      ['hcc-tace-seg-001', 'Band model two'],
+    ]);
+    expect(logged.filter((e) => !e.ok)).toEqual([]);
+  }, 300_000);
+
+  it('an inference that comes back as Stop is pressed is not recorded or logged', async () => {
+    const ac = new AbortController();
+    logged.length = 0;
+    const done: number[] = [];
+    const r = await runCatalogueBatch({
+      ...base({ cases: [1], models: [SINGLE], surface: false }),
+      loadCase: caseLoader().load,
+      signal: ac.signal,
+      onCase: (c) => done.push(c.index),
+      createWorker: () => ({
+        api: {
+          run: async (i: InferenceInputs, p: (e: InferenceProgressEvent) => void) => {
+            const out = await exposed.api!.run(i, p);
+            // Stop pressed just as the result arrives.
+            ac.abort();
+            return out;
+          },
+        } as InferenceApi,
+        terminate: () => {},
+      }),
+    });
+    expect(r.cancelled).toBe(true);
+    expect(r.records).toEqual([]);
+    expect(done).toEqual([]);
+    expect(logged).toEqual([]);
+  }, 300_000);
+
+  it('Stop during an inference ends the worker at once, without waiting for the inference', async () => {
+    const ac = new AbortController();
+    let terminatedAtStop: boolean | null = null;
+    const w = { terminated: false };
+    const pending = runCatalogueBatch({
+      ...base({ cases: [1], models: [SINGLE], surface: false }),
+      loadCase: caseLoader().load,
+      signal: ac.signal,
+      createWorker: () => ({
+        // An inference that never ends by itself.
+        api: { run: () => new Promise<never>(() => {}) } as unknown as InferenceApi,
+        terminate: () => void (w.terminated = true),
+      }),
+      onProgress: (p) => {
+        if (p.stage !== 'run') return;
+        setTimeout(() => {
+          ac.abort();
+          terminatedAtStop = w.terminated;
+        }, 20);
+      },
+    });
+    const r = await pending;
+    expect(r.cancelled).toBe(true);
+    expect(terminatedAtStop).toBe(true);
+  }, 60_000);
+
+  it('inferOnImage: a result that arrives after Stop is not returned or logged', async () => {
+    const ac = new AbortController();
+    logged.length = 0;
+    const m = await loadBatchModel('p1', SINGLE, loadModel);
+    const api = {
+      run: async (i: InferenceInputs, p: (e: InferenceProgressEvent) => void) => {
+        const out = await exposed.api!.run(i, p);
+        ac.abort();
+        return out;
+      },
+    } as InferenceApi;
+    const err = await inferOnImage(api, cases[0]!.image, m, { profileId: 'p1', backend: null, readMs: 0, signal: ac.signal }).catch((e: Error) => e);
+    expect((err as Error).name).toBe('AbortError');
+    expect(logged).toEqual([]);
+  }, 300_000);
+
+  it('says in plain words why a model cannot run on a catalogue dataset', () => {
+    expect(catalogueModelProblem({ 0: 'background', 1: 'vessel' })).toBe('It has no label named liver, so it cannot be scored against the liver reference.');
+    expect(catalogueModelProblem({ 0: 'background', 1: 'liver' })).toBeNull();
+  });
 });

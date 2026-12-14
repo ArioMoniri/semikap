@@ -39,9 +39,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   device for whole liver and tumour, then dropped. Stop ends the run at once. A case or model
   that fails is named by its case number and the run goes on. The results are saved to the
   profile, so Evaluate › New comparison › Cases from a dataset can use them, and the tables can be
-  exported as a zip. A mask grid shows each case's key slice with the reference outlined and
-  each model's mask; masks made elsewhere, named `<model>__<case>.nii.gz`, can be added to it and
-  are scored against the reference. The app's network allow-list gains this one bucket
+  exported as a zip. A mask grid shows, for each case, the slice with the most liver with the
+  reference outlined and each model's mask; masks made elsewhere, named `<model>__<case>.nii.gz`,
+  can be added to it and are scored against the reference (a model not in the run is read as
+  1 = liver, 2 = tumour, and the grid says so). A stopped run keeps only the cases it finished, and
+  a case whose reference has no liver is not scored. The app's network allow-list gains this one bucket
   (idc-open-data.s3.amazonaws.com). Nothing is uploaded and no patient id is kept.
 
 ## [0.17.0] — New viewer, Evaluate and Monitor workspaces; desktop storage starts empty

@@ -182,12 +182,15 @@ async function runOnImage(
   return { mask, dims: [image.dims[0], image.dims[1], image.dims[2]], spacing: affineSpacing(image.affineRas), result };
 }
 
-/** Run one inference on an already-decoded image; returns the mask on the image's grid. Every run, failed or not, goes to the runtime log. */
+/**
+ * Run one inference on an already-decoded image; returns the mask on the image's grid. Every run, failed or not,
+ * goes to the runtime log, except one stopped by `log.signal` (a cancelled run is not a failed one, and is not logged).
+ */
 export async function inferOnImage(
   api: InferenceApi,
   image: ScalarVolume,
   model: LoadedModel,
-  log: { profileId: string; backend: BackendInfo | null; readMs: number },
+  log: { profileId: string; backend: BackendInfo | null; readMs: number; signal?: AbortSignal },
 ): Promise<{ mask: Uint8Array; dims: [number, number, number]; spacing: [number, number, number]; elapsedMs: number; provider: string; timings: RuntimeTimings }> {
   const noop = Comlink.proxy((_e: InferenceProgressEvent) => {});
   const at = new Date().toISOString();
@@ -198,9 +201,11 @@ export async function inferOnImage(
     const { mask, dims, spacing, result: res } = await runOnImage((inputs) => api.run(inputs, noop), image, model, model.mapping);
     // The image was decoded once for both models; its read time is counted for each run.
     const timings: RuntimeTimings = { readMs: log.readMs, ...res.timings, totalMs: log.readMs + performance.now() - t0 };
+    if (log.signal?.aborted) throw new DOMException('Cancelled.', 'AbortError');
     void logRun(log.profileId, log.backend, { at, model: ref, ok: true, provider: res.provider, attempted: res.attempted, timings, voxels: voxelCount });
     return { mask, dims, spacing, elapsedMs: res.elapsedMs, provider: res.provider, timings };
   } catch (e) {
+    if (log.signal?.aborted || (e instanceof DOMException && e.name === 'AbortError')) throw e;
     void logRun(log.profileId, log.backend, {
       at,
       model: ref,

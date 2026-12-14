@@ -86,8 +86,28 @@ const INCOMPLETE = 'This DICOM-SEG file is incomplete (its pixel data is cut sho
 const DAMAGED = 'A compressed frame of this DICOM-SEG is damaged; copy or export it again.';
 const UNREADABLE = 'This file could not be read as DICOM (it may be cut short, or not be a DICOM file); copy or export it again.';
 const DEFLATED = 'This DICOM file is deflate-compressed, which cannot be read here; save it uncompressed or RLE-compressed.';
-const NONE_ON =
-  'None of the segmented voxels of this DICOM-SEG falls on a voxel of the series open in the viewer (it lies outside the series, or its segments are smaller than the series\u2019 voxels), so it cannot be used as its reference. Check that it was made for this series.';
+/** How the messages name the grid the SEG is placed on: the series open in the viewer, or a catalogue case's CT. */
+export type SegTarget = 'viewer' | 'case';
+const TARGET_WORDS: Record<SegTarget, { on: string; series: string; voxels: string; check: string; fix: string }> = {
+  viewer: {
+    on: 'the series open in the viewer',
+    series: 'the series',
+    voxels: 'the series\u2019 voxels',
+    check: 'Check that it was made for this series.',
+    fix: 'Remove it from the file, or open the series it was made for.',
+  },
+  case: {
+    on: 'this case\u2019s CT',
+    series: 'the CT',
+    voxels: 'the CT\u2019s voxels',
+    check: 'The catalogue\u2019s pins for this case may be wrong.',
+    fix: 'The catalogue\u2019s pins for this case may be wrong.',
+  },
+};
+const noneOn = (t: SegTarget) => {
+  const w = TARGET_WORDS[t];
+  return `None of the segmented voxels of this DICOM-SEG falls on a voxel of ${w.on} (it lies outside ${w.series}, or its segments are smaller than ${w.voxels}), so it cannot be used as its reference. ${w.check}`;
+};
 const UNCHECKED = 'This file does not say which series it belongs to; it was placed by its positions. Check it is for this study.';
 
 /** The file's transfer syntax is deflate (its data set cannot be parsed without inflating it). */
@@ -135,14 +155,16 @@ export interface OpenSeriesIds {
  * `relabel` gives each segment, by number and SegmentLabel, the label it is
  * read as instead of its number (0 leaves it out); where two segments claim
  * a voxel the higher label is kept. The catalogue reads its datasets' SEGs
- * this way (src/lib/catalogue/case-loader.ts).
+ * this way (src/lib/catalogue/case-loader.ts), with `onto: 'case'` so its
+ * messages speak of the case's CT rather than the viewer.
  */
 export function readDicomSeg(
   bytes: Uint8Array,
   target?: VolumeGeometry,
   open?: OpenSeriesIds,
-  relabel?: (segment: number, name: string) => number
+  opts: { relabel?: (segment: number, name: string) => number; onto?: SegTarget } = {}
 ): DicomSegReference {
+  const { relabel, onto = 'viewer' } = opts;
   if (isDeflated(bytes)) throw new Error(DEFLATED);
   let ds: Record<string, unknown>;
   let transferSyntax: string;
@@ -226,7 +248,7 @@ export function readDicomSeg(
     out = Uint8Array.from(
       resampleLabelsToGeometry({ labels: own.mask, dims: geometry.dims, affineRas: affineRasToLps(geometryToAffine(geometry)) }, target, sampled)
     );
-    outside = outsideNote(own.mask, out, sampled, geometry, target);
+    outside = outsideNote(own.mask, out, sampled, geometry, target, onto);
   }
   const notes = [stack.note, overlaps, outside, uidNote(ds, open)].filter(Boolean).join(' ');
   const grid = target ?? geometry;
@@ -260,26 +282,27 @@ function overlapNote(mask: Uint8Array, overlaps: SegOverlap[]): string {
  * reference without a word; else what was left out past the series, for the
  * load message. Segments are named by number only.
  */
-function outsideNote(mask: Uint8Array, resampled: Uint8Array, sampled: Uint8Array, own: VolumeGeometry, target: VolumeGeometry): string {
+function outsideNote(mask: Uint8Array, resampled: Uint8Array, sampled: Uint8Array, own: VolumeGeometry, target: VolumeGeometry, onto: SegTarget): string {
+  const w = TARGET_WORDS[onto];
   const present = new Set<number>();
   for (const v of mask) if (v) present.add(v);
   if (present.size === 0) return '';
   const kept = new Set<number>();
   for (const v of resampled) if (v) kept.add(v);
-  if (kept.size === 0) throw new Error(NONE_ON);
+  if (kept.size === 0) throw new Error(noneOn(onto));
   const lost = [...present].filter((v) => !kept.has(v)).sort((x, y) => x - y);
   if (lost.length) {
     throw new Error(
       lost.length === 1
-        ? `Segment ${lost[0]} of this DICOM-SEG falls on no voxel of the series open in the viewer, so it would be scored against nothing. Remove it from the file, or open the series it was made for.`
-        : `Segments ${lost.slice(0, -1).join(', ')} and ${lost[lost.length - 1]} of this DICOM-SEG fall on no voxel of the series open in the viewer, so they would be scored against nothing. Remove them from the file, or open the series it was made for.`
+        ? `Segment ${lost[0]} of this DICOM-SEG falls on no voxel of ${w.on}, so it would be scored against nothing. ${w.fix}`
+        : `Segments ${lost.slice(0, -1).join(', ')} and ${lost[lost.length - 1]} of this DICOM-SEG fall on no voxel of ${w.on}, so they would be scored against nothing. ${onto === 'viewer' ? 'Remove them from the file, or open the series it was made for.' : w.fix}`
     );
   }
   const out = outsideTarget(mask, sampled, own, target);
   if (out.voxels === 0) return '';
   const voxels = `${out.voxels.toLocaleString('en')} segmented voxel${out.voxels === 1 ? '' : 's'}`;
   const slices = out.slices ? `; ${out.slices} of its slices lie${out.slices === 1 ? 's' : ''} wholly outside it` : '';
-  return `${voxels} of this DICOM-SEG ${out.voxels === 1 ? 'lies' : 'lie'} outside the series open in the viewer and ${out.voxels === 1 ? 'was' : 'were'} left out${slices}.`;
+  return `${voxels} of this DICOM-SEG ${out.voxels === 1 ? 'lies' : 'lie'} outside ${w.on} and ${out.voxels === 1 ? 'was' : 'were'} left out${slices}.`;
 }
 
 /** Said when neither the referenced series nor the frame of reference could be matched to the open series. */
