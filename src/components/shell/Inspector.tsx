@@ -5,6 +5,7 @@ import { CollapsibleSection } from '../ui/Collapsible';
 import { KeyValue, PanelHeader } from '../ui/Panel';
 import { MeasurementsList } from '../review/MeasurementsList';
 import { providerLabel } from '../../lib/inference/where-models-run';
+import { runModelOf } from '../../lib/inference/run-inputs';
 
 /** Right-hand detail panel (spec 3.2), 320px. */
 export function InspectorFrame({ children, label = 'Details' }: { children: ReactNode; label?: string }) {
@@ -38,7 +39,7 @@ export function RadiologyInspector() {
 
   const labels = model?.manifest.output.labels ?? {};
   const scored = records
-    .filter((r) => r.case.caseId === volume?.name && r.model.sha256 === model?.hash)
+    .filter((r) => r.case.caseId === volume?.name && r.model.sha256 === runModelOf(model, runMeta?.model)?.sha256)
     .slice(-1)[0];
 
   return (

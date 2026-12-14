@@ -1,5 +1,5 @@
 import type { ort as Ort } from './ort-runtime';
-import type { Bytes, PaddingSpec } from '../../types';
+import type { Bytes, EnsembleAggregation, PaddingSpec } from '../../types';
 
 type InferenceSession = Ort.InferenceSession;
 type Tensor = Ort.Tensor;
@@ -52,6 +52,18 @@ type Tensor = Ort.Tensor;
  * Nothing is padded on an axis where the volume is at least as large as the
  * patch: those results are the same, bit for bit, as before padding existed,
  * whatever the padding setting.
+ *
+ * Ensembles ({@link slidingWindowEnsembleInference}, ported from v0.16.2, issue
+ * #192 S8) run every member on each patch, and with mirror test-time
+ * augmentation every member on all 8 mirrored copies of the patch (each subset
+ * of the x, y and z axes), flip each output back, and average: the raw outputs
+ * (logit-mean, as nnUNetv2_predict) or their softmax (softmax-mean). That
+ * average goes through the same blend and rolling window as one model's
+ * output, so the window's memory is unchanged; the ensemble adds one patch of
+ * class averages and one flipped input. The blend is a weighted sum with the
+ * same weights for every member, so a logit-mean ensemble's blended scores are
+ * the mean of each member's own blended scores, which is how nnUNetv2_predict
+ * combines folds.
  */
 
 export type BlendMode = 'gaussian' | 'constant';
@@ -145,11 +157,20 @@ export async function slidingWindowScores(
   dims: [number, number, number],
   opts: SlidingWindowOptions
 ): Promise<SlidingWindowScores> {
+  return scoreTiles(await sessionPredictor(session, opts), volume, dims, opts);
+}
+
+async function scoreTiles(
+  predict: TilePredictor,
+  volume: Float32Array,
+  dims: [number, number, number],
+  opts: SlidingWindowOptions
+): Promise<SlidingWindowScores> {
   const [X, Y, Z] = dims;
   const volVox = X * Y * Z;
   let sums: Float32Array | null = null;
   let weights: Float32Array | null = null;
-  const numClasses = await blendTiles(session, volume, dims, opts, Infinity, (w) => {
+  const numClasses = await blendTiles(predict, volume, dims, opts, Infinity, (w) => {
     const n = (w.zTo - w.zFrom) * X * Y;
     const out = w.zFrom * X * Y;
     sums ??= new Float32Array(w.numClasses * volVox);
@@ -159,6 +180,237 @@ export async function slidingWindowScores(
   });
   if (!sums || !weights) throw new Error('Inference produced no output.');
   return { sums, weights, dims, numClasses };
+}
+
+/** One patch of model output, [C, PZ, PY, PX] (x fastest). */
+interface TilePrediction {
+  data: Float32Array;
+  C: number;
+  /** Frees the patch's tensors; called once the patch is blended in, or refused. */
+  dispose?: () => void;
+}
+
+/** Runs the model (or the ensemble) on one patch, [1, 1, PZ, PY, PX]. */
+type TilePredictor = (patch: Float32Array) => Promise<TilePrediction>;
+
+/**
+ * Check a model output for one patch: [N=1, C, Z, Y, X], patch-sized (the blend
+ * indexes it as a patch-sized grid). `who` names the model in the message.
+ */
+function checkPatchOutput(d: readonly number[], patch: [number, number, number], who = 'The model'): void {
+  const [PX, PY, PZ] = patch;
+  if (d.length !== 5) throw new Error(`${who} output has ${d.length} axes, not 5 (one image, the classes, then z, y and x).`);
+  if (d[0] !== 1) throw new Error(`${who} output holds ${d[0]} images, not 1.`);
+  if (d[2] !== PZ || d[3] !== PY || d[4] !== PX) {
+    throw new Error(`${who} returned ${d[4]} × ${d[3]} × ${d[2]} voxels for a ${PX} × ${PY} × ${PZ} patch.`);
+  }
+}
+
+/** One model: the patch's raw output, its tensors disposed after the blend. */
+async function sessionPredictor(session: InferenceSession, opts: SlidingWindowOptions): Promise<TilePredictor> {
+  const [PX, PY, PZ] = opts.patch;
+  const inputName = opts.inputName ?? session.inputNames[0]!;
+  // The runtime the session was created with (src/lib/inference/ort-runtime.ts).
+  const { ort } = await import('./ort-runtime');
+  return async (patchBuf) => {
+    const input: Tensor = new ort.Tensor('float32', patchBuf, [1, 1, PZ, PY, PX]);
+    let output: Ort.InferenceSession.OnnxValueMapType | undefined;
+    const dispose = () => {
+      input.dispose?.();
+      if (output) for (const t of Object.values(output)) t.dispose?.();
+    };
+    try {
+      output = await session.run({ [inputName]: input });
+      const outTensor = output[session.outputNames[0]!]!;
+      checkPatchOutput(outTensor.dims, opts.patch);
+      return { data: outTensor.data as Float32Array, C: outTensor.dims[1]!, dispose };
+    } catch (e) {
+      dispose();
+      throw e;
+    }
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Ensembles                                                           */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Where ensemble member sessions come from. `acquire(i)` is called once per
+ * member per patch and `release(i)` right after that member ran on the patch:
+ *   - preloadedMembers: every session created up front (fast; memory: every
+ *     member's weights, one set of activations at a time);
+ *   - sequentialMembers: one session alive at a time, created and released per
+ *     member per patch (memory: one member; pays session creation on every
+ *     patch, a fallback for large ensembles in a memory-tight web view).
+ */
+export interface EnsembleMemberSource {
+  readonly count: number;
+  acquire(i: number): Promise<InferenceSession>;
+  release?(i: number, session: InferenceSession): Promise<void>;
+}
+
+/** Sessions the caller created and releases. */
+export function preloadedMembers(sessions: readonly InferenceSession[]): EnsembleMemberSource {
+  if (sessions.length === 0) throw new Error('An ensemble needs at least one member.');
+  return { count: sessions.length, acquire: async (i) => sessions[i]! };
+}
+
+/** A session per member per patch, created by `create` and released after its run. */
+export function sequentialMembers(count: number, create: (i: number) => Promise<InferenceSession>): EnsembleMemberSource {
+  if (count < 1) throw new Error('An ensemble needs at least one member.');
+  return {
+    count,
+    acquire: create,
+    // A release that fails must not fail the run.
+    release: async (_i, session) => {
+      await session.release?.().catch(() => {});
+    },
+  };
+}
+
+export interface EnsembleOptions extends SlidingWindowOptions {
+  aggregation: EnsembleAggregation;
+  /** 'mirror': run all 8 flips of each patch (identity and every subset of the x, y, z axes), flip back, average. */
+  tta?: 'mirror' | null;
+}
+
+/** Flip variants as bit masks: bit 0 = x, bit 1 = y, bit 2 = z. */
+const MIRROR_VARIANTS: readonly number[] = [0, 1, 2, 3, 4, 5, 6, 7];
+
+/**
+ * Every member (and with TTA every mirror variant) on the patch, outputs
+ * flipped back and averaged. The arithmetic is v0.16.2's, unchanged (sums in
+ * member, then variant, order; one multiplication by 1 / (members × variants)),
+ * so the masks are the same bytes.
+ */
+async function ensemblePredictor(members: EnsembleMemberSource, opts: EnsembleOptions): Promise<TilePredictor> {
+  const [PX, PY, PZ] = opts.patch;
+  const n = PX * PY * PZ;
+  const variants = opts.tta === 'mirror' ? MIRROR_VARIANTS : [0];
+  const flipBuf = opts.tta === 'mirror' ? new Float32Array(n) : null;
+  const softmax = opts.aggregation === 'softmax-mean';
+  const scale = 1 / (members.count * variants.length);
+  const { ort } = await import('./ort-runtime');
+
+  let acc: Float32Array | null = null;
+  let C = 0;
+  let cls: Float32Array | null = null; // one voxel's classes, for the softmax
+
+  const addMember = (out: Float32Array, flip: number) => {
+    const a = acc!;
+    const tmp = cls!;
+    const fx = flip & 1;
+    const fy = flip & 2;
+    const fz = flip & 4;
+    for (let pz = 0; pz < PZ; pz++) {
+      const sz = fz ? PZ - 1 - pz : pz;
+      for (let py = 0; py < PY; py++) {
+        const sy = fy ? PY - 1 - py : py;
+        const rowDst = (pz * PY + py) * PX;
+        const rowSrc = (sz * PY + sy) * PX;
+        for (let px = 0; px < PX; px++) {
+          // The output of a flipped input is flipped: voxel (px, py, pz) sits at its mirror position.
+          const j = rowSrc + (fx ? PX - 1 - px : px);
+          const i = rowDst + px;
+          if (softmax) {
+            let max = -Infinity;
+            for (let c = 0; c < C; c++) {
+              const v = out[c * n + j]!;
+              tmp[c] = v;
+              if (v > max) max = v;
+            }
+            let sum = 0;
+            for (let c = 0; c < C; c++) {
+              const e = Math.exp(tmp[c]! - max);
+              tmp[c] = e;
+              sum += e;
+            }
+            const inv = 1 / sum;
+            for (let c = 0; c < C; c++) a[c * n + i] = a[c * n + i]! + tmp[c]! * inv;
+          } else {
+            for (let c = 0; c < C; c++) a[c * n + i] = a[c * n + i]! + out[c * n + j]!;
+          }
+        }
+      }
+    }
+  };
+
+  return async (patchBuf) => {
+    acc?.fill(0);
+    for (let m = 0; m < members.count; m++) {
+      const session = await members.acquire(m);
+      try {
+        const inputName = session.inputNames[0]!;
+        const outName = session.outputNames[0]!;
+        for (const flip of variants) {
+          const src = flip === 0 ? patchBuf : flipPatch(patchBuf, flipBuf!, PX, PY, PZ, flip);
+          const input: Tensor = new ort.Tensor('float32', src, [1, 1, PZ, PY, PX]);
+          let output: Ort.InferenceSession.OnnxValueMapType | undefined;
+          try {
+            output = await session.run({ [inputName]: input });
+            const outTensor = output[outName]!;
+            const d = outTensor.dims;
+            checkPatchOutput(d, opts.patch, `Ensemble member ${m + 1}`);
+            if (acc === null) {
+              C = d[1]!;
+              acc = new Float32Array(C * n);
+              cls = new Float32Array(C);
+            } else if (d[1] !== C) {
+              throw new Error(`Ensemble member ${m + 1} returns ${d[1]} classes; member 1 returns ${C}.`);
+            }
+            addMember(outTensor.data as Float32Array, flip);
+          } finally {
+            input.dispose?.();
+            if (output) for (const t of Object.values(output)) t.dispose?.();
+          }
+        }
+      } finally {
+        await members.release?.(m, session);
+      }
+    }
+    const a = acc!;
+    for (let i = 0; i < a.length; i++) a[i] = a[i]! * scale;
+    return { data: a, C };
+  };
+}
+
+/** The ensemble's labels: {@link slidingWindowInference} with the members' averaged output. */
+export async function slidingWindowEnsembleInference(
+  members: EnsembleMemberSource,
+  volume: Float32Array,
+  dims: [number, number, number],
+  opts: EnsembleOptions
+): Promise<SlidingWindowResult> {
+  return argmaxTiles(await ensemblePredictor(members, opts), volume, dims, opts);
+}
+
+/** The ensemble's blended scores before the argmax: {@link slidingWindowScores} with the members' averaged output. */
+export async function slidingWindowEnsembleScores(
+  members: EnsembleMemberSource,
+  volume: Float32Array,
+  dims: [number, number, number],
+  opts: EnsembleOptions
+): Promise<SlidingWindowScores> {
+  return scoreTiles(await ensemblePredictor(members, opts), volume, dims, opts);
+}
+
+/** dst = src mirrored over the axes set in `flip` (bit 0 = x, 1 = y, 2 = z); layout [PZ, PY, PX]. */
+export function flipPatch(src: Float32Array, dst: Float32Array, PX: number, PY: number, PZ: number, flip: number): Float32Array {
+  const fx = flip & 1;
+  const fy = flip & 2;
+  const fz = flip & 4;
+  for (let pz = 0; pz < PZ; pz++) {
+    const sz = fz ? PZ - 1 - pz : pz;
+    for (let py = 0; py < PY; py++) {
+      const sy = fy ? PY - 1 - py : py;
+      const rowDst = (pz * PY + py) * PX;
+      const rowSrc = (sz * PY + sy) * PX;
+      if (!fx) dst.set(src.subarray(rowSrc, rowSrc + PX), rowDst);
+      else for (let px = 0; px < PX; px++) dst[rowDst + px] = src[rowSrc + PX - 1 - px]!;
+    }
+  }
+  return dst;
 }
 
 /**
@@ -182,7 +434,7 @@ interface FinalSlices {
  * Returns the class count.
  */
 async function blendTiles(
-  session: InferenceSession,
+  predict: TilePredictor,
   volume: Float32Array,
   dims: [number, number, number],
   opts: SlidingWindowOptions,
@@ -214,8 +466,6 @@ async function blendTiles(
     Math.max(1, Math.floor(PZ * (1 - overlap))),
   ];
   const blend: BlendMode = opts.blend ?? 'gaussian';
-
-  const inputName = opts.inputName ?? session.inputNames[0]!;
 
   const ax = planAxis(X, PX, stride[0]);
   const ay = planAxis(Y, PY, stride[1]);
@@ -260,9 +510,6 @@ async function blendTiles(
   // Pre-compute the per-patch weighting kernel.
   const kernel = blend === 'gaussian' ? gaussian3D(PX, PY, PZ) : constant3D(PX, PY, PZ);
 
-  // The runtime the session was created with (src/lib/inference/ort-runtime.ts).
-  const { ort } = await import('./ort-runtime');
-
   for (const z0 of az.starts) {
     // Patches start in increasing z: slices below this start are final.
     if (z0 > base) {
@@ -303,25 +550,10 @@ async function blendTiles(
           }
         }
 
-        const input: Tensor = new ort.Tensor('float32', patchBuf, [1, 1, PZ, PY, PX]);
-        let output: Ort.InferenceSession.OnnxValueMapType | undefined;
+        // The model output for this patch, [C, PZ, PY, PX] (x fastest).
+        const pred = await predict(patchBuf);
         try {
-          output = await session.run({ [inputName]: input });
-          const outName = session.outputNames[0]!;
-          const outTensor = output[outName]!;
-          const data = outTensor.data as Float32Array;
-          const dimsOut = outTensor.dims;
-
-          // Expect [N=1, C, Z, Y, X].
-          if (dimsOut.length !== 5) {
-            throw new Error(`The model output has ${dimsOut.length} axes, not 5 (one image, the classes, then z, y and x).`);
-          }
-          if (dimsOut[0] !== 1) throw new Error(`The model output holds ${dimsOut[0]} images, not 1.`);
-          // The write-back below indexes the output as a patch-sized grid.
-          if (dimsOut[2] !== PZ || dimsOut[3] !== PY || dimsOut[4] !== PX) {
-            throw new Error(`The model returned ${dimsOut[4]} × ${dimsOut[3]} × ${dimsOut[2]} voxels for a ${PX} × ${PY} × ${PZ} patch.`);
-          }
-          const C = dimsOut[1]!;
+          const { data, C } = pred;
           if (tileIdx === 0) {
             if (opts.numClasses !== undefined && C !== opts.numClasses) {
               throw new Error(`The model returns ${C} classes; ${opts.numClasses} were expected.`);
@@ -377,8 +609,7 @@ async function blendTiles(
           // an output on WebGPU holds a GPU buffer until disposed, and
           // JavaScriptCore (Safari, the desktop web view) collects late. The
           // patch buffer itself is reused for the next patch.
-          input.dispose?.();
-          if (output) for (const t of Object.values(output)) t.dispose?.();
+          pred.dispose?.();
         }
 
         tileIdx++;
@@ -398,6 +629,16 @@ export async function slidingWindowInference(
   dims: [number, number, number],
   opts: SlidingWindowOptions
 ): Promise<SlidingWindowResult> {
+  return argmaxTiles(await sessionPredictor(session, opts), volume, dims, opts);
+}
+
+/** Blend the predictor's output over the volume and argmax it, slab by slab as the window finishes them. */
+async function argmaxTiles(
+  predict: TilePredictor,
+  volume: Float32Array,
+  dims: [number, number, number],
+  opts: SlidingWindowOptions
+): Promise<SlidingWindowResult> {
   const [X, Y, Z] = dims;
   const slabXY = X * Y;
   const mask = new Uint8Array(new ArrayBuffer(X * Y * Z)) as Bytes;
@@ -405,7 +646,7 @@ export async function slidingWindowInference(
   // Argmax per voxel, slab by slab as the window finishes them. Argmax over
   // (sum/weight) == argmax over sum because the divisor is the same for every
   // class. Voxels with zero weight stay 0.
-  const numClasses = await blendTiles(session, volume, dims, opts, MAX_CLASSES, ({ zFrom, zTo, sums, weights, winVox, numClasses: C }) => {
+  const numClasses = await blendTiles(predict, volume, dims, opts, MAX_CLASSES, ({ zFrom, zTo, sums, weights, winVox, numClasses: C }) => {
     const end = (zTo - zFrom) * slabXY;
     const out = zFrom * slabXY;
     for (let idx = 0; idx < end; idx++) {

@@ -123,6 +123,9 @@ async function sha256(bytes: Uint8Array): Promise<string> {
   return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+/** Said for an ensemble manifest chosen from files. */
+const ENSEMBLE_FROM_FILES = 'This is an ensemble of several models. Add it from Add a model › Download.';
+
 /** What a manifest describes, read from its content. */
 type Parsed =
   | { kind: 'foundation'; manifest: FoundationManifest }
@@ -207,6 +210,8 @@ export async function checkModelFiles(files: readonly ChosenFile[], foundation?:
     return { state: 'incomplete', message: 'Now add its manifest (.json), the file that says how to run the model.' };
   }
   if (parsed.kind === 'foundation') return checkFoundation(parsed.manifest, files.filter((f) => f !== manifestFile));
+  // An ensemble runs several networks, each pinned by its SHA-256: they come from the catalogue, not one chosen file.
+  if (parsed.kind === 'radiology' && parsed.manifest.ensemble) return { state: 'invalid', message: ENSEMBLE_FROM_FILES };
 
   const others = files.filter((f) => !isJson(f));
   if (others.length === 0) return { state: 'incomplete', message: 'Now add the model file (.onnx) that goes with this manifest.' };

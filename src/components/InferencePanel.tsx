@@ -45,6 +45,8 @@ import { RUN_MODEL_EVENT } from '../lib/ui/commands';
 import { offlineExplanation } from '../lib/offline/assets';
 import { holdFocus } from '../lib/ui/focus';
 import { getEntry } from '../lib/registry/registry';
+import { modelRunIdentity, modelRunInputs, recordedRun, ttaFor } from '../lib/inference/run-inputs';
+import { Checkbox } from './ui/Input';
 
 /** The mapping a run uses: the rows the reader confirmed, and the list they are for. */
 interface RunMapping {
@@ -86,6 +88,11 @@ export function InferencePanel({ onOpenData }: Props = {}) {
   const profileId = useBenchmarkStore((s) => s.currentProfileId);
 
   const ready = !!volume && !!model && !progress.active;
+  /** Ensembles with mirror TTA: the reader's choice, for the model it was made for (another model starts from its default). */
+  const [ttaChoice, setTtaChoice] = useState<{ hash: string; on: boolean } | null>(null);
+  const ensemble = model?.manifest.ensemble;
+  const tta = ttaFor(ttaChoice, model);
+  const mirrorTta = tta ?? false;
 
   /**
    * Smooth out the progress bar so fast inferences (cached
@@ -187,8 +194,7 @@ export function InferencePanel({ onOpenData }: Props = {}) {
           dims: input.dims,
           spacing: input.spacing,
           origin: input.origin,
-          modelBytes: model.bytes,
-          manifest: model.manifest,
+          ...modelRunInputs(model, tta === undefined ? {} : { tta }),
         },
         onProgress
       );
@@ -215,11 +221,12 @@ export function InferencePanel({ onOpenData }: Props = {}) {
       });
       const tDone = performance.now();
       const timings = { readMs, ...res.timings, renderMs: tDone - tRender, totalMs: tDone - t0 };
-      setRunMeta({ provider: res.provider, attempted: res.attempted, startedAt, timings, ...(res.nativeError ? { nativeError: res.nativeError } : {}) });
+      const ran = await recordedRun(model, tta === undefined ? {} : { tta });
+      setRunMeta({ provider: res.provider, attempted: res.attempted, startedAt, timings, model: ran, ...(res.nativeError ? { nativeError: res.nativeError } : {}) });
       if (profileId) {
         void logRun(profileId, backend, {
           at: startedAt,
-          model: { name: model.manifest.name, version: model.manifest.version, sha256: model.hash },
+          model: { name: ran.name, version: ran.version, sha256: ran.sha256 },
           ok: true,
           provider: res.provider,
           attempted: res.attempted,
@@ -262,7 +269,7 @@ export function InferencePanel({ onOpenData }: Props = {}) {
       if (profileId) {
         void logRun(profileId, backend, {
           at: startedAt,
-          model: { name: model.manifest.name, version: model.manifest.version, sha256: model.hash },
+          model: await modelRunIdentity(model, tta === undefined ? {} : { tta }),
           ok: false,
           error: msg,
           provider: model.manifest.preferredEP ?? 'auto',
@@ -278,7 +285,7 @@ export function InferencePanel({ onOpenData }: Props = {}) {
     } finally {
       worker.terminate();
     }
-  }, [volume, model, setProgress, setResult, setRunMeta, pushError, backend, profileId]);
+  }, [volume, model, tta, setProgress, setResult, setRunMeta, pushError, backend, profileId]);
 
   /**
    * Run, through the label mapping when it applies: with a mapping saved for
@@ -401,6 +408,21 @@ export function InferencePanel({ onOpenData }: Props = {}) {
             </>
           )}
         </Button>
+      )}
+      {model && ensemble && (
+        <p className="text-caption text-muted" data-testid="ensemble-note">
+          Ensemble of {ensemble.members.length} models, averaged on each patch
+          {ensemble.tta === 'mirror' && mirrorTta ? ', each also on 7 mirrored copies' : ''}.
+        </p>
+      )}
+      {model && ensemble?.tta === 'mirror' && (
+        <Checkbox
+          checked={mirrorTta}
+          disabled={progress.active}
+          onChange={(e) => setTtaChoice({ hash: model.hash, on: e.target.checked })}
+          label="Mirror test-time augmentation (slower, usually a little more accurate)"
+          data-testid="ensemble-tta"
+        />
       )}
       {volume && model && modelLabels && mappingList && draft && (
         <MappingOptions

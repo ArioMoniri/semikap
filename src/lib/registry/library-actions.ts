@@ -20,7 +20,7 @@ import {
   sha256Hex,
 } from '../fs/opfs';
 import { bundledModel, bundledPathologyExample, isBundledModelHash } from '../fs/bundled-examples';
-import { addProfileModel, removeProfileModel } from '../state/model-cache-index';
+import { addProfileModel, profileModelHashes, removeProfileModel } from '../state/model-cache-index';
 import type { ModelRecord } from '../state/store';
 import { buildModelRecord, type PathologyModelRecord } from '../pathology/model-record';
 import { parsePathologyManifest } from '../pathology/manifest';
@@ -33,7 +33,7 @@ import { loadToyDemo, toyDemoManifests } from '../foundation/toy-demo';
 import type { FoundationManifest } from '../foundation/manifest';
 import { recommendedFoundationModels } from './recommended';
 import { validateOnnx, type OnnxValidation } from './onnx-validate';
-import { backfillEntryManifest, getEntry, registerModel, removeModel, sidecarFits } from './registry';
+import { backfillEntryManifest, getEntry, listRegistry, registerModel, removeModel, sidecarFits } from './registry';
 import { listFoundationRegistry, registerFoundationModel, removeFoundationModel } from './catalog';
 import {
   backfillPathologyManifest,
@@ -43,6 +43,7 @@ import {
   removePathologyModel,
 } from './pathology-models';
 import { forgetModelUse, markModelUsed, type LibraryModel } from './library';
+import type { DownloadedCatalogueModel } from '../catalogue/download';
 
 /** Optional facts for the model card. */
 export interface ModelNotes {
@@ -61,6 +62,75 @@ export async function addTaskModel(
   registerModel(profileId, { hash, manifest: input.manifest, validation: input.validation, ...input.notes });
   addProfileModel(profileId, hash);
   return hash;
+}
+
+/** Said when browser storage does not keep every member of an ensemble. */
+const ENSEMBLE_NOT_KEPT = 'This browser could not keep all the models of this ensemble (its storage may be full), so it was not added.';
+
+/**
+ * The ONNX check of an ensemble: every member checked, member 1's details shown. A member
+ * whose check finds problems, or whose inputs or outputs differ from member 1's, makes the
+ * whole ensemble's check fail; its problems are named by member number.
+ */
+function ensembleValidation(files: readonly Bytes[]): OnnxValidation {
+  const checks = files.map((f) => validateOnnx(f));
+  const first = checks[0]!;
+  const io = (v: OnnxValidation) => JSON.stringify([v.inputs, v.outputs]);
+  const errors = [...first.errors.map((e) => (files.length > 1 ? `Member 1: ${e}` : e))];
+  const warnings = [...first.warnings.map((w) => (files.length > 1 ? `Member 1: ${w}` : w))];
+  for (const [i, v] of checks.entries()) {
+    if (i === 0) continue;
+    errors.push(...v.errors.map((e) => `Member ${i + 1}: ${e}`));
+    warnings.push(...v.warnings.map((w) => `Member ${i + 1}: ${w}`));
+    if (v.ok && first.ok && io(v) !== io(first)) errors.push(`Member ${i + 1} has other inputs or outputs than member 1.`);
+  }
+  return { ...first, ok: errors.length === 0 && checks.every((v) => v.ok), errors, warnings };
+}
+
+/**
+ * Add a downloaded catalogue model (src/lib/catalogue) to the profile's Library. A single
+ * network is added as any model. An ensemble is one entry under its run identity, with the
+ * ensemble manifest; each member's network is kept in the shared cache by its own SHA-256
+ * and listed for the profile, so it stays while any profile uses it. Every member must be
+ * kept (Review loads them from browser storage): when one is not, nothing is added and the
+ * member files kept for it are removed again, unless something else uses them.
+ */
+export async function addCatalogueModel(profileId: string, dl: DownloadedCatalogueModel): Promise<string> {
+  const { entry, manifest, files } = dl;
+  const notes: ModelNotes = { sourceUrl: entry.sourceUrl, intendedUse: entry.intendedUse, limitations: entry.limitations };
+  if (!manifest.ensemble) {
+    return addTaskModel(profileId, { bytes: files[0]!, manifest, validation: validateOnnx(files[0]!), hash: dl.hash, notes });
+  }
+  const { ensemble: _e, ...memberManifest } = manifest;
+  const listedBefore = new Set(profileModelHashes(profileId));
+  const added: string[] = [];
+  try {
+    for (const [i, member] of manifest.ensemble.members.entries()) {
+      // The sidecar of a member file describes that file: the ensemble's settings without the ensemble.
+      await cacheModel(files[i]!, { ...memberManifest, name: `${manifest.name} · member ${i + 1}`, sha256: member.sha256 });
+      addProfileModel(profileId, member.sha256);
+      added.push(member.sha256);
+      // cacheModel keeps going when storage refuses a file (a single model still runs): ask whether it is there.
+      if (!(await loadCachedModelBytes(member.sha256))) throw new Error(ENSEMBLE_NOT_KEPT);
+    }
+  } catch (e) {
+    const inEnsembles = ensembleMemberHashes(profileId);
+    for (const hash of added) {
+      if (listedBefore.has(hash) || !!getEntry(profileId, hash) || inEnsembles.has(hash)) continue;
+      const { usedElsewhere } = removeProfileModel(profileId, hash);
+      if (!usedElsewhere) await deleteCachedModel(hash).catch(() => undefined);
+    }
+    throw e instanceof Error && e.message === ENSEMBLE_NOT_KEPT ? e : new Error(ENSEMBLE_NOT_KEPT);
+  }
+  registerModel(profileId, { hash: dl.hash, manifest, validation: ensembleValidation(files), ...notes });
+  return dl.hash;
+}
+
+/** Hashes of the member files of the profile's ensembles. */
+function ensembleMemberHashes(profileId: string): Set<string> {
+  const out = new Set<string>();
+  for (const e of listRegistry(profileId)) for (const m of e.manifest?.ensemble?.members ?? []) out.add(m.sha256);
+  return out;
 }
 
 /** Keep a pathology patch model's file and add it to the profile's Library. */
@@ -132,6 +202,26 @@ const asFile = (bytes: Bytes, name: string) => new File([bytes as Uint8Array<Arr
  */
 export async function loadTaskModel(profileId: string, hash: string): Promise<ModelLoad<ModelRecord>> {
   const entry = getEntry(profileId, hash);
+  const spec = entry?.manifest?.ensemble;
+  if (entry?.manifest && spec) {
+    // An ensemble: every member from browser storage (each checked against its hash there), or none.
+    const members: Bytes[] = [];
+    for (const m of spec.members) {
+      const b = await loadCachedModelBytes(m.sha256);
+      if (!b) return { kind: 'missing' };
+      members.push(b);
+    }
+    return {
+      kind: 'loaded',
+      model: {
+        source: { name: `${entry.manifest.name} (cached)`, hint: `Browser storage · ${spec.members.length} members`, bytes: members[0]! },
+        bytes: members[0]!,
+        hash,
+        manifest: entry.manifest,
+        members,
+      },
+    };
+  }
   let bytes = await loadCachedModelBytes(hash);
   let manifest = entry?.manifest ?? null;
   if (!bytes && isBundledModelHash(hash)) {
@@ -274,12 +364,18 @@ export async function removeLibraryModel(profileId: string, m: LibraryModel): Pr
     }
     return;
   }
+  const members = m.viewer === 'pathology' ? [] : (getEntry(profileId, m.key)?.manifest?.ensemble?.members ?? []).map((x) => x.sha256);
   if (m.viewer === 'pathology') removePathologyModel(profileId, m.key);
   else removeModel(profileId, m.key);
-  // The same file may also be listed as the other viewer's model.
-  const stillListed =
-    listPathologyRegistry(profileId).some((e) => e.hash === m.key) || !!getEntry(profileId, m.key);
-  if (stillListed) return;
-  const { usedElsewhere } = removeProfileModel(profileId, m.key);
-  if (!usedElsewhere) await deleteCachedModel(m.key).catch(() => undefined);
+  // An ensemble has no file of its own: its members' files are what is kept.
+  const files = members.length ? members : [m.key];
+  const inEnsembles = ensembleMemberHashes(profileId);
+  for (const hash of files) {
+    // The same file may also be listed as the other viewer's model, or be a member of another ensemble.
+    const stillListed = listPathologyRegistry(profileId).some((e) => e.hash === hash) || !!getEntry(profileId, hash) || inEnsembles.has(hash);
+    if (stillListed) continue;
+    const { usedElsewhere } = removeProfileModel(profileId, hash);
+    if (!usedElsewhere) await deleteCachedModel(hash).catch(() => undefined);
+  }
+  if (members.length) removeProfileModel(profileId, m.key);
 }

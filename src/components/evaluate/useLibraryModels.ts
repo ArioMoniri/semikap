@@ -40,7 +40,14 @@ export function useLibraryModels(): RegistryModel[] {
         validationOk: e.validation.ok,
         // The example model that comes with the app loads from the app when
         // browser storage does not have it (loadTaskModel), so it is never missing.
-        ...(cached ? { cached: cached.has(e.hash) || isBundledModelHash(e.hash) } : {}),
+        // An ensemble has no file of its own: it is here when every member is.
+        ...(cached
+          ? {
+              cached: e.manifest?.ensemble
+                ? e.manifest.ensemble.members.every((m) => cached.has(m.sha256))
+                : cached.has(e.hash) || isBundledModelHash(e.hash),
+            }
+          : {}),
       })),
     [entries, cached]
   );

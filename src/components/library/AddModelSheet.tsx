@@ -15,7 +15,9 @@ import { Download, Square, X } from 'lucide-react';
 import { useLibraryStore, type AddModelRequest } from '../../lib/state/libraryStore';
 import { useBenchmarkStore } from '../../lib/state/benchmarkStore';
 import { readDroppedFiles } from '../../lib/fs/filesystem';
-import { addPathologyModel, addTaskModel } from '../../lib/registry/library-actions';
+import { addCatalogueModel, addPathologyModel, addTaskModel } from '../../lib/registry/library-actions';
+import { catalogueDownloadBytes, catalogueModel, MODEL_CATALOGUE } from '../../lib/catalogue/models';
+import { downloadCatalogueModel } from '../../lib/catalogue/download';
 import {
   alreadyInLibraryNote,
   checkFailed,
@@ -49,6 +51,8 @@ import { CollapsibleSection } from '../ui/Collapsible';
 import { toast } from '../ui/Toast';
 
 type Mode = 'files' | 'download';
+
+const CATALOGUE_PREFIX = 'catalogue:';
 
 const TONE = { ok: 'success', warning: 'warning', danger: 'danger' } as const;
 
@@ -189,6 +193,8 @@ function SheetBody({ req }: { req: AddModelRequest }) {
   }
 
   const rec = recommended.find((r) => r.id === recommendedId) ?? null;
+  // Catalogue segmentation models are listed in the same menu as `catalogue:<id>`.
+  const cat = recommendedId.startsWith(CATALOGUE_PREFIX) ? (catalogueModel(recommendedId.slice(CATALOGUE_PREFIX.length)) ?? null) : null;
   const acks = profileId ? listLicenseAcks(profileId) : [];
   const shownManifest = mode === 'download' ? (rec?.manifest ?? null) : check.state === 'ready' && check.family === 'foundation' ? check.manifest : foundation;
   const gate = shownManifest ? licenseGate(shownManifest, acks) : null;
@@ -287,6 +293,34 @@ function SheetBody({ req }: { req: AddModelRequest }) {
       });
     });
 
+  /** Download a catalogue model, every file checked against its pin, and add it to Library. */
+  const downloadCatalogue = () =>
+    guarded(async () => {
+      if (!cat || !profileId) return;
+      const controller = new AbortController();
+      abort.current = controller;
+      setProgress({ text: 'Starting the download', fraction: 0 });
+      const dl = await downloadCatalogueModel(cat, {
+        signal: controller.signal,
+        onProgress: (p) => setProgress({ text: `Downloading ${p.file} (${formatBytes(p.loaded)} of ${formatBytes(p.total)})`, fraction: p.loaded / p.total }),
+      });
+      setProgress({ text: 'Keeping the files in this browser', fraction: 1 });
+      const hash = await addCatalogueModel(profileId, dl);
+      const name = dl.manifest.name;
+      finish(name, {
+        family: 'task',
+        viewer: 'radiology',
+        key: hash,
+        model: {
+          source: { name: `${name} (catalogue)`, hint: `huggingface.co · ${cat.repo}`, bytes: dl.files[0]! },
+          bytes: dl.files[0]!,
+          hash,
+          manifest: dl.manifest,
+          ...(dl.manifest.ensemble ? { members: dl.files } : {}),
+        },
+      });
+    });
+
   const fromStored = () =>
     guarded(async () => {
       if (!rec) return;
@@ -325,15 +359,27 @@ function SheetBody({ req }: { req: AddModelRequest }) {
             Use stored copy
           </Button>
         )}
-        <Button
-          variant="primary"
-          disabled={busy || !rec || !gate?.allowed.hub}
-          onClick={() => void download()}
-          data-testid="foundation-load-hub"
-          title={rec?.manifest.source ? `Fetch ${rec.manifest.source.hfRepo} from huggingface.co and keep it in this browser` : undefined}
-        >
-          <Download /> Download and add
-        </Button>
+        {cat ? (
+          <Button
+            variant="primary"
+            disabled={busy}
+            onClick={() => void downloadCatalogue()}
+            data-testid="catalogue-download"
+            title={`Fetch ${cat.repo} from huggingface.co, check every file and keep it in this browser`}
+          >
+            <Download /> Download and add
+          </Button>
+        ) : (
+          <Button
+            variant="primary"
+            disabled={busy || !rec || !gate?.allowed.hub}
+            onClick={() => void download()}
+            data-testid="foundation-load-hub"
+            title={rec?.manifest.source ? `Fetch ${rec.manifest.source.hfRepo} from huggingface.co and keep it in this browser` : undefined}
+          >
+            <Download /> Download and add
+          </Button>
+        )}
       </>
     );
 
@@ -473,13 +519,43 @@ function SheetBody({ req }: { req: AddModelRequest }) {
           <Field label="Model" help="Models that run in the browser, with their licence. Nothing downloads until you choose to.">
             <Select value={recommendedId} onChange={(e) => setRecommendedId(e.target.value)} data-testid="foundation-recommended">
               <option value="">Choose a model…</option>
-              {recommended.map((r) => (
-                <option key={r.id} value={r.id}>
-                  {r.manifest.name} · {r.task} · {r.sizeMb} MB · {r.licenseTags.join(', ')}
-                </option>
-              ))}
+              <optgroup label="Segmentation (catalogue)">
+                {MODEL_CATALOGUE.map((m) => (
+                  <option key={m.id} value={`${CATALOGUE_PREFIX}${m.id}`}>
+                    {m.name} · {formatBytes(catalogueDownloadBytes(m))} · {m.license}
+                  </option>
+                ))}
+              </optgroup>
+              <optgroup label="Foundation models">
+                {recommended.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.manifest.name} · {r.task} · {r.sizeMb} MB · {r.licenseTags.join(', ')}
+                  </option>
+                ))}
+              </optgroup>
             </Select>
           </Field>
+          {cat && (
+            <div className="space-y-2" data-testid="catalogue-summary">
+              <p className="text-body-sm text-muted">{cat.summary}</p>
+              <div className="flex flex-wrap items-center gap-1">
+                <Tag>{cat.license}</Tag>
+                <Tag className="text-warning">research only</Tag>
+                {cat.kind === 'ensemble' && <Tag>{cat.members.length} models</Tag>}
+              </div>
+              <p className="text-caption text-muted">{cat.limitations}</p>
+              <p className="text-caption text-muted">
+                {cat.citation}.{' '}
+                <a className="text-accent underline-offset-2 hover:underline" href={cat.sourceUrl} target="_blank" rel="noreferrer">
+                  Original weights
+                </a>
+              </p>
+              <p className="text-caption text-muted">
+                Downloads {formatBytes(catalogueDownloadBytes(cat))} from huggingface.co once, checks every file against the size and SHA-256 the
+                catalogue pins, and keeps it in this browser. Images never leave this device.
+              </p>
+            </div>
+          )}
           {rec && (
             <>
               <p className="text-body-sm text-muted">{rec.note}</p>

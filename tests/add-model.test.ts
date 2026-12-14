@@ -34,6 +34,15 @@ describe('checkModelFiles', () => {
     }
   });
 
+  it('refuses an ensemble manifest: its several models come from Add a model › Download', async () => {
+    const ENSEMBLE = 'This is an ensemble of several models. Add it from Add a model › Download.';
+    // The published 5-fold manifest with a small, untrained network of another model.
+    const withOnnx = await check([file('e2e/fixtures/catalogue/nnunet_liver_lits_ens5.json'), file('tests/fixtures/onnx/ens_fold0.onnx')]);
+    expect(withOnnx).toEqual({ state: 'invalid', message: ENSEMBLE });
+    // The manifest alone says so too, not "now add the model file".
+    expect(await check([file('e2e/fixtures/catalogue/nnunet_liver_lits_ens5.json')])).toEqual({ state: 'invalid', message: ENSEMBLE });
+  });
+
   it('says what is missing when only one of the two is there', async () => {
     const onlyModel = await check([file('examples/threshold_seg.onnx')]);
     expect(onlyModel).toMatchObject({ state: 'incomplete' });

@@ -52,6 +52,7 @@ import { gzipBytes, writeNifti1Uint8 } from '../export/nifti';
 import { count } from '../ui/format';
 import { buildLabelsSidecar, labelDetails, labelsSidecarJson } from '../export/labels-sidecar';
 import type { SegmentOrigin } from '../ohif/seg-provenance';
+import { modelRunInputs } from '../inference/run-inputs';
 
 /** The model of a run: its file and the manifest this profile added it with. */
 export interface PrelabelModel {
@@ -59,6 +60,8 @@ export interface PrelabelModel {
   hash: string;
   bytes: Bytes;
   manifest: ModelManifest;
+  /** Ensembles: the members, in manifest order. */
+  members?: Bytes[];
 }
 
 /** The mapping a run applies: the rows confirmed for this model and list, and the list. */
@@ -199,8 +202,7 @@ export async function labelCase(
     dims: input.dims,
     spacing: input.spacing,
     origin: input.origin,
-    modelBytes: model.bytes,
-    manifest,
+    ...modelRunInputs(model),
   });
   await breathe();
   const onImage = maskOnImageGrid(res.mask, input, image);

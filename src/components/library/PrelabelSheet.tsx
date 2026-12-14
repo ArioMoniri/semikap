@@ -366,7 +366,7 @@ export function PrelabelSheet({ model: m, onClose }: { model: LibraryModel; onCl
       const res = await runPrelabel({
         cases,
         read: images.read,
-        model: { hash: record.hash, bytes: record.bytes, manifest: record.manifest },
+        model: { hash: record.hash, bytes: record.bytes, manifest: record.manifest, ...(record.members ? { members: record.members } : {}) },
         labelList: list,
         mapping: mappingList ? { list: mappingList, saved: saved ?? null } : null,
         infer,

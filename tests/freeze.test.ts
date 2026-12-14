@@ -351,6 +351,26 @@ describe('the bundle of a frozen comparison', () => {
     expect(await checkBundle(new Uint8Array([1, 2, 3]), c)).toMatchObject({ readable: false, ok: false });
     expect(checkText(await checkBundle(new Uint8Array([1, 2, 3]), c))).toBe('This file is not a bundle made by TAMIAS.');
   });
+  it('Check a bundle: an ensemble scored with and without mirror TTA is two models, and the bundle checks', async () => {
+    // Evaluate records an ensemble run under its run identity (src/lib/inference/run-inputs.ts).
+    const on = { name: 'Liver ensemble (+mirror TTA)', version: '1.0.0', sha256: 'e'.repeat(64) };
+    const off = { name: 'Liver ensemble', version: '1.0.0', sha256: 'f'.repeat(64) };
+    const records = (await example()).map((r) => ({ ...r, model: r.model.name === 'nnUNet-3d' ? on : off }));
+    const models = [
+      { id: `${on.name}@${on.version}`, name: on.name },
+      { id: `${off.name}@${off.version}`, name: off.name },
+    ];
+    const open = comparisonOf(records, { models });
+    const f = await freezeState({ comparison: open, records, settings: SETTINGS, salt: SALT, labelLists: [LIVER], now: NOW, definitionId: 'def-0001' });
+    const c = comparisonOf(records, { models, frozen: f });
+    expect(c.frozen!.modelHashes).toEqual([on.sha256, off.sha256]);
+    const { zip } = await bundleOf(records, c);
+    expect(await checkBundle(zip, c)).toMatchObject({ readable: true, changed: [], missing: [], ok: true });
+    const files = await readZip(zip);
+    const definition = JSON.parse(new TextDecoder().decode(files.get('benchmark-definition.json')!));
+    expect(definition.modelHashes).toEqual([on.sha256, off.sha256]);
+  });
+
   /** The bundle's files with one changed, and SHA256SUMS recomputed to match, as a forger would. */
   async function forged(zip: Uint8Array, change: (files: Map<string, Uint8Array>) => void): Promise<Uint8Array> {
     const files = await readZip(zip);
