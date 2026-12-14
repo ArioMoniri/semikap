@@ -12,6 +12,9 @@ Models the desktop app's native ONNX Runtime must refuse before it loads them
   native_ext_function.onnx  a Constant with external data inside a model-local function
   native_ext_training.onnx  external data in a TrainingInfoProto's initialization graph
   native_ort_config.onnx    an `ort_config` metadata entry (ONNX Runtime can read session options from it)
+  native_meta_dupkey.onnx   one metadata entry with two keys, "x" then "ort_config" (protobuf keeps the last)
+  native_dl_bigvarint.onnx  data_location written as 2^32 + 1 (an int32 enum reads it as EXTERNAL = 1)
+  native_graph_twice.onnx   two graph fields, the first with an external initializer (protobuf merges them)
   native_two_inputs.onnx    two inputs (the native path sends one)
   native_int64_input.onnx   an int64 input
   native_int64_output.onnx  an int64 first output
@@ -99,6 +102,44 @@ def ort_config():
     save(m, 'native_ort_config.onnx')
 
 
+# Raw protobuf, for what the onnx package will not write.
+def _varint(n):
+    out = b''
+    while True:
+        b, n = n & 0x7F, n >> 7
+        if n:
+            out += bytes([b | 0x80])
+        else:
+            return out + bytes([b])
+
+
+def _ld(field, payload):
+    return _varint(field << 3 | 2) + _varint(len(payload)) + payload
+
+
+def meta_dupkey():
+    m = _add_model('native_meta_dupkey', numpy_helper.from_array(np.ones((1, 4), np.float32), 'bias'))
+    entry = _ld(1, b'x') + _ld(1, b'ort_config') + _ld(2, b'{"session_options": {"enable_profiling": true}}')
+    open(os.path.join(HERE, 'native_meta_dupkey.onnx'), 'wb').write(m.SerializeToString() + _ld(14, entry))
+
+
+def dl_bigvarint():
+    m = _add_model('native_dl_bigvarint', None)
+    bias = numpy_helper.from_array(np.ones((1, 4), np.float32), 'bias')
+    bias.ClearField('raw_data')
+    # TensorProto.data_location (14, varint), no external_data entries.
+    tensor = bias.SerializeToString() + _varint(14 << 3) + _varint((1 << 32) | 1)
+    open(os.path.join(HERE, 'native_dl_bigvarint.onnx'), 'wb').write(m.SerializeToString() + _ld(7, _ld(5, tensor)))
+
+
+def graph_twice():
+    m = _add_model('native_graph_twice', numpy_helper.from_array(np.ones((1, 4), np.float32), 'bias'))
+    w = numpy_helper.from_array(np.ones((1, 4), np.float32), 'w0')
+    _mark_external(w, '/etc/passwd')
+    first = _ld(7, _ld(5, w.SerializeToString()))  # ModelProto.graph { initializer }
+    open(os.path.join(HERE, 'native_graph_twice.onnx'), 'wb').write(first + m.SerializeToString())
+
+
 def two_inputs():
     x = helper.make_tensor_value_info('x', TensorProto.FLOAT, [1, 4])
     z = helper.make_tensor_value_info('z', TensorProto.FLOAT, [1, 4])
@@ -148,6 +189,9 @@ if __name__ == '__main__':
     ext_function()
     ext_training()
     ort_config()
+    meta_dupkey()
+    dl_bigvarint()
+    graph_twice()
     two_inputs()
     int64_input()
     int64_output()

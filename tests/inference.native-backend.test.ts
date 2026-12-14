@@ -23,7 +23,14 @@ import {
 
 type Headers = { headers: Record<string, string> };
 
-function fakeInvoke(over: { available?: boolean; createError?: string; createGate?: Promise<void>; releaseAllGate?: Promise<void> } = {}) {
+function fakeInvoke(
+  over: {
+    available?: boolean;
+    createError?: string;
+    createGate?: Promise<void>;
+    releaseAllGate?: Promise<void>;
+  } = {}
+) {
   return vi.fn(async (cmd: string, args?: unknown, opts?: Headers): Promise<unknown> => {
     switch (cmd) {
       case 'ort_release_all':
@@ -31,7 +38,13 @@ function fakeInvoke(over: { available?: boolean; createError?: string; createGat
         return null;
       case 'ort_available':
         return over.available === false
-          ? { available: false, threads: 0, info: null, error: 'libonnxruntime not found', run_ms: 0 }
+          ? {
+              available: false,
+              threads: 0,
+              info: null,
+              error: 'libonnxruntime not found',
+              run_ms: 0,
+            }
           : { available: true, threads: 4, info: 'ORT Build Info: test', error: null, run_ms: 0 };
       case 'ort_create':
         if (over.createError) throw new Error(over.createError);
@@ -84,10 +97,16 @@ describe('where the native runtime is tried', () => {
   it('only in the desktop app: its 127.0.0.1 page, or tauri://localhost when the port was taken', () => {
     expect(inDesktopOrigin(DESKTOP)).toBe(true);
     expect(inDesktopOrigin({ protocol: 'tauri:', hostname: 'localhost', port: '' })).toBe(true);
-    expect(inDesktopOrigin({ protocol: 'http:', hostname: 'tauri.localhost', port: '' })).toBe(true);
-    expect(inDesktopOrigin({ protocol: 'https:', hostname: 'tauri.localhost', port: '' })).toBe(true);
+    expect(inDesktopOrigin({ protocol: 'http:', hostname: 'tauri.localhost', port: '' })).toBe(
+      true
+    );
+    expect(inDesktopOrigin({ protocol: 'https:', hostname: 'tauri.localhost', port: '' })).toBe(
+      true
+    );
     // The browser build and the dev server keep onnxruntime-web.
-    expect(inDesktopOrigin({ protocol: 'https:', hostname: 'ariomoniri.github.io', port: '' })).toBe(false);
+    expect(
+      inDesktopOrigin({ protocol: 'https:', hostname: 'ariomoniri.github.io', port: '' })
+    ).toBe(false);
     expect(inDesktopOrigin({ protocol: 'http:', hostname: 'localhost', port: '5173' })).toBe(false);
     expect(inDesktopOrigin({ protocol: 'http:', hostname: '127.0.0.1', port: '4173' })).toBe(false);
     expect(inDesktopOrigin(undefined)).toBe(false);
@@ -131,7 +150,9 @@ describe('worker ↔ BroadcastChannel ↔ main window ↔ invoke', () => {
     });
     await s!.release();
     await s!.release();
-    expect(invoke.mock.calls.filter((c) => c[0] === 'ort_release')).toEqual([['ort_release', { id: 7 }]]);
+    expect(invoke.mock.calls.filter((c) => c[0] === 'ort_release')).toEqual([
+      ['ort_release', { id: 7 }],
+    ]);
   });
 
   it('reports where models run once the bridge has asked the runtime', async () => {
@@ -147,9 +168,14 @@ describe('worker ↔ BroadcastChannel ↔ main window ↔ invoke', () => {
     vi.stubGlobal('location', DESKTOP);
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const seen: NativeOrtStatus[] = [];
-    startNativeOrtBridge({ invoke: fakeInvoke({ available: false }), onStatus: (s) => seen.push(s) });
+    startNativeOrtBridge({
+      invoke: fakeInvoke({ available: false }),
+      onStatus: (s) => seen.push(s),
+    });
     expect(await createNativeSession(new Uint8Array([1]))).toBeNull();
-    await vi.waitFor(() => expect(seen[0]).toEqual({ available: false, threads: 0, error: 'libonnxruntime not found' }));
+    await vi.waitFor(() =>
+      expect(seen[0]).toEqual({ available: false, threads: 0, error: 'libonnxruntime not found' })
+    );
   });
 
   it('no bridge answering (an old page, or a browser tab on the same address): no session after the timeout', async () => {
@@ -162,7 +188,9 @@ describe('worker ↔ BroadcastChannel ↔ main window ↔ invoke', () => {
   it('a model the native runtime cannot load is an error for the caller to fall back on', async () => {
     vi.stubGlobal('window', { __TAURI_INTERNALS__: {} });
     vi.stubGlobal('location', DESKTOP);
-    startNativeOrtBridge({ invoke: fakeInvoke({ createError: 'ONNX Runtime could not load the model: opset 23' }) });
+    startNativeOrtBridge({
+      invoke: fakeInvoke({ createError: 'ONNX Runtime could not load the model: opset 23' }),
+    });
     await expect(createNativeSession(new Uint8Array([1]))).rejects.toThrow(/opset 23/);
   });
 });
@@ -224,7 +252,15 @@ describe('review fixes (PR #200)', () => {
         return { id: 1, inputs: ['x'], outputs: ['y'] };
       }),
     };
-    for (const f of ['native_ext_abs.onnx', 'native_ext_rel.onnx', 'external_in_if.onnx', 'native_ext_sparse.onnx', 'native_ext_function.onnx']) {
+    for (const f of [
+      'native_ext_abs.onnx',
+      'native_ext_rel.onnx',
+      'external_in_if.onnx',
+      'native_ext_sparse.onnx',
+      'native_ext_function.onnx',
+      'native_dl_bigvarint.onnx',
+      'native_graph_twice.onnx',
+    ]) {
       const bytes = new Uint8Array(readFileSync(`tests/fixtures/onnx/${f}`));
       const err = await createNativeSession(bytes, { transport }).then(
         () => null,
@@ -246,7 +282,11 @@ describe('review fixes (PR #200)', () => {
     startNativeOrtBridge({ invoke, locks });
     let die!: () => void;
     const life = new Promise<void>((r) => (die = r));
-    void createNativeSession(new Uint8Array([1]), { locks, lifetime: life, availableTimeoutMs: 1000 }).catch(() => {});
+    void createNativeSession(new Uint8Array([1]), {
+      locks,
+      lifetime: life,
+      availableTimeoutMs: 1000,
+    }).catch(() => {});
     await vi.waitFor(() => expect(invoke.mock.calls.some((c) => c[0] === 'ort_create')).toBe(true));
     die(); // terminated while ort_create is still loading the model
     await new Promise((r) => setTimeout(r, 10));
@@ -288,6 +328,8 @@ describe('review fixes (PR #200)', () => {
 
   it('the app starts the bridge from main.tsx and reports its status to the store', () => {
     const main = readFileSync('src/main.tsx', 'utf8');
-    expect(main).toMatch(/^startNativeOrtBridge\(\{ onStatus: \(s\) => useAppStore\.getState\(\)\.setNativeOrt\(s\) \}\);$/m);
+    expect(main).toMatch(
+      /^startNativeOrtBridge\(\{ onStatus: \(s\) => useAppStore\.getState\(\)\.setNativeOrt\(s\) \}\);$/m
+    );
   });
 });

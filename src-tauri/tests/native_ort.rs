@@ -88,6 +88,8 @@ fn refuses_models_whose_tensors_live_in_other_files() {
         "native_ext_sparse.onnx",
         "native_ext_function.onnx",
         "native_ext_training.onnx",
+        "native_dl_bigvarint.onnx",
+        "native_graph_twice.onnx",
     ] {
         let e = create_session(&fixture(name)).unwrap_err();
         assert!(e.contains("refers to data in other files"), "{name}: {e}");
@@ -101,8 +103,10 @@ fn refuses_models_whose_tensors_live_in_other_files() {
 /// `ort_config` metadata when ORT_LOAD_CONFIG_FROM_MODEL is set: such models are refused.
 #[test]
 fn refuses_a_model_that_carries_session_options() {
-    let e = create_session(&fixture("native_ort_config.onnx")).unwrap_err();
-    assert!(e.contains("ort_config"), "{e}");
+    for name in ["native_ort_config.onnx", "native_meta_dupkey.onnx"] {
+        let e = create_session(&fixture(name)).unwrap_err();
+        assert!(e.contains("ort_config"), "{name}: {e}");
+    }
 }
 
 #[test]

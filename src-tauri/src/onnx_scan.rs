@@ -224,6 +224,58 @@ pub fn check_model(model: &[u8]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::cell::Cell;
+
+    // Counts the bytes this thread allocates, so a test can bound what the scan costs.
+    struct Counting;
+    thread_local! {
+        static ALLOCATED: Cell<usize> = const { Cell::new(0) };
+    }
+    unsafe impl GlobalAlloc for Counting {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            let _ = ALLOCATED.try_with(|a| a.set(a.get() + layout.size()));
+            unsafe { System.alloc(layout) }
+        }
+        unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+            unsafe { System.dealloc(ptr, layout) }
+        }
+    }
+    #[global_allocator]
+    static COUNTING: Counting = Counting;
+
+    #[test]
+    fn scanning_many_small_fields_allocates_almost_nothing() {
+        // ModelProto { ir_version (2 bytes) x 1,000,000; graph { node {} } }: a 2 MB model.
+        let mut model = Vec::with_capacity(2_000_010);
+        for _ in 0..1_000_000 {
+            model.extend_from_slice(&[0x08, 0x08]);
+        }
+        model.extend_from_slice(&wrap(0x3a, &wrap(0x0a, &[])));
+        let before = ALLOCATED.with(Cell::get);
+        assert_eq!(check_model(&model), Ok(()));
+        let used = ALLOCATED.with(Cell::get) - before;
+        assert!(used < 4096, "the scan allocated {used} bytes for a 2 MB model");
+    }
+
+    #[test]
+    fn refuses_ort_config_under_any_key_of_an_entry() {
+        // StringStringEntryProto { key: "x", key: "ort_config", value: "{}" }: protobuf keeps the last key.
+        let graph = wrap(0x3a, &wrap(0x0a, &[]));
+        for keys in [&[b"x".as_slice(), b"ort_config"][..], &[b"ort_config", b"x"], &[b"ort_config"]] {
+            let mut entry = Vec::new();
+            for k in keys {
+                entry.extend_from_slice(&wrap(0x0a, k));
+            }
+            entry.extend_from_slice(&wrap(0x12, b"{}"));
+            let mut model = graph.clone();
+            model.extend_from_slice(&wrap(0x72, &entry)); // ModelProto.metadata_props
+            assert_eq!(check_model(&model), Err(ORT_CONFIG.into()), "{keys:?}");
+        }
+        let mut model = graph.clone();
+        model.extend_from_slice(&wrap(0x72, &[wrap(0x0a, b"x"), wrap(0x12, b"ort_config")].concat()));
+        assert_eq!(check_model(&model), Ok(()), "a value of ort_config is only a value");
+    }
 
     #[test]
     fn reads_the_shipped_models_and_refuses_garbage() {
