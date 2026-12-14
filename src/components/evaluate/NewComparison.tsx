@@ -81,6 +81,7 @@ import { FoundationBenchmarkPanel } from '../FoundationBenchmarkPanel';
 import { useSetupContext } from './useSetupContext';
 
 import { IS_MAC } from '../shell/useNav';
+import { NARROW_CONTENT } from '../../lib/ui/narrow';
 
 /** What each step asks, under its title while it is the current one. */
 function stepHelp(step: SetupStep, d: SetupDraft): string {
@@ -1052,7 +1053,7 @@ export function NewComparison({
         </div>
       </div>
 
-      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-canvas">
+      <div className={cn('min-h-0 min-w-0 flex-1 overflow-y-auto bg-canvas', NARROW_CONTENT)}>
         <div className="mx-auto max-w-[1040px] space-y-4 px-6 py-5">
           <div className="flex items-baseline justify-between gap-3">
             <h2 className="text-title font-semibold text-fg">Preview</h2>
