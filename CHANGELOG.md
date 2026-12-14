@@ -150,6 +150,10 @@ These were in 0.16.x and are not back yet:
 - Settings › Storage › **Make available offline** downloads the viewer and the model runtime,
   showing the size first. Before that, offline, the app says "Connect once…" instead of an
   error. The desktop app works offline from the start.
+- **Save everything for a demo:** one button, in Settings › Storage › Offline use and in the
+  examples' "Manage downloads", saves the viewer, the model runtime and every example on this
+  device, then it works without a network. One list shows each item; Cancel keeps what was
+  saved, and an item that fails says why and can be tried again on its own.
 
 **Accessibility and layout**
 
