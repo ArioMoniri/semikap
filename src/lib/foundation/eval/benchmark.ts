@@ -13,6 +13,8 @@ import { comparePairedRuns, type FoundationModelRef, type FoundationRun, type Pa
 import { linearCka, pairedCosine, rankMe, type PairedCosineResult } from './representation';
 import { retrievalFromEmbeddings, type RetrievalResult } from './retrieval';
 import { closedVqaSummary, exactMatch, tokenF1 } from './text';
+import type { ChairResult } from './chair';
+import type { PopeScores, PopeStrategy } from './pope';
 
 export interface VqaPromptConfig {
   closedSuffix?: string;
@@ -232,4 +234,63 @@ export function encoderRuns(
     mk('linear-probe', 'correct', m.probe.correct),
     mk('retrieval', 'AP', m.retrieval.perQueryAP),
   ];
+}
+
+interface RunContext {
+  model: FoundationModelRef;
+  datasetName: string;
+  inferMs: number;
+}
+
+/**
+ * CHAIR results as runs (lower is better): per-image CHAIRi, for images whose output
+ * mentions at least one object (CHAIRi is undefined otherwise), and per-image CHAIRs for
+ * every image. `source` "objects" marks results on detector labels instead of captions.
+ */
+export function chairRuns(r: ChairResult, ctx: RunContext & { source: 'caption' | 'objects' }): FoundationRun[] {
+  const suffix = ctx.source === 'objects' ? ' (objects)' : '';
+  const mk = (metric: string, items: FoundationRun['items']): FoundationRun => ({
+    model: ctx.model,
+    kind: 'chair',
+    metric,
+    higherIsBetter: false,
+    datasetName: ctx.datasetName,
+    items,
+    inferMs: ctx.inferMs,
+  });
+  return [
+    mk(
+      `CHAIRi${suffix}`,
+      r.perImage.filter((p) => Number.isFinite(p.chairI)).map((p) => ({ itemId: p.itemId, imageName: p.itemId, value: p.chairI })),
+    ),
+    mk(
+      `CHAIRs${suffix}`,
+      r.perImage.map((p) => ({ itemId: p.itemId, imageName: p.itemId, value: p.chairS })),
+    ),
+  ];
+}
+
+/**
+ * Name of a POPE metric for a sampling strategy. Answers derived from detections and a
+ * caption (Florence-2) get their own name, e.g. "accuracy (random, derived)", so they are
+ * never paired with, or averaged into, answered POPE ("accuracy (random)").
+ */
+function popeMetricName(stat: string, strategy: PopeStrategy, derived: boolean): string {
+  return `${stat} (${strategy}${derived ? ', derived' : ''})`;
+}
+
+/**
+ * POPE accuracy per image for one sampling strategy, as a run (higher is better).
+ * `derived` marks answers inferred from detections and a caption, not asked.
+ */
+export function popeRun(s: PopeScores, strategy: PopeStrategy, ctx: RunContext & { derived: boolean }): FoundationRun {
+  return {
+    model: ctx.model,
+    kind: 'pope',
+    metric: popeMetricName('accuracy', strategy, ctx.derived),
+    higherIsBetter: true,
+    datasetName: ctx.datasetName,
+    items: s.perImage.map((p) => ({ itemId: p.itemId, imageName: p.itemId, value: p.accuracy })),
+    inferMs: ctx.inferMs,
+  };
 }

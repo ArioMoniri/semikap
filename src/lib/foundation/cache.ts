@@ -6,6 +6,9 @@
  * The key names the repo, revision and dtype so quantisations of one model are cached
  * side by side. Files listed with a SHA-256 in the manifest are verified on read; the
  * hash streams over the file, so a multi-GB model is never copied into memory to check it.
+ *
+ * The bytes are shared by every profile; which stored models a profile may use is kept
+ * per profile (./profile-state.ts).
  */
 
 import { sha256OfBlob } from './sha256';
@@ -90,4 +93,20 @@ export async function readCachedFile(key: string, path: string, sha256?: string)
 export async function deleteCachedModel(key: string): Promise<void> {
   const r = await root();
   await r?.removeEntry(key, { recursive: true }).catch(() => undefined);
+}
+
+/** Keys of the stored model folders; null when the cache cannot be read (no OPFS). */
+export async function listCachedModelKeys(): Promise<string[] | null> {
+  const r = await root();
+  if (!r) return null;
+  const keys: string[] = [];
+  try {
+    for await (const [name, handle] of (r as unknown as { entries(): AsyncIterable<[string, FileSystemHandle]> }).entries()) {
+      if (handle.kind === 'directory') keys.push(name);
+    }
+  } catch (e) {
+    warnStorage('Foundation model cache', e);
+    return null;
+  }
+  return keys;
 }

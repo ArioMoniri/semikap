@@ -11,42 +11,39 @@
 import { useState } from 'react';
 import { FileSpreadsheet, Trash2 } from 'lucide-react';
 import { useBenchmarkStore } from '../lib/state/benchmarkStore';
-import { parseSegResultsFile } from '../lib/stats/results-import';
+import { MetricRangeError, missingCellsNote, readSegResultsFile, type FractionMetric } from '../lib/stats/results-import';
 import { exampleResultsFile } from '../lib/benchmark/example-results';
 import { segRowsToRecords } from '../lib/benchmark/import-records';
-import { appendRecord } from '../lib/benchmark/store';
+import { RESULTS_TEMPLATE } from '../lib/ui/templates';
+import { appendRecords } from '../lib/benchmark/store';
 import { Button } from './ui/Button';
 import { FilePicker } from './ui/FilePicker';
 import { count } from '../lib/ui/format';
+import { downloadText } from '../lib/ui/download';
 
-const TEMPLATE = 'caseId,model,dice,iou,hd95,assd\ncase001,ModelA,0.91,0.83,3.4,0.9\ncase001,ModelB,0.74,0.60,7.1,2.2\ncase002,ModelA,0.88,0.79,4.1,1.1\ncase002,ModelB,0.69,0.53,9.0,3.0\n';
+const metricLabel = (k: FractionMetric): string => (k === 'dice' ? 'Dice' : 'IoU');
 
-function download(name: string, text: string, type: string): void {
-  const blob = new Blob([text], { type });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = name;
-  a.click();
-  URL.revokeObjectURL(url);
-}
-
-export function BenchmarkResultsImportPanel() {
+/** `example`: offer the bundled example file (not where the results must name other cases). */
+export function BenchmarkResultsImportPanel({ example = true }: { example?: boolean } = {}) {
   const profileId = useBenchmarkStore((s) => s.currentProfileId);
   const records = useBenchmarkStore((s) => s.records);
   const setRecords = useBenchmarkStore((s) => s.setRecords);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** A file refused only because its Dice / IoU columns are in percent: offered "divide by 100". */
+  const [percentRetry, setPercentRetry] = useState<{ file: { name: string; bytes: Uint8Array }; columns: FractionMetric[] } | null>(null);
 
   const importedCount = records.filter((r) => r.model.version === 'imported').length;
 
-  async function onFile(file: File | { name: string; bytes: Uint8Array } | undefined) {
+  async function onFile(file: File | { name: string; bytes: Uint8Array } | undefined, fromPercent: FractionMetric[] = []) {
     setNotice(null);
     setError(null);
+    setPercentRetry(null);
     if (!file || !profileId) return;
+    let bytes: Uint8Array | null = null;
     try {
-      const bytes = file instanceof File ? new Uint8Array(await file.arrayBuffer()) : file.bytes;
-      const rows = await parseSegResultsFile(file.name, bytes);
+      bytes = file instanceof File ? new Uint8Array(await file.arrayBuffer()) : file.bytes;
+      const { rows, missing } = await readSegResultsFile(file.name, bytes, { fromPercent });
       if (rows.length === 0) {
         setError('No data rows found in that file.');
         return;
@@ -57,19 +54,29 @@ export function BenchmarkResultsImportPanel() {
         datasetName: file.name,
         createdAt: new Date().toISOString(),
       });
-      // Persist + merge into the store, de-duplicating by record id so a
-      // re-import of the same file replaces rather than doubles.
-      for (const r of recs) await appendRecord(profileId, r);
-      const byId = new Map(records.map((r) => [r.id, r]));
+      // Persist and add to the screen's list. Every import has its own ids
+      // (lib/benchmark/import-records.ts), so the list matches what is stored.
+      // The list is read after the write, not when the file was picked: another
+      // file imported meanwhile is kept.
+      await appendRecords(profileId, recs);
+      const byId = new Map(useBenchmarkStore.getState().records.map((r) => [r.id, r]));
       for (const r of recs) byId.set(r.id, r);
       setRecords([...byId.values()]);
       const models = [...new Set(rows.map((r) => r.model))];
+      const scaled = fromPercent.length
+        ? `Divided the ${fromPercent.map(metricLabel).join(' and ')} values by 100 (the file gives them in percent). `
+        : '';
+      const gaps = missingCellsNote(missing);
       setNotice(
-        `Imported ${count(rows.length, 'row')} for ${count(models.length, 'model')}: ${models.join(', ')}. ` +
+        `${scaled}Imported ${count(rows.length, 'row')} for ${count(models.length, 'model')}: ${models.join(', ')}. ` +
+          (gaps ? `${gaps} ` : '') +
           `The comparison table and statistical panel now include them.`,
       );
     } catch (e) {
       setError(`Could not import results: ${(e as Error).message}`);
+      if (e instanceof MetricRangeError && e.percentColumns.length && bytes) {
+        setPercentRetry({ file: { name: file.name, bytes }, columns: e.percentColumns });
+      }
     }
   }
 
@@ -94,13 +101,15 @@ export function BenchmarkResultsImportPanel() {
         <Button
           size="sm"
           variant="ghost"
-          onClick={() => download('tamias-results-template.csv', TEMPLATE, 'text/csv')}
+          onClick={() => downloadText(RESULTS_TEMPLATE.name, RESULTS_TEMPLATE.text, RESULTS_TEMPLATE.type)}
         >
           <FileSpreadsheet className="h-3 w-3" /> Download template
         </Button>
-        <Button size="sm" variant="ghost" onClick={() => void onFile(exampleResultsFile('segmentation'))}>
-          Load example
-        </Button>
+        {example && (
+          <Button size="sm" variant="ghost" onClick={() => void onFile(exampleResultsFile('segmentation'))}>
+            Load example
+          </Button>
+        )}
         {importedCount > 0 && (
           <Button size="sm" variant="ghost" onClick={clearImported}>
             <Trash2 className="h-3 w-3" /> Remove imported ({importedCount})
@@ -109,6 +118,11 @@ export function BenchmarkResultsImportPanel() {
       </div>
       {notice && <div className="text-success">{notice}</div>}
       {error && <div className="text-danger">{error}</div>}
+      {percentRetry && (
+        <Button size="sm" variant="secondary" onClick={() => void onFile(percentRetry.file, percentRetry.columns)}>
+          These look like percentages — divide {percentRetry.columns.map(metricLabel).join(' and ')} by 100
+        </Button>
+      )}
     </section>
   );
 }

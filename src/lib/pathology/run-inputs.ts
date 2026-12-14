@@ -2,12 +2,14 @@
 // with a message that names the problem instead of an ONNX or geotiff error
 // deep inside the patch walk.
 
-import type { DisplayRange, PathologyManifest, PathologyROI } from '../../types';
+import type { DisplayRange, PathologyManifest, PathologyROI, SlideFile } from '../../types';
 import { parsePathologyManifest } from './manifest';
 
 export interface PathologyRunInputs {
   slideBytes: Uint8Array;
   slideName: string;
+  /** The other files of a multi-file slide (MRXS data folder). */
+  slideFiles?: SlideFile[];
   modelBytes: Uint8Array;
   manifest: PathologyManifest;
   roi: PathologyROI;
@@ -30,6 +32,15 @@ export function validatePathologyRunInputs(inputs: PathologyRunInputs): Patholog
   }
   if (typeof inputs.slideName !== 'string' || inputs.slideName.length === 0) {
     throw new Error('Inference request has no slide name.');
+  }
+  if (
+    inputs.slideFiles !== undefined &&
+    !(
+      Array.isArray(inputs.slideFiles) &&
+      inputs.slideFiles.every((f) => typeof f?.path === 'string' && f.bytes instanceof Uint8Array)
+    )
+  ) {
+    throw new Error('Inference request has unreadable slide files. Open the slide again.');
   }
   if (!(inputs.modelBytes instanceof Uint8Array) || inputs.modelBytes.byteLength === 0) {
     throw new Error('Inference request has no model data. Load the model again.');

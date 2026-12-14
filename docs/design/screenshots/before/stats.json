@@ -1,0 +1,107 @@
+{
+  "radiology-data-local": {
+    "controlsTotal": 21,
+    "controlsInViewport": 20,
+    "headings": 2,
+    "maxScrollHeight": 0,
+    "screens": 0
+  },
+  "radiology-model": {
+    "controlsTotal": 18,
+    "controlsInViewport": 17,
+    "headings": 3,
+    "maxScrollHeight": 0,
+    "screens": 0
+  },
+  "radiology-segment": {
+    "controlsTotal": 24,
+    "controlsInViewport": 23,
+    "headings": 1,
+    "maxScrollHeight": 0,
+    "screens": 0
+  },
+  "radiology-export": {
+    "controlsTotal": 16,
+    "controlsInViewport": 15,
+    "headings": 1,
+    "maxScrollHeight": 0,
+    "screens": 0
+  },
+  "pathology": {
+    "controlsTotal": 32,
+    "controlsInViewport": 27,
+    "headings": 0,
+    "maxScrollHeight": 986,
+    "screens": 1.1
+  },
+  "benchmark-score": {
+    "controlsTotal": 31,
+    "controlsInViewport": 30,
+    "headings": 4,
+    "maxScrollHeight": 0,
+    "screens": 0
+  },
+  "benchmark-import": {
+    "controlsTotal": 19,
+    "controlsInViewport": 18,
+    "headings": 2,
+    "maxScrollHeight": 0,
+    "screens": 0
+  },
+  "benchmark-leaderboard": {
+    "controlsTotal": 34,
+    "controlsInViewport": 26,
+    "headings": 5,
+    "maxScrollHeight": 1268,
+    "screens": 1.4
+  },
+  "benchmark-tasks": {
+    "controlsTotal": 24,
+    "controlsInViewport": 23,
+    "headings": 3,
+    "maxScrollHeight": 0,
+    "screens": 0
+  },
+  "benchmark-analysis": {
+    "controlsTotal": 18,
+    "controlsInViewport": 17,
+    "headings": 3,
+    "maxScrollHeight": 0,
+    "screens": 0
+  },
+  "benchmark-monitoring": {
+    "controlsTotal": 18,
+    "controlsInViewport": 17,
+    "headings": 1,
+    "maxScrollHeight": 0,
+    "screens": 0
+  },
+  "benchmark-traces": {
+    "controlsTotal": 17,
+    "controlsInViewport": 16,
+    "headings": 2,
+    "maxScrollHeight": 0,
+    "screens": 0
+  },
+  "models-registry": {
+    "controlsTotal": 11,
+    "controlsInViewport": 10,
+    "headings": 2,
+    "maxScrollHeight": 0,
+    "screens": 0
+  },
+  "models-foundation": {
+    "controlsTotal": 23,
+    "controlsInViewport": 22,
+    "headings": 4,
+    "maxScrollHeight": 0,
+    "screens": 0
+  },
+  "settings": {
+    "controlsTotal": 33,
+    "controlsInViewport": 23,
+    "headings": 8,
+    "maxScrollHeight": 2054,
+    "screens": 2.3
+  }
+}

@@ -1,4 +1,5 @@
 import type { BenchmarkRecord } from './types';
+import { casePairing } from '../eval/compare-records';
 
 /**
  * Per-case completeness flags: whether the record carries an AI result,
@@ -59,9 +60,11 @@ export function summarizeCompleteness(
   // Merge flags per distinct case: a case is counted once whatever the number of
   // models (or runs) that scored it. Classification runs contribute their cases.
   const byCase = new Map<string, { ai: boolean; meta: boolean; ref: boolean }>();
+  // Cases keyed as the paired tests key them: siteA's and siteB's case001 are two.
+  const keyOf = casePairing(records);
   records.forEach((r, i) => {
     const row = rows[i]!;
-    const ids = r.classificationCases?.length ? r.classificationCases.map((c) => c.caseId) : [r.case.caseId];
+    const ids = (r.classificationCases?.length ? r.classificationCases.map((c) => c.caseId) : [r.case.caseId]).map((id) => keyOf(r, id));
     for (const id of ids) {
       const prev = byCase.get(id) ?? { ai: false, meta: false, ref: false };
       byCase.set(id, {

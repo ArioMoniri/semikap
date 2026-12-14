@@ -26,8 +26,41 @@
  *    that window (a DICOM-SEG shown on its series, a resize during the swap)
  *    the late call threw "The stack viewport has been destroyed" as an
  *    uncaught page error. There is nothing left to render, so it is dropped.
+ * 6. Says it ran (`window.__tamiasBoot`), and records the viewer's own
+ *    scripts and stylesheets that fail to load (`window.__tamiasAssetFailures`),
+ *    from the start of the document, before the shell's bridge can watch it.
+ *    Offline, that is the evidence that the viewer cannot start; a document
+ *    that finished loading without this script having run cannot start
+ *    either (#124).
+ * 7. Gives a drawn viewport whose orientation letters are missing a camera
+ *    event (the camera set to itself), so OHIF draws them: OHIF only draws
+ *    them on a camera event, the MPR views get none when they open, and
+ *    under load all of a new viewport's camera events can come before its
+ *    marker overlay listens. Looks again on a schedule for two minutes, until
+ *    the letters show.
  */
 (function () {
+  // 6. This script ran; viewer files that fail to load.
+  window.__tamiasBoot = true;
+  var assetFailures = [];
+  window.__tamiasAssetFailures = assetFailures;
+  if (typeof window.addEventListener === 'function') {
+    // A script or stylesheet's error event does not bubble: listen while it travels down.
+    window.addEventListener(
+      'error',
+      function (e) {
+        var el = e && e.target;
+        if (!el || (el.tagName !== 'SCRIPT' && el.tagName !== 'LINK')) return;
+        if (el.tagName === 'LINK' && !/stylesheet/i.test(String(el.rel || ''))) return;
+        var url = String(el.src || el.href || '');
+        if (url.indexOf(window.location.origin + '/ohif/') !== 0) return;
+        assetFailures.push({ url: url, at: Date.now() });
+        if (assetFailures.length > 50) assetFailures.shift();
+      },
+      true
+    );
+  }
+
   window.PUBLIC_URL = '/ohif/';
   window.browserImportFunction = function (n) {
     return import(n);
@@ -93,6 +126,116 @@
     var guardTimer = setInterval(function () {
       if (guardDestroyedStack() || ++guardTries > 1200) clearInterval(guardTimer);
     }, 50);
+  }
+
+  // 7. Orientation markers that missed their camera event. OHIF draws a
+  //    viewport's letters (A, R, …) only when a camera-modified event reaches
+  //    its marker overlay; when the viewport's camera events all come before
+  //    the overlay listens (a drop-open, a DICOM-SEG shown on its series, the
+  //    three MPR views, which get none when they open), the letters stay away
+  //    until the person scrolls or zooms. Once a series has drawn in a
+  //    viewport, this looks at the viewport's marker box on a schedule
+  //    (MARKER_CHECKS_MS after the first draw, then every MARKER_EVERY_MS,
+  //    for MARKER_WINDOW_MS) and, while the box is there but empty, gives the
+  //    viewport one camera event: the camera set to itself, so nothing moves.
+  //    It looks again later because the overlay can appear, or start
+  //    listening, after any one look. It stops once the letters show, the
+  //    viewport goes away or shows another series, or the window ends. With
+  //    no box (markers turned off) it sends nothing. A box OHIF leaves empty
+  //    on purpose (an image without orientation) gets one event per
+  //    MARKER_EVERY_MS for two minutes at most; nothing on screen changes.
+  //    The first look waits 300 ms after the first draw: an open draws in a
+  //    burst while OHIF mounts the overlay, which then usually hears OHIF's
+  //    own camera events; looking at once would spend an event on nearly
+  //    every normal open, waiting longer only delays the letters when they
+  //    are missing.
+  var MARKER_CHECKS_MS = [300, 1000, 2000, 4000];
+  var MARKER_EVERY_MS = 5000;
+  var MARKER_WINDOW_MS = 120000;
+  var markerWatch = typeof WeakMap === 'function' ? new WeakMap() : null;
+  // The marker box in the viewport's own pane: climb from its element while no other viewport is inside.
+  function markerBox(el) {
+    var node = el;
+    for (var i = 0; node && i < 8; i++, node = node.parentElement) {
+      if (typeof node.querySelector !== 'function') return null;
+      if (node !== el && typeof node.querySelectorAll === 'function' && node.querySelectorAll('[data-viewport-uid]').length > 1) return null;
+      var box = node.querySelector('.ViewportOrientationMarkers');
+      if (box) return box;
+    }
+    return null;
+  }
+  function viewportOf(el) {
+    var cs = window.cornerstone;
+    if (!cs || typeof cs.getEnabledElement !== 'function') return null;
+    var enabled = cs.getEnabledElement(el);
+    var vp = enabled && enabled.viewport;
+    return vp && typeof vp.getCamera === 'function' && typeof vp.setCamera === 'function' ? vp : null;
+  }
+  function viewportKey(vp) {
+    if (typeof vp.getImageIds === 'function') {
+      var ids = vp.getImageIds();
+      if (ids && ids.length) return 'stack:' + ids[0];
+    }
+    if (typeof vp.getActors === 'function') {
+      var actors = vp.getActors();
+      if (actors && actors.length) return 'actors:' + actors.map(function (a) { return a.uid; }).join(',');
+    }
+    return '';
+  }
+  function scheduleMarkerCheck(el, watch, delay) {
+    setTimeout(function () {
+      try {
+        checkMarkers(el, watch);
+      } catch (err) {
+        /* a viewport being torn down: never let this break the viewer */
+      }
+    }, delay);
+  }
+  // One scheduled look at the marker box of `el`; schedules the next.
+  function checkMarkers(el, watch) {
+    if (markerWatch.get(el) !== watch) return; // another series took over this viewport
+    var vp = el.isConnected ? viewportOf(el) : null;
+    if (!vp || viewportKey(vp) !== watch.key) {
+      markerWatch.delete(el);
+      return;
+    }
+    var box = markerBox(el);
+    if (box && box.querySelector('.orientation-marker')) {
+      watch.done = true; // letters shown: done for this series
+      return;
+    }
+    if (box) vp.setCamera(vp.getCamera());
+    var next = watch.step < MARKER_CHECKS_MS.length ? MARKER_CHECKS_MS[watch.step] - MARKER_CHECKS_MS[watch.step - 1] : MARKER_EVERY_MS;
+    watch.step++;
+    if (Date.now() - watch.start + next <= MARKER_WINDOW_MS) scheduleMarkerCheck(el, watch, next);
+  }
+  if (markerWatch && typeof window.addEventListener === 'function') {
+    window.addEventListener(
+      'CORNERSTONE_IMAGE_RENDERED',
+      function (e) {
+        try {
+          var el = e && e.target;
+          if (!el || el.nodeType !== 1) return;
+          var vp = viewportOf(el);
+          var key = vp ? viewportKey(vp) : '';
+          if (!key) return;
+          var watch = markerWatch.get(el);
+          if (watch && watch.key === key) {
+            // Watched already, or its window is over. Done, but the letters went away
+            // since (OHIF mounted a new overlay): watch again.
+            if (!watch.done) return;
+            var box = markerBox(el);
+            if (!box || box.querySelector('.orientation-marker')) return;
+          }
+          watch = { key: key, start: Date.now(), step: 1 };
+          markerWatch.set(el, watch);
+          scheduleMarkerCheck(el, watch, MARKER_CHECKS_MS[0]);
+        } catch (err) {
+          /* never let this break a render */
+        }
+      },
+      true
+    );
   }
 
   var originalFetch = window.fetch;

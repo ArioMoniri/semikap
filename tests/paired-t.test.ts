@@ -12,6 +12,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   alignByCase,
+  betterOf,
   bhAdjust,
   holmAdjust,
   nonInferiorityPaired,
@@ -303,5 +304,87 @@ describe('multiplicity input checks', () => {
   it('rejects NaN p-values', () => {
     expect(() => holmAdjust([0.1, NaN])).toThrow(/p-values/);
     expect(() => bhAdjust([NaN])).toThrow(/p-values/);
+  });
+});
+
+describe('pairedLeaderboard with several cases per patient', () => {
+  // 12 cases from 4 patients (3 each).
+  const ids = Array.from({ length: 12 }, (_, i) => `c${i}`);
+  const patientOf = (id: string) => `p${Math.floor(Number(id.slice(1)) / 3)}`;
+  const a = [0.9, 0.91, 0.89, 0.8, 0.82, 0.81, 0.85, 0.86, 0.84, 0.95, 0.94, 0.96];
+  const b = [0.86, 0.88, 0.87, 0.81, 0.8, 0.8, 0.83, 0.82, 0.83, 0.9, 0.91, 0.9];
+  const m = (v: number[]) => new Map(ids.map((id, i) => [id, v[i]!]));
+
+  it('tests the patients’ mean differences, keeps the case-level test as detail', () => {
+    const lb = pairedLeaderboard([{ id: 'A', values: m(a) }, { id: 'B', values: m(b) }], { clusterOf: patientOf });
+    const c = lb.comparisons[0]!;
+    expect(c.unit).toBe('patient');
+    expect(c.units).toBe(4);
+    const mean3 = (v: number[], p: number) => (v[3 * p]! + v[3 * p + 1]! + v[3 * p + 2]!) / 3;
+    const pa = [0, 1, 2, 3].map((p) => mean3(a, p));
+    const pb = [0, 1, 2, 3].map((p) => mean3(b, p));
+    const ref = pairedTTest(pa, pb);
+    expect(c.inference!.df).toBe(3);
+    expect(c.inference!.pTwoSided).toBeCloseTo(ref.pTwoSided, 12);
+    expect(c.pAdjusted).toBeCloseTo(ref.pTwoSided, 12);
+    // The case-level test treats 12 correlated cases as independent: smaller p.
+    expect(c.test!.df).toBe(11);
+    expect(c.test!.pTwoSided).toBeLessThan(c.inference!.pTwoSided);
+    expect(c.clusterBootstrap!.clusters).toBe(4);
+  });
+
+  it('one case per patient is the case-level test', () => {
+    const lb = pairedLeaderboard([{ id: 'A', values: m(a) }, { id: 'B', values: m(b) }], { clusterOf: (id) => `p-${id}` });
+    expect(lb.comparisons[0]!.unit).toBe('case');
+    expect(lb.comparisons[0]!.inference).toBe(lb.comparisons[0]!.test);
+  });
+
+  it('all cases from one patient: no test, with the reason', () => {
+    const lb = pairedLeaderboard([{ id: 'A', values: m(a) }, { id: 'B', values: m(b) }], { clusterOf: () => 'p1' });
+    const c = lb.comparisons[0]!;
+    expect(c.inference).toBeNull();
+    expect(c.test).not.toBeNull();
+    expect(c.significant).toBe(false);
+    expect(c.error).toBe('All 12 shared cases come from 1 patient; at least 2 patients are needed.');
+    expect(lb.testedPairs).toBe(0);
+  });
+
+  it('TOST runs on patient means too', () => {
+    const lb = pairedLeaderboard([{ id: 'A', values: m(a) }, { id: 'B', values: m(b) }], { clusterOf: patientOf, equivalenceMargin: 0.1 });
+    expect(lb.comparisons[0]!.tost!.df).toBe(3);
+  });
+});
+
+describe('pairedLeaderboard bookkeeping', () => {
+  it('says which side a non-finite value came from', () => {
+    const r = alignByCase(
+      new Map([
+        ['c1', Infinity],
+        ['c2', NaN],
+        ['c3', 1],
+      ]),
+      new Map([
+        ['c1', 1],
+        ['c2', NaN],
+        ['c3', 2],
+      ]),
+    );
+    expect(r.nonFiniteA).toEqual(['c1', 'c2']);
+    expect(r.nonFiniteB).toEqual(['c2']);
+  });
+
+  it('a pairwise result against the ordering ties the two instead of ranking the worse model first', () => {
+    // A ranks first on the 10 cases all three share, but B beats A clearly on the 50 cases A and B share.
+    const ids = Array.from({ length: 50 }, (_, i) => `c${i}`);
+    const wob = (i: number) => ((i * 37) % 11) / 2000;
+    const A = new Map(ids.map((id, i) => [id, i < 10 ? 0.83 + wob(i) : 0.8 + wob(i)]));
+    const B = new Map(ids.map((id, i) => [id, i < 10 ? 0.8 + wob(i + 1) : 0.83 + wob(i + 2)]));
+    const C = new Map(ids.slice(0, 10).map((id, i) => [id, 0.75 + wob(i)]));
+    const lb = pairedLeaderboard([{ id: 'A', values: A }, { id: 'B', values: B }, { id: 'C', values: C }], {});
+    expect(lb.rows[0]!.id).toBe('A');
+    const ab = lb.comparisons.find((c) => (c.a === 'A' && c.b === 'B') || (c.a === 'B' && c.b === 'A'))!;
+    expect(ab.significant).toBe(true);
+    expect(betterOf(ab, true)).toBe('B');
+    expect(lb.rows.find((r) => r.id === 'B')!.rank).toBe(1);
   });
 });

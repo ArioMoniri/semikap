@@ -1,0 +1,33 @@
+{
+  "schema": "tamias.labelschema.v1",
+  "name": "Lung nodules (CT)",
+  "version": "1",
+  "description": "Solid and part-solid pulmonary nodules up to 30 mm.",
+  "labels": [
+    {
+      "value": 1,
+      "name": "Nodule",
+      "color": "#0072b2",
+      "description": "The whole nodule, solid and ground-glass parts; exclude vessels that touch it.",
+      "synonyms": [
+        "lung nodule",
+        "pulmonary nodule"
+      ],
+      "category": {
+        "scheme": "SCT",
+        "value": "49755003",
+        "meaning": "Morphologically Abnormal Structure"
+      },
+      "type": {
+        "scheme": "SCT",
+        "value": "27925004",
+        "meaning": "Nodule"
+      },
+      "anatomicRegion": {
+        "scheme": "SCT",
+        "value": "39607008",
+        "meaning": "Lung"
+      }
+    }
+  ]
+}

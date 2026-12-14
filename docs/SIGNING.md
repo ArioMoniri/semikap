@@ -92,9 +92,8 @@ Open https://github.com/ArioMoniri/semikap/settings/secrets/actions
 
 ### Step 7 — Cut a release
 
-```sh
-node scripts/release.mjs patch
-```
+Cut the next version as in [UPDATER.md → Cutting a release](UPDATER.md#cutting-a-release) (the
+version must be above the latest published release).
 
 This time, watch the macOS jobs at https://github.com/ArioMoniri/semikap/actions. After the **Bundling .dmg** step you'll see new lines like:
 

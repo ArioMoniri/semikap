@@ -1,4 +1,7 @@
 import { create } from 'zustand';
+import type { RuntimeTimings } from '../benchmark/runtime-log';
+import type { NativeOrtStatus } from '../inference/native-backend';
+import type { RecordedRun } from '../inference/run-inputs';
 import type {
   BackendInfo,
   Bytes,
@@ -10,6 +13,7 @@ import type {
 import type { PickedFile } from '../fs/filesystem';
 import type { SamPrompt, SamManifest } from '../sam/types';
 import type { SegmentationSummary } from '../ohif/bridge';
+import { loadRecentFiles, saveRecentFiles, withRecentFile, type RecentFile } from './recent-files';
 
 /**
  * The series shown in the OHIF viewer. Pixel data is not kept here: OHIF
@@ -34,32 +38,13 @@ export interface VolumeRecord {
 
 export interface ModelRecord {
   source: PickedFile;
+  /** The network; for an ensemble, its first member (the members run from `members`). */
   bytes: Bytes;
+  /** The network's SHA-256; for an ensemble, the run identity (src/lib/inference/manifest.ts `ensembleDigestInput`). */
   hash: string;
   manifest: ModelManifest;
-}
-
-/**
- * v0.8.6 — one entry in the recent-files history. Logged each time
- * the user loads an image / model / mask, so the Settings → Files
- * browser can list them with their path (when available) and a
- * "Show in Finder" button.
- */
-export interface RecentFile {
-  /** Stable id (timestamp + hash). */
-  id: string;
-  /** What this file is — drives the Settings panel grouping. */
-  kind: 'image' | 'mask' | 'model' | 'sam-model';
-  /** Display name (always present) — typically the filename. */
-  name: string;
-  /** Absolute path when available (Tauri file picker, drag-and-drop
-   *  on Tauri). Empty string in PWA mode where the browser doesn't
-   *  expose absolute paths for security reasons. */
-  path: string;
-  /** Size in bytes — informational. */
-  bytes: number;
-  /** ISO timestamp when the file was loaded. */
-  loadedAt: string;
+  /** Ensembles: every member's network, in `manifest.ensemble.members` order. */
+  members?: Bytes[];
 }
 
 export interface ProgressState {
@@ -70,17 +55,31 @@ export interface ProgressState {
 }
 
 export interface RunMeta {
-  /** Resolved EP. */
-  provider: 'webgpu' | 'webnn' | 'wasm';
+  /** Resolved EP: `native` is ONNX Runtime in the desktop app's own process. */
+  provider: 'webgpu' | 'webnn' | 'wasm' | 'native';
   /** EPs attempted, in order. */
   attempted: string[];
+  /** Why the native runtime was tried and not used for this run. */
+  nativeError?: string;
   /** ISO timestamp the run started. */
   startedAt: string;
+  /** Time per stage of the run (absent before the run finishes). */
+  timings?: RuntimeTimings;
+  /**
+   * The identity the run's result is recorded under (src/lib/inference/run-inputs.ts): an
+   * ensemble run without its mirror TTA is another model than one with it, in Score, Export
+   * and Details too.
+   */
+  model?: RecordedRun;
 }
 
 interface AppState {
   backend: BackendInfo | null;
   setBackend(b: BackendInfo): void;
+
+  /** Desktop app only: whether native ONNX Runtime loaded (null in a browser). */
+  nativeOrt: NativeOrtStatus | null;
+  setNativeOrt(s: NativeOrtStatus): void;
 
   volume: VolumeRecord | null;
   setVolume(v: VolumeRecord | null): void;
@@ -91,28 +90,26 @@ interface AppState {
   /** True once the embedded OHIF viewer has started. */
   viewerReady: boolean;
   setViewerReady(ready: boolean): void;
+  /** /ohif/ could not load: offline before the viewer was ever downloaded. */
+  viewerUnavailable: boolean;
+  setViewerUnavailable(on: boolean): void;
 
   /** OHIF segmentations (labelmaps) currently loaded, for panel pickers. */
   segmentations: SegmentationSummary[];
   setSegmentations(list: SegmentationSummary[]): void;
 
   /**
-   * v0.8.6 — recent-files history. Captures every image / model /
-   * mask the user has loaded this session (and across reloads via
-   * localStorage), so the Settings → Files browser can list them
-   * with whatever path/name we have.
-   *
-   * Fundamental constraint: browsers don't expose absolute paths for
-   * files picked via <input type="file"> or drag-and-drop — only
-   * the basename. So in PWA mode the `path` field is the basename;
-   * in Tauri mode (where the Tauri file picker DOES return absolute
-   * paths) the `path` is fully resolved.
-   *
-   * Bytes are NEVER persisted — only metadata (name, kind, size,
-   * timestamp). The actual content lives in the active `volume` /
-   * `model` slot until the user closes it.
+   * Recent-files history of the profile shown (`recentFilesProfile`): every
+   * image, mask and model loaded, newest first, kept across reloads in that
+   * profile's storage (lib/state/recent-files.ts). Only metadata is kept,
+   * never file contents. Browsers expose no absolute paths, so `path` is the
+   * file name there; the desktop file picker gives full paths.
    */
   recentFiles: RecentFile[];
+  /** The profile whose recent files are shown and recorded; null when signed out (nothing is kept). */
+  recentFilesProfile: string | null;
+  /** Show (and from now on record into) a profile's recent files. */
+  showRecentFilesOf(profileId: string | null): void;
   addRecentFile(f: RecentFile): void;
   clearRecentFiles(): void;
 
@@ -125,7 +122,10 @@ interface AppState {
   progress: ProgressState;
   setProgress(p: Partial<ProgressState>): void;
 
+  /** The latest 10 different errors; a repeat moves to the end with its count raised. */
   errors: AppError[];
+  /** Different errors dropped from `errors` to keep it at 10 (the Problems list says "and N earlier"). */
+  errorsEarlier: number;
   pushError(message: string, opts?: { stack?: string; kind?: AppError['kind'] }): void;
   /** Clear every error, or only those of one kind (a new study open clears 'study'). */
   clearErrors(kind?: AppError['kind']): void;
@@ -235,14 +235,11 @@ export interface SamPathologyState {
   busy: SamBusy | null;
 }
 
+/**
+ * Device-wide preferences. The Hugging Face token used to be one of them; it
+ * is now kept per profile (src/lib/state/hf-token.ts).
+ */
 export interface UserPrefs {
-  /**
-   * v0.8.0 — HuggingFace personal access token, only needed for gated
-   * repos. Attached as `Authorization: Bearer …` ONLY on requests against
-   * `huggingface.co`. Stored in localStorage with the rest of UserPrefs.
-   * Empty string = no token set.
-   */
-  huggingfaceToken: string;
   /**
    * v0.8.2 — directory the user picked in Settings for model downloads.
    * When null (default), OPFS is used. The handle lives in IDB; the display
@@ -250,6 +247,12 @@ export interface UserPrefs {
    */
   modelDownloadDirHandle: FileSystemDirectoryHandle | null;
   modelDownloadDirName: string | null;
+  /**
+   * Where models are saved was chosen in Settings: a folder, or browser
+   * storage kept on purpose ("Keep browser storage"). Home's Getting started
+   * reads it. Per device, like the folder itself.
+   */
+  modelStorageChosen: boolean;
 }
 
 /**
@@ -260,6 +263,8 @@ export interface UserPrefs {
 export interface AppError {
   message: string;
   stack?: string;
+  /** How many times this message happened; 1 when absent. */
+  count?: number;
   /**
    * 'study': the study failed to open or load. Such errors are stale once
    * another open starts, and the session clears them then.
@@ -267,32 +272,47 @@ export interface AppError {
   kind?: 'study';
 }
 
+/** Where the user prefs live (read by loadPrefs while the store below is created, so declared first). */
+const PREFS_KEY = 'tamias.userPrefs.v2';
+/**
+ * Before v2. Its prefs were never read back (the key was declared after the
+ * store), and it held a device-wide Hugging Face token: the folder choice is
+ * carried over once, the token is dropped, and the key is deleted.
+ */
+const LEGACY_PREFS_KEY = 'tamias.userPrefs.v1';
+
+/**
+ * Counts of the problems dropped from `errors` (past the latest 10), so one
+ * that comes back is not counted twice and keeps its count (N3). At most 200
+ * are remembered; a problem forgotten past that is counted as new again.
+ */
+const droppedErrors = new Map<string, number>();
+function rememberDropped(e: AppError): void {
+  droppedErrors.set(e.message, e.count ?? 1);
+  if (droppedErrors.size > 200) droppedErrors.delete(droppedErrors.keys().next().value!);
+}
+
 export const useAppStore = create<AppState>((set) => ({
   backend: null,
   setBackend: (b) => set({ backend: b }),
 
+  nativeOrt: null,
+  setNativeOrt: (s) => set({ nativeOrt: s }),
+
   volume: null,
   setVolume: (v) => {
-    // v0.8.6 — log to recent-files history when a real volume lands.
-    // Browser FSA doesn't expose absolute paths, so `path` ends up as
-    // the basename hint. Tauri picker returns absolute paths in
-    // future; this code is path-agnostic and will pick those up.
+    // A real file landed: it joins the profile's recent files. The browser
+    // gives no absolute path, so `path` is the name hint (the desktop file
+    // picker gives a full path).
     if (v?.source) {
-      const f: RecentFile = {
+      useAppStore.getState().addRecentFile({
         id: `${Date.now()}-${(v.source.name ?? '?').slice(-12)}`,
         kind: 'image',
         name: v.source.name ?? '(unnamed)',
         path: v.source.hint ?? v.source.name ?? '',
         bytes: v.source.bytes?.byteLength ?? 0,
         loadedAt: new Date().toISOString(),
-      };
-      useAppStore.setState((s) => {
-        const filtered = s.recentFiles.filter(
-          (x) => !(x.kind === f.kind && x.name === f.name && x.bytes === f.bytes)
-        );
-        const next = [f, ...filtered].slice(0, 50);
-        saveRecentFiles(next);
-        return { recentFiles: next };
+        workspace: 'radiology',
       });
     }
     // v0.8.16 — when the volume is unloaded (v === null), cascade-clear
@@ -334,21 +354,16 @@ export const useAppStore = create<AppState>((set) => ({
   model: null,
   setModel: (m) => {
     if (m?.source) {
-      const f: RecentFile = {
+      useAppStore.getState().addRecentFile({
         id: `${Date.now()}-${(m.source.name ?? '?').slice(-12)}`,
         kind: 'model',
         name: m.source.name ?? '(unnamed)',
         path: m.source.hint ?? m.source.name ?? '',
         bytes: m.bytes?.byteLength ?? 0,
         loadedAt: new Date().toISOString(),
-      };
-      useAppStore.setState((s) => {
-        const filtered = s.recentFiles.filter(
-          (x) => !(x.kind === f.kind && x.name === f.name && x.bytes === f.bytes)
-        );
-        const next = [f, ...filtered].slice(0, 50);
-        saveRecentFiles(next);
-        return { recentFiles: next };
+        workspace: 'radiology',
+        // Home loads it again from browser storage while it is cached there.
+        ...(m.hash ? { hash: m.hash } : {}),
       });
     }
     set({ model: m, result: null });
@@ -356,30 +371,27 @@ export const useAppStore = create<AppState>((set) => ({
 
   viewerReady: false,
   setViewerReady: (ready) => set({ viewerReady: ready }),
+  viewerUnavailable: false,
+  setViewerUnavailable: (on) => set({ viewerUnavailable: on }),
 
   segmentations: [],
   setSegmentations: (list) => set({ segmentations: list }),
 
-  /*
-   * v0.8.6 — recent-files history. Initialised from localStorage on
-   * load; capped at 50 entries (LRU on add). Bytes never persisted.
-   */
-  recentFiles: loadRecentFiles(),
+  // Empty until lib/state/profile-switch.ts shows the active profile's list.
+  recentFiles: [],
+  recentFilesProfile: null,
+  showRecentFilesOf: (profileId) => set({ recentFilesProfile: profileId, recentFiles: loadRecentFiles(profileId) }),
   addRecentFile: (f) =>
     set((s) => {
-      // Dedup by name+kind+bytes — re-loading the same file twice
-      // bumps the existing entry to the top instead of duplicating.
-      const filtered = s.recentFiles.filter(
-        (x) => !(x.kind === f.kind && x.name === f.name && x.bytes === f.bytes)
-      );
-      const next = [f, ...filtered].slice(0, 50);
-      saveRecentFiles(next);
+      const next = withRecentFile(s.recentFiles, f);
+      saveRecentFiles(s.recentFilesProfile, next);
       return { recentFiles: next };
     }),
-  clearRecentFiles: () => {
-    saveRecentFiles([]);
-    return set({ recentFiles: [] });
-  },
+  clearRecentFiles: () =>
+    set((s) => {
+      saveRecentFiles(s.recentFilesProfile, []);
+      return { recentFiles: [] };
+    }),
 
   result: null,
   setResult: (r) => set({ result: r }),
@@ -392,19 +404,34 @@ export const useAppStore = create<AppState>((set) => ({
     set((s) => ({ progress: { ...s.progress, ...p } as ProgressState })),
 
   errors: [],
+  errorsEarlier: 0,
   pushError: (message, opts) =>
-    set((s) => ({
-      errors: [
-        ...s.errors.slice(-9),
+    set((s) => {
+      const same = s.errors.find((e) => e.message === message);
+      // A problem dropped earlier that comes back is the same problem: its count goes on (N3).
+      const before = same ? 0 : (droppedErrors.get(message) ?? 0);
+      droppedErrors.delete(message);
+      const stack = opts?.stack ?? same?.stack;
+      const count = same ? (same.count ?? 1) + 1 : before + 1;
+      const kept = [
+        ...s.errors.filter((e) => e !== same),
         {
           message,
-          ...(opts?.stack !== undefined ? { stack: opts.stack } : {}),
+          ...(count > 1 ? { count } : {}),
+          ...(stack !== undefined ? { stack } : {}),
           ...(opts?.kind !== undefined ? { kind: opts.kind } : {}),
         },
-      ],
-    })),
+      ];
+      const drop = Math.max(0, kept.length - 10);
+      for (const e of kept.slice(0, drop)) rememberDropped(e);
+      return { errors: kept.slice(drop), errorsEarlier: Math.max(0, s.errorsEarlier + drop - (before > 0 ? 1 : 0)) };
+    }),
   clearErrors: (kind) =>
-    set((s) => ({ errors: kind ? s.errors.filter((e) => e.kind !== kind) : [] })),
+    set((s) => {
+      if (kind) return { errors: s.errors.filter((e) => e.kind !== kind) };
+      droppedErrors.clear();
+      return { errors: [], errorsEarlier: 0 };
+    }),
 
   sam: {
     modelLoaded: false,
@@ -475,41 +502,7 @@ export const useAppStore = create<AppState>((set) => ({
 // auto-update self-restart, but each pref is optional so missing keys
 // degrade to safe defaults.
 
-const PREFS_KEY = 'tamias.userPrefs.v1';
-/** v0.8.6 — recent-files history persistence key. Bumped to v2
- *  whenever the RecentFile shape changes. */
-const RECENT_KEY = 'tamias.recentFiles.v1';
-
-function loadRecentFiles(): RecentFile[] {
-  if (typeof window === 'undefined') return [];
-  try {
-    const raw = window.localStorage.getItem(RECENT_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    // Defensive shape check — drop anything that doesn't look right
-    // so a corrupt entry can't break the panel.
-    return (parsed as Partial<RecentFile>[]).filter(
-      (x): x is RecentFile =>
-        typeof x?.id === 'string' &&
-        typeof x?.kind === 'string' &&
-        typeof x?.name === 'string' &&
-        typeof x?.bytes === 'number'
-    );
-  } catch {
-    return [];
-  }
-}
-
-function saveRecentFiles(list: RecentFile[]): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(RECENT_KEY, JSON.stringify(list));
-  } catch {
-    /* quota / privacy mode */
-  }
-}
-
+// PREFS_KEY is declared above the store: loadPrefs() runs while the store is created.
 // Phase E.2 — rehydrate the model-download directory handle from IDB once the
 // store is set up. The store creator can't await IDB synchronously so
 // we do this as a fire-and-forget IIFE that calls setPrefs when the
@@ -539,40 +532,83 @@ function saveRecentFiles(list: RecentFile[]): void {
   }
 })();
 
+interface PrefsStorage {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
+/** The persistable prefs in a stored JSON value; anything else in it (an old token) is ignored. */
+function parsePrefs(raw: string): UserPrefs {
+  const o = JSON.parse(raw) as Record<string, unknown> | null;
+  const prefs = defaultPrefs();
+  if (o && typeof o === 'object') {
+    if (typeof o.modelDownloadDirName === 'string') prefs.modelDownloadDirName = o.modelDownloadDirName;
+    if (typeof o.modelStorageChosen === 'boolean') prefs.modelStorageChosen = o.modelStorageChosen;
+  }
+  return prefs;
+}
+
+/**
+ * Read the prefs, moving v1's over once: its folder choice is kept, its
+ * Hugging Face token is not, and the v1 key is removed. The dir handle never
+ * round-trips through localStorage; the IDB rehydrate IIFE above patches it
+ * in once permission is granted.
+ */
+function readPrefs(ls: PrefsStorage): UserPrefs {
+  let prefs = defaultPrefs();
+  try {
+    const raw = ls.getItem(PREFS_KEY);
+    const legacy = raw === null ? ls.getItem(LEGACY_PREFS_KEY) : null;
+    if (raw !== null) prefs = parsePrefs(raw);
+    else if (legacy !== null) {
+      try {
+        prefs = parsePrefs(legacy);
+      } catch {
+        /* unreadable: defaults */
+      }
+      writePrefs(ls, prefs);
+    }
+  } catch {
+    /* unreadable or blocked: defaults */
+  }
+  try {
+    ls.removeItem(LEGACY_PREFS_KEY);
+  } catch {
+    /* blocked storage holds nothing to remove */
+  }
+  return prefs;
+}
+
 function loadPrefs(): UserPrefs {
   if (typeof window === 'undefined') return defaultPrefs();
   try {
-    const raw = window.localStorage.getItem(PREFS_KEY);
-    if (!raw) return defaultPrefs();
-    const parsed = JSON.parse(raw) as Partial<UserPrefs>;
-    // The dir handle never round-trips through localStorage (it's not
-    // serialisable). Always restore as null; the user re-picks once per
-    // session if auto-save is enabled.
-    return {
-      ...defaultPrefs(),
-      ...parsed,
-      // FSA handles never round-trip through localStorage. The IDB
-      // rehydrate IIFE above patches them in once permission is granted.
-      modelDownloadDirHandle: null,
-    };
+    return readPrefs(window.localStorage);
   } catch {
     return defaultPrefs();
+  }
+}
+
+function writePrefs(ls: PrefsStorage, p: UserPrefs): void {
+  try {
+    // Only the display name of the folder persists, so Settings can show
+    // "Last used: …" before the post-reload permission re-prompt clears.
+    const persistable = {
+      modelDownloadDirName: p.modelDownloadDirName,
+      modelStorageChosen: p.modelStorageChosen,
+    };
+    ls.setItem(PREFS_KEY, JSON.stringify(persistable));
+  } catch {
+    /* quota / privacy mode — silently ignore */
   }
 }
 
 function savePrefs(p: UserPrefs): void {
   if (typeof window === 'undefined') return;
   try {
-    // Strip the live handles before serialising — they'd JSON-stringify
-    // to `{}` and confuse the load path. The display-name companions
-    // (`modelDownloadDirName`) DOES persist so the
-    // Settings panel can show "Last used: …" before the post-reload
-    // permission re-prompt clears.
-    const { modelDownloadDirHandle: _handle, ...persistable } = p;
-    void _handle;
-    window.localStorage.setItem(PREFS_KEY, JSON.stringify(persistable));
+    writePrefs(window.localStorage, p);
   } catch {
-    /* quota / privacy mode — silently ignore */
+    /* storage blocked: the prefs last for this session */
   }
 }
 
@@ -580,6 +616,6 @@ function defaultPrefs(): UserPrefs {
   return {
     modelDownloadDirHandle: null,
     modelDownloadDirName: null,
-    huggingfaceToken: '',
+    modelStorageChosen: false,
   };
 }

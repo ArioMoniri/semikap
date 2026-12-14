@@ -7,6 +7,7 @@
 import type { Bytes } from '../../types';
 import { asBytes } from '../../types';
 import { useAppStore } from '../state/store';
+import { downloadBlob } from '../ui/download';
 
 export interface PickedFile {
   /** Display name (basename only). */
@@ -21,6 +22,9 @@ export interface PickedFile {
   handle?: FileSystemFileHandle;
   /** Directory handle of the parent, when available. */
   parent?: FileSystemDirectoryHandle;
+  /** Path inside a dropped or picked folder ('folder/sub/file'), when the
+   *  file came from one. Multi-file slides (MRXS) are matched by it. */
+  relativePath?: string;
 }
 
 const FSA_AVAILABLE = typeof window !== 'undefined' && 'showOpenFilePicker' in window;
@@ -195,15 +199,7 @@ export async function saveBytes(
     }
   }
 
-  const blob = new Blob([bytes], { type: 'application/octet-stream' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = suggestedName;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
+  downloadBlob(suggestedName, new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/octet-stream' }));
   return true;
 }
 
@@ -226,22 +222,6 @@ export async function pickDirectory(): Promise<FileSystemDirectoryHandle | null>
     if ((err as DOMException).name === 'AbortError') return null;
     throw err;
   }
-}
-
-/**
- * Drag-and-drop adapter for a single file: the first readable file of the
- * drop, or null. Never rejects; see {@link collectDroppedFiles}. The hint
- * carries Tauri's `path` property (or webkitRelativePath) so the recent-files
- * panel can show the user's actual path rather than just the basename.
- */
-export async function readDroppedFile(
-  event: DragEvent,
-  report: (message: string) => void = (m) => useAppStore.getState().pushError(m)
-): Promise<PickedFile | null> {
-  event.preventDefault();
-  const dt = event.dataTransfer;
-  if (!dt) return null;
-  return (await collectDroppedFiles(dt, report))[0] ?? null;
 }
 
 /**
@@ -320,7 +300,7 @@ export async function collectDroppedFiles(
     let missed = 0;
     if (it.entry) {
       try {
-        missed = await walkEntry(it.entry, got, errors);
+        missed = await walkEntry(it.entry, got, errors, '');
       } catch (e) {
         errors.push(e);
       }
@@ -353,13 +333,19 @@ export async function collectDroppedFiles(
   return out;
 }
 
-/** Read an entry (a file, or a folder recursively). Returns how many files in it failed. */
-async function walkEntry(entry: FileSystemEntry, out: PickedFile[], errors: unknown[]): Promise<number> {
+/** Read an entry (a file, or a folder recursively). Returns how many files
+ *  in it failed. `prefix` is the folder path above the entry. */
+async function walkEntry(
+  entry: FileSystemEntry,
+  out: PickedFile[],
+  errors: unknown[],
+  prefix: string
+): Promise<number> {
   if (entry.isFile) {
     const file: File = await new Promise((resolve, reject) =>
       (entry as FileSystemFileEntry).file(resolve, reject)
     );
-    out.push(await toPicked(file));
+    out.push({ ...(await toPicked(file)), relativePath: prefix + entry.name });
     return 0;
   }
   let failed = 0;
@@ -373,7 +359,7 @@ async function walkEntry(entry: FileSystemEntry, out: PickedFile[], errors: unkn
       if (batch.length === 0) break;
       for (const child of batch) {
         try {
-          failed += await walkEntry(child, out, errors);
+          failed += await walkEntry(child, out, errors, `${prefix}${entry.name}/`);
         } catch (e) {
           errors.push(e);
           failed++;
@@ -470,7 +456,12 @@ export async function pickDirectoryFiles(): Promise<PickedFile[]> {
         const out: PickedFile[] = [];
         for (const file of input.files ? Array.from(input.files) : []) {
           const bytes = asBytes(new Uint8Array(await file.arrayBuffer()));
-          out.push({ name: file.name, hint: file.webkitRelativePath || filePathHint(file), bytes });
+          out.push({
+            name: file.name,
+            hint: file.webkitRelativePath || filePathHint(file),
+            bytes,
+            ...(file.webkitRelativePath ? { relativePath: file.webkitRelativePath } : {}),
+          });
         }
         resolve(out);
       } catch (e) {

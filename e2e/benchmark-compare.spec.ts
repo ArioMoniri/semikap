@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 /**
- * Paired model comparison and step-level trace scoring inside the Benchmark panel.
+ * Paired model comparison and step-level trace scoring inside the Evaluate workspace.
  * Records are seeded through the results-import ("Excel") path, so no viewer run
  * or model is needed.
  */
@@ -34,14 +34,14 @@ async function openBenchmark(page: Page): Promise<void> {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto('/');
-  await page.getByRole('navigation', { name: 'Workspaces' }).getByRole('button', { name: 'Benchmark' }).click();
-  await expect(page.getByRole('heading', { name: 'Score cases', level: 1 })).toBeVisible();
+  await page.getByRole('navigation', { name: 'Workspaces' }).getByRole('button', { name: 'Evaluate' }).click();
+  await expect(page.getByRole('heading', { name: 'Comparisons', level: 1 })).toBeVisible();
   expect(errors).toEqual([]);
 }
 
-/** Opens a page from the Benchmark side navigation. */
+/** Opens a page from the Evaluate side navigation. */
 async function openPage(page: Page, name: string): Promise<void> {
-  await page.getByRole('navigation', { name: 'Benchmark' }).getByRole('button', { name: new RegExp(`^${name}`) }).click();
+  await page.getByRole('navigation', { name: 'Evaluate' }).getByRole('button', { name: new RegExp(`^${name}`) }).click();
   await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
 }
 
@@ -64,13 +64,25 @@ test('paired comparison leaderboard renders for imported records', async ({ page
   await expect(comparisons).toContainText('95% CI');
   // Beta has a case (c9) the others lack: reported, not silently dropped.
   await expect(comparisons).toContainText('Unpaired, dropped');
-  // Alpha and Gamma are tied (rank 1); Beta is ranked third.
+  // 8 shared cases are too few for a test to move a model down: all three share rank 1.
   const rankOf = async (model: string) =>
-    (await ranking.locator('tr', { hasText: model }).locator('td').first().textContent())?.trim();
+    // The rank number; a rank the verdict cannot judge also says "not judged".
+    /^\d+/.exec((await ranking.locator('tr', { hasText: model }).locator('td').first().textContent()) ?? '')?.[0];
   expect(await rankOf('Alpha@imported')).toBe('1');
   expect(await rankOf('Gamma@imported')).toBe('1');
-  expect(await rankOf('Beta@imported')).toBe('3');
+  expect(await rankOf('Beta@imported')).toBe('1');
+  // Too few cases for the verdict to separate Beta from the leader, so its rank says so.
+  await expect(ranking.locator('tr', { hasText: 'Beta@imported' }).locator('td').first()).toContainText('not judged');
   await expect(page.getByText(/over all 3 pairwise comparison/)).toBeVisible();
+
+  // The settings sit in a collapsed Options row that states the defaults.
+  const paired = page.locator('section[aria-label="Paired model comparison"]');
+  const options = paired.getByRole('button', { name: /^Options/ });
+  await expect(options).toHaveAttribute('aria-expanded', 'false');
+  await expect(options).toContainText('Dice · all pairs · Holm correction · α 0.05 · equivalence off');
+  await expect(paired.getByText('Defaults', { exact: true })).toBeVisible();
+  await options.click();
+  await expect(options).toHaveAttribute('aria-expanded', 'true');
 
   // The CI level follows α, and an out-of-range α is refused with a message.
   const alpha = page.getByLabel('Significance level α');
@@ -80,9 +92,16 @@ test('paired comparison leaderboard renders for imported records', async ({ page
   await expect(page.getByText('α must be greater than 0 and less than 0.5.')).toBeVisible();
   await alpha.fill('0.05');
   await expect(comparisons).toContainText('95% CI');
+  // A changed setting shows "Changed" and Reset brings back the defaults.
+  await alpha.fill('0.1');
+  await expect(paired.getByText('Changed', { exact: true })).toBeVisible();
+  await paired.getByRole('button', { name: 'Reset options to defaults' }).click();
+  await expect(alpha).toHaveValue('0.05');
+  await expect(paired.getByText('Defaults', { exact: true })).toBeVisible();
 
   // Decision-aware scoring from per-case probabilities.
-  await expect(page.getByLabel('Probability source')).toHaveValue('file');
+  // No stored classification runs, so the file is the only source and no source picker shows.
+  await expect(page.getByLabel('Probability source')).toHaveCount(0);
   await page.getByLabel('Per-case probabilities file').setInputFiles({
     name: 'probs.csv',
     mimeType: 'text/csv',
@@ -166,4 +185,149 @@ test('trace import errors show the field path, and Clear removes them', async ({
   await page.getByRole('button', { name: 'Clear' }).click();
   await expect(errors).toHaveCount(0);
   await expect(page.getByText(/No traces loaded/)).toBeVisible();
+});
+
+/** Two models on 12 cases; `better` leads on Dice by about 0.1. */
+function twoModelCsv(better: 'Alpha' | 'Beta', only?: 'Alpha' | 'Beta'): string {
+  const worse = better === 'Alpha' ? 'Beta' : 'Alpha';
+  const lines = ['caseId,model,dice'];
+  for (let i = 0; i < 12; i++) {
+    const j = ((i * 7) % 5) / 1000;
+    const rows: [string, string][] = [
+      [better, (0.9 + j).toFixed(3)],
+      [worse, (0.8 - j).toFixed(3)],
+    ];
+    for (const [model, dice] of rows) if (!only || model === only) lines.push(`c${i},${model},${dice}`);
+  }
+  return lines.join('\n');
+}
+
+async function importCsv(page: Page, name: string, csv: string, rows = /Imported 24 rows for 2 models/): Promise<void> {
+  await openPage(page, 'Import results');
+  await page.getByLabel('Results file (.csv, .tsv or .xlsx)').setInputFiles({ name, mimeType: 'text/csv', buffer: Buffer.from(csv) });
+  await expect(page.getByText(rows)).toBeVisible();
+}
+
+test('the Leaderboard counts the default until files are chosen; then a new file is offered, never used on its own', async ({ page }) => {
+  await openBenchmark(page);
+  await importCsv(page, 'first.csv', twoModelCsv('Alpha'));
+  await openPage(page, 'Leaderboard');
+  const sentence = page.getByRole('region', { name: 'Answer' }).getByTestId('verdict-sentence');
+  const runs = page.getByRole('region', { name: 'Segmentation runs' });
+  const files = page.getByTestId('leaderboard-files');
+  await expect(sentence).toHaveText(/^Alpha .* than Beta/);
+  // One file: nothing to choose, so nothing is said.
+  await expect(files).toHaveCount(0);
+
+  // A re-export of the same models and cases: the newer file counts, and the page names the older one.
+  await importCsv(page, 'second.csv', twoModelCsv('Beta'));
+  await openPage(page, 'Leaderboard');
+  await expect(files).toContainText(/Counting results from second\.csv · imported [\d:]+ \(2 models\)\./);
+  await expect(files.getByTestId('leaderboard-files-older')).toHaveText(
+    /^An older file, first\.csv · imported [\d:]+, is not counted: it reports Alpha and Beta on 12 cases, and a newer file reports them on all 12\.$/
+  );
+  await expect(files.getByRole('status')).toHaveCount(0);
+  await expect(sentence).toHaveText(/^Beta .* than Alpha/);
+  await expect(runs).toContainText('24 runs on 12 cases from 2 models');
+
+  // Change: the chooser lists both files, the default marked. Choosing first.csv instead keeps that choice.
+  await files.getByRole('button', { name: 'Change the results files counted' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Results to count' });
+  await expect(dialog.getByRole('checkbox')).toHaveCount(2);
+  await expect(dialog.getByRole('checkbox', { name: /second\.csv/ })).toBeChecked();
+  await expect(dialog.getByRole('checkbox', { name: /first\.csv/ })).not.toBeChecked();
+  await expect(dialog.getByText('Default', { exact: true })).toHaveCount(1);
+  // None chosen is refused, with a reason.
+  await dialog.getByRole('checkbox', { name: /second\.csv/ }).uncheck();
+  await dialog.getByRole('button', { name: 'Count 0 files' }).click();
+  await expect(dialog.getByRole('alert')).toHaveText('Choose at least one file.');
+  await dialog.getByRole('checkbox', { name: /first\.csv/ }).check();
+  await dialog.getByRole('button', { name: 'Count 1 file' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(files).toContainText(/Counting results from first\.csv/);
+  await expect(files.getByTestId('leaderboard-files-older')).toHaveCount(0);
+  await expect(sentence).toHaveText(/^Alpha .* than Beta/);
+
+  // A third file for the same task: offered, not used. The verdict and every count stay.
+  await importCsv(page, 'third.csv', twoModelCsv('Beta'));
+  await openPage(page, 'Leaderboard');
+  await expect(files.getByRole('status')).toContainText(/^A newer file was added: third\.csv · imported [\d:]+ \(2 models\)\. Use it\?/);
+  await expect(sentence).toHaveText(/^Alpha .* than Beta/);
+  await expect(runs).toContainText('24 runs on 12 cases from 2 models');
+  await files.getByRole('button', { name: 'Keep current' }).click();
+  await expect(files.getByRole('status')).toHaveCount(0);
+
+  // Kept for the profile.
+  await page.reload();
+  await openPage(page, 'Leaderboard');
+  await expect(files).toContainText(/Counting results from first\.csv/);
+  await expect(files.getByRole('status')).toHaveCount(0);
+  await expect(sentence).toHaveText(/^Alpha .* than Beta/);
+
+  // Two chosen files are paired by case id, and every count and the exports follow.
+  await files.getByRole('button', { name: 'Change the results files counted' }).click();
+  await dialog.getByRole('checkbox', { name: /third\.csv/ }).check();
+  await expect(dialog).toContainText('Results from the chosen files are paired by case id.');
+  await dialog.getByRole('button', { name: 'Count 2 files' }).click();
+  await expect(files).toContainText(/Counting results from third\.csv · imported [\d:]+ \(2 models\) and first\.csv/);
+  await expect(runs).toContainText('48 runs on 24 cases from 2 models');
+  await expect(page.getByText('Cases with the same id in first.csv and third.csv are counted separately.')).toBeVisible();
+  const table = page.getByRole('table', { name: 'Mean scores per model' });
+  await expect(table.getByRole('row').nth(1)).toContainText('24');
+  const csv = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'CSV', exact: true }).click();
+  const rows = readFileSync(await (await csv).path(), 'utf8').trim().split('\n');
+  // A header and the 48 results of the two chosen files; second.csv's 24 are not exported.
+  expect(rows).toHaveLength(49);
+});
+
+test('single-model files pair by default; a new task counts on its own', async ({ page }) => {
+  await openBenchmark(page);
+  await importCsv(page, 'alpha.csv', twoModelCsv('Alpha', 'Alpha'), /Imported 12 rows for 1 model/);
+  await importCsv(page, 'beta.csv', twoModelCsv('Alpha', 'Beta'), /Imported 12 rows for 1 model/);
+  await openPage(page, 'Leaderboard');
+  const files = page.getByTestId('leaderboard-files');
+  await expect(files).toContainText(/Counting results from beta\.csv · imported [\d:]+ \(1 model\) and alpha\.csv · imported [\d:]+ \(1 model\)\./);
+  await expect(page.getByRole('region', { name: 'Answer' }).getByTestId('verdict-sentence')).toHaveText(/^Alpha .* than Beta/);
+  await expect(page.getByRole('region', { name: 'Segmentation runs' })).toContainText('24 runs on 12 cases from 2 models');
+  await expect(files.getByRole('status')).toHaveCount(0);
+});
+
+test('cases scored in the app one at a time are one set: 3 cases, no file to choose', async ({ page }) => {
+  await openBenchmark(page);
+  // Scored in the viewer: no import id, and each record's dataset name is that case's mask file.
+  await page.evaluate(async () => {
+    const records = [];
+    for (const [i, c] of ['case1', 'case2', 'case3'].entries())
+      for (const [model, dice] of [
+        ['Alpha', 0.9],
+        ['Beta', 0.7],
+      ] as const)
+        records.push({
+          schema: 'tamias.benchmark.v1',
+          id: `viewer-${c}-${model}`,
+          profileId: 'local-default',
+          datasetName: `${c}-reference.nii.gz`,
+          task: 'segmentation',
+          model: { name: model, version: '1', sha256: '' },
+          case: { caseId: c, imageName: c, referenceName: `${c}-reference.nii.gz` },
+          runtime: { provider: 'wasm', inferMs: 10 },
+          segmentation: [
+            { label: 1, dice: dice - i / 100, iou: 0.5, precision: 0.8, recall: 0.8, f1: dice, tp: 1, fp: 0, fn: 0, refVoxels: 1, predVoxels: 1 },
+          ],
+          createdAt: `2026-03-02T12:0${i}:00Z`,
+          appVersion: 'e2e',
+        });
+    const root = await navigator.storage.getDirectory();
+    const dir = await root.getDirectoryHandle('tamias-benchmarks', { create: true });
+    const file = await dir.getFileHandle('runs__u_local-default.ndjson', { create: true });
+    const w = await file.createWritable();
+    await w.write(records.map((r) => JSON.stringify(r)).join('\n'));
+    await w.close();
+  });
+  await page.goto('/#/evaluate/leaderboard');
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Leaderboard', level: 1 })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Segmentation runs' })).toContainText('6 runs on 3 cases from 2 models');
+  await expect(page.getByTestId('leaderboard-files')).toHaveCount(0);
 });

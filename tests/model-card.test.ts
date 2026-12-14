@@ -150,3 +150,22 @@ describe('modelCardToMarkdown', () => {
     expect(md).toContain('## Metrics\n\nDice 0.94.');
   });
 });
+
+describe('modelCardFromRegistry', () => {
+  it('builds the same card from a registered (cached, not loaded) model as from the loaded one', async () => {
+    const { registerModel } = await import('../src/lib/registry/registry');
+    const { modelCardFromRegistry } = await import('../src/lib/registry/model-card');
+    const mem = new Map<string, string>();
+    const store = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => void mem.set(k, v), removeItem: (k: string) => void mem.delete(k) };
+    const v = { ...validation(), inputTensors: [], outputTensors: [], opTypes: [] } as unknown as OnnxValidation;
+    const entry = registerModel(
+      'p',
+      { hash: 'h1', manifest: manifest(), validation: v, intendedUse: 'Research only.', limitations: 'Adults.' } as never,
+      store as never,
+    );
+    const at = '2026-12-08T00:00:00.000Z';
+    expect(modelCardFromRegistry(entry, at)).toEqual(
+      buildModelCard({ manifest: manifest(), validation: v, intendedUse: 'Research only.', limitations: 'Adults.', generatedAt: at }),
+    );
+  });
+});

@@ -26,3 +26,9 @@ playwright-report/
 # and the copy served at /ohif/ (public/ohif), both made by scripts/vendor-ohif.mjs
 public/ohif/
 .cache/ohif/
+# The two example images e2e/demo-pack.spec.ts fetches (not in this repository; never commit them)
+.cache/e2e-examples/
+
+# Python bytecode (e.g. from scripts/vjepa2)
+__pycache__/
+*.pyc

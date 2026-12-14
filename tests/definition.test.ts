@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  comparisonModelHashes,
+  definitionMatchesLock,
   parseBenchmarkDefinition,
   lockDefinition,
   type BenchmarkDefinition,
 } from '../src/lib/benchmark/definition';
+import type { BenchmarkRecord } from '../src/lib/benchmark/types';
 
 function validRaw(): Record<string, unknown> {
   return {
@@ -110,5 +113,48 @@ describe('lockDefinition', () => {
     const def = parseBenchmarkDefinition(validRaw());
     const locked = lockDefinition(def);
     expect({ ...locked, locked: false }).toEqual(def);
+  });
+});
+
+describe('lockDefinition with a reference-set lock', () => {
+  const lock = {
+    schema: 'tamias.datasetlock.v2' as const,
+    datasetName: 'hepatic-vessels',
+    task: 'segmentation' as const,
+    caseCount: 12,
+    caseListSha256: 'c'.repeat(64),
+    labelsSha256: 'l'.repeat(64),
+    fingerprint: 'f'.repeat(64),
+    lockedAt: '2026-12-07T00:00:00Z',
+  };
+
+  it('binds the lock, survives a JSON round trip and matches only that lock', () => {
+    const def = lockDefinition(parseBenchmarkDefinition(validRaw()), lock);
+    expect(def.referenceLock).toEqual({
+      schema: 'tamias.datasetlock.v2',
+      datasetName: 'hepatic-vessels',
+      caseCount: 12,
+      fingerprint: 'f'.repeat(64),
+      caseListSha256: 'c'.repeat(64),
+      labelsSha256: 'l'.repeat(64),
+    });
+    const back = parseBenchmarkDefinition(JSON.parse(JSON.stringify(def)));
+    expect(back).toEqual(def);
+    expect(definitionMatchesLock(back, lock)).toBe(true);
+    expect(definitionMatchesLock(back, { ...lock, fingerprint: '0'.repeat(64) })).toBe(false);
+    expect(definitionMatchesLock(parseBenchmarkDefinition(validRaw()), lock)).toBe(false);
+  });
+
+  it('rejects a malformed bound lock', () => {
+    expect(() => parseBenchmarkDefinition({ ...validRaw(), referenceLock: { schema: 'x' } })).toThrow(/referenceLock/);
+  });
+});
+
+describe('comparisonModelHashes', () => {
+  const rec = (name: string, sha256: string) =>
+    ({ model: { name, version: 'imported', sha256 }, case: { caseId: 'c1' } }) as unknown as BenchmarkRecord;
+  it("names only the comparison's models: the weights hash, or name@version for imported results", () => {
+    const records = [rec('A', 'aaa'), rec('B', ''), rec('C', 'ccc')];
+    expect(comparisonModelHashes([{ id: 'A@imported' }, { id: 'B@imported' }], records)).toEqual(['aaa', 'B@imported']);
   });
 });

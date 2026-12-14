@@ -21,7 +21,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
 
       - name: Install dependencies
@@ -39,6 +39,9 @@ jobs:
       - name: Unit tests (vitest)
         run: npm test
 
+      - name: Release script tests (python)
+        run: python3 -I -B -m unittest discover -s scripts/release -p 'test_*.py'
+
       - name: Production build
         run: npm run build
 
@@ -47,4 +50,57 @@ jobs:
         with:
           name: tamias-dist
           path: dist
+          retention-days: 14
+
+  e2e:
+    # The full Playwright suite against the build above (scripts/serve.mjs
+    # serves dist/, as locally). Opt-in specs (real slides, SAM weights,
+    # README / review screenshots) skip themselves without their env vars.
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Download build artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: tamias-dist
+          path: dist
+
+      - name: Install Chromium for Playwright
+        run: npx playwright install --with-deps chromium
+
+      # "Save everything for a demo" (e2e/demo-pack.spec.ts) downloads every example, and two of
+      # the real public images are not in this repository (their terms are not stated). The test
+      # fetches them once into this folder and checks each SHA-256 against src/lib/fs/examples.ts;
+      # the key is those SHA-256 values, so a changed image is fetched again.
+      - name: Cache the example images that are not in this repository
+        uses: actions/cache@v4
+        with:
+          path: .cache/e2e-examples
+          key: e2e-examples-cfa3081e28fdcd6392d9c63de44851769983df26c931434529ae735c36eab0b3-dbbd4542823c1e2b12265c9b7e3cf959ee02ff7829bbf05cdcfbecc0013a00fa
+
+      - name: End-to-end tests (Playwright)
+        run: npx playwright test --trace off --reporter=list,html
+        env:
+          PLAYWRIGHT_HTML_OPEN: never
+          E2E_EXAMPLE_CACHE: .cache/e2e-examples
+
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            playwright-report
+            test-results
           retention-days: 14

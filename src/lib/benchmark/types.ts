@@ -9,6 +9,7 @@
  */
 
 import type { SegMetrics } from '../metrics/segmentation';
+import type { LesionDetection } from '../metrics/lesions';
 import type { ClassificationMetrics } from '../metrics/classification';
 import type { BenchmarkTask, CaseMeta } from '../datasets/manifest';
 
@@ -41,6 +42,24 @@ export interface ReproEnv {
   crossOriginIsolated?: boolean;
   userAgent?: string;
   appVersion: string;
+  /*
+   * Hardware and runner fields, added with the multi-model report (ported from
+   * v0.16.2). The app records cores, memory and the operating system at the
+   * coarseness the runtime log already keeps (./runtime-log); the CPU model and
+   * onnxruntime version come only from records written by a headless runner.
+   */
+  /** Where the run happened: browser, desktop app, or a headless runner. */
+  runner?: 'browser' | 'desktop' | 'headless';
+  /** Logical CPU cores visible to the runtime (navigator.hardwareConcurrency). */
+  cpuCores?: number;
+  /** CPU model string (headless runner only; browsers do not expose it). */
+  cpuModel?: string;
+  /** Device memory in GB (navigator.deviceMemory, coarse and capped by the browser). */
+  memoryGb?: number;
+  /** Operating system family (macOS, Windows, Linux…), as the runtime log reports it. */
+  os?: string;
+  /** onnxruntime package and version, e.g. "onnxruntime-node 1.22.0" (headless runner). */
+  ortVersion?: string;
 }
 
 export interface BenchmarkModelRef {
@@ -57,6 +76,13 @@ export interface BenchmarkCaseRef {
   imageSha256?: string;
   /** Reference/ground-truth file name (segmentation). */
   referenceName?: string;
+  /**
+   * Pseudonymous key of the case (`caseKey`: HMAC of its series UID, image
+   * hash or name under the profile's salt), used to match it with readers.
+   */
+  caseKey?: string;
+  /** Fingerprint of a consensus reference (tamias.consensus.v1), when the reference is one. */
+  referenceFingerprint?: string;
   /** Pseudonymous patient id, when several cases (lesions, images) share a patient. */
   patientId?: string;
   /** DICOM/exam metadata for subgroup + completeness analysis (Phase 2-3). */
@@ -88,8 +114,27 @@ export interface BenchmarkRuntime {
   inferMs: number;
   /** Metric computation time in ms, when measured. */
   metricMs?: number;
+  /** Stage times of the model run, when measured (see ./runtime-log). */
+  readMs?: number;
+  preprocessMs?: number;
+  postprocessMs?: number;
+  renderMs?: number;
   /** End-to-end workflow time in ms. */
   totalMs: number;
+}
+
+/** A label mapping as a result keeps it: which model labels filled which list label, by name. */
+export interface BenchmarkLabelMapping {
+  /** The label list's name. */
+  list: string;
+  /**
+   * One row per label of the list, in the list's order; `from` is empty for a
+   * label left empty. `value` is the label's value in the scored mask (the
+   * `label` of its segmentation entry); absent on records written before it was kept.
+   */
+  rows: Array<{ label: string; from: string[]; value?: number }>;
+  /** Model labels no row names: not scored. */
+  leftOut: string[];
 }
 
 export interface BenchmarkRecord {
@@ -114,8 +159,54 @@ export interface BenchmarkRecord {
   classificationCases?: ClassificationCase[];
   /** Foundation-model score (task "embedding" | "world-model" | "vlm"). */
   foundation?: FoundationScore;
+  /**
+   * The label list segmentation was scored with (lib/labels/stamp.ts): its id,
+   * or null for none, and a hash of its labels. Absent on older records and on
+   * results the list played no part in.
+   */
+  labelListId?: string | null;
+  labelSchemaHash?: string;
+  /**
+   * The saved label mapping the model's output was scored under (Evaluate's
+   * batch runs and Score cases, lib/labels/mapping.ts): absent when none was
+   * applied. Names only.
+   */
+  labelMapping?: BenchmarkLabelMapping;
   /** Reproducibility environment (Phase 3). */
   env?: ReproEnv;
+  /**
+   * The import or batch run this record came from (one id per file imported or
+   * per run), so two imports of the same file name stay apart. Added after
+   * records were first written; older records carry it in their id
+   * (lib/benchmark/result-sets.ts).
+   */
+  importId?: string;
+  /*
+   * Fields of the multi-model report (ported from v0.16.2). All optional:
+   * records written before they existed read unchanged.
+   */
+  /**
+   * Prediction post-processing applied before scoring, canonical order
+   * (e.g. ["fov", "lcc"], ../metrics/postprocess); absent or empty = raw model
+   * output. Part of the dataset key in comparisons (./compare) so variants are
+   * never mixed.
+   */
+  postprocess?: string[];
+  /**
+   * Fraction of reference tumour voxels the model labels as whole liver (liver ∪
+   * tumour labels); absent when the reference has no tumour or the record predates it.
+   */
+  tumourInclusion?: number;
+  /** Lesion-wise detection of the tumour structure (models with a tumour class only). */
+  lesions?: LesionDetection;
+  /**
+   * "liver-tumour": `segmentation` holds the liver/tumour groups of
+   * ../metrics/label-groups (label 1 = whole liver = liver ∪ tumour, label 2 =
+   * tumour), not the model's own label ids. Without it a label is only a number.
+   */
+  labelGroups?: 'liver-tumour';
+  /** Names of the scored labels (label id → name), when the scorer knew them. */
+  labelNames?: Record<number, string>;
   createdAt: string;
   appVersion: string;
 }
@@ -130,7 +221,11 @@ export interface ModelSummary {
   meanHd95Mm: number;
   meanAssdMm: number;
   meanInferMs: number;
+  /** Cases with a value, per measure: fewer than `cases` when some are missing. */
+  casesWith: { dice: number; iou: number; hd95: number; assd: number };
 }
+
+const finiteCount = (nums: number[]): number => nums.filter((n) => Number.isFinite(n)).length;
 
 function mean(nums: number[]): number {
   const valid = nums.filter((n) => Number.isFinite(n));
@@ -165,6 +260,12 @@ export function summarizeSegmentation(records: BenchmarkRecord[]): ModelSummary[
       meanHd95Mm: mean(perCaseHd95),
       meanAssdMm: mean(perCaseAssd),
       meanInferMs: mean(recs.map((r) => r.runtime.inferMs)),
+      casesWith: {
+        dice: finiteCount(perCaseDice),
+        iou: finiteCount(perCaseIou),
+        hd95: finiteCount(perCaseHd95),
+        assd: finiteCount(perCaseAssd),
+      },
     });
   }
   // Best Dice first.

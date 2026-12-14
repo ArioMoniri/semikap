@@ -36,8 +36,13 @@ export interface FailureFlag {
  * `record.segmentation`; if every label has `predVoxels === 0` returns
  * `'empty-prediction'`; else if every label has `refVoxels === 0` returns
  * `'empty-reference'`; else if any label's `dice` or `hd95Mm` is NaN returns
- * `'nan-metric'`; otherwise `'none'`. Absent voxel counts are treated as 0. A
- * record with no segmentation labels is `'none'` (nothing to classify).
+ * `'nan-metric'`; otherwise `'none'`. A record with no segmentation labels is
+ * `'none'` (nothing to classify).
+ *
+ * A missing voxel count (absent, NaN, or null once stored) is unknown, not 0.
+ * Without counts (imported results) a prediction is empty only when every
+ * label's Dice is 0, as in the comparison's answer. In imported results a
+ * missing measure is only missing, not a failed metric.
  */
 export function classifyFailure(record: BenchmarkRecord): FailureFlag {
   const segs = record.segmentation ?? [];
@@ -45,16 +50,18 @@ export function classifyFailure(record: BenchmarkRecord): FailureFlag {
     return { recordId: record.id, kind: 'none' };
   }
 
-  const allPredEmpty = segs.every((s) => (s.predVoxels ?? 0) === 0);
+  const counted = (v: number | null | undefined): v is number => typeof v === 'number' && Number.isFinite(v);
+  const predCounted = segs.every((s) => counted(s.predVoxels));
+  const allPredEmpty = predCounted ? segs.every((s) => s.predVoxels === 0) : segs.every((s) => s.dice === 0);
   if (allPredEmpty) {
     return {
       recordId: record.id,
       kind: 'empty-prediction',
-      detail: 'all labels have predVoxels === 0',
+      detail: predCounted ? 'all labels have predVoxels === 0' : 'no voxel counts, and every label has a Dice of 0',
     };
   }
 
-  const allRefEmpty = segs.every((s) => (s.refVoxels ?? 0) === 0);
+  const allRefEmpty = segs.every((s) => counted(s.refVoxels) && s.refVoxels === 0);
   if (allRefEmpty) {
     return {
       recordId: record.id,
@@ -63,7 +70,8 @@ export function classifyFailure(record: BenchmarkRecord): FailureFlag {
     };
   }
 
-  const nanLabel = segs.find((s) => Number.isNaN(s.dice) || Number.isNaN(s.hd95Mm));
+  const imported = record.runtime.provider === 'imported';
+  const nanLabel = imported ? undefined : segs.find((s) => Number.isNaN(s.dice) || Number.isNaN(s.hd95Mm));
   if (nanLabel) {
     return {
       recordId: record.id,

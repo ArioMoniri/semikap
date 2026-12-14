@@ -21,10 +21,11 @@ window.config = {
   // The TAMIAS shell shows the open study; OHIF's patient button in the
   // header would repeat it.
   showPatientInfo: 'disabled',
-  // Plain "TAMIAS" wordmark instead of the OHIF logo (styled by
-  // tamias-theme.css; React is OHIF's, passed in).
+  // No logo in the viewer's header: the TAMIAS top bar, directly above it,
+  // already carries the wordmark (#139, L-04). The slot must still return an
+  // element, or OHIF falls back to its own logo (React is OHIF's, passed in).
   whiteLabeling: {
-    createLogoComponentFn: (React) => React.createElement('span', { className: 'tamias-wordmark' }, 'TAMIAS'),
+    createLogoComponentFn: (React) => React.createElement('span', { 'data-tamias-logo-slot': '', 'aria-hidden': 'true' }),
   },
   // Research tool: TAMIAS shows its own RUO notice; OHIF's modal would block
   // the embedded viewer on first load.
@@ -99,12 +100,28 @@ window.config = {
   //     2D tool groups the segmentation mode creates;
   //   - toolbarSections: put a "Measurement tools" group first on the primary
   //     bar (the remaining ids are the mode's own primary bar, unchanged).
-  // Start with the Studies (thumbnail) panel collapsed: TAMIAS opens one
-  // series at a time and the viewport needs the width (immutability-helper
-  // commands applied to the mode instance by modeFactory).
+  // Start with both of OHIF's own side panels collapsed (immutability-helper
+  // commands applied to the mode instance by modeFactory):
+  //   - Studies (thumbnails, left): TAMIAS opens one series at a time;
+  //   - segmentation tools (right): 280 px the image needs until there is a
+  //     segmentation to list (#139). `activatePanelTriggers` opens it when one
+  //     is added (a model result, a SAM mask, a DICOM SEG, or "Add
+  //     segmentation" after the user opens the panel). A panel the user
+  //     closed by hand stays closed (OHIF's own rule).
   modesConfiguration: {
     '@ohif/mode-segmentation': {
-      routes: { 0: { layoutInstance: { props: { leftPanelClosed: { $set: true } } } } },
+      routes: {
+        0: { layoutInstance: { props: { leftPanelClosed: { $set: true }, rightPanelClosed: { $set: true } } } },
+      },
+      activatePanelTriggers: {
+        $set: [
+          {
+            panelId: '@ohif/extension-cornerstone.panelModule.panelSegmentationWithToolsLabelMap',
+            sourceServiceName: 'segmentationService',
+            sourceEvents: ['SEGMENTATION_ADDED'],
+          },
+        ],
+      },
     },
   },
   customizationService: {

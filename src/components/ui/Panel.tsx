@@ -49,21 +49,33 @@ export function Section({
   );
 }
 
-/** Page title for full-width workspaces (Benchmark, Models, Settings). */
+/** Page title for full-width workspaces (Evaluate, Library, Settings). */
 export function PageHeader({
   title,
   description,
   actions,
+  titleId,
+  wrapActions,
 }: {
   title: ReactNode;
   description?: ReactNode;
   actions?: ReactNode;
+  /** id of the h1, for a region labelled by the page title. */
+  titleId?: string;
+  /** The actions move below the description when both do not fit on one line. */
+  wrapActions?: boolean;
 }) {
   return (
-    <div className="flex items-start justify-between gap-4 pb-4">
+    <div className={cn('flex items-start justify-between gap-x-4 pb-4', wrapActions && 'flex-wrap gap-y-3')}>
       <div className="min-w-0 space-y-1">
-        <h1 className="text-heading font-semibold text-fg">{title}</h1>
-        {description && <p className="max-w-[72ch] text-body text-muted">{description}</p>}
+        <h1 id={titleId} className="text-heading font-semibold text-fg">
+          {title}
+        </h1>
+        {description && (
+          <p className="max-w-[72ch] text-body text-muted" data-testid="page-description">
+            {description}
+          </p>
+        )}
       </div>
       {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
     </div>

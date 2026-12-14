@@ -92,3 +92,25 @@ export function pearson(pairs: readonly Pair[]): number {
   if (varRef === 0 || varPred === 0) return NaN;
   return cov / Math.sqrt(varRef * varPred);
 }
+
+/** Voxel counts and, on newer records, volumes in mL of one scored label. */
+export interface VolumeSource {
+  refVoxels: number;
+  predVoxels: number;
+  refVolumeMl?: number;
+  predVolumeMl?: number;
+}
+
+/**
+ * Reference/prediction pairs for volume agreement. Volumes in mL when every
+ * label with finite counts carries them, otherwise voxel counts, so one plot
+ * never mixes units. Imported (metric-only) labels have NaN counts and are dropped.
+ */
+export function volumePairs(labels: readonly VolumeSource[]): { unit: 'mL' | 'voxels'; pairs: Pair[] } {
+  const usable = labels.filter((s) => Number.isFinite(s.refVoxels) && Number.isFinite(s.predVoxels));
+  const inMl =
+    usable.length > 0 && usable.every((s) => Number.isFinite(s.refVolumeMl) && Number.isFinite(s.predVolumeMl));
+  return inMl
+    ? { unit: 'mL', pairs: usable.map((s) => ({ ref: s.refVolumeMl!, pred: s.predVolumeMl! })) }
+    : { unit: 'voxels', pairs: usable.map((s) => ({ ref: s.refVoxels, pred: s.predVoxels })) };
+}

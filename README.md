@@ -1,156 +1,134 @@
 # TAMIAS
 
-TAMIAS is a workbench for testing medical imaging AI on your own data. You open
-studies or slides, run ONNX models on them, correct the output, and compare models
-case by case with paired statistics. It runs in the browser or as a desktop app.
-Images and results stay on your machine.
+**Test medical imaging AI on your own images, on your own computer.**
 
-It is for research use. It is not a medical device, and nothing it produces is meant
-for clinical decisions.
+Open a CT, MR or pathology slide, run an ONNX model on it, check and correct the result in a
+standard viewer, then compare models with paired statistics. Your images never leave the device.
 
-![Radiology workspace: CT series in the OHIF viewer with a model segmentation](docs/assets/screenshots/readme-radiology.png)
+<p>
+  <a href="https://github.com/ArioMoniri/semikap/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/ArioMoniri/semikap?style=flat-square&label=latest%20release"></a>
+  <a href="LICENSE"><img alt="Licence: Apache-2.0" src="https://img.shields.io/badge/licence-Apache--2.0-blue?style=flat-square"></a>
+</p>
 
-## What it does
+## Download
 
-**Radiology.** DICOM, NIfTI and NRRD open in an embedded [OHIF](https://ohif.org)
-viewer (Cornerstone3D), so window/level, MPR, measurements and the segmentation
-tools are OHIF's own. Public studies can be searched and opened from the NCI
-[Imaging Data Commons](https://portal.imaging.datacommons.cancer.gov/) over DICOMweb.
-A model's output becomes an OHIF segmentation you can edit with brush, eraser and
-threshold tools, then export as DICOM-SEG or as NIfTI on the source grid.
+<p>
+  <a href="https://github.com/ArioMoniri/semikap/releases/latest/download/Tamias_aarch64.dmg"><img alt="Download for macOS (Apple silicon)" src="https://img.shields.io/badge/macOS%20Apple%20silicon-111111?style=for-the-badge&logo=apple&logoColor=white"></a>
+  <a href="https://github.com/ArioMoniri/semikap/releases/latest/download/Tamias_x64.dmg"><img alt="Download for macOS (Intel)" src="https://img.shields.io/badge/macOS%20Intel-555555?style=for-the-badge&logo=apple&logoColor=white"></a>
+  <a href="https://github.com/ArioMoniri/semikap/releases/latest/download/Tamias_x64-setup.exe"><img alt="Download for Windows" src="https://img.shields.io/badge/Windows-0078D4?style=for-the-badge&logo=windows&logoColor=white"></a>
+  <a href="https://github.com/ArioMoniri/semikap/releases/latest/download/Tamias_amd64.AppImage"><img alt="Download for Linux" src="https://img.shields.io/badge/Linux%20AppImage-E95420?style=for-the-badge&logo=linux&logoColor=white"></a>
+</p>
 
-**Pathology.** Whole-slide images (OME-TIFF, Aperio SVS, Hamamatsu NDPI, TIFF, PNG,
-JPEG) open in OpenSeadragon. Tile models run for segmentation, classification,
-detection or heatmaps; measurements use the slide's microns per pixel. JPEG 2000
-slides are not decoded in the browser; TAMIAS tells you how to convert them.
+Each button downloads the release currently marked latest; its version is in the badge above.
+Other formats: [Windows .msi](https://github.com/ArioMoniri/semikap/releases/latest/download/Tamias_x64_en-US.msi) ·
+[Linux .deb](https://github.com/ArioMoniri/semikap/releases/latest/download/Tamias_amd64.deb) ·
+[Linux .rpm](https://github.com/ArioMoniri/semikap/releases/latest/download/Tamias_x86_64.rpm) ·
+[all releases](https://github.com/ArioMoniri/semikap/releases).
+The app updates itself from signed releases, except when installed from .msi, .deb or .rpm.
 
-**Segment Anything.** SAM 2.1 (Tiny, Base+) and MedSAM run in both modes with point
-and box prompts. Weights are downloaded once from Hugging Face and cached locally.
+> **Updating from 0.16.x?** After the update to 0.17.0 the desktop app's stored data starts
+> empty. Export your results first (Benchmark › Comparison › JSON), then add the file in
+> Evaluate › Many models. See the [CHANGELOG](CHANGELOG.md).
 
-**Comparing models.** Score each model against a reference (Dice, IoU, HD95, ASSD,
-volume difference; AUC, Brier, calibration for classifiers; FROC for detection) and
-compare them on the same cases:
+![A real chest CT in the viewer with a model's segmentation and the label volumes table](docs/assets/screenshots/readme-radiology.png)
 
-- paired t-test on per-case differences, with effect sizes (d_z, g_av) and a
-  leaderboard ranked by t with Holm or Benjamini-Hochberg correction
-- TOST equivalence and non-inferiority against a margin
-- patient-level bootstrap when several cases come from one patient
-- corrected resampled t for cross-validation folds, Wilcoxon, DeLong, McNemar
-- decision-aware scoring: threshold-weighted Brier over the thresholds you act on,
-  decision curves and net benefit
-- step-level scoring of diagnostic agent traces, which separates errors a model makes
-  from errors it inherits and names the cheapest fix (prompt, retrieval, or capability)
+## Try it in a minute
 
-Methods and references: [docs/EVALUATION.md](docs/EVALUATION.md).
+The app comes with real, public, de-identified example images, so you need nothing else:
 
-![Benchmark workspace: paired comparison of three models](docs/assets/screenshots/readme-benchmark.png)
+1. **Chest CT.** On Home, click **CT scan**, then **Run the example model**. The mask
+   appears in the viewer, and the Export step shows its volume in mL.
+2. **Pathology slide.** On Home, click **Tissue slide**, then **Run on whole slide**. The
+   tissue is painted green.
+3. **Your own files.** Drop DICOM, NIfTI, NRRD or a slide file on **Open files**.
 
-**Monitoring a deployed model.** Import AI results and the radiologist's read, and
-TAMIAS reports agreement (kappa, PABAK, PPA/NPA with Wilson intervals), drift over
-time (chi-square, PSI, CUSUM, Page-Hinkley), and subgroup performance, modelled on the
-ACR Assess-AI registry. Identifiers are pseudonymised with a per-profile salt before
-they are stored. See [docs/MONITORING.md](docs/MONITORING.md).
+The example models only mark bright areas. They are for trying the app, not clinical models.
 
-![Monitoring: agreement between the AI and the radiologist's read, by month](docs/assets/screenshots/readme-monitoring.png)
+## What you can do
 
-**Foundation models.** Embedding models (DINOv2, RAD-DINO, BiomedCLIP, I-JEPA),
-JEPA world models (V-JEPA 2, exported to ONNX yourself; the steps are in the docs) and
-small vision-language models such as SmolVLM run locally through ONNX Runtime Web or
-Transformers.js. Larger VLMs like MedGemma need a GPU with 8 GB or more and are untested. Benchmarks include kNN and
-linear-probe accuracy, retrieval, representation quality (RankMe, alignment and
-uniformity, CKA), latent prediction error for world models, and VQA accuracy for VLMs.
-Licences are shown and gated per model. See [docs/FOUNDATION_MODELS.md](docs/FOUNDATION_MODELS.md).
+| | |
+|---|---|
+| **Review** | View CT and MR in the OHIF viewer and slides in OpenSeadragon. Run your models, segment with Segment Anything (SAM 2.1, MedSAM), correct by hand, and export NIfTI or DICOM-SEG with label volumes. Open public studies from the NCI Imaging Data Commons. |
+| **Evaluate** | Compare models on the same cases: Dice, HD95, AUC, FROC and more; paired t-tests, equivalence and non-inferiority, bootstrap; ranking many models at once; readers vs AI; frozen, reproducible reports. |
+| **Monitor** | Follow a deployed model over time against the radiologist's read: agreement, input drift, stop rules with an audit log, and subgroups. Records follow the ACR Assess-AI format. |
+| **Library** | Keep your models, datasets and label lists. Download a ready-made nnU-Net liver model (one fold or a 5-fold ensemble) and two public liver CT datasets, and run your models over them in one batch. Embedding and small vision-language models (DINOv2, RAD-DINO, BiomedCLIP, JEPA, SmolVLM, Florence-2) run here too. |
 
-## What stays local
+Press **Ctrl K** (**Cmd K** on a Mac) to find any page or task. The full tour, with
+screenshots, is in [docs/FEATURES.md](docs/FEATURES.md).
 
-- No image, mask, result or identifier is sent anywhere. The only network requests
-  are ones you start: model and example downloads, and IDC reads.
-- The content security policy allows exactly those hosts, and a CI test
-  (`tests/onprem-invariant.test.ts`, `tests/csp.test.ts`) fails if code adds another.
-- Profiles, model registry, benchmark runs and monitoring records are stored in the
-  browser (IndexedDB, OPFS) per profile. A profile can have a passphrase.
+<p>
+  <img src="docs/assets/screenshots/readme-comparison.png" width="49%" alt="A saved comparison: the verdict sentence, the headline measures and where the models disagree most">
+  <img src="docs/assets/screenshots/readme-pathology.png" width="49%" alt="The real colon slide with the tissue mask drawn in green">
+</p>
 
-## Running it
+## Good to know
 
-Desktop installers for macOS, Windows and Linux are on the
-[releases page](https://github.com/ArioMoniri/semikap/releases/latest). Installed apps
-update themselves from signed releases ([docs/UPDATER.md](docs/UPDATER.md)).
+- **Research only.** TAMIAS is not a medical device. Don't use its output for clinical
+  decisions.
+- **Private.** Images, masks and results are stored on your device, and models run on your
+  own CPU or GPU. The app only goes online when you ask it to: to download a model or
+  example, or to read the public archive.
+- **Offline.** The desktop app works offline from the start. In the web app, Settings ›
+  Storage › Offline use saves everything it needs.
+- **Your own models.** TAMIAS ships no clinical models. A model is an `.onnx` file plus a
+  short JSON file that describes it; see [docs/MODEL_LOADING.md](docs/MODEL_LOADING.md).
 
-To serve it to a department from one machine:
+## Host it for a team
+
+To serve the web app from one machine:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/ArioMoniri/semikap/main/install.sh | sh
 ```
 
-This clones the repository, builds it and starts the static server; the port is
-printed as `TAMIAS_PORT=<port>`. Docker (`docker compose up -d --build`), Helm
-(`deploy/helm/tamias`) and systemd setups, reverse-proxy settings and the
-configuration table are in [docs/DEPLOY.md](docs/DEPLOY.md). The server must send
-`Cross-Origin-Opener-Policy` and `Cross-Origin-Embedder-Policy` for multi-threaded
-inference; the bundled server does.
+Docker, Helm, systemd and reverse-proxy setups are in [docs/DEPLOY.md](docs/DEPLOY.md).
 
-For development:
+## Develop
+
+Node 22.13 or later.
 
 ```sh
-npm ci
-npm run dev        # http://localhost:5173
-npm test           # unit tests
-npm run e2e        # Playwright, against the production build
+npm ci           # also fetches the pinned OHIF viewer
+npm run dev      # http://localhost:5173
+npm test         # unit tests
+npm run build && npm run e2e   # browser tests on the production build
 ```
 
-`npm ci` also downloads the pinned OHIF release and copies it into the build
-(`scripts/vendor-ohif.mjs`).
-
-## Bringing a model
-
-TAMIAS ships no model weights. A model is an `.onnx` file plus a JSON manifest that
-says how to prepare the input and read the output:
-
-```json
-{
-  "name": "LiverSeg",
-  "version": "1.0.0",
-  "license": "Apache-2.0",
-  "modality": "CT",
-  "spacing": [1.5, 1.5, 1.5],
-  "orientation": "RAS",
-  "normalization": { "type": "window", "level": 50, "width": 400 },
-  "inference": { "type": "sliding_window", "patch": [128, 128, 128], "overlap": 0.25 },
-  "output": { "type": "segmentation", "labels": { "0": "background", "1": "liver" } },
-  "sha256": "<optional; checked before the model is loaded>"
-}
-```
-
-Inference uses WebGPU where available, then WebNN, then multi-threaded WASM.
-[docs/MODEL_LOADING.md](docs/MODEL_LOADING.md) covers SAM checkpoints, MONAI exports
-and why nnU-Net ensembles are run elsewhere. [examples/](examples/) has a CT volume, a
-small threshold model and its manifest for a first run.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the rest.
 
 ## Documentation
 
-| | |
-|---|---|
-| [ROADMAP](docs/ROADMAP.md) | Goals for v1, phases, definition of done |
-| [EVALUATION](docs/EVALUATION.md) | Paired comparison, decision-aware scoring, trace scoring |
-| [STATS](docs/benchmark/STATS.md) | Statistical tests and their reference values |
-| [MONITORING](docs/MONITORING.md) | Concordance, drift, subgroups, reporting checklists |
-| [FOUNDATION_MODELS](docs/FOUNDATION_MODELS.md) | Embedding, world-model and VLM runtimes and benchmarks |
-| [PATHOLOGY](docs/PATHOLOGY.md) | Slide formats, tile inference, calibration |
-| [SAM](docs/SAM.md) | Segment Anything in both modes |
-| [MODEL_LOADING](docs/MODEL_LOADING.md) | Manifests and model sources |
-| [DEPLOY](docs/DEPLOY.md) | Server, container and desktop deployment |
-| [UPDATER](docs/UPDATER.md), [SIGNING](docs/SIGNING.md) | Desktop releases and code signing |
-| [CONTRIBUTING](CONTRIBUTING.md), [SECURITY](SECURITY.md) | How to contribute, threat model |
-| [CHANGELOG](CHANGELOG.md) | Release notes |
+[Features](docs/FEATURES.md) · [Evaluation](docs/EVALUATION.md) ·
+[Statistics](docs/benchmark/STATS.md) · [Monitoring](docs/MONITORING.md) ·
+[Pathology](docs/PATHOLOGY.md) · [Segment Anything](docs/SAM.md) ·
+[Foundation models](docs/FOUNDATION_MODELS.md) · [Model loading](docs/MODEL_LOADING.md) ·
+[Deploy](docs/DEPLOY.md) · [Updates](docs/UPDATER.md) · [Roadmap](docs/ROADMAP.md) ·
+[Security](SECURITY.md) · [Changelog](CHANGELOG.md)
 
-Screenshots of every workspace in both themes are in [docs/assets/screenshots](docs/assets/screenshots/);
-`npm run e2e` regenerates them with `UPDATE_SCREENSHOTS=1` (workspaces) or
-`UPDATE_README_SCREENSHOTS=1` (the ones above).
+## Licence and credits
 
-## Licence
+TAMIAS is [Apache-2.0](LICENSE). © 2026 Ariorad Moniri and TAMIAS contributors. OHIF,
+Cornerstone3D, OpenSeadragon, ONNX Runtime and Transformers.js are used under their own
+licences. Model weights you download keep theirs.
 
-[Apache-2.0](LICENSE). © 2026 Ariorad Moniri and TAMIAS contributors.
+Example images (full citations and every change made are in [examples/README.md](examples/README.md)):
 
-OHIF, Cornerstone3D, OpenSeadragon, ONNX Runtime and Transformers.js are used under
-their own licences. Model weights you download keep theirs; TAMIAS shows each
-model's licence and marks non-commercial ones.
+- **Chest CT**, `examples/real/chest_ct.nii.gz`, from Lung-PET-CT-Dx (Li, Wang, Li, Lu,
+  HuangFu and Wang, 2020, The Cancer Imaging Archive, https://doi.org/10.7937/TCIA.2020.NNC2-0461),
+  obtained from the NCI Imaging Data Commons. CC BY 4.0. Changed: converted to NIfTI,
+  cropped, downsampled and clipped below -1024 HU; see [examples/real/README.md](examples/real/README.md).
+- **Colon H&E slide**, `examples/pathology/colon_he_cptac_coad.jpg`, from Clunie et al. (2024),
+  DICOM converted Slide Microscopy images for the CPTAC-COAD collection, Zenodo,
+  https://doi.org/10.5281/zenodo.12666784. CC BY 4.0. Changed: one level cropped and saved as
+  JPEG; see [examples/pathology/README.md](examples/pathology/README.md).
+- **Head and neck CT angiogram**, `examples/CT_AVM.nii.gz`, from
+  [niivue-demo-images](https://github.com/niivue/niivue-demo-images) (BSD 2-Clause; the image's
+  own licence is not stated, so it is an interim test image only).
+
+The creators of these collections, TCIA and IDC do not endorse TAMIAS or this use. The
+example models are CC0-1.0 or Apache-2.0, are not trained on data and are not clinical models.
+
+## Contact
+
+Questions and bug reports: [GitHub issues](https://github.com/ArioMoniri/semikap/issues).
+For security problems, follow [SECURITY.md](SECURITY.md) instead of opening a public issue.

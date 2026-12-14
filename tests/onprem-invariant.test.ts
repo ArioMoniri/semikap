@@ -35,7 +35,6 @@ const EXTRA_FILES = [
   'src/lib/ui/download.ts',
   'src/workers/metrics.worker.ts',
   'src/components/BenchmarkWorkspace.tsx',
-  'src/components/ModelRegistry.tsx',
   'src/lib/ohif/series-source.ts',
   'src/components/BenchmarkAnalysisPanel.tsx',
   'src/components/BenchmarkGovernancePanel.tsx',
@@ -48,6 +47,9 @@ const EXTRA_FILES = [
   'src/components/BenchmarkGuide.tsx',
   'src/components/MonitoringPanel.tsx',
   'src/components/ModelComparePanel.tsx',
+  'src/components/ComparisonAnswer.tsx',
+  'src/components/usePairedComparison.ts',
+  'src/components/ui/VerdictChip.tsx',
   'src/components/TraceEvalPanel.tsx',
   'src/components/MaskDiffCanvas.tsx',
   'src/components/WorkspacePicker.tsx',
@@ -63,9 +65,29 @@ const EXTRA_FILES = [
   'src/lib/foundation/hub.ts',
   'src/lib/foundation/cache.ts',
   'src/workers/foundation.worker.ts',
-  'src/components/FoundationPanel.tsx',
   'src/components/FoundationBenchmarkPanel.tsx',
-  'src/components/ModelsWorkspace.tsx',
+  // Library (PR 13): the list, Details, the Add model sheet and Review's Run picker and runner.
+  'src/components/library/LibraryWorkspace.tsx',
+  'src/components/library/ModelDetails.tsx',
+  'src/components/library/AddModelSheet.tsx',
+  'src/components/library/RunModelPicker.tsx',
+  'src/components/library/RadiologyRun.tsx',
+  'src/components/library/PathologyModelSection.tsx',
+  'src/components/library/FoundationRunner.tsx',
+  // Catalogue datasets and batch runs (#192 S9): everything except idc-files.ts, the one
+  // explicit download from the IDC open-data bucket, which catalogue-egress.test.ts checks.
+  // Reading the series, scoring, the mask grid and the run sheet work on local bytes only.
+  'src/lib/catalogue/datasets.ts',
+  'src/lib/catalogue/dicom-series.ts',
+  'src/lib/catalogue/case-loader.ts',
+  'src/lib/catalogue/mask-grid.ts',
+  'src/lib/catalogue/batch.ts',
+  'src/lib/crypto/md5.ts',
+  'src/components/library/AddPublicDatasetSheet.tsx',
+  'src/components/library/CatalogueRunSheet.tsx',
+  'src/components/library/MaskCompareGrid.tsx',
+  'src/components/library/DatasetsPage.tsx',
+  'src/components/library/DatasetDetails.tsx',
 ];
 
 // Egress / non-offline primitives. Written to match CALLS, not the word

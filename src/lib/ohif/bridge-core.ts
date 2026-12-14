@@ -156,6 +156,98 @@ export function dropPreviewLabels(labels: Uint8Array | Uint16Array, segmentIndic
   return cleared;
 }
 
+/** One number the viewer worked out for a measurement. */
+export interface MeasurementValue {
+  /** Plain name: Length, Width, Area, Mean, SD, Max or Angle. */
+  name: string;
+  value: number;
+  /** As the viewer gives it ("mm", "mm²", "HU"); empty when it gives none. */
+  unit: string;
+}
+
+/**
+ * The text the viewer shows for a measurement. OHIF 3.13 keeps it as
+ * `{ primary: string[], secondary: string[] }` (the value, then the series
+ * and image number): `text` is every line of `primary`. Older builds kept an
+ * array of lines or one string, whose later lines named the series (on a
+ * NIfTI, the file name) and the image: only the first line, the value, is
+ * kept from those. Anything that is not text or a number is left out, never
+ * printed as an object.
+ */
+export function measurementText(displayText: unknown): { text: string; secondary?: string[] } {
+  const lines = (v: unknown): string[] =>
+    (Array.isArray(v) ? v : typeof v === 'string' ? v.split(/\r?\n/) : [v])
+      .filter((x): x is string | number => typeof x === 'string' || typeof x === 'number')
+      .map((x) => tidyMeasurementLine(String(x)))
+      .filter((x): x is string => x !== null && x.trim() !== '');
+  if (displayText && typeof displayText === 'object' && !Array.isArray(displayText)) {
+    const { primary, secondary } = displayText as { primary?: unknown; secondary?: unknown };
+    return { text: lines(primary).join(' '), ...(secondary === undefined ? {} : { secondary: lines(secondary) }) };
+  }
+  return { text: lines(displayText)[0] ?? '' };
+}
+
+/** A number written out in full: digits, an optional fraction and exponent. */
+const NUMBER_TOKEN = /-?\d+(?:\.\d+)?(?:e[-+]?\d+)?/gi;
+/** What JavaScript prints for a number that is not one. */
+const NOT_FINITE = /(^|[^A-Za-z])(-?Infinity|NaN)(?![A-Za-z])/;
+
+/**
+ * One line of a measurement's text, as a person should read it. While a mark
+ * is being drawn the viewer can print raw floating point ("Max:
+ * 0.000003000000106112566 HU"): a number with more than three decimals is
+ * rounded, to two decimals from 1 up and to three significant digits below.
+ * Numbers the viewer writes itself ("46.7 mm", "1104 mm²", "S: 1 I: 114")
+ * are left as they are. A line holding NaN or Infinity says nothing and is
+ * left out (null).
+ */
+export function tidyMeasurementLine(line: string): string | null {
+  if (NOT_FINITE.test(line)) return null;
+  return line.replace(NUMBER_TOKEN, (token) => {
+    const fraction = /\.(\d+)/.exec(token)?.[1] ?? '';
+    if (fraction.length <= 3 && !/e/i.test(token)) return token;
+    const x = Number(token);
+    if (!Number.isFinite(x)) return token;
+    const rounded = Math.abs(x) >= 1 ? Number(x.toFixed(2)) : Number(x.toPrecision(3));
+    // Never an exponent: below a millionth (of a mm or a HU) it is 0.
+    return Math.abs(rounded) < 1e-6 ? '0' : String(rounded);
+  });
+}
+
+/** Which statistics of a measurement are passed on, under which name, and where the viewer keeps each unit. */
+const MEASUREMENT_STATS: ReadonlyArray<[field: string, name: string, unitField: string, fallbackUnit?: string]> = [
+  ['length', 'Length', 'unit'],
+  ['width', 'Width', 'widthUnit'],
+  ['area', 'Area', 'areaUnit'],
+  ['mean', 'Mean', 'modalityUnit'],
+  ['stdDev', 'SD', 'modalityUnit'],
+  ['max', 'Max', 'modalityUnit'],
+  // Angle and Cobb angle keep the angle in degrees and name no unit.
+  ['angle', 'Angle', 'angleUnit', '°'],
+];
+
+/**
+ * The numbers behind a measurement, from the statistics the viewer keeps per
+ * image (or per volume, for a mark drawn on a reformatted view): length and
+ * width for line tools; area, mean, SD and max for regions; the angle (in
+ * degrees) for the angle and Cobb angle tools. Numbers the viewer
+ * has not worked out are left out.
+ */
+export function measurementValues(stats: unknown): MeasurementValue[] {
+  if (!stats || typeof stats !== 'object') return [];
+  for (const entry of Object.values(stats as Record<string, unknown>)) {
+    if (!entry || typeof entry !== 'object') continue;
+    const e = entry as Record<string, unknown>;
+    const values = MEASUREMENT_STATS.flatMap(([field, name, unitField, fallbackUnit = '']) => {
+      const value = e[field];
+      if (typeof value !== 'number' || !Number.isFinite(value)) return [];
+      return [{ name, value, unit: typeof e[unitField] === 'string' ? (e[unitField] as string) : fallbackUnit }];
+    });
+    if (values.length) return values;
+  }
+  return [];
+}
+
 /** Inverse of the voxel→LPS affine for a {@link VolumeGeometry}. */
 export function worldToVoxel(g: VolumeGeometry, p: readonly number[]): Vec3 {
   const d = g.direction;
@@ -232,6 +324,9 @@ export interface SegmentSpec {
   label: string;
   /** CSS hex colour. */
   color?: string;
+  /** The label list and label value the segment was made from (Review › Segment), so its export finds the label after a rename. */
+  labelListId?: string;
+  labelValue?: number;
 }
 
 /**
@@ -280,6 +375,60 @@ export function presentLabels(labels: ArrayLike<number>): number[] {
   const seen = new Set<number>();
   for (let i = 0; i < labels.length; i++) if (labels[i]) seen.add(labels[i]!);
   return [...seen].sort((a, b) => a - b);
+}
+
+/** A loaded grey-scale image as the viewport shows it, and what its canvas holds. */
+export interface DrawnImageInput {
+  /** Stored pixel values. */
+  pixels: ArrayLike<number>;
+  /** The loader already applied slope and intercept. */
+  scaled: boolean;
+  slope?: number;
+  intercept?: number;
+  /** The viewport's window, in modality units. */
+  voi: { lower: number; upper: number };
+  invert?: boolean;
+  /** The viewport canvas (or a scaled-down copy of it), RGBA. */
+  rgba: ArrayLike<number>;
+  /** Share of the canvas the image covers when fitted to it (1 by default): a thin scout covers little. */
+  coverage?: number;
+}
+
+/** Share of samples (up to about `max`) of `n` items that `hit` accepts. */
+function sampledShare(n: number, max: number, hit: (i: number) => boolean): number {
+  if (n === 0) return 0;
+  const step = Math.max(1, Math.floor(n / max));
+  let seen = 0;
+  let hits = 0;
+  for (let i = 0; i < n; i += step) {
+    seen++;
+    if (hit(i)) hits++;
+  }
+  return hits / seen;
+}
+
+/**
+ * Whether a viewport drew nothing of the image it has loaded: with its window,
+ * a fair share of the image would show (brighter than near-black), yet the
+ * canvas is all but black. Under load OHIF could finish an open with the image
+ * loaded and the viewport never drawing it (#112). A slice that is dark with
+ * this window is not judged.
+ */
+export function looksUndrawn(input: DrawnImageInput): boolean {
+  const { pixels, voi, rgba } = input;
+  const width = voi.upper - voi.lower;
+  if (!(width > 0)) return false;
+  const slope = input.scaled ? 1 : (input.slope ?? 1);
+  const intercept = input.scaled ? 0 : (input.intercept ?? 0);
+  const shows = (i: number) => {
+    const level = (pixels[i]! * slope + intercept - voi.lower) / width;
+    return (input.invert ? 1 - level : level) > 0.1;
+  };
+  const expected = sampledShare(pixels.length, 20_000, shows);
+  if (expected < 0.02) return false;
+  const drawn = sampledShare(Math.floor(rgba.length / 4), 50_000, (p) => rgba[p * 4]! + rgba[p * 4 + 1]! + rgba[p * 4 + 2]! > 30);
+  const coverage = input.coverage !== undefined && input.coverage > 0 ? Math.min(1, input.coverage) : 1;
+  return drawn < 0.001 * coverage;
 }
 
 /** An OHIF/cornerstone annotation reduced to what SAM prompts need. */
@@ -355,11 +504,14 @@ function invertAffine(m: Affine): Affine {
 /**
  * Nearest-neighbour resample of a label volume (voxel→RAS affine, NIfTI
  * convention) onto a viewer series grid. Used to bring reference masks read
- * from files into the slice order and orientation OHIF uses.
+ * from files into the slice order and orientation OHIF uses. With `sampled`
+ * (one byte per source voxel), every source voxel read is marked 1, so a
+ * caller can tell which ones the target grid never reads.
  */
 export function resampleLabelsToGeometry(
   src: { labels: ArrayLike<number>; dims: Vec3; affineRas: Affine },
-  target: VolumeGeometry
+  target: VolumeGeometry,
+  sampled?: Uint8Array
 ): Uint8Array | Uint16Array {
   const m = multiply(invertAffine(affineRasToLps(src.affineRas)), geometryToAffine(target));
   const [sx, sy, sz] = src.dims;
@@ -378,7 +530,9 @@ export function resampleLabelsToGeometry(
         const y = Math.round(by + m[1]![0]! * i);
         const z = Math.round(bz + m[2]![0]! * i);
         if (x < 0 || y < 0 || z < 0 || x >= sx || y >= sy || z >= sz) continue;
-        out[o] = src.labels[x + sx * (y + sy * z)]!;
+        const s = x + sx * (y + sy * z);
+        out[o] = src.labels[s]!;
+        if (sampled) sampled[s] = 1;
       }
     }
   }

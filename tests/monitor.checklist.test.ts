@@ -5,6 +5,7 @@ import { buildMonitoringReport } from '../src/lib/monitor/report';
 import { generateHtmlReport } from '../src/lib/benchmark/report';
 import { parseMonitorNdjson } from '../src/lib/monitor/schema';
 import { monitorDrift } from '../src/lib/monitor/drift';
+import { count } from '../src/lib/ui/format';
 
 const RECORDS = parseMonitorNdjson(readFileSync('examples/monitoring/sample.ndjson', 'utf8')).records;
 
@@ -49,14 +50,15 @@ describe('buildChecklist', () => {
     const custom = buildMonitoringReport(RECORDS, {
       generatedAt: 'now',
       reference: 'truth',
-      stratifyBy: 'scannerModel',
+      stratifyBy: 'modelName',
       windows: { baseline: { to: '2024-03-01' } },
     });
     const alarms = custom.drift!.alarms.filter((a) => a.severity === 'alarm').length;
     const warnings = custom.drift!.alarms.filter((a) => a.severity === 'warning').length;
     const mon = custom.checklist.items.find((i) => i.id === 'TRIPOD+AI:model-updating')!;
     expect(mon.evidence).toContain(`Baseline ${custom.drift!.windows.baseline} exams`);
-    expect(mon.evidence).toContain(`${alarms} alarm(s), ${warnings} warning(s)`);
+    expect(mon.evidence).toContain(`${count(alarms, 'alarm')}, ${count(warnings, 'warning')}`);
+    expect(mon.evidence).not.toMatch(/\(s\)/);
     const cross = custom.checklist.items.find((i) => i.id === 'STARD-AI:cross-tabulation')!;
     const t = custom.concordance.table;
     expect(cross.evidence).toBe(`AI+/truth+ ${t.a}, AI+/truth- ${t.b}, AI-/truth+ ${t.c}, AI-/truth- ${t.d} (n = ${custom.concordance.n}).`);
@@ -90,7 +92,7 @@ describe('buildChecklist', () => {
 });
 
 describe('monitoring section of the HTML report', () => {
-  const report = buildMonitoringReport(RECORDS, { generatedAt: '2026-12-07T00:00:00Z', stratifyBy: 'scannerModel' });
+  const report = buildMonitoringReport(RECORDS, { generatedAt: '2026-12-07T00:00:00Z', stratifyBy: 'modelName' });
   const html = generateHtmlReport({ profileName: 'Local', generatedAt: '2026-12-07', records: [], summary: [], monitoring: report });
 
   it('renders concordance, the period table, alarms, subgroups and the checklist', () => {
@@ -107,13 +109,13 @@ describe('monitoring section of the HTML report', () => {
 
   it('stays self-contained and escapes record text', () => {
     expect(html).not.toMatch(/<script|<link|https?:\/\//i);
-    const evil = RECORDS.map((r, i) => (i === 0 ? { ...r, scannerModel: '<b>x</b>' } : r));
+    const evil = RECORDS.map((r, i) => (i === 0 ? { ...r, modelName: '<b>x</b>' } : r));
     const h2 = generateHtmlReport({
       profileName: 'Local',
       generatedAt: 'now',
       records: [],
       summary: [],
-      monitoring: buildMonitoringReport(evil, { generatedAt: 'now', stratifyBy: 'scannerModel' }),
+      monitoring: buildMonitoringReport(evil, { generatedAt: 'now', stratifyBy: 'modelName' }),
     });
     expect(h2).not.toContain('<b>x</b>');
     expect(h2).toContain('&lt;b&gt;x&lt;/b&gt;');
@@ -130,7 +132,7 @@ describe('monitoring section of the HTML report', () => {
     expect(html).not.toContain('Weighted kappa');
     const graded = RECORDS.map((r, i) => ({
       ...r,
-      ai: { ...r.ai, ordinal: i % 4, ordinalLevels: 4 },
+      aiResult: { ...r.aiResult, ordinal: i % 4, ordinalLevels: 4 },
       ...(r.read ? { read: { ...r.read, ordinal: (i + (i % 3 === 0 ? 1 : 0)) % 4 } } : {}),
     }));
     const m = buildMonitoringReport(graded, { generatedAt: 'now' });

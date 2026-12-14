@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { ohifFrame, openCtAvm, waitForViewer } from './fixtures/ohif';
 
@@ -14,8 +12,7 @@ import { ohifFrame, openCtAvm, waitForViewer } from './fixtures/ohif';
 // Requests made by the app's service worker bypass page.route().
 test.use({ serviceWorkers: 'block' });
 
-const NOTICE =
-  'This browser window does not allow local storage (a private window?). Models and results will not be kept after you close it.';
+const NOTICE = 'This window cannot save files. Models and results are lost when you close it.';
 
 async function blockStorage(page: Page): Promise<string[]> {
   const errors: string[] = [];
@@ -45,15 +42,18 @@ test('the app starts without an error and says once that nothing will be kept', 
   await expect(page.getByText(NOTICE)).toHaveCount(1);
   await notice.getByRole('button', { name: 'Dismiss' }).click();
   await expect(notice).toHaveCount(0);
+  // A first run opens Home; the viewer starts too once Review › Radiology is shown.
+  await expect(page.getByRole('main', { name: 'Home' })).toBeVisible();
+  await page.getByRole('navigation', { name: 'Workspaces' }).getByRole('button', { name: 'Review', exact: true }).click();
   await waitForViewer(page);
   expect(errors).toEqual([]);
 });
 
-test('Benchmark, Import results keeps the imported rows for the session', async ({ page }) => {
+test('Evaluate, Import results keeps the imported rows for the session', async ({ page }) => {
   const errors = await blockStorage(page);
   await page.goto('/');
-  await page.getByRole('navigation', { name: 'Workspaces' }).getByRole('button', { name: 'Benchmark' }).click();
-  await page.getByRole('navigation', { name: 'Benchmark' }).getByRole('button', { name: /^Import results/ }).click();
+  await page.getByRole('navigation', { name: 'Workspaces' }).getByRole('button', { name: 'Evaluate' }).click();
+  await page.getByRole('navigation', { name: 'Evaluate' }).getByRole('button', { name: /^Import results/ }).click();
   await page.getByLabel('Results file (.csv, .tsv or .xlsx)').setInputFiles({
     name: 'two-models.csv',
     mimeType: 'text/csv',
@@ -64,18 +64,12 @@ test('Benchmark, Import results keeps the imported rows for the session', async 
   expect(errors).toEqual([]);
 });
 
-test('Pathology, the example kit downloads into memory and loads', async ({ page }) => {
+test('Pathology, the bundled example kit loads with no storage', async ({ page }) => {
   const errors = await blockStorage(page);
-  const examples = join(process.cwd(), 'examples/pathology');
-  await page.route('https://raw.githubusercontent.com/**/examples/pathology/*', async (route) => {
-    const name = decodeURIComponent(new URL(route.request().url()).pathname.split('/').pop() ?? '');
-    await route.fulfill({ body: readFileSync(join(examples, name)) });
-  });
-  await page.goto('/');
-  await page.getByRole('button', { name: 'Pathology', exact: true }).click();
-  await page.getByRole('button', { name: /Download examples/ }).click();
-  await page.getByRole('button', { name: 'Load example slide and model' }).click();
-  await expect(page.getByRole('status', { name: 'Slide metadata' })).toContainText('synthetic_he_512.png');
+  await page.goto('/#/review/pathology/open');
+  await page.getByRole('radio', { name: 'Examples' }).click();
+  await page.getByTestId('example-row').getByRole('button', { name: 'Open', exact: true }).click();
+  await expect(page.getByRole('status', { name: 'Slide metadata' })).toContainText('colon_he_cptac_coad.jpg');
   await expect(page.getByTestId('pathology-model-current')).toContainText('Tissue mask');
   expect(errors).toEqual([]);
 });
@@ -93,7 +87,7 @@ test('a drop whose entries fail (WebKit) is read from the files and opens on the
       } as unknown as FileSystemEntry;
     };
   });
-  await page.goto('/');
+  await page.goto('/#/radiology');
   await waitForViewer(page);
   await openCtAvm(page);
   const frame = await ohifFrame(page);

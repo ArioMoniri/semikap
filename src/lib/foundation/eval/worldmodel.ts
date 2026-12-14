@@ -20,6 +20,8 @@
  * predictor uses its context: R < 1 means it does better than the trivial guess.
  */
 
+import { mulberry32 } from '../../stats/paired-tests';
+
 export interface TokenGrid {
   /** Token rows along time (frames / tubelet size). */
   t: number;
@@ -122,16 +124,6 @@ export function causalFutureMask(grid: TokenGrid, contextFrames: number): MaskSp
   const context = Array.from({ length: contextFrames * per }, (_, i) => i);
   const target = Array.from({ length: (grid.t - contextFrames) * per }, (_, i) => contextFrames * per + i);
   return { context, target };
-}
-
-function mulberry32(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
 }
 
 /**

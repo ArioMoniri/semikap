@@ -1,0 +1,82 @@
+import { expect, test, type Locator, type Page } from '@playwright/test';
+
+/**
+ * Density rule (docs/design/UX_SIMPLIFICATION.md §10, rule 2): an empty page
+ * shows at most 12 controls beyond the shell and its page list, and no
+ * configuration before there is data (§5, rule 1). Each page is a region
+ * named by its title; controls are counted by role, so hidden content and
+ * collapsed options do not count. The pages come from each workspace's page
+ * list itself, so a new page is covered the day it is added.
+ */
+
+const CONTROL_ROLES = [
+  'button',
+  'link',
+  'textbox',
+  'searchbox',
+  'spinbutton',
+  'combobox',
+  'listbox',
+  'checkbox',
+  'radio',
+  'switch',
+  'slider',
+  'tab',
+] as const;
+
+async function countControls(region: Locator): Promise<{ controls: number; disabled: number }> {
+  let controls = 0;
+  let disabled = 0;
+  for (const role of CONTROL_ROLES) {
+    controls += await region.getByRole(role).count();
+    disabled += await region.getByRole(role, { disabled: true }).count();
+  }
+  return { controls, disabled };
+}
+
+async function checkPages(page: Page, workspace: string, url: string, atLeast: number) {
+  await page.goto(url);
+  const nav = page.getByRole('navigation', { name: workspace });
+  await expect(nav.getByRole('button').first()).toBeVisible();
+  // The first line of each entry is the page's title; the second is its hint.
+  const titles = await nav
+    .getByRole('button')
+    .evaluateAll((els) => els.map((el) => el.querySelector('span')?.textContent?.trim() ?? ''));
+  expect(titles.length).toBeGreaterThanOrEqual(atLeast);
+
+  for (const title of titles) {
+    await test.step(title, async () => {
+      await nav.getByRole('button', { name: new RegExp(`^${title}`) }).click();
+      const region = page.getByRole('region', { name: title, exact: true });
+      await expect(region.getByRole('heading', { level: 1, name: title })).toBeVisible();
+      const counts = await countControls(region);
+      expect(counts.controls, `${title}: controls`).toBeLessThanOrEqual(12);
+      // At most one disabled control per page: blocked actions get a checklist instead.
+      expect(counts.disabled, `${title}: disabled controls`).toBeLessThanOrEqual(1);
+    });
+  }
+}
+
+test('every empty Evaluate page stays within the control budget', async ({ page }) => {
+  await checkPages(page, 'Evaluate', '/#/evaluate/score', 6);
+});
+
+test('every empty Monitor page stays within the control budget', async ({ page }) => {
+  await checkPages(page, 'Monitor', '/#/monitor/overview', 5);
+});
+
+test('every empty Library page stays within the control budget', async ({ page }) => {
+  // Library's page list: Models, Datasets and Label lists.
+  await checkPages(page, 'Library', '/#/library/models', 3);
+  // Empty pages offer no disabled control.
+  for (const [url, title, empty] of [
+    ['/#/library/models', 'Models', 'No models yet'],
+    ['/#/library/datasets', 'Datasets', 'No datasets yet'],
+    ['/#/library/labels', 'Label lists', 'No label lists yet'],
+  ] as const) {
+    await page.goto(url);
+    const region = page.getByRole('region', { name: title, exact: true });
+    await expect(region.getByText(empty)).toBeVisible();
+    expect((await countControls(region)).disabled, `${title}: disabled controls`).toBe(0);
+  }
+});

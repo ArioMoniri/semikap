@@ -10,7 +10,7 @@
  * Nothing leaves the device: every instance URL is a same-origin blob: URL.
  */
 import { buildDicomJsonManifest, parseDicomPart10, type DicomJsonManifest, type ManifestInstance } from './dicom-json';
-import { guessModality, volumeToDicomSeries, type ConvertModality } from './nifti-to-dicom';
+import { displayReorders, guessModality, volumeToDicomSeries, type ConvertModality } from './nifti-to-dicom';
 import { readVolumeFile, type ScalarVolume } from './volume-readers';
 import { contentUids } from './uids';
 import { annotationSeriesLabel, dicomSeriesLabel } from './bridge-core';
@@ -109,6 +109,22 @@ export function derivedOnlyMessage(files: DerivedFile[]): string {
   );
 }
 
+/**
+ * Why a SEG / RTSTRUCT opened with images was left out: it was saved for a
+ * NIfTI / NRRD file before that file was stored in display order (#150), or
+ * it labels a series that is not in the selection.
+ */
+function derivedMismatchMessage(name: string, legacyFor: string | undefined): string {
+  if (legacyFor) {
+    return (
+      `${name}: saved by an earlier version of TAMIAS for ${legacyFor}, when that file was shown turned round. ` +
+      'It cannot be placed on the image as it is shown now. ' +
+      'Open it together with the "Converted DICOM series" zip exported at the same time, or draw it again.'
+    );
+  }
+  return `${name}: this segmentation belongs to another series, which is not among the files opened. The image opened without it.`;
+}
+
 function studyName(manifest: DicomJsonManifest): string {
   const series = manifest.studies.flatMap((st) => st.series);
   const images = series.filter((s) => !DERIVED_MODALITIES.has(String(s.Modality ?? '')));
@@ -145,6 +161,12 @@ export async function prepareLocalStudy(files: LocalStudyFile[], opts: PrepareOp
   let converted = 0;
   const sourceVolumes: Record<string, ScalarVolume> = {};
   const convertedSeries: Record<string, { name: string; urls: string[] }> = {};
+  /** Image series in the selection (converted or DICOM). */
+  const imageSeries = new Set<string>();
+  /** Series UID earlier TAMIAS versions gave a reordered file → its name. */
+  const legacySeries = new Map<string, string>();
+  /** SEG / RTSTRUCT / SR files, added once every image series is known. */
+  const annotations: { file: LocalStudyFile; metadata: Record<string, unknown> }[] = [];
 
   for (const file of files) {
     if (VOLUME_EXT.test(file.name)) {
@@ -154,9 +176,17 @@ export async function prepareLocalStudy(files: LocalStudyFile[], opts: PrepareOp
         // Study, series and frame-of-reference UIDs, then one per slice.
         let uid = opts.uid;
         if (!uid) {
-          const derived = await contentUids(file.bytes, 3 + vol.dims[2], modality);
+          // Files whose voxels are reordered for display (issue #150) get
+          // UIDs that differ from those of earlier TAMIAS versions, which
+          // stored them in file order: a DICOM-SEG exported against the old
+          // pixel layout then no longer matches by UID, rather than loading
+          // mirrored. Files already in display order keep their UIDs.
+          const reordered = displayReorders(vol.affineRas);
+          const salt = reordered ? `${modality}:display-order` : modality;
+          const own = await contentUids(file.bytes, 3 + vol.dims[2], salt);
+          if (reordered) legacySeries.set((await contentUids(file.bytes, 2, modality))[1]!, file.name);
           let next = 0;
-          uid = () => derived[next++]!;
+          uid = () => own[next++]!;
         }
         const series = volumeToDicomSeries(vol, { name: file.name, uid, modality });
         sourceVolumes[series.seriesInstanceUID] = vol;
@@ -168,6 +198,7 @@ export async function prepareLocalStudy(files: LocalStudyFile[], opts: PrepareOp
           entries.push({ metadata: inst.metadata, url });
         }
         convertedSeries[series.seriesInstanceUID] = { name: file.name, urls: seriesUrls };
+        imageSeries.add(series.seriesInstanceUID);
         converted += 1;
       } catch (e) {
         warnings.push(`${file.name}: ${(e as Error).message}`);
@@ -179,6 +210,25 @@ export async function prepareLocalStudy(files: LocalStudyFile[], opts: PrepareOp
       metadata = parseDicomPart10(file.bytes);
     } catch {
       warnings.push(`${file.name}: not a DICOM, NIfTI or NRRD file`);
+      continue;
+    }
+    if (DERIVED_MODALITIES.has(String(metadata.Modality ?? ''))) {
+      annotations.push({ file, metadata });
+      continue;
+    }
+    if (typeof metadata.SeriesInstanceUID === 'string') imageSeries.add(metadata.SeriesInstanceUID);
+    const url = createUrl(file.bytes);
+    urls.push(url);
+    entries.push({ metadata, url });
+  }
+
+  for (const { file, metadata } of annotations) {
+    const refs = referencedSeries(metadata);
+    // A SEG whose series is not open would leave OHIF with nothing to show
+    // ("No study open"): open the images without it and say why. File names
+    // go to the screen only.
+    if (imageSeries.size > 0 && refs.length > 0 && !refs.some((r) => imageSeries.has(r))) {
+      warnings.push(derivedMismatchMessage(file.name, refs.map((r) => legacySeries.get(r)).find((n) => n !== undefined)));
       continue;
     }
     const url = createUrl(file.bytes);
@@ -196,10 +246,11 @@ export async function prepareLocalStudy(files: LocalStudyFile[], opts: PrepareOp
 
   const manifest = buildDicomJsonManifest(entries);
   nameAnnotationSeries(manifest);
-  const first = files[0]?.name ?? 'study';
-  const onlyVolumes = converted > 0 && converted === files.length - warnings.length;
+  const opened = files.filter((f) => !warnings.some((w) => w.startsWith(`${f.name}: `)));
+  const first = opened[0]?.name ?? 'study';
+  const onlyVolumes = converted > 0 && converted === opened.length;
   return {
-    name: onlyVolumes ? (files.length > 1 ? `${first} (+${files.length - 1} more)` : first) : studyName(manifest),
+    name: onlyVolumes ? (opened.length > 1 ? `${first} (+${opened.length - 1} more)` : first) : studyName(manifest),
     kind: onlyVolumes ? 'volume' : 'dicom',
     manifest,
     studyInstanceUIDs: manifest.studies.map((s) => s.StudyInstanceUID),

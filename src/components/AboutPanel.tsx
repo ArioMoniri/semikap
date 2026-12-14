@@ -1,9 +1,11 @@
 import { useCallback, useState } from 'react';
 import { ExternalLink as ExternalLinkIcon, RefreshCw } from 'lucide-react';
+import { SHIPPED_EXAMPLE } from '../lib/fs/shipped-example';
 import { checkDesktopUpdate, desktopInfo, isTauri, type DesktopUpdateInfo } from '../lib/desktop/updater';
 import { Button } from './ui/Button';
 import { InlineMessage, KeyValue } from './ui/Panel';
 import { ExternalLink } from './ExternalLink';
+import { WEB_UPDATE_ADVICE } from '../lib/ui/notices';
 
 const REPO_URL = 'https://github.com/ArioMoniri/semikap';
 const RELEASES_URL = `${REPO_URL}/releases`;
@@ -19,8 +21,9 @@ type CheckState =
 
 /**
  * Settings → About: what TAMIAS is, the installed version, the update check
- * (Tauri's signed updater on desktop; the web app updates on reload) and the
- * project links. Version numbers live here, not in the working UI.
+ * (Tauri's signed updater on desktop; on the web a new version waits until
+ * "Update ready" is chosen or every TAMIAS tab is closed) and the project
+ * links. Version numbers live here, not in the working UI.
  */
 export function AboutPanel() {
   const [state, setState] = useState<CheckState>({ kind: 'idle' });
@@ -66,6 +69,11 @@ export function AboutPanel() {
           ['Licence', 'Apache-2.0'],
         ]}
       />
+      <div className="max-w-prose space-y-1" data-testid="about-example-credit">
+        <h3 className="text-body-sm font-medium text-fg">Example image</h3>
+        <p className="break-words text-body-sm text-muted">{SHIPPED_EXAMPLE.credit}</p>
+        <p className="text-body-sm text-muted">{SHIPPED_EXAMPLE.noEndorsement}</p>
+      </div>
       <div className="flex flex-wrap items-center gap-2">
         <Button onClick={() => void handleCheck()} disabled={state.kind === 'checking'}>
           <RefreshCw className={state.kind === 'checking' ? 'animate-spin' : undefined} />
@@ -85,7 +93,7 @@ export function AboutPanel() {
       {state.kind === 'idle' && (
         <InlineMessage>
           {!isTauri()
-            ? 'The web app picks up a new version the next time the page is reloaded.'
+            ? WEB_UPDATE_ADVICE
             : desktopInfo()?.debugBuild
               ? 'This is a debug build of the desktop app; it does not check for updates.'
               : 'The desktop app checks for updates every 6 hours.'}
@@ -96,7 +104,7 @@ export function AboutPanel() {
         <InlineMessage>This is a debug build of the desktop app; it does not check for updates.</InlineMessage>
       )}
       {state.kind === 'browser' && (
-        <InlineMessage>Reload the page to pick up a new version of the web app.</InlineMessage>
+        <InlineMessage>{WEB_UPDATE_ADVICE}</InlineMessage>
       )}
       {state.kind === 'available' && (
         <div className="space-y-2 rounded-sm border border-line p-3">

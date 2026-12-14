@@ -2,7 +2,7 @@
  * Foundation-model results as `tamias.benchmark.v1` records.
  *
  * One record per (model, item), so per-case paired statistics from src/lib/stats apply
- * unchanged. `task` is "embedding", "vlm" or "world-model" by evaluation kind, and the
+ * unchanged. `task` is "embedding", "vlm" (VQA, CHAIR, POPE) or "world-model" by evaluation kind, and the
  * record carries a `foundation` block with the kind, metric and value. Segmentation and
  * classification views filter on their own task and skip these records. Records from
  * before the explicit tasks ("classification" plus the block) are still recognised.
@@ -17,6 +17,8 @@ export type FoundationEvalKind =
   | 'retrieval'
   | 'closed-vqa'
   | 'open-vqa'
+  | 'chair'
+  | 'pope'
   | 'latent-prediction';
 
 export interface FoundationModelRef {
@@ -72,6 +74,8 @@ const TASK_OF: Record<FoundationEvalKind, FoundationTask> = {
   retrieval: 'embedding',
   'closed-vqa': 'vlm',
   'open-vqa': 'vlm',
+  chair: 'vlm',
+  pope: 'vlm',
   'latent-prediction': 'world-model',
 };
 

@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Tamias",
-  "version": "0.15.0",
+  "version": "0.18.0",
   "identifier": "io.github.ariomoniri.tamias",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -24,7 +24,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self' ipc: http://ipc.localhost https://tauri.localhost http://tauri.localhost tauri:; connect-src 'self' blob: data: ipc: ipc://localhost http://ipc.localhost https://tauri.localhost http://tauri.localhost tauri: https://raw.githubusercontent.com https://huggingface.co https://*.huggingface.co https://cdn-lfs.huggingface.co https://cdn-lfs-us-1.huggingface.co https://*.xethub.hf.co https://cas-bridge.xethub.hf.co https://*.cdn.hf.co https://proxy.imaging.datacommons.cancer.gov https://api.imaging.datacommons.cancer.gov; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; img-src 'self' data: blob:; font-src 'self' data:; object-src 'none'",
+      "csp": "default-src 'self' ipc: http://ipc.localhost https://tauri.localhost http://tauri.localhost tauri:; connect-src 'self' blob: data: ipc: ipc://localhost http://ipc.localhost https://tauri.localhost http://tauri.localhost tauri: https://raw.githubusercontent.com https://huggingface.co https://*.huggingface.co https://cdn-lfs.huggingface.co https://cdn-lfs-us-1.huggingface.co https://*.xethub.hf.co https://cas-bridge.xethub.hf.co https://*.cdn.hf.co https://proxy.imaging.datacommons.cancer.gov https://api.imaging.datacommons.cancer.gov https://idc-open-data.s3.amazonaws.com; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; img-src 'self' data: blob:; font-src 'self' data:; object-src 'none'",
       "headers": {
         "Cross-Origin-Opener-Policy": "same-origin",
         "Cross-Origin-Embedder-Policy": "require-corp",
@@ -45,7 +45,12 @@
     "category": "Medical",
     "shortDescription": "Transparent locAl Medical Image AnalysiS Tool",
     "longDescription": "Browser-only PWA for running ONNX medical-imaging models on local DICOM/NIfTI/NRRD files, packaged as a desktop application. No upload, no server-side inference, all processing runs on the user's device GPU via WebGPU.",
-    "createUpdaterArtifacts": false
+    "createUpdaterArtifacts": false,
+    "resources": {
+      "licenses/ONNXRUNTIME-LICENSE.txt": "licenses/ONNXRUNTIME-LICENSE.txt",
+      "licenses/ONNXRUNTIME-ThirdPartyNotices.txt": "licenses/ONNXRUNTIME-ThirdPartyNotices.txt",
+      "licenses/ORT-RS-LICENSE.txt": "licenses/ORT-RS-LICENSE.txt"
+    }
   },
   "plugins": {
     "updater": {

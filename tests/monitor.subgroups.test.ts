@@ -12,7 +12,7 @@ const RECORDS = parseMonitorNdjson(readFileSync('examples/monitoring/sample.ndjs
 
 describe('monitorSubgroups on the fixture', () => {
   it('NPA by scanner model: the updated scanner is flagged below the overall estimate', () => {
-    const t = monitorSubgroups(RECORDS, 'scannerModel', 'npa');
+    const t = monitorSubgroups(RECORDS, 'modelName', 'npa');
     expect(t.overall.estimate).toBeCloseTo(0.84, 12);
     expect(t.overall.n).toBe(150);
     const ge = t.rows.find((r) => r.key === 'Revolution CT')!;
@@ -32,7 +32,7 @@ describe('monitorSubgroups on the fixture', () => {
   });
 
   it('agreement by scanner model does not reach the flag threshold', () => {
-    const t = monitorSubgroups(RECORDS, 'scannerModel', 'agreement');
+    const t = monitorSubgroups(RECORDS, 'modelName', 'agreement');
     const ge = t.rows.find((r) => r.key === 'Revolution CT')!;
     expect(ge.estimate).toBeCloseTo(0.7391304347826086, 12);
     expect(ge.low).toBeCloseTo(0.6248942554937957, 6);
@@ -53,7 +53,7 @@ describe('monitorSubgroups on the fixture', () => {
 
   it('combines manufacturer and model into a scanner key', () => {
     expect(subgroupKey(RECORDS[0]!, 'scanner')).toBe('Siemens Healthineers SOMATOM Force');
-    expect(subgroupKey({ ...RECORDS[0]!, scannerModel: undefined }, 'scannerModel')).toBe('unknown');
+    expect(subgroupKey({ ...RECORDS[0]!, modelName: undefined }, 'modelName')).toBe('unknown');
   });
 
   it('AI positive rate per subgroup uses every exam with a binary AI result', () => {

@@ -1,0 +1,18 @@
+# V-JEPA 2 ONNX export and validation, CPU only. Tested with Python 3.13 and exactly these pins.
+#
+# Install torch from the CPU index first (the PyPI wheel pulls several GB of CUDA libraries):
+#   python -m venv .venv-vjepa2 && . .venv-vjepa2/bin/activate
+#   pip install --index-url https://download.pytorch.org/whl/cpu torch==2.15.0
+#   pip install -r scripts/vjepa2/requirements-vjepa2.txt
+#
+# transformers stays on 4.57.x: VJEPA2Model and the export recipe in
+# docs/FOUNDATION_MODELS.md were checked with it; 5.x changes model loading.
+torch==2.15.0
+transformers==4.57.6
+huggingface-hub==0.36.2
+safetensors==0.8.0
+onnx==1.23.2
+onnxruntime==1.32.0
+onnxscript==0.7.2
+onnxslim==0.1.99
+numpy==2.5.5

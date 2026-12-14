@@ -6,15 +6,16 @@ of it runs on the device; nothing is uploaded.
 
 | Question | Method | Code | UI |
 |---|---|---|---|
-| Is model A better than model B on these cases, and by how much? | Paired t-test on per-case differences | `src/lib/stats/paired-t.ts` | Benchmark → Paired model comparison |
+| Is model A better than model B on these cases, and by how much? | Paired t-test on per-case differences | `src/lib/stats/paired-t.ts` | Evaluate → Paired model comparison |
 | Which of several models is best, with multiple testing handled? | Paired t leaderboard, Holm or Benjamini–Hochberg | `pairedLeaderboard` | same |
 | Are A and B interchangeable within a margin? Is a new model not worse? | TOST equivalence, non-inferiority | `tostPaired`, `nonInferiorityPaired` | same (margin; non-inferiority in vs-baseline mode) |
 | Several cases (lesions, studies) come from the same patient | Patient-level paired bootstrap | `pairedClusterBootstrap` | same, when a `patientId` column was imported |
-| Is classifier A's AUROC higher than B's on the same cases, and by how much? | DeLong ΔAUC with its CI, and each AUC with its CI | `deLongTest` (`src/lib/stats/roc-compare.ts`), `compareClassificationRuns` | Benchmark → Leaderboard → AUROC comparison (one file with a score column per model, or one file per model); Statistical comparison on two classification runs |
+| Is classifier A's AUROC higher than B's on the same cases, and by how much? | DeLong ΔAUC with its CI, and each AUC with its CI | `deLongTest` (`src/lib/stats/roc-compare.ts`), `compareClassificationRuns` | Evaluate → Leaderboard → AUROC comparison (one file with a score column per model, or one file per model); Statistical comparison on two classification runs |
 | Results come from cross-validation folds, not independent cases | Corrected resampled / k-fold t | `src/lib/stats/corrected-tests.ts` | Statistical comparison ([STATS.md](benchmark/STATS.md)) |
 | Do the probabilities lead to good decisions at the thresholds we act on? | Threshold-weighted score S_ν, decision curves | `src/lib/eval/decision.ts` | Paired model comparison → Decision-aware scoring |
 | Are the probabilities too extreme or systematically too low? | Calibration slope and intercept | `src/lib/eval/calibration.ts` | same, next to S_ν |
-| Where in its reasoning does a diagnostic agent fail, and what is the cheapest fix? | Step-level trace scoring | `src/lib/eval/trace.ts`, `trace-schema.ts` | Benchmark → Diagnostic reasoning traces |
+| Where in its reasoning does a diagnostic agent fail, and what is the cheapest fix? | Step-level trace scoring | `src/lib/eval/trace.ts`, `trace-schema.ts` | Evaluate → Diagnostic reasoning traces |
+| How much do readers agree, what is the reference when there are several, and is a model within reader variability? | Pairwise Dice, Fleiss' kappa, Gwet's AC1, Krippendorff's alpha, ICC; majority, STAPLE; reader range | `src/lib/agreement/`, `src/lib/consensus/` | Evaluate → Score cases → Readers ([§4](#4-readers-consensus-and-reader-variability)) |
 
 ## 1. Paired comparison on the same cases
 
@@ -176,6 +177,84 @@ finite value for the metric are not listed. A segmentation case whose metric is
 missing for any label (for example HD95 for a missed structure) counts as missing for
 that case, not as the mean of the other labels, and is reported as a missing value.
 
+Patients. When patient ids are known and some patient has several of a pair's shared
+cases, the paired t runs on per-patient mean differences (df = patients − 1), and that
+test feeds the Holm or BH adjustment, the significance marks, the rank and the verdict.
+Cases of one patient are correlated, so a case-level test overstates the evidence: in a
+null simulation with 6 patients × 4 cases and intra-patient correlation 0.8, the
+case-level t marked 31% of two-model runs significant at α = 0.05, and 43% of
+three-model runs on 12 patients; on patient means both stay near 5%
+(`tests/verdict.test.ts`). This changes the significance marks for any import with
+repeated cases per patient, including the bundled example (18 patients, 24 cases).
+TOST and non-inferiority run on the same patient means. The case-level t and the
+patient-level bootstrap stay in the details, labelled, and are not used for decisions.
+A rank never contradicts a pairwise result: a model clearly better than the group leader
+on the cases they share ties with it rather than ranking below.
+
+Foundation-model records join the same leaderboard. Each `kind` and `metric` pair becomes
+a metric `fm:<kind>:<metric>`, for example the per-image CHAIRs of a VLM's captions or
+its POPE accuracy under adversarial sampling (Rohrbach et al. 2018; Li et al. 2023). The
+direction comes from the record's `higherIsBetter`, so CHAIR ranks ascending. CHAIRi is
+undefined for an image whose caption names no object; such images are missing for that
+model rather than zero. See [FOUNDATION_MODELS.md](FOUNDATION_MODELS.md#object-hallucination-a-folder--the-objects-in-each-image).
+
+### The verdict sentence
+
+The Leaderboard opens with one chip and one sentence (`src/lib/benchmark/verdict.ts`),
+read from the comparisons above; it runs no new test. The unit is the patient when some
+patient has several shared cases (see Patients above), otherwise the case. For the
+selected metric, in order:
+
+- **Too few cases** below 10 units ("8 patients (24 cases); a verdict needs at least
+  10"), or when no interval could be computed. The paired t-test runs from 2 units and
+  stays in the details, but below 10 its interval rests on normality that so few
+  differences cannot show, and the exact Wilcoxon signed-rank test cannot reach
+  p < 0.05 two-sided before 6.
+- **Not comparable** for a distance measure (HD95, ASSD) when cases with no value for
+  exactly one model (an empty prediction has no boundary) are more than 10% of the pair's
+  cases, or at least 2 and at least 2% of them with at least three times as many for one
+  model as the other. Leaving them out would judge the failing model on its successes
+  only; the sentence names that model. Cases with no value for either model (for example
+  an empty reference on a lesion-negative case) are not failures: they are left out of
+  the share and only noted. The same caveat applies to context rows. Dropped cases are
+  listed next to the sentence, not only under Details.
+- **Equivalent within margin** only when a margin is set, it is narrower than the
+  measure's whole range (a ±2 margin on Dice is refused with a note), and the TOST
+  (1 − 2α) interval lies strictly inside ±margin. When the models also differ clearly,
+  the sentence names the better one "but by less than the margin". A non-significant p is
+  never read as equivalence. Equivalence is not corrected across pairs.
+- **Clear difference** when the adjusted p (Holm or BH) is below α. With one comparison
+  the interval printed is the 95% t interval, which agrees with the test. With m > 1
+  corrected comparisons it is the Bonferroni simultaneous t interval at 1 − α/m for every
+  pair ("98.33% CI (simultaneous)" for m = 3): together the m intervals cover all m true
+  differences with probability at least 1 − α (a seeded simulation in
+  `tests/verdict.test.ts` checks joint coverage of at least 94%). An interval at the
+  per-pair level 1 − α·p/p_adj would exclude 0 exactly when Holm is clear, but it is not
+  a confidence interval at its printed level: its joint coverage was 88–93% in
+  simulation. Holm and BH reject whatever Bonferroni rejects, so an interval excluding 0
+  always comes with a clear chip; in the rare case Holm is clear but the simultaneous
+  interval just reaches 0, Details says "Clear after Holm correction; the simultaneous
+  interval just reaches 0." With BH the chip controls the false discovery rate, not the
+  family-wise error, and Details says so; the interval is still simultaneous.
+- **No clear difference** otherwise; the sentence never says the models are the same. It
+  blames the multiplicity correction only when the unadjusted p was below α and the
+  adjusted one is not, and Details gives the unadjusted p.
+
+The sentence names the better model and prints the difference as better minus worse, so
+lower-is-better measures (HD95, ASSD, Brier) read negative; the table puts the better
+model first, so its "Difference (A − B)" column reads the same way. When the test is on
+patient means, the table's means are patient means too (labelled "Patient mean"), so they
+can differ slightly from the case means in the runs table; when the ranking (by case
+means) and the patient-mean verdict put different models first, a note says so. In the
+ranking, a row whose comparison with the leader has too few patients or cases says
+"not judged" next to its rank. Other per-case
+measures of the same task (IoU left out) are shown as context with the same correction
+and α but no margin, since the margin is in the selected metric's unit; they are not
+corrected for testing several measures, and when they disagree the sentence says so.
+With 3 or more models the sentence compares the top two (or the best model against the
+baseline, saying so when the baseline ranks first), and in all-pairs mode each ranking
+row gets Best, Best (tied), Similar or Worse against the top model.
+
 ## 2. Decision-aware scoring
 
 A probability is only useful through the action it triggers. At threshold `t`
@@ -219,7 +298,7 @@ on the per-case score differences.
 
 ### Where the probabilities come from
 
-Either two **stored classification runs** or a CSV. In Benchmark → Classification,
+Either two **stored classification runs** or a CSV. In Evaluate → Classification,
 "Save as benchmark run" stores the imported cases under a model name; the record keeps
 the aggregate metrics and, in `classificationCases`, each case's `caseId`, `label`,
 `score` (and `patientId` if known), so S_ν, decision curves and calibration can be
@@ -451,6 +530,333 @@ angiography at a 25 % pretest probability (credit 0.52) and the retrieval run pi
 angiography (retrieval-fixable); and the test interpretation states a posterior that
 does not follow from its own prior and likelihood ratio (coherence issue).
 
+## 4. Readers, consensus and reader variability
+
+Several people segmenting or grading the same cases rarely agree exactly. TAMIAS
+measures how much they agree, can fuse their segmentations into one reference, and
+sets each model's agreement with the reference against the readers' agreement with
+each other. All of it is under Evaluate → Score cases → *Readers: agreement and
+consensus* (closed by default).
+
+The idea for these workflows came from a product comparison
+([ANNOTATE_HQ_COMPARISON.md](research/ANNOTATE_HQ_COMPARISON.md)). The methods are
+implemented from the publications cited below, not from any other tool's code.
+
+| Question | Method | Code |
+|---|---|---|
+| How closely do readers' segmentations of one case agree? | Pairwise Dice per label (mean, range), reader volumes | `segmentationAgreement`, `src/lib/agreement/segmentation.ts` |
+| Do readers agree on a category per case (a grade, present or absent)? | Fleiss' kappa, Gwet's AC1, Krippendorff's alpha (nominal) | `src/lib/agreement/categorical.ts` |
+| Do readers agree on a number per case (a diameter, a score)? | ICC(2,1), ICC(3,1), Krippendorff's alpha (interval) | `src/lib/agreement/icc.ts`, `categorical.ts` |
+| What is the reference when there are several readers? | Majority vote, intersection, union, STAPLE | `buildConsensus`, `src/lib/consensus/fusion.ts` |
+| Is a model within reader variability? | Model's mean Dice against the range of reader-pair means on the same cases; paired difference with a t interval | `src/lib/agreement/reader-band.ts` |
+
+### Reference masks: NIfTI, DICOM-SEG and RTSTRUCT
+
+Evaluate → Score cases takes the reference ("ground truth") from the viewer, from
+another model's result, or from a file: NIfTI (`.nii`, `.nii.gz`), DICOM-SEG or
+RTSTRUCT (`.dcm`). Every reference is put on the grid of the series open in the
+viewer before it is scored, through patient coordinates, so it lines up voxel for
+voxel with the model result.
+
+A DICOM-SEG is read by its own rules (`src/lib/datasets/dicom-seg-import.ts`):
+
+| Segmentation Type | Pixels | In the segment |
+|---|---|---|
+| BINARY | 1 bit, packed across frames (8 bits from some writers) | any value above 0 |
+| FRACTIONAL | 8 bits | at or above half of the Maximum Fractional Value (255 if not given): 128 of 255 |
+| LABELMAP | 8 or 16 bits (what TAMIAS and OHIF export) | the value is the segment number; 0 is none |
+
+- Each segment's Segment Number is its label value, and its Segment Label is the name
+  shown in the scores. A reference holds one label per voxel, so where segments overlap
+  the higher number is kept, and the message after loading says how many voxels that
+  was. If one segment lies entirely inside another, so that it would vanish, the file is
+  refused and the message asks for the segments as separate files.
+- Every frame is placed by its own Image Position and Image Orientation (the frame's
+  functional group, else the shared one), never by the order of the frames. Frames can
+  come in any order, and slices left out of the file (often the empty ones) are empty.
+  The frames are then resampled onto the open series by nearest neighbour.
+- The slice step is worked out in this order:
+  1. Spacing Between Slices, when the file gives it. A value rounded when it was
+     written (0.703125 printed as 0.703) adds up to a visible error over a long stack,
+     so when the frames lie on one even step less than 0.5 % from it, that step is used
+     and the message after loading gives both numbers. If the frame positions are further
+     off (1 % or more), the file is refused.
+  2. Otherwise, when the frames lie on the open series' grid (same orientation and
+     pixel spacing, on its pixels and on its slices), the open series' step. If that
+     leaves slices with no frame between the first and the last, they are read as empty
+     and the message after loading says so.
+  3. Otherwise the step is taken from the gaps between the frames (the span divided
+     into whole steps of about the smallest gap), and the message after loading gives
+     the step it used. If the frames do not fall on whole steps, the file is refused.
+
+  Slice Thickness is not used as the step: a slice can be thicker or thinner than the
+  distance between slices. It is only used to tell that frames one thickness apart
+  form a coarser stack than the open series, so that they are not read with gaps.
+- A SEG is refused, with one sentence that says why and what to do instead (for a
+  file whose geometry cannot be worked out: export it again from the program that made
+  it, or save it as NIfTI), when:
+  - it was made for another series or frame of reference than the open one;
+  - a frame has no position, or the file gives no orientation or pixel spacing (Dimension
+    Index Values alone do not say where a frame lies);
+  - its frames differ in orientation, pixel spacing or Spacing Between Slices, are
+    shifted against each other, or two frames of one segment lie at the same position;
+  - its pixel data is shorter than its frames need, or an RLE frame is cut short or
+    damaged (a file cut short when copied is refused, not read as partly empty);
+  - it holds more than 268 million voxels, or uses a segment number above 255;
+  - it has no frames or no Rows and Columns, does not say its Segmentation Type, or its
+    bits per pixel do not fit that type;
+  - it is big-endian, deflate-compressed, compressed other than RLE Lossless, or 1-bit
+    and RLE-compressed.
+- When the SEG names neither its source series nor a frame of reference that can be
+  compared with the open one, it is placed by its positions alone, and the message after
+  loading asks you to check that it belongs to this study.
+- Uncompressed (implicit or explicit little endian) and RLE Lossless files are read.
+
+Before issue #174, DICOM-SEG references were read in frame order and an 8-bit SEG as
+FRACTIONAL, so a SEG exported by TAMIAS scored Dice 0. Scores against a DICOM-SEG
+reference made before that fix should be run again.
+
+### Label schemas
+
+Readers and models often number the same structure differently. A label schema
+(`tamias.labelschema.v1`, Settings → Labels) fixes one value, colour and coded concept
+per label, with synonyms. When one is active, every reader mask, the reference and the
+model output are mapped onto it by label name or synonym before anything is compared,
+so labels pair by meaning; without one, labels pair by value. Each profile has its own
+active schema, removed with the profile. Four example schemas are in
+`examples/label-schemas/`.
+
+### Labels file
+
+A NIfTI mask holds numbers only. Review › Radiology › Export › "Save labels file (JSON)"
+writes a small file to keep next to it (`<mask>_seg.labels.json`) that says what each
+value means and how large it is. The same numbers are in the Export step's "Label
+volumes" table, for any segmentation: drawn by hand, made with a tool, opened from a
+file, or a model result.
+
+```json
+{
+  "schema": "tamias.labels.v1",
+  "schemaVersion": 1,
+  "app": { "name": "TAMIAS", "version": "0.15.0" },
+  "statement": "Research use only; not for clinical decisions.",
+  "grid": {
+    "size": [256, 242, 154],
+    "spacingMm": [0.72, 0.721, 1],
+    "voxelVolumeMm3": 0.51912,
+    "sliceDirection": [0, 0, -1]
+  },
+  "mask": { "size": [256, 242, 154] },
+  "labels": [
+    {
+      "value": 1,
+      "name": "Liver",
+      "color": "#22aa66",
+      "codes": { "type": { "scheme": "SCT", "value": "10200004", "meaning": "Liver" } },
+      "voxels": 2931044,
+      "volumeMl": 1521.56356128,
+      "firstSlice": 41,
+      "lastSlice": 97,
+      "sliceCount": 57,
+      "mask": { "firstSlice": 58, "lastSlice": 114, "sliceCount": 57 },
+      "origin": "semi-automatic",
+      "algorithm": { "name": "Liver model", "version": "1.2" }
+    }
+  ]
+}
+```
+
+| Field | Type | Notes |
+|---|---|---|
+| `schema`, `schemaVersion` | `"tamias.labels.v1"`, `1` | a reader refuses a version it does not know |
+| `app.version` | string | the TAMIAS version that wrote the file |
+| `grid.size` | three whole numbers | columns, rows and slices of the series the labels were made on, in the viewer's order |
+| `grid.spacingMm` | three numbers, or `null` | column step, row step and slice step; `null` when not known (see below) |
+| `grid.voxelVolumeMm3` | number, or `null` | volume of one voxel: the product of the spacings, or less for a tilted stack |
+| `grid.sliceDirection` | three numbers, or `null` | patient direction (LPS unit vector) in which the viewer's slice numbers grow |
+| `mask.size` | three whole numbers | the shape of the NIfTI mask array saved beside the file (the source file's own grid for a NIfTI or NRRD source); as many voxels as `grid.size` |
+| `labels[].value` | whole number, 1 to 65535 | the value in the mask; each appears once, sorted |
+| `labels[].name` | string | the segment's name in the viewer; `Label <value>` when it has none |
+| `labels[].color` | `#rrggbb`, or `null` | from the label list, else the model; `null` when neither gives one |
+| `labels[].codes` | object, optional | `category`, `type`, `typeModifier`, `anatomicRegion`, each `{ scheme, value, meaning }`; only when a label list gives codes for the label |
+| `labels[].voxels` | whole number | 0 for a label that was erased; never more than the grid holds |
+| `labels[].volumeMl` | number, or `null` | `voxels × grid.voxelVolumeMm3 / 1000`; `null` when the spacing is not known |
+| `labels[].firstSlice`, `lastSlice` | whole number from 1, or `null` | first and last slice the label is on, along the viewer's stack; `null` for an empty label |
+| `labels[].sliceCount` | whole number | slices the label is on; smaller than `lastSlice − firstSlice + 1` when slices in between are empty |
+| `labels[].mask` | `{ firstSlice, lastSlice, sliceCount }` | the same, along the third axis of the mask array, numbered from 1 (`mask.firstSlice` 58 is index 57 in nibabel) |
+| `labels[].origin` | `manual` \| `semi-automatic` \| `automatic` \| `not-recorded` | who made the label (below) |
+| `labels[].algorithm` | `{ name, version }`, optional | the model or tool, for `automatic` and `semi-automatic` |
+
+Volume is the voxel count times the volume of one voxel of the series grid. One voxel is
+the box spanned by the grid's three steps, so its volume is the product of the spacings
+for any straight grid, rotated or not, and smaller when the slice step is not at a right
+angle to the slice plane (a CT gantry tilt): the absolute determinant of the voxel-to-
+patient matrix. The spacing, and with it every volume, is `null` when the series has one
+slice only, its slices are unevenly spaced, or all its slices lie at one position; the
+table then shows voxels and the spacing warning.
+
+Slices: `firstSlice`, `lastSlice` and `sliceCount` follow the viewer's stack, the order
+the viewer scrolls through, numbered from 1 like the position the viewer shows for the
+slice on screen (the number in brackets, for example 78/154). The NIfTI mask keeps the
+source file's voxel order (`docs/MODEL_LOADING.md` §10), which often runs the other way:
+on the example head and neck CT, viewer slice 1 is slice 154 of the mask. `labels[].mask`
+gives the slices along the mask's own third axis, counted on the mask as it is saved, so
+a script that reads the NIfTI finds the label exactly there. For a DICOM or IDC series the
+mask is written on the viewer's grid and the two agree.
+
+Origin comes from the record TAMIAS keeps of what it wrote into the viewer:
+
+| `origin` | Table | Meaning |
+|---|---|---|
+| `automatic` | tool | a model's output nobody has changed |
+| `semi-automatic` | tool, edited | a model's output a person has changed since |
+| `semi-automatic` | assisted | the output of a tool a person steered (a click model); hand edits after it are not told apart |
+| `manual` | hand | recorded as drawn by a person: a segment added by hand to a segmentation TAMIAS wrote |
+| `not-recorded` | not recorded | no record: drawn with the viewer's own brush or tools, or opened from a file (a DICOM-SEG a model wrote too) |
+
+A label with no record is never counted as drawn by hand. Until the viewer bridge records
+the strokes of the viewer's own brush, a plain brush drawing reads "not recorded".
+
+The file holds nothing about the patient or the study: no names, ids, UIDs, dates, file
+names or positions. `tests/export-labels-sidecar.test.ts` fails if a DICOM patient
+attribute name appears in it, and `parseLabelsSidecar`
+(`src/lib/export/labels-sidecar.ts`) is the strict reader: unknown keys are rejected at
+every level, and the numbers must agree (voxels within the grid, the volume following from
+the voxels, slices within the grid and no more than the voxels, at most 65535 labels).
+The file's own name is the mask's: the series name the study was opened under and the
+segmentation or model name, as the NIfTI and DICOM-SEG exports use. It names the series
+the segmentation was made on, not the one on screen. Rename both files before sharing if
+that series name says more than it should.
+
+### Agreement between readers' segmentations
+
+Choose two or more segmentations of the same series in the viewer, or add mask files
+(placed on the series grid). For each label and each pair of readers, Dice and IoU are
+computed; pairs where neither reader drew the label are left out of the spread. The
+per-label table shows Dice (IoU, a monotonic function of Dice, is computed but not shown).
+The metric list is open (`PairMetric`), so surface distances can be added without
+changing the callers.
+
+Each comparison adds the case to the *reader range*: one value per pair of readers,
+the mean Dice over the labels either reader drew (the same macro average the
+leaderboard uses for models). The range is kept per profile and removed with it.
+
+A case is kept under a *case key*, never under its file or series name. The key's
+identity is, in order: the SeriesInstanceUID of a DICOM series (local or IDC); the
+SHA-256 of the image file for NIfTI, NRRD and other files (their series UID is made up
+on every open); the viewer's series UID; the name as a last resort. Only the
+HMAC-SHA-256 pseudonym of that identity under the profile's salt is stored (the same
+`pseudonym` helper as private exports, so an MRN in a file name never reaches storage),
+and two series with the same description but different UIDs get different keys.
+Scoring a model writes the same key onto the case (`case.caseKey`), which is how a
+model is matched to the readers' cases. Stored reader cases whose key is not such a
+pseudonym are dropped on load, and nothing is added to the range unless a case is open.
+
+Readers are named "Reader 1", "Reader 2", … in the order chosen, or by a name typed
+next to each. File names and viewer segmentation names, which often carry a patient or
+reader identifier, are shown while choosing and never kept: the reader range, the
+consensus record and the report hold only these names and each mask's SHA-256.
+
+### Chance-corrected agreement on case-level reads
+
+A table with one row per case: the case id, then one column per reader. Blank and NA
+cells are reads that were not made.
+
+- **Fleiss' kappa** (Fleiss 1971) and **Gwet's AC1** (Gwet 2008), in Gwet's forms for
+  missing ratings (Gwet 2014, ch. 2), with Gwet's linearised variance and a t interval
+  on n − 1 degrees of freedom. AC1 is less affected than kappa when one category is
+  rare (the kappa paradoxes).
+- **Krippendorff's alpha** (Krippendorff 2004, 2011), nominal for categories and
+  interval for numbers, from the coincidence matrix; every pair of values within a case
+  counts, weighted 1/(m − 1).
+- **ICC(2,1)**, two-way random effects, absolute agreement, single reader, and
+  **ICC(3,1)**, two-way mixed, consistency (Shrout & Fleiss 1979; McGraw & Wong 1996),
+  with F tests and the McGraw–Wong intervals (Satterthwaite degrees of freedom for
+  ICC(2,1)). Cases a reader skipped are left out of the ICC.
+
+Edge cases are reported, not thrown:
+
+- **Every reader gave the same answer.** Percent agreement is 1. Agreement expected by
+  chance is then 1 too, so kappa and alpha are 0/0: they are shown as n/a with that
+  reason. AC1 needs to know the other answers that were possible: declare the
+  categories (for example `yes, no`) in the reads table and AC1 is 1.
+- **Numeric categories.** When every category is a number, `1`, `1.0` and `01` are the
+  same category.
+- **No residual variation in an ICC** (MSE = 0, readers differ by a constant or not at
+  all): ICC(3,1) = 1 with interval [1, 1]; ICC(2,1) is still estimated, but its F-based
+  interval cannot be computed and is left blank with that note. With no variation
+  between cases either, both are undefined.
+- **Intervals.** An interval whose low end is above its high end, or that does not
+  contain its estimate, is blanked with a note rather than shown. Displayed intervals
+  for kappa and AC1 are clipped to [−1, 1].
+
+### Consensus reference
+
+- **Majority vote:** a voxel takes a label when more than half of the readers gave it
+  that label.
+- **Intersection** and **union:** every reader, or any reader (union takes the label
+  most readers gave the voxel; ties go to the lower value).
+- **STAPLE** (Warfield, Zou & Wells 2004): expectation–maximisation estimates each
+  reader's sensitivity and specificity and the probability that the label is at each
+  voxel, run per label against the rest. The prior is fixed at the readers' mean
+  labelled share. A voxel takes the label with the highest probability at or above 0.5.
+  The estimates are shown per reader. With fewer than three readers each reader's
+  estimates rest on very little, and the panel says so.
+
+Labels must be whole numbers from 1 to 255. A mask with any other value is refused with
+a message naming the reader; nothing is clamped.
+
+**Memory.** The E-step is computed per decision pattern (the readers' votes at a voxel,
+at most 2^R of them), not per voxel: one pattern buffer (4 bytes per voxel) is reused
+for every label, each label's weights fold into one running best-weight array (4 bytes
+per voxel) and the result mask (1 byte per voxel), and voxels no reader drew are
+skipped when their weight is below the threshold. That is about 9 bytes per voxel plus
+the readers' masks (R bytes per voxel), whatever the number of labels; a 512 × 512 × 300
+series with five readers needs about 1.1 GB. The per-voxel probability map (4 bytes per
+voxel per label) is built only on request (`keepProbability`). The masks are
+transferred to the worker, not copied, and the consensus mask is transferred back.
+A frozen copy of the earlier implementation (`tests/fixtures/staple-v1.ts`) checks that
+the results are unchanged.
+
+Every consensus has a record (`tamias.consensus.v1`): method and parameters, grid,
+SHA-256 of each reader's mask, SHA-256 of the result and a fingerprint over all of these
+that does not depend on the readers' order. *Use as reference* makes it the benchmark
+reference; scores against it carry the fingerprint (`case.referenceFingerprint`).
+*Add to viewer* puts it in Radiology, from where Export writes DICOM-SEG (Segment
+Algorithm Type SEMIAUTOMATIC, family Manual Processing) or NIfTI. Algorithm names and
+versions are trimmed (blank becomes "unknown"), and a coded concept whose code is longer
+than 16 characters is written as LongCodeValue (0008,0119) instead of CodeValue.
+
+### Models against reader variability
+
+When reader cases have been compared, the Leaderboard and the HTML report set each
+model against the readers on the cases they share, matched by case key:
+
+- **The band** is the range of the reader pairs' means: for each pair of readers, the
+  mean of their per-case Dice over the shared cases; the band runs from the lowest pair
+  mean to the highest.
+- **The model** is placed by its mean Dice with the reference over the same cases:
+  below, within or above the band.
+- **The paired difference** is, per case, the model's Dice minus the mean of the reader
+  pairs' Dice on that case, averaged over the cases with a t interval on n − 1 degrees
+  of freedom (none with one case).
+
+The sentence reads, for example: "Model A agrees with the reference less than the
+readers agree with each other on the same 2 cases: mean Dice 0.580, below the range of
+reader-pair means (0.750 to 0.765, mean 0.758). Per case, the model's Dice minus the
+readers' mean agreement is −0.178 (95% CI …)." A model with no case in common with the
+readers is listed as not comparable.
+Comparing on the same cases matters: a model scored on easy cases would otherwise look
+"within" a band set on hard ones. For example, with reader pairs at 0.95, 0.93, 0.94 on
+case A and 0.55, 0.60, 0.58 on case B, a model at 0.60 and 0.56 has a mean of 0.58,
+below every pair mean (0.75 to 0.765), and is reported as below.
+
+Read this with care. The model is compared with the reference, the readers with each
+other. A consensus reference averages out single readers' errors, so agreeing with it
+is easier than agreeing with one other reader, and a model above the range is not
+necessarily better than a reader. A fair reader-versus-model comparison scores each
+reader against a consensus of the others (leave-one-out) as well.
+
 ## Verification
 
 Reference values are hardcoded in the unit tests:
@@ -482,6 +888,23 @@ Reference values are hardcoded in the unit tests:
   error messages, and `.xlsx` fixtures written by openpyxl.
 - `tests/analysis-by-model.test.ts`: per-model subgroup means with Student-t CIs
   (`scipy.stats.t.ppf`).
+- `tests/agreement.test.ts`: Fleiss' kappa 0.2099 on the Wikipedia worked example
+  (14 raters, 10 subjects, 5 categories; published 0.210); kappa 0.761169, AC1 0.775444
+  (published 0.7754, Gwet 2014) and Krippendorff's alpha 0.743421 nominal and 0.849107
+  interval (published .743 and .849) on Krippendorff's (2011) 4-reader, 12-unit example
+  with missing values; standard errors and intervals from irrCAC 0.4.4 (categories
+  given explicitly: without them irrCAC counts a missing value as a category); alpha on
+  the Wikipedia data from the `krippendorff` package 0.9.0; ICC(2,1) 0.2898 and ICC(3,1)
+  0.7148 on Shrout & Fleiss (1979) Table 2 (published .29 and .71), with F, p and
+  intervals from pingouin 0.7.0.
+- `tests/consensus.test.ts`: STAPLE on a synthetic 40 000-voxel case with five readers
+  of known sensitivity (0.70 to 0.95) and specificity (0.97 to 0.999) recovers each
+  reader's empirical values within 0.003; majority, intersection and union on small
+  hand-checked cases; record fingerprints are order-independent; the memory-lean STAPLE
+  gives the same mask, estimates and dropped labels as the earlier implementation
+  at thresholds 0, 0.3, 0.5 and 0.9.
+- `tests/reader-band.test.ts`: the band over shared cases, the paired difference and its
+  t interval (`scipy.stats.t.ppf`), and the case above reported as below.
 
 ## References
 
@@ -496,4 +919,14 @@ Reference values are hardcoded in the unit tests:
 - Davison, A. C. & Hinkley, D. V. (1997). *Bootstrap Methods and their Application*, §3.8 (hierarchical data). Cambridge University Press.
 - Vickers, A. J. & Elkin, E. B. (2006). Decision curve analysis. *Med Decis Making* 26, 565–574.
 - Pauker, S. G. & Kassirer, J. P. (1980). The threshold approach to clinical decision making. *NEJM* 302, 1109–1117.
+- Rohrbach, A., Hendricks, L. A., Burns, K., Darrell, T. & Saenko, K. (2018). Object hallucination in image captioning. *EMNLP 2018*, 4035–4045.
+- Li, Y., Du, Y., Zhou, K., Wang, J., Zhao, W. X. & Wen, J.-R. (2023). Evaluating object hallucination in large vision-language models. *EMNLP 2023*, 292–305.
 - Hassoon, A. & Dredze, M. Mechanism-aware adaptation of clinical-diagnostic agents (poster, Johns Hopkins University).
+- Fleiss, J. L. (1971). Measuring nominal scale agreement among many raters. *Psychol Bull* 76, 378–382.
+- Gwet, K. L. (2008). Computing inter-rater reliability and its variance in the presence of high agreement. *Br J Math Stat Psychol* 61, 29–48.
+- Gwet, K. L. (2014). *Handbook of Inter-Rater Reliability*, 4th ed. Advanced Analytics.
+- Krippendorff, K. (2004). *Content Analysis: An Introduction to Its Methodology*, 2nd ed., ch. 11. Sage.
+- Krippendorff, K. (2011). Computing Krippendorff's alpha-reliability. Annenberg School for Communication, University of Pennsylvania.
+- Shrout, P. E. & Fleiss, J. L. (1979). Intraclass correlations: uses in assessing rater reliability. *Psychol Bull* 86, 420–428.
+- McGraw, K. O. & Wong, S. P. (1996). Forming inferences about some intraclass correlation coefficients. *Psychol Methods* 1, 30–46.
+- Warfield, S. K., Zou, K. H. & Wells, W. M. (2004). Simultaneous truth and performance level estimation (STAPLE). *IEEE Trans Med Imaging* 23, 903–921.

@@ -9,6 +9,8 @@ const fake = vi.hoisted(() => {
     shown: null as null | { displaySetInstanceUID: string; StudyInstanceUID: string; SeriesInstanceUID: string },
     opens: 0,
     failOpen: false,
+    /** Thrown by the next open (an error object the test builds). */
+    openError: null as Error | null,
     modalities: [] as (string | undefined)[],
     nextUid: 1,
     series: 'SE',
@@ -40,6 +42,7 @@ const fake = vi.hoisted(() => {
       state.lastFiles = files;
       state.modalities.push(opts.modality);
       if (state.failOpen) throw new Error('blob URL is gone');
+      if (state.openError) throw state.openError;
       const manifest = { studies: [{ StudyInstanceUID: 'ST', series: state.manifestSeries.map((x) => ({ ...x, instances: [] })) }] };
       return {
         study: { name: 'ct.nii', kind: 'volume', warnings: [], sourceVolumes: {}, convertedSeries: {}, manifest },
@@ -50,6 +53,7 @@ const fake = vi.hoisted(() => {
       state.opens++;
       state.idcOpens.push(series);
       if (state.idcError) throw new Error(state.idcError);
+      if (state.openError) throw state.openError;
       const ds = show();
       if (state.duringIdcOpen) {
         state.opening = true;
@@ -89,6 +93,7 @@ vi.mock('../src/lib/idc/dicomweb', () => ({
 const { useAppStore } = await import('../src/lib/state/store');
 const session = await import('../src/lib/ohif/session');
 const { segDatasetToPart10 } = await import('../src/lib/ohif/dicom-seg');
+const { NotDrawnError, markLostStudy } = await import('../src/lib/ohif/bridge');
 
 const file = { name: 'ct.nii', bytes: new Uint8Array(8) } as never;
 
@@ -114,6 +119,7 @@ describe('OHIF session recovery', () => {
     fake.state.shown = null;
     fake.state.opens = 0;
     fake.state.failOpen = false;
+    fake.state.openError = null;
     fake.state.modalities = [];
     fake.state.series = 'SE';
     fake.state.opening = false;
@@ -154,6 +160,33 @@ describe('OHIF session recovery', () => {
     fake.state.shown = null;
     fake.state.failOpen = true;
     await expect(session.ensureStudyDisplayed()).rejects.toThrow(/no longer shows ct\.nii.*blob URL is gone/);
+  });
+
+  it('stops naming the previous study when the viewer did not draw the new one (#112)', async () => {
+    expect(useAppStore.getState().volume).not.toBeNull();
+    fake.state.openError = new NotDrawnError();
+    await expect(session.openLocalFiles([file])).rejects.toThrow(/did not draw it/);
+    expect(useAppStore.getState().volume).toBeNull();
+    expect(await session.onViewerLoaded({ waitMs: 10 })).toBeNull();
+
+    fake.state.openError = null;
+    await session.openLocalFiles([file]);
+    expect(useAppStore.getState().volume).not.toBeNull();
+    fake.state.openError = new NotDrawnError();
+    await expect(session.openIdcSeries('ST', 'IDC-CT', 'CT')).rejects.toThrow(/did not draw it/);
+    expect(useAppStore.getState().volume).toBeNull();
+  });
+
+  it('stops naming the previous study when the open fails in any way after the viewer restarted', async () => {
+    fake.state.openError = markLostStudy(new Error('The image proxy refused the request (HTTP 403)'));
+    await expect(session.openLocalFiles([file])).rejects.toThrow('HTTP 403');
+    expect(useAppStore.getState().volume).toBeNull();
+  });
+
+  it('keeps the open study when an open fails before the viewer let go of it', async () => {
+    fake.state.openError = new Error('blob URL is gone');
+    await expect(session.openLocalFiles([file])).rejects.toThrow('blob URL is gone');
+    expect(useAppStore.getState().volume).not.toBeNull();
   });
 
   it('after an iframe reload re-syncs when the series comes back, or reopens it', async () => {

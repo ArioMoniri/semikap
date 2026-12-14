@@ -14,6 +14,8 @@ const body = ['13px', { lineHeight: '20px' }];
 const title = ['14px', { lineHeight: '20px' }];
 const heading = ['18px', { lineHeight: '24px' }];
 const metric = ['20px', { lineHeight: '24px' }];
+/** Page hero, Home only (UX spec §10: 22 / 28). Not part of the shell scale. */
+const display = ['22px', { lineHeight: '28px' }];
 
 /** @type {import('tailwindcss').Config} */
 export default {
@@ -27,6 +29,7 @@ export default {
       title,
       heading,
       metric,
+      display,
       // Aliases so code outside the shell (pathology panels) lands on the scale.
       xs: bodySm,
       sm: body,

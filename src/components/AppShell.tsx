@@ -2,32 +2,187 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAppStore } from '../lib/state/store';
 import { detectBackend } from '../lib/diagnostics/gpu';
 import { appendAudit } from '../lib/fs/audit';
-import type { PanelId, View } from '../lib/ui/workspace';
+import {
+  requestReopen,
+  setting,
+  settingAnchorId,
+  type Command,
+  type CommandAction,
+  type NavTarget,
+  type SettingId,
+} from '../lib/ui/commands';
+import { CONFIRM_SETTINGS, loadTaskModel } from '../lib/registry/library-actions';
+import { addProfileModel } from '../lib/state/model-cache-index';
+import { updateChecklist, withHidden, withStepDone } from '../lib/ui/getting-started';
+import { useBenchmarkStore } from '../lib/state/benchmarkStore';
+import { isReviewMode, type PanelId, type ReviewMode, type View } from '../lib/ui/workspace';
 import { PathologyShell } from './pathology/PathologyShell';
 import { BenchmarkWorkspace } from './BenchmarkWorkspace';
-import { ModelsWorkspace } from './ModelsWorkspace';
+import { followActiveProfile } from '../lib/state/comparisonStore';
+import { Home } from './Home';
+import { LibraryWorkspace } from './library/LibraryWorkspace';
+import { AddModelSheet } from './library/AddModelSheet';
+import { openAddModel, openConfirmModel, type AddModelFrom } from '../lib/state/libraryStore';
+import { MonitorWorkspace } from './MonitorWorkspace';
+import { usePendingAlarms } from '../lib/monitor/usePendingAlarms';
 import { SettingsPage } from './SettingsPage';
 import { StorageNotice } from './StorageNotice';
+import { CommandPalette } from './shell/CommandPalette';
 import { Rail } from './shell/Rail';
 import { RadiologyWorkspace } from './shell/RadiologyWorkspace';
+import { ShortcutsDialog } from './shell/ShortcutsDialog';
 import { StatusBar } from './shell/StatusBar';
 import { StudyContext, TopBar } from './shell/TopBar';
 import { useNav } from './shell/useNav';
 import { usePanelWidth } from './shell/usePanelWidth';
+import { useReviewLayout } from './shell/useReviewLayout';
+import { LAYOUT_NOTES } from '../lib/ui/review-layout';
 import { Toaster, toast } from './ui/Toast';
 
 /**
+ * Focus an element once it is on screen: a command can open a view that
+ * mounts (or is un-hidden) on the next render. Gives up after about a second.
+ * A hidden Radiology workspace keeps its layout (so it has a box) but is
+ * invisible and `aria-hidden`, and the page behind the palette is inert
+ * while it closes: neither takes focus yet.
+ */
+function focusWhenReady(selector: string, then?: (el: HTMLElement) => void, frames = 60): void {
+  const el = document.querySelector<HTMLElement>(selector);
+  if (el && el.getClientRects().length > 0 && !el.closest('[inert], [aria-hidden="true"]')) {
+    el.focus({ preventScroll: true });
+    then?.(el);
+    return;
+  }
+  if (frames > 0) requestAnimationFrame(() => focusWhenReady(selector, then, frames - 1));
+}
+
+/** The nearest ancestor that scrolls its content vertically. */
+function scrollParent(el: HTMLElement): HTMLElement | null {
+  for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+    const { overflowY } = getComputedStyle(p);
+    if ((overflowY === 'auto' || overflowY === 'scroll') && p.scrollHeight > p.clientHeight) return p;
+  }
+  return null;
+}
+
+/**
+ * Centre an element in its own scroll container. Not scrollIntoView: that
+ * also scrolls every ancestor that can move, the document included, which
+ * pushed the top bar out of view.
+ */
+function scrollIntoContainer(el: HTMLElement): void {
+  const box = scrollParent(el);
+  if (!box) return;
+  const r = el.getBoundingClientRect();
+  const b = box.getBoundingClientRect();
+  box.scrollTop += r.top - b.top - Math.max(0, (b.height - r.height) / 2);
+}
+
+/** The row highlighted last and its timer: a new highlight ends the old one. */
+let highlighted: { el: HTMLElement; timer: number } | null = null;
+
+/** Scroll a settings row into view and highlight it briefly. */
+function highlightRow(el: HTMLElement): void {
+  if (highlighted) {
+    window.clearTimeout(highlighted.timer);
+    delete highlighted.el.dataset.highlight;
+  }
+  scrollIntoContainer(el);
+  el.dataset.highlight = 'true';
+  const timer = window.setTimeout(() => {
+    delete el.dataset.highlight;
+    highlighted = null;
+  }, 2000);
+  highlighted = { el, timer };
+}
+
+/** Open the profile picker in the top bar (focus on its button, then its menu). */
+function openProfilePicker(): void {
+  focusWhenReady('[data-profile-picker]', (el) => {
+    if (el.getAttribute('aria-expanded') !== 'true') el.click();
+  });
+}
+
+/** Record a Getting started step as done for the active profile. */
+function markStepDone(id: Parameters<typeof withStepDone>[1]): void {
+  const profileId = useBenchmarkStore.getState().currentProfileId;
+  if (profileId) updateChecklist(profileId, (s) => withStepDone(s, id));
+}
+
+/**
+ * Open a recent file again (Home and the palette). A radiology model still
+ * in browser storage loads from there by its hash; otherwise, or when it is
+ * gone, its page opens with the file picker focused to choose the file again.
+ */
+async function reopenRecent(
+  a: Extract<CommandAction, { kind: 'reopen' }>,
+  show: (to: NavTarget) => void
+): Promise<void> {
+  // The page opens at once, in the click; loading a cached model follows.
+  show(a.to);
+  const focusPicker = () => {
+    requestReopen(a.picker);
+    requestAnimationFrame(() => focusWhenReady(`[data-reopen="${a.picker}"]`));
+  };
+  if (!a.modelHash) {
+    focusPicker();
+    return;
+  }
+  // The profile's own manifest for the file (its Library entry), as Review's picker loads it.
+  const profileId = useBenchmarkStore.getState().currentProfileId;
+  const r = profileId ? await loadTaskModel(profileId, a.modelHash).catch(() => null) : null;
+  if (r?.kind === 'confirm') {
+    toast(CONFIRM_SETTINGS);
+    openConfirmModel('radiology', r.file, CONFIRM_SETTINGS);
+    return;
+  }
+  if (r?.kind !== 'loaded' || !profileId) {
+    toast('That model is no longer in browser storage. Choose its files again.');
+    focusPicker();
+    return;
+  }
+  addProfileModel(profileId, a.modelHash);
+  useAppStore.getState().setModel(r.model);
+  toast(`Loaded ${r.model.manifest.name} again.`, 'success');
+}
+
+/**
  * The application shell (spec 3.2): top bar, workspace rail, one workspace
- * at a time, status bar. Radiology stays mounted while hidden so the OHIF
- * viewer keeps its study and segmentations; the other workspaces mount on
- * first visit and then stay, so their state survives switching.
+ * at a time, status bar. Home is the first-run view. Review's two viewers
+ * share the rail item, the left panel width, its collapsed state and the
+ * Details toggle (UX spec §3.2, §7). Radiology stays mounted while hidden so
+ * the OHIF viewer keeps its study and segmentations; Pathology and the other
+ * workspaces mount on first visit and then stay, so switching between
+ * Radiology and Pathology keeps the open study and slide.
+ *
+ * A hidden Radiology workspace also keeps its size (#139): it is laid out
+ * under the view on screen, invisible and out of reach, because the viewer saves a
+ * broken panel layout when its frame is measured with no size.
+ *
+ * Review's columns follow lib/ui/review-layout.ts so the image always has
+ * room: where the side panel and Details do not fit together the shell keeps
+ * the one opened last and says so, and in a narrow window they are drawers.
  */
 export function AppShell() {
   const setBackend = useAppStore((s) => s.setBackend);
   const pushError = useAppStore((s) => s.pushError);
-  const { nav, select, exitSettings, openPanel, setPanel } = useNav();
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const togglePalette = useCallback(() => setPaletteOpen((o) => !o), []);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const showShortcuts = useCallback(() => setShortcutsOpen(true), []);
+  const { nav, select, exitSettings, openSettings, openPanel, setPanel, rememberRoute, go } = useNav({
+    onPaletteKey: togglePalette,
+    onShortcutsKey: showShortcuts,
+  });
+  const navRef = useRef(nav);
+  navRef.current = nav;
   const [width, setWidth] = usePanelWidth();
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const layout = useReviewLayout(width, inspectorOpen);
+  const layoutRef = useRef(layout);
+  layoutRef.current = layout;
+  // What the shell closed to keep the image wide enough (a polite live region).
+  const [layoutNote, setLayoutNote] = useState('');
   const [visited, setVisited] = useState<Set<View>>(() => new Set([nav.view]));
 
   useEffect(() => {
@@ -54,11 +209,144 @@ export function AppShell() {
   viewRef.current = nav.view;
   const onResultReady = useCallback(() => {
     setPanel('radiology', 'export');
-    if (viewRef.current !== 'radiology') toast('Model run finished. Review and export it in Radiology.', 'success');
-  }, [setPanel]);
-  const openBenchmark = useCallback((p: PanelId<'benchmark'>) => openPanel('benchmark', p), [openPanel]);
-  const openModels = useCallback((p: PanelId<'models'>) => openPanel('models', p), [openPanel]);
-  const togglePathologyPanel = useCallback(() => select('pathology'), [select]);
+    // A model result lasts until reload; the checklist keeps the step done.
+    markStepDone('run-model');
+    if (viewRef.current !== 'radiology') {
+      toast('Model run finished.', 'success', { action: { label: 'Show result', run: () => openPanel('radiology', 'export') }, durationMs: 10_000 });
+    }
+  }, [setPanel, openPanel]);
+  const openEvaluate = useCallback((p: PanelId<'evaluate'>) => openPanel('evaluate', p), [openPanel]);
+  // A step of New comparison, or a saved comparison (`#/evaluate/<id>`).
+  const routeEvaluate = useCallback(
+    (panel: 'new' | 'result', sub: string) => go({ view: 'evaluate', panel, sub }),
+    [go]
+  );
+  // The same, while Evaluate is hidden: its page changes, the view and the address do not.
+  const rememberEvaluate = useCallback(
+    (panel: 'new' | 'result', sub: string) => rememberRoute('evaluate', panel, sub),
+    [rememberRoute]
+  );
+  // Saved comparisons follow the active profile (the palette lists them by name).
+  useEffect(() => followActiveProfile(), []);
+  const openMonitor = useCallback((p: PanelId<'monitor'>) => openPanel('monitor', p), [openPanel]);
+  // The rail's warning dot on Monitor: stop-rule alarms waiting for a decision.
+  const alerts = usePendingAlarms(useBenchmarkStore((s) => s.currentProfileId)) ?? 0;
+  const openPathology = useCallback((p: PanelId<'pathology'>) => openPanel('pathology', p), [openPanel]);
+  const readyPathology = useCallback((p: PanelId<'pathology'>) => setPanel('pathology', p), [setPanel]);
+  const switchReview = useCallback((m: ReviewMode) => select(m), [select]);
+
+  // Collapse the side panel of the Review viewer on screen (the rail's own toggle, once).
+  const collapseReviewPanel = useCallback(() => {
+    const n = navRef.current;
+    if (isReviewMode(n.view) && !n.collapsed[n.view]) select(n.view);
+  }, [select]);
+  // Details opened where it does not fit beside the side panel: the side panel gives way.
+  const toggleDetails = useCallback(() => {
+    const n = navRef.current;
+    const opening = !inspectorOpen;
+    if (opening && !layoutRef.current.fitsBoth && isReviewMode(n.view) && !n.collapsed[n.view]) {
+      collapseReviewPanel();
+      setLayoutNote(LAYOUT_NOTES.panelClosedForDetails);
+    } else setLayoutNote('');
+    setInspectorOpen(opening);
+  }, [inspectorOpen, collapseReviewPanel]);
+  const closeDetails = useCallback(() => setInspectorOpen(false), []);
+  // The side panel opened (rail, palette, a link, Home) or the window got
+  // narrower, and the two no longer fit together: Details gives way.
+  const reviewPanelOpen = isReviewMode(nav.view) && !nav.collapsed[nav.view];
+  useEffect(() => {
+    if (!reviewPanelOpen || !inspectorOpen || layout.fitsBoth) return;
+    setInspectorOpen(false);
+    setLayoutNote(LAYOUT_NOTES.detailsClosedForPanel);
+  }, [reviewPanelOpen, inspectorOpen, layout.fitsBoth]);
+  // The window got narrow enough for drawers with a study on screen: what was
+  // docked beside it closes rather than lie over it under a scrim.
+  const wasDrawer = useRef(layout.drawer);
+  useEffect(() => {
+    const entered = layout.drawer && !wasDrawer.current;
+    wasDrawer.current = layout.drawer;
+    const n = navRef.current;
+    const panel = !n.collapsed.radiology;
+    if (!entered || n.view !== 'radiology' || !useAppStore.getState().volume || (!panel && !inspectorOpen)) return;
+    if (panel) collapseReviewPanel();
+    if (inspectorOpen) setInspectorOpen(false);
+    setLayoutNote(LAYOUT_NOTES[panel && inspectorOpen ? 'bothClosedForWindow' : panel ? 'panelClosedForWindow' : 'detailsClosedForWindow']);
+  }, [layout.drawer, inspectorOpen, collapseReviewPanel]);
+  // The note is for the change just made: clear it so the same one can be said again.
+  useEffect(() => {
+    if (!layoutNote) return;
+    const t = window.setTimeout(() => setLayoutNote(''), 8000);
+    return () => window.clearTimeout(t);
+  }, [layoutNote]);
+  // The widest the side panel can be dragged in this window.
+  const setPanelWidth = useCallback((w: number) => setWidth(Math.min(w, layoutRef.current.maxPanelWidth)), [setWidth]);
+
+  // Commands from the palette: show the place, then put focus in it.
+  const goFromPalette = useCallback(
+    (to: NavTarget) => {
+      go(to);
+      requestAnimationFrame(() => focusWhenReady(`main[data-view="${to.view}"]`));
+    },
+    [go]
+  );
+  const openSetting = useCallback(
+    (id: SettingId) => {
+      go({ view: 'settings', place: setting(id).page });
+      // After the view switch has focused the Settings page, move on to the row.
+      requestAnimationFrame(() => focusWhenReady(`#${settingAnchorId(id)}`, highlightRow));
+    },
+    [go]
+  );
+  // "Show getting started": un-hide the profile's checklist and go Home.
+  const showGettingStarted = useCallback(() => {
+    const profileId = useBenchmarkStore.getState().currentProfileId;
+    if (profileId) updateChecklist(profileId, (s) => withHidden(s, false));
+    goFromPalette({ view: 'home' });
+  }, [goFromPalette]);
+  const goHome = useCallback(() => go({ view: 'home' }), [go]);
+  // "Add a model…" from Home or the palette: the one Add model sheet. Opened over a viewer, the model is loaded there once added.
+  const addModel = useCallback(() => {
+    const v = navRef.current.view;
+    const from: AddModelFrom = v === 'radiology' || v === 'pathology' || v === 'library' || v === 'evaluate' ? v : 'home';
+    openAddModel(from);
+  }, []);
+  // Home's cards, links and checklist run registry commands, as the palette does.
+  const runCommand = useCallback(
+    (c: Command) => {
+      const a = c.action;
+      if (a.kind === 'go') goFromPalette(a.to);
+      else if (a.kind === 'setting') openSetting(a.setting);
+      else if (a.kind === 'profiles') openProfilePicker();
+      else if (a.kind === 'getting-started') showGettingStarted();
+      else if (a.kind === 'shortcuts') showShortcuts();
+      else if (a.kind === 'reopen') void reopenRecent(a, go);
+      else if (a.kind === 'add-model') addModel();
+    },
+    [go, goFromPalette, openSetting, showGettingStarted, showShortcuts, addModel]
+  );
+  const reopen = useCallback(
+    (a: Extract<CommandAction, { kind: 'reopen' }>) => void reopenRecent(a, go),
+    [go]
+  );
+
+  // A study opened in Radiology completes "Open an example study" for the
+  // profile it was opened in (the profile switch closes the study first).
+  useEffect(
+    () =>
+      useAppStore.subscribe((s, prev) => {
+        if (s.volume && !prev.volume) markStepDone('open-example');
+        // As a drawer the side panel covers the viewer: a study that has just
+        // opened is shown by closing it.
+        const opened = s.volume && s.volume.name !== prev.volume?.name;
+        const n = navRef.current;
+        if (opened && layoutRef.current.drawer && n.view === 'radiology' && !n.collapsed.radiology) {
+          collapseReviewPanel();
+          setLayoutNote(LAYOUT_NOTES.panelClosedForStudy);
+          requestAnimationFrame(() => focusWhenReady('main[data-view="radiology"]'));
+        }
+      }),
+    [collapseReviewPanel]
+  );
 
   const view = nav.view;
   const shown = (v: View) => view === v || visited.has(v);
@@ -91,42 +379,89 @@ export function AppShell() {
       </a>
       <TopBar
         view={view}
+        onHome={goHome}
+        onSearch={() => setPaletteOpen(true)}
+        onReview={switchReview}
         context={view === 'radiology' ? <StudyContext /> : undefined}
-        inspector={view === 'radiology' ? { open: inspectorOpen, toggle: () => setInspectorOpen((o) => !o) } : undefined}
+        inspector={isReviewMode(view) ? { open: inspectorOpen, toggle: toggleDetails } : undefined}
       />
-      <StorageNotice />
       <div className="flex min-h-0 flex-1">
-        <Rail nav={nav} onSelect={select} />
-        <div className="flex min-h-0 min-w-0 flex-1">
+        <Rail nav={nav} onSelect={select} alerts={alerts} />
+        {/* `relative`: a hidden Radiology workspace is laid out under the view on screen. */}
+        <div className="relative flex min-h-0 min-w-0 flex-1">
+          {view === 'home' && <Home onRun={runCommand} />}
           <RadiologyWorkspace
             nav={nav}
             hidden={view !== 'radiology'}
-            width={width}
-            onWidth={setWidth}
+            width={layout.drawer ? layout.drawerWidth : layout.panelWidth}
+            maxWidth={layout.maxPanelWidth}
+            onWidth={setPanelWidth}
+            drawer={layout.drawer}
+            onClosePanel={collapseReviewPanel}
             inspectorOpen={inspectorOpen}
+            onCloseDetails={closeDetails}
             onOpenPanel={openRadiology}
             onResultReady={onResultReady}
           />
           {shown('pathology') && (
             <div hidden={view !== 'pathology'} className="flex min-h-0 min-w-0 flex-1">
               <PathologyShell
-                sidebarWidth={width}
-                sidebarCollapsed={nav.collapsed.pathology}
-                onToggleSidebar={togglePathologyPanel}
+                step={nav.panel.pathology ?? 'open'}
+                onStep={openPathology}
+                readyStep={readyPathology}
+                width={layout.panelWidth}
+                onWidth={setPanelWidth}
+                collapsed={nav.collapsed.pathology}
+                inspectorOpen={inspectorOpen}
               />
             </div>
           )}
-          {shown('benchmark') && (
-            <BenchmarkWorkspace nav={nav} hidden={view !== 'benchmark'} onOpenPanel={openBenchmark} />
+          {shown('evaluate') && (
+            <BenchmarkWorkspace
+              nav={nav}
+              hidden={view !== 'evaluate'}
+              onOpenPanel={openEvaluate}
+              onRoute={routeEvaluate}
+              onRemember={rememberEvaluate}
+            />
           )}
-          {shown('models') && (
-            <ModelsWorkspace nav={nav} hidden={view !== 'models'} onOpenPanel={openModels} />
+          {shown('monitor') && (
+            <MonitorWorkspace nav={nav} hidden={view !== 'monitor'} onOpenPanel={openMonitor} />
           )}
-          {view === 'settings' && <SettingsPage onExit={exitSettings} />}
+          {shown('library') && (
+            <LibraryWorkspace nav={nav} hidden={view !== 'library'} onGo={go} />
+          )}
+          {view === 'settings' && (
+            <SettingsPage
+              place={nav.settings}
+              onPlace={openSettings}
+              onOpenSetting={openSetting}
+              onShowShortcuts={showShortcuts}
+              onExit={exitSettings}
+            />
+          )}
         </div>
       </div>
+      {/* Above the status bar: it appears once the storage check answers, and moves nothing in the workspace. */}
+      <StorageNotice />
       <StatusBar />
-      <Toaster />
+      <p role="status" aria-live="polite" data-testid="layout-note" className="sr-only">
+        {layoutNote}
+      </p>
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        onGo={goFromPalette}
+        onSetting={openSetting}
+        onProfiles={openProfilePicker}
+        onGettingStarted={showGettingStarted}
+        onShortcuts={showShortcuts}
+        onReopen={reopen}
+        onAddModel={addModel}
+      />
+      <AddModelSheet />
+      {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
+      <Toaster view={nav.view} />
     </div>
   );
 }

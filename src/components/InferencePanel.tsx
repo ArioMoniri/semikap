@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as Comlink from 'comlink';
 import { Play, Loader2 } from 'lucide-react';
 import { useAppStore } from '../lib/state/store';
@@ -15,6 +15,47 @@ import { geometryToAffine } from '../lib/ohif/geometry';
 import { ensureStudyDisplayed, sourceVolumeFor } from '../lib/ohif/session';
 import { lpsAffineToRas, modelInput } from '../lib/inference/orientation';
 import { watchWorker } from '../lib/diagnostics/crash-log';
+import { useLabelSchemaStore } from '../lib/labels/store';
+import { schemaSegments } from '../lib/labels/schema';
+import { activeList, type LabelList } from '../lib/labels/lists';
+import {
+  applyMapping,
+  describeRows,
+  draftMapping,
+  forgetMapping,
+  leftOutText,
+  loadMapping,
+  mappingApplies,
+  mappingStatus,
+  matchedText,
+  sameRows,
+  saveMapping,
+  suggestMapping,
+  type MappingDraft,
+  type MappingRow,
+  type SavedMapping,
+} from '../lib/labels/mapping';
+import { LabelMappingSheet } from './library/LabelMappingSheet';
+import { OptionsSummary } from './ui/OptionsSummary';
+import { logRun } from '../lib/benchmark/runtime-log';
+import { useBenchmarkStore } from '../lib/state/benchmarkStore';
+import { ensureBundledModel, bundledStudy } from '../lib/fs/bundled-examples';
+import { openLocalFiles } from '../lib/ohif/session';
+import { RUN_MODEL_EVENT } from '../lib/ui/commands';
+import { offlineExplanation } from '../lib/offline/assets';
+import { holdFocus } from '../lib/ui/focus';
+import { getEntry } from '../lib/registry/registry';
+import { modelRunIdentity, modelRunInputs, recordedRun, ttaFor } from '../lib/inference/run-inputs';
+import { Checkbox } from './ui/Input';
+
+/** The mapping a run uses: the rows the reader confirmed, and the list they are for. */
+interface RunMapping {
+  rows: MappingRow[];
+  list: LabelList;
+}
+
+/** Said when a model whose check found problems fails to run. */
+const MODEL_PROBLEMS_FAILED = 'This model could not be started. Library › Details lists the problems found.';
 
 /**
  * Runs the loaded model on the series shown in OHIF and writes the label map
@@ -24,9 +65,15 @@ import { watchWorker } from '../lib/diagnostics/crash-log';
  * local NIfTI / NRRD in its own file order (DICOM / IDC: OHIF's order); an
  * axis code such as RAS reorients first. The output is mapped back onto
  * OHIF's display grid exactly (src/lib/inference/orientation.ts).
+ *
+ * A model of two or more labels under the active label list goes through the
+ * label mapping first (lib/labels/mapping.ts): Run opens the "Match labels"
+ * sheet until a mapping is saved for this model and list, and again when the
+ * saved one is out of date. With no label list, or a one-label model, Run
+ * starts at once.
  */
 interface Props {
-  /** Switches the left panel to the Data tab. */
+  /** Switches the left panel to the Open step. */
   onOpenData?(): void;
 }
 
@@ -37,8 +84,15 @@ export function InferencePanel({ onOpenData }: Props = {}) {
   const setProgress = useAppStore((s) => s.setProgress);
   const setResult = useAppStore((s) => s.setResult);
   const pushError = useAppStore((s) => s.pushError);
+  const backend = useAppStore((s) => s.backend);
+  const profileId = useBenchmarkStore((s) => s.currentProfileId);
 
   const ready = !!volume && !!model && !progress.active;
+  /** Ensembles with mirror TTA: the reader's choice, for the model it was made for (another model starts from its default). */
+  const [ttaChoice, setTtaChoice] = useState<{ hash: string; on: boolean } | null>(null);
+  const ensemble = model?.manifest.ensemble;
+  const tta = ttaFor(ttaChoice, model);
+  const mirrorTta = tta ?? false;
 
   /**
    * Smooth out the progress bar so fast inferences (cached
@@ -68,9 +122,47 @@ export function InferencePanel({ onOpenData }: Props = {}) {
 
   const setRunMeta = useAppStore((s) => s.setRunMeta);
 
-  const handleRun = useCallback(async () => {
+  // The label mapping of this model under the active label list.
+  const list = useLabelSchemaStore((s) => activeList(s.record));
+  const modelLabels = model?.manifest.output.labels;
+  const mappingList = modelLabels && mappingApplies(modelLabels, list) ? list : null;
+  const mappingKey = model && mappingList ? `${profileId ?? ''}|${model.hash}|${mappingList.id}` : null;
+  /** The saved mapping, with the model and list it was read for. */
+  const [saved, setSaved] = useState<{ key: string; mapping: SavedMapping | null } | null>(null);
+  const [sheet, setSheet] = useState<{ action: 'run' | 'save'; draft: MappingDraft; list: LabelList } | null>(null);
+  /** What the last run's mapping left out, in one line. */
+  const [leftOut, setLeftOut] = useState('');
+  const asking = useRef(false);
+
+  /** Read the saved mapping for the loaded model and the active list (kept for the session when there is no profile). */
+  const readSaved = useCallback(
+    async (key: string, modelId: string, listId: string): Promise<SavedMapping | null> => {
+      if (!profileId) return saved?.key === key ? saved.mapping : null;
+      return loadMapping(profileId, modelId, listId);
+    },
+    [profileId, saved]
+  );
+  useEffect(() => {
+    if (!mappingKey || !model || !mappingList || !profileId) return;
+    let live = true;
+    void loadMapping(profileId, model.hash, mappingList.id).then((mapping) => {
+      if (live) setSaved({ key: mappingKey, mapping });
+    });
+    return () => {
+      live = false;
+    };
+  }, [mappingKey, model, mappingList, profileId]);
+  const draft = useMemo(
+    () => (modelLabels && mappingList ? draftMapping(modelLabels, mappingList, saved?.key === mappingKey ? saved.mapping : null) : null),
+    [modelLabels, mappingList, saved, mappingKey]
+  );
+
+  const handleRun = useCallback(async (mapping: RunMapping | null = null) => {
     if (!volume || !model) return;
+    setLeftOut('');
     const startedAt = new Date().toISOString();
+    const t0 = performance.now();
+    let readMs: number | undefined;
     setRunMeta(null);
     setProgress({ active: true, stage: 'starting', fraction: 0 });
     const worker = watchWorker(new Worker(new URL('../workers/inference.worker.ts', import.meta.url), { type: 'module' }), 'inference');
@@ -95,29 +187,53 @@ export function InferencePanel({ onOpenData }: Props = {}) {
         { voxels: source.voxels, dims: source.dims, affineRas: local ? local.affineRas : lpsAffineToRas(geometryToAffine(display)) },
         model.manifest.orientation ?? 'native'
       );
+      readMs = performance.now() - t0;
       const res = await api.run(
         {
           voxels: input.voxels,
           dims: input.dims,
           spacing: input.spacing,
           origin: input.origin,
-          modelBytes: model.bytes,
-          manifest: model.manifest,
+          ...modelRunInputs(model, tta === undefined ? {} : { tta }),
         },
         onProgress
       );
-      setRunMeta({ provider: res.provider, attempted: res.attempted, startedAt });
+      const tRender = performance.now();
       // Model grid → OHIF display grid (a permutation / flip: exact).
       const labels = resampleLabelsToGeometry({ labels: res.mask, dims: res.dims, affineRas: input.affineRas }, display);
-      const segments = segmentSpecsFromManifest(model.manifest, res.labelCounts);
+      // Under a label schema the viewer shows the schema's values, names and
+      // colours; the result kept for scoring stays in the model's own values.
+      // Under a confirmed mapping each list label is filled by the model labels chosen for it.
+      const schema = useLabelSchemaStore.getState().schema;
+      const mapped = mapping ? applyMapping(labels, mapping.rows, mapping.list, model.manifest.output.labels) : null;
+      const onViewer =
+        mapped ??
+        (schema
+          ? schemaSegments(labels, model.manifest.output.labels, schema, model.manifest.output.colors)
+          : { labels, segments: segmentSpecsFromManifest(model.manifest, res.labelCounts) });
       const segmentationId = await ohifBridge.writeLabelmap({
-        labels,
+        labels: onViewer.labels,
         dims: display.dims,
         name: `${model.manifest.name} output`,
-        algorithm: `${model.manifest.name} ${model.manifest.version}`,
-        segments,
+        algorithm: { name: model.manifest.name, version: model.manifest.version },
+        segments: onViewer.segments,
         displaySetInstanceUID: shown.displaySetInstanceUID,
       });
+      const tDone = performance.now();
+      const timings = { readMs, ...res.timings, renderMs: tDone - tRender, totalMs: tDone - t0 };
+      const ran = await recordedRun(model, tta === undefined ? {} : { tta });
+      setRunMeta({ provider: res.provider, attempted: res.attempted, startedAt, timings, model: ran, ...(res.nativeError ? { nativeError: res.nativeError } : {}) });
+      if (profileId) {
+        void logRun(profileId, backend, {
+          at: startedAt,
+          model: { name: ran.name, version: ran.version, sha256: ran.sha256 },
+          ok: true,
+          provider: res.provider,
+          attempted: res.attempted,
+          timings,
+          voxels: input.dims[0] * input.dims[1] * input.dims[2],
+        });
+      }
       setResult({
         mask: Uint8Array.from(labels, (v) => Math.min(v, 255)),
         dims: display.dims,
@@ -127,10 +243,12 @@ export function InferencePanel({ onOpenData }: Props = {}) {
         elapsedMs: res.elapsedMs,
         segmentationId,
       });
+      if (mapped) setLeftOut(leftOutText(mapped.leftOut));
       setProgress({
         active: false,
         stage: 'done',
         fraction: 1,
+        // The provider's own id (wasm, webgpu, webnn, native): e2e/offline-examples.spec.ts matches it.
         message: `on ${res.provider} in ${(res.elapsedMs / 1000).toFixed(1)} s · input ${input.axes}${
           model.manifest.orientation === 'native' || !model.manifest.orientation ? ' (native)' : ''
         }`,
@@ -140,7 +258,24 @@ export function InferencePanel({ onOpenData }: Props = {}) {
       const msg = err.message;
       const stack = err.stack;
       const opts = stack !== undefined ? { stack } : undefined;
-      pushError(`Inference failed: ${msg}`, opts);
+      // Offline before the model runtime (or viewer) was downloaded: one plain sentence.
+      const offline = await offlineExplanation(e);
+      // A model added although its check found problems ("Add anyway"): say so plainly; the provider's error stays under Details.
+      const entry = profileId ? getEntry(profileId, model.hash) : null;
+      const flagged = !!entry && (!entry.validation.ok || entry.validation.errorCount > 0);
+      if (offline) pushError(offline);
+      else if (flagged) pushError(MODEL_PROBLEMS_FAILED, { stack: `Inference failed: ${msg}${stack ? `\n${stack}` : ''}` });
+      else pushError(`Inference failed: ${msg}`, opts);
+      if (profileId) {
+        void logRun(profileId, backend, {
+          at: startedAt,
+          model: await modelRunIdentity(model, tta === undefined ? {} : { tta }),
+          ok: false,
+          error: msg,
+          provider: model.manifest.preferredEP ?? 'auto',
+          timings: { ...(readMs !== undefined ? { readMs } : {}), totalMs: performance.now() - t0 },
+        });
+      }
       setProgress({ active: false, stage: 'error', fraction: 0 });
       void appendAudit({
         kind: 'app-error',
@@ -150,7 +285,82 @@ export function InferencePanel({ onOpenData }: Props = {}) {
     } finally {
       worker.terminate();
     }
-  }, [volume, model, setProgress, setResult, setRunMeta, pushError]);
+  }, [volume, model, tta, setProgress, setResult, setRunMeta, pushError, backend, profileId]);
+
+  /**
+   * Run, through the label mapping when it applies: with a mapping saved for
+   * this model and list the run starts at once; otherwise, or when the saved
+   * one is out of date, the sheet opens first.
+   */
+  const requestRun = useCallback(async () => {
+    if (!volume || !model || asking.current) return;
+    if (!mappingList || !mappingKey) return handleRun();
+    asking.current = true;
+    try {
+      const mapping = await readSaved(mappingKey, model.hash, mappingList.id);
+      setSaved({ key: mappingKey, mapping });
+      const now = draftMapping(model.manifest.output.labels, mappingList, mapping);
+      if (!now.saved || now.stale) setSheet({ action: 'run', draft: now, list: mappingList });
+      else void handleRun({ rows: now.rows, list: mappingList });
+    } finally {
+      asking.current = false;
+    }
+  }, [volume, model, mappingList, mappingKey, readSaved, handleRun]);
+
+  /** The sheet's Run or Save: keep the mapping for this model and list, then run when Run asked. */
+  const confirmMapping = useCallback(
+    async (rows: MappingRow[]) => {
+      if (!sheet || !model) return;
+      const { action, list: forList } = sheet;
+      const key = `${profileId ?? ''}|${model.hash}|${forList.id}`;
+      const mapping: SavedMapping = { rows, model: { ...model.manifest.output.labels }, savedAt: new Date().toISOString() };
+      setSheet(null);
+      if (profileId) {
+        await saveMapping(profileId, model.hash, forList.id, mapping);
+        setSaved({ key, mapping: await loadMapping(profileId, model.hash, forList.id) });
+      } else setSaved({ key, mapping });
+      if (action === 'run') void handleRun({ rows, list: forList });
+    },
+    [sheet, model, profileId, handleRun]
+  );
+
+  /** Reset: forget the saved mapping, so the next run asks again with the automatic matches. */
+  const resetMapping = useCallback(async () => {
+    if (!model || !mappingList || !mappingKey) return;
+    if (profileId) await forgetMapping(profileId, model.hash, mappingList.id);
+    setSaved({ key: mappingKey, mapping: null });
+  }, [model, mappingList, mappingKey, profileId]);
+
+  // "Run the example model" (Examples panel): run once the model it loaded
+  // has reached this panel. Ignored unless a study and a model are there.
+  const [runRequested, setRunRequested] = useState(false);
+  useEffect(() => {
+    const onRun = () => {
+      const s = useAppStore.getState();
+      if (s.volume && s.model && !s.progress.active) setRunRequested(true);
+    };
+    window.addEventListener(RUN_MODEL_EVENT, onRun);
+    return () => window.removeEventListener(RUN_MODEL_EVENT, onRun);
+  }, []);
+  useEffect(() => {
+    if (!runRequested || !ready) return;
+    setRunRequested(false);
+    void requestRun();
+  }, [runRequested, ready, requestRun]);
+
+  // "Try with example data": the example study that comes with the app when
+  // no study is open, and its model when no model is loaded.
+  const runButton = useRef<HTMLButtonElement>(null);
+  const loadExample = useCallback(async () => {
+    if (!useAppStore.getState().volume) {
+      const warnings = await openLocalFiles([await bundledStudy()]);
+      for (const w of warnings) pushError(w, { kind: 'study' });
+      if (!useAppStore.getState().volume) throw new Error('the example scan did not open.');
+    }
+    if (!useAppStore.getState().model) await ensureBundledModel(() => useAppStore.getState().model, useAppStore.getState().setModel);
+    // Opening a study puts focus in the viewer; the next step is Run.
+    holdFocus(() => runButton.current);
+  }, [pushError]);
 
   // Render the smoothed fraction (monotonic, sticky-determinate), not the
   // raw per-stage value, so the bar only fills upward across the run.
@@ -166,17 +376,28 @@ export function InferencePanel({ onOpenData }: Props = {}) {
           actions={
             !volume && onOpenData ? (
               <Button size="sm" onClick={onOpenData}>
-                Open data
+                Open a series
               </Button>
             ) : undefined
           }
+          example={{
+            label: volume ? 'Use the example model' : undefined,
+            onLoad: loadExample,
+            focusTarget: () => runButton.current,
+          }}
         >
           {!volume
-            ? 'Open a series from the Data tab, then load a model below.'
-            : 'Load an ONNX model and its manifest below.'}
+            ? 'Open a series in the Open step, then choose a model above.'
+            : 'Choose a model above, or add one to Library.'}
         </EmptyState>
       ) : (
-        <Button variant="primary" className="w-full" disabled={!ready} onClick={() => void handleRun()}>
+        <Button
+          ref={runButton}
+          variant="primary"
+          className="w-full"
+          disabled={!ready}
+          onClick={() => void requestRun()}
+        >
           {progress.active ? (
             <>
               <Loader2 className="animate-spin" /> Running
@@ -187,6 +408,41 @@ export function InferencePanel({ onOpenData }: Props = {}) {
             </>
           )}
         </Button>
+      )}
+      {model && ensemble && (
+        <p className="text-caption text-muted" data-testid="ensemble-note">
+          Ensemble of {ensemble.members.length} models, averaged on each patch
+          {ensemble.tta === 'mirror' && mirrorTta ? ', each also on 7 mirrored copies' : ''}.
+        </p>
+      )}
+      {model && ensemble?.tta === 'mirror' && (
+        <Checkbox
+          checked={mirrorTta}
+          disabled={progress.active}
+          onChange={(e) => setTtaChoice({ hash: model.hash, on: e.target.checked })}
+          label="Mirror test-time augmentation (slower, usually a little more accurate)"
+          data-testid="ensemble-tta"
+        />
+      )}
+      {volume && model && modelLabels && mappingList && draft && (
+        <MappingOptions
+          draft={draft}
+          list={mappingList}
+          modelLabels={modelLabels}
+          onChange={() => setSheet({ action: 'save', draft, list: mappingList })}
+          onReset={() => void resetMapping()}
+        />
+      )}
+      {sheet && model && (
+        <LabelMappingSheet
+          modelName={model.manifest.name}
+          modelLabels={model.manifest.output.labels}
+          list={sheet.list}
+          draft={sheet.draft}
+          action={sheet.action}
+          onConfirm={(rows) => void confirmMapping(rows)}
+          onClose={() => setSheet(null)}
+        />
       )}
       {/*
         The bar mounts from `showBar` (throttled), not `progress.active`:
@@ -207,11 +463,62 @@ export function InferencePanel({ onOpenData }: Props = {}) {
           Finished {progress.message}
         </InlineMessage>
       )}
+      {finished && leftOut && (
+        <InlineMessage role="note">{leftOut}</InlineMessage>
+      )}
       {volume?.spacingWarning && (
         <InlineMessage tone="warning" role="note">
           {volume.spacingWarning}
         </InlineMessage>
       )}
     </Section>
+  );
+}
+
+/**
+ * The Run options row for the label mapping (Level 2): "Mapping saved", and,
+ * opened, what it does with a button that opens the sheet. "Defaults" while
+ * the mapping is the automatic one; Reset forgets a saved mapping that differs.
+ * The row is titled "Mapping" rather than "Options": the Run panel is narrow,
+ * and "Options · Mapping: saved" is cut short beside "Changed" and Reset.
+ */
+function MappingOptions({
+  draft,
+  list,
+  modelLabels,
+  onChange,
+  onReset,
+}: {
+  draft: MappingDraft;
+  list: LabelList;
+  modelLabels: Readonly<Record<number, string>>;
+  onChange(): void;
+  onReset(): void;
+}) {
+  const status = mappingStatus(draft);
+  const automatic = !draft.saved || (!draft.stale && sameRows(draft.rows, suggestMapping(modelLabels, list).rows));
+  const what =
+    status === 'saved'
+      ? `${list.schema.name}: ${describeRows(draft.rows)}.`
+      : status === 'out of date'
+        ? 'Out of date: the label list or the model changed since this was saved.'
+        : `${matchedText(draft)} to ${list.schema.name}. You check it when you run.`;
+  return (
+    <OptionsSummary
+      id="review.run.mapping"
+      title="Mapping"
+      // The row has room for one short word beside the tag and Reset, so an
+      // out-of-date mapping is named by the tag itself.
+      settings={[{ label: 'Mapping', value: automatic ? 'automatic' : status, defaultValue: 'automatic', text: status === 'out of date' ? '' : status }]}
+      stateLabel={status === 'out of date' ? 'Out of date' : undefined}
+      onReset={onReset}
+    >
+      <div className="flex items-start justify-between gap-2" data-testid="mapping-options">
+        <p className="min-w-0 text-body-sm text-muted">{what}</p>
+        <Button size="xs" onClick={onChange}>
+          {status === 'saved' ? 'Change' : 'Check now'}
+        </Button>
+      </div>
+    </OptionsSummary>
   );
 }

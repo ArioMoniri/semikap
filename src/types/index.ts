@@ -49,12 +49,28 @@ export type Orientation = 'native' | 'RAS' | 'LPS' | (string & {});
 export type NormalizationSpec =
   | { type: 'window'; level: number; width: number }
   | { type: 'zscore'; mean: number; std: number }
+  /** Per-volume z-score (nnU-Net ZScoreNormalization): the volume's own mean and standard deviation, after an optional clip. */
+  | { type: 'zscore_volume'; clip?: [number, number] }
   | { type: 'minmax'; min: number; max: number }
   | { type: 'none' };
 
+/**
+ * What a sliding-window model's patch holds past the edge of a volume smaller
+ * than the patch: a constant in the model's input space (after normalisation;
+ * the default is 0, as MONAI and nnU-Net pad), or a copy of the nearest voxel
+ * ("edge"). See src/lib/inference/sliding-window.ts and docs/MODEL_LOADING.md.
+ */
+export type PaddingSpec = { mode: 'constant'; value: number } | { mode: 'edge' };
+
 export type InferenceSpec =
   | { type: 'whole' }
-  | { type: 'sliding_window'; patch: [number, number, number]; overlap: number };
+  | {
+      type: 'sliding_window';
+      patch: [number, number, number];
+      overlap: number;
+      /** Absent: the constant 0. */
+      padding?: PaddingSpec;
+    };
 
 /** Test-time augmentation. Phase 5: only horizontal-axis flip-and-average. */
 export interface TtaSpec {
@@ -96,6 +112,35 @@ export interface ModelManifest {
   tta?: TtaSpec;
   /** Optional SHA-256 of the .onnx file for verification. */
   sha256?: string;
+  /**
+   * Present on ensemble manifests (e.g. the 5-fold nnU-Net of the model catalogue). An
+   * ensemble has no network of its own: every member is a separate ONNX file sharing this
+   * manifest's preprocessing, inference and output settings.
+   */
+  ensemble?: EnsembleSpec;
+}
+
+/**
+ * How ensemble members are combined on each sliding-window patch before the Gaussian blend:
+ * 'logit-mean' averages the raw outputs (as nnUNetv2_predict does), 'softmax-mean' the
+ * per-member (and per-mirror) softmax probabilities.
+ */
+export type EnsembleAggregation = 'softmax-mean' | 'logit-mean';
+
+export interface EnsembleMember {
+  /** Model id; its ONNX file is `<id>.onnx` unless `file` says otherwise. */
+  id: string;
+  /** File name, when it differs from `<id>.onnx`. */
+  file?: string;
+  /** SHA-256 of the member's ONNX file (lower-case hex), checked before it is loaded. */
+  sha256: string;
+}
+
+export interface EnsembleSpec {
+  members: EnsembleMember[];
+  aggregation: EnsembleAggregation;
+  /** 'mirror': flip over every subset of the 3 axes (8 variants), flip each output back, average. */
+  tta?: 'mirror';
 }
 
 export interface VolumeMetadata {
@@ -159,6 +204,7 @@ export type {
   PathologyRunOutput,
   PickedSlide,
   SlideDisplayWindow,
+  SlideFile,
   SlideMetadata,
   TileBitmap,
   TileLoader,

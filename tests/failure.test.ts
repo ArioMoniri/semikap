@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { SegMetrics } from '../src/lib/metrics/segmentation';
 import type { BenchmarkRecord } from '../src/lib/benchmark/types';
 import { classifyFailure, summarizeFailures } from '../src/lib/benchmark/failure';
+import { segRowsToRecords } from '../src/lib/benchmark/import-records';
 
 /** Build a full SegMetrics with overridable fields. */
 function seg(partial: Partial<SegMetrics> & { label: string }): SegMetrics {
@@ -87,10 +88,23 @@ describe('classifyFailure', () => {
     expect(classifyFailure(noSeg).kind).toBe('none');
   });
 
-  it('treats absent voxel counts as 0 (empty-prediction)', () => {
+  it('treats a missing voxel count as unknown, not as an empty prediction', () => {
     const bare = { label: 'x', dice: 0.5, iou: 0.4, hd95Mm: 2 } as unknown as SegMetrics;
-    const r = rec('r8', [bare]);
-    expect(classifyFailure(r).kind).toBe('empty-prediction');
+    expect(classifyFailure(rec('r8', [bare])).kind).toBe('none');
+    // NaN when imported, null once stored and read back.
+    expect(classifyFailure(rec('r8n', [seg({ label: 'x', predVoxels: NaN, refVoxels: NaN })])).kind).toBe('none');
+    const stored = JSON.parse(JSON.stringify(rec('r8s', [seg({ label: 'x', predVoxels: NaN, refVoxels: NaN })]))) as BenchmarkRecord;
+    expect(stored.segmentation![0]!.predVoxels).toBeNull();
+    expect(classifyFailure(stored).kind).toBe('none');
+    // Without counts, a Dice of 0 on every label is still an empty prediction.
+    expect(classifyFailure(rec('r8z', [seg({ label: 'x', predVoxels: NaN, refVoxels: NaN, dice: 0 })])).kind).toBe('empty-prediction');
+  });
+
+  it('imported results, after a reload, are not failures (review of PR #90)', () => {
+    const rows = Array.from({ length: 96 }, (_, i) => ({ model: i % 2 ? 'A' : 'B', caseId: `c${i >> 1}`, dice: 0.8 }));
+    const records = segRowsToRecords(rows, { profileId: 'p1', appVersion: '0', importId: 'x' });
+    const reloaded = JSON.parse(JSON.stringify(records)) as BenchmarkRecord[];
+    for (const set of [records, reloaded]) expect(summarizeFailures(set)).toMatchObject({ total: 96, failed: 0 });
   });
 
   it('prioritizes empty-prediction over a NaN metric', () => {

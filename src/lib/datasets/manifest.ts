@@ -57,6 +57,35 @@ export interface CaseManifest {
   /** Whether a usable ground truth is present for this case. */
   groundTruthAvailable: boolean;
   notes?: string;
+  /** Scanner manufacturer (DICOM 0008,0070). */
+  manufacturer?: string;
+  /** Scanner model name (DICOM 0008,1090). */
+  modelName?: string;
+  /** Slice thickness in mm (DICOM 0018,0050). */
+  sliceThicknessMm?: number;
+  /** Image size [columns, rows, slices]. */
+  dims?: [number, number, number];
+  /** Number of DICOM instances (files) in the series. */
+  instanceCount?: number;
+  sex?: 'M' | 'F' | 'O';
+  ageYears?: number;
+  /** De-identification status read from the headers. */
+  deidentification?: CaseDeidentification;
+}
+
+export type DeidentificationStatus = 'de-identified' | 'identifiable' | 'unknown';
+
+export interface CaseDeidentification {
+  /**
+   * `de-identified`: every instance says Patient Identity Removed = YES.
+   * `identifiable`: not flagged as de-identified and identifying attributes
+   * carry values. `unknown`: neither.
+   */
+  status: DeidentificationStatus;
+  /** De-identification Method (0012,0063), when present. */
+  method?: string;
+  /** Names (never values) of identifying attributes that carry a value. */
+  identifyingFields: string[];
 }
 
 export interface DatasetManifest {
@@ -168,6 +197,31 @@ function parseCase(
     if (typeof c.notes !== 'string') throw new Error(`Case "${caseId}" notes must be a string.`);
     out.notes = c.notes;
   }
+  for (const key of ['manufacturer', 'modelName'] as const) {
+    if (c[key] === undefined) continue;
+    if (typeof c[key] !== 'string') throw new Error(`Case "${caseId}" ${key} must be a string.`);
+    out[key] = c[key];
+  }
+  for (const key of ['sliceThicknessMm', 'instanceCount', 'ageYears'] as const) {
+    if (c[key] === undefined) continue;
+    const v = c[key];
+    if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) {
+      throw new Error(`Case "${caseId}" ${key} must be a non-negative number.`);
+    }
+    out[key] = v;
+  }
+  if (c.dims !== undefined) {
+    const d = c.dims;
+    if (!Array.isArray(d) || d.length !== 3 || !d.every((n) => Number.isInteger(n) && (n as number) >= 0)) {
+      throw new Error(`Case "${caseId}" dims must be three non-negative integers.`);
+    }
+    out.dims = [d[0], d[1], d[2]] as [number, number, number];
+  }
+  if (c.sex !== undefined) {
+    if (c.sex !== 'M' && c.sex !== 'F' && c.sex !== 'O') throw new Error(`Case "${caseId}" sex must be M, F or O.`);
+    out.sex = c.sex;
+  }
+  if (c.deidentification !== undefined) out.deidentification = parseDeid(c.deidentification, caseId);
 
   // Derive/validate groundTruthAvailable against the task.
   const hasRef =
@@ -184,6 +238,26 @@ function parseCase(
   }
 
   return out;
+}
+
+function parseDeid(raw: unknown, caseId: string): CaseDeidentification {
+  const d = raw as Record<string, unknown> | null;
+  const statuses: DeidentificationStatus[] = ['de-identified', 'identifiable', 'unknown'];
+  if (typeof d !== 'object' || d === null || !statuses.includes(d.status as DeidentificationStatus)) {
+    throw new Error(`Case "${caseId}" deidentification.status must be one of ${statuses.join('|')}.`);
+  }
+  const fields = d.identifyingFields ?? [];
+  if (!Array.isArray(fields) || !fields.every((f) => typeof f === 'string')) {
+    throw new Error(`Case "${caseId}" deidentification.identifyingFields must be a list of names.`);
+  }
+  if (d.method !== undefined && typeof d.method !== 'string') {
+    throw new Error(`Case "${caseId}" deidentification.method must be a string.`);
+  }
+  return {
+    status: d.status as DeidentificationStatus,
+    ...(typeof d.method === 'string' ? { method: d.method } : {}),
+    identifyingFields: fields as string[],
+  };
 }
 
 export interface DatasetCompleteness {

@@ -1,0 +1,123 @@
+name: Publish release (mark latest)
+
+# The human step of a release. tauri-release.yml leaves the release public but not latest, with
+# latest.json attached; installed apps are offered it only once this marks it latest.
+# Run by hand: Actions → Publish release (mark latest) → Run workflow, with "Use workflow from"
+# set to the tag (not a branch) and `confirm` set to the same tag.
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'The tag picked under "Use workflow from", typed again (e.g. v0.17.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+# Shared with tag-release.yml, tauri-release.yml and the notes backfill. GitHub keeps at most
+# one run waiting per group: a newer waiting run cancels an older waiting one, so a publish that
+# is still waiting can be cancelled by a build or backfill queued after it. Re-run it then.
+concurrency:
+  group: tauri-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Until the owner creates the `release` environment with a required reviewer and a `v*` tag
+    # rule, GitHub makes an unprotected one; the typed confirmation is the gate that holds today.
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # The repo's Python scripts only run in steps without a token (clean env, no git credentials).
+      - name: Check tag, confirmation and branch
+        env:
+          REF: ${{ github.ref }}
+          TAG: ${{ github.ref_name }}
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          [[ "$REF" == refs/tags/v* ]] || { echo "::error::run this on the release tag (Use workflow from), not $REF"; exit 1; }
+          [ "$CONFIRM" = "$TAG" ] || { echo "::error::confirm is '$CONFIRM', not the tag $TAG"; exit 1; }
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/claude/modest-meitner-wf8k6h 2>/dev/null &&
+             ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main 2>/dev/null; then
+            echo "::error::$TAG ($GITHUB_SHA) is not on claude/modest-meitner-wf8k6h or main"; exit 1
+          fi
+
+      - name: Read the release list
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: gh api --paginate "repos/$REPO/releases?per_page=100" | jq -s 'add // []' > /tmp/rels.json
+
+      # Version files equal the tag; the tag is the highest published release, with exactly one
+      # published release, which has latest.json.
+      - name: Check the release
+        id: rel
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          RELEASE_ID=$(env -i PATH="$PATH" python3 -I -B scripts/release/release_guard.py promote --tag "$TAG" --releases /tmp/rels.json) ||
+            { echo "$RELEASE_ID"; exit 1; }
+          [[ "$RELEASE_ID" =~ ^[0-9]+$ ]] || { echo "::error::unexpected release id '$RELEASE_ID'"; exit 1; }
+          echo "release_id=$RELEASE_ID" >> "$GITHUB_OUTPUT"
+          # Only vX.Y.Z drafts below or at this version, other than this tag: never a draft
+          # someone made by hand for another kind of release.
+          env -i PATH="$PATH" python3 -I -B scripts/release/release_guard.py stale-drafts --tag "$TAG" --releases /tmp/rels.json > /tmp/stale.txt
+
+      - name: Download latest.json and the asset list
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+          RELEASE_ID: ${{ steps.rel.outputs.release_id }}
+        run: |
+          gh api --paginate "repos/$REPO/releases/$RELEASE_ID/assets?per_page=100" | jq -s 'add // []' > /tmp/assets.json
+          LATEST_ID=$(jq -r '[.[] | select(.name=="latest.json")][0].id // empty' /tmp/assets.json)
+          [ -n "$LATEST_ID" ] || { echo "::error::$TAG has no latest.json"; exit 1; }
+          gh api "repos/$REPO/releases/assets/$LATEST_ID" -H "Accept: application/octet-stream" > /tmp/latest.json
+
+      - name: Check latest.json, write the notes
+        env:
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          env -i PATH="$PATH" python3 -I -B scripts/release/release_guard.py latest-json --tag "$TAG" --repo "$REPO" --latest /tmp/latest.json --assets /tmp/assets.json
+          env -i PATH="$PATH" python3 -I -B scripts/release/release_notes.py --tag "$TAG" --repo "$REPO" --assets /tmp/assets.json --max-chars 125000 > /tmp/body.md
+
+      - name: Mark latest, delete stale drafts
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          RELEASE_ID: ${{ steps.rel.outputs.release_id }}
+        run: |
+          # Files written by a step that ran repo scripts are data: every id is checked again
+          # against the API before anything is changed.
+          SEMVER='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          [[ "$RELEASE_ID" =~ ^[0-9]+$ ]] || { echo "::error::bad release id '$RELEASE_ID'"; exit 1; }
+          [ "$(gh api "repos/$REPO/releases/$RELEASE_ID" --jq '"\(.draft) \(.tag_name)"')" = "false $TAG" ] ||
+            { echo "::error::release $RELEASE_ID is not the published release of $TAG"; exit 1; }
+          while read -r id tag; do
+            [[ "$id" =~ ^[0-9]+$ ]] || { echo "::error::bad id '$id'"; exit 1; }
+            r=$(gh api "repos/$REPO/releases/$id" --jq '"\(.draft) \(.tag_name)"')
+            t=${r#* }
+            [[ "$r" == "true "* && "$t" =~ $SEMVER && "$t" != "$TAG" ]] && [ "$(printf '%s\n%s\n' "${t#v}" "${TAG#v}" | sort -V | tail -1)" = "${TAG#v}" ] ||
+              { echo "::error::$id ($t) is not a stale vX.Y.Z draft"; exit 1; }
+          done < /tmp/stale.txt
+          gh api -X PATCH "repos/$REPO/releases/$RELEASE_ID" -F draft=false -f make_latest=true -F body=@/tmp/body.md --jq '.html_url'
+          while read -r id tag; do
+            echo "deleting stale draft $id ($tag)"
+            gh api -X DELETE "repos/$REPO/releases/$id"
+          done < /tmp/stale.txt

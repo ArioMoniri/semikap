@@ -1,0 +1,16 @@
+{
+  "name": "Example model: threshold demo",
+  "version": "1.0.0",
+  "license": "CC0-1.0",
+  "modality": "CT",
+  "spacing": [3.5, 3.5, 4.5],
+  "orientation": "native",
+  "normalization": { "type": "window", "level": 150, "width": 100 },
+  "inference": { "type": "sliding_window", "patch": [64, 64, 64], "overlap": 0.25 },
+  "output": {
+    "type": "segmentation",
+    "labels": { "0": "background", "1": "over_150_HU" },
+    "colors": { "1": "#f59e0b" }
+  },
+  "sha256": "68db998884ab5884200d9d21cde7feb36fb07aa3595daff336f2a37b35d8376f"
+}

@@ -1,0 +1,165 @@
+name: Desktop build check
+
+# Compiles the desktop app for every release target and runs the Rust tests, without
+# packaging, signing or publishing, so build problems surface in the pull request instead of
+# at release time. Both cargo commands use the release features (`--no-default-features
+# --features custom-protocol,ort-static`): ONNX Runtime linked in statically, as shipped, so
+# the native-runtime tests run against the library users get (issue #192, S4).
+#
+# On Linux it also runs tests/native-ort-parity.test.ts: the app's sliding window with the
+# native runtime against onnxruntime-web (WASM) on the repo's real CT images, mask for mask.
+#
+# Run by hand with `bundle` ticked, it also runs the real `tauri build` with the updater config
+# on each target, signed with a key generated in the job (no secrets), and checks that the four
+# updater bundles and their .sig files have the names the release workflow expects.
+on:
+  pull_request:
+    paths:
+      - 'src-tauri/**'
+      - '.github/workflows/desktop-build-check.yml'
+      - 'src/lib/inference/**'
+      - 'tests/native-ort-parity.test.ts'
+  workflow_dispatch:
+    inputs:
+      bundle:
+        description: 'Also bundle (tauri build, throwaway signing key) and check the updater bundle names'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-build-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: macos-latest, target: aarch64-apple-darwin }
+          - { platform: macos-latest, target: x86_64-apple-darwin }
+          - { platform: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
+          - { platform: windows-latest, target: x86_64-pc-windows-msvc }
+    runs-on: ${{ matrix.platform }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: check-${{ runner.os }}-${{ matrix.target }}-cargo-${{ hashFiles('src-tauri/Cargo.lock') }}
+          restore-keys: check-${{ runner.os }}-${{ matrix.target }}-cargo-
+      - name: Linux system dependencies
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+      - name: Frontend placeholder dist (tauri needs frontendDist to exist)
+        shell: bash
+        run: mkdir -p dist && echo '<!doctype html><title>check</title>' > dist/index.html
+      - name: Build (release profile and features, as shipped)
+        shell: bash
+        working-directory: src-tauri
+        run: cargo build --release --locked --target ${{ matrix.target }} --no-default-features --features custom-protocol,ort-static
+      # The x86_64 macOS binary is cross-compiled on an arm64 runner and is not run.
+      - name: Rust tests (native ONNX Runtime included)
+        if: matrix.target != 'x86_64-apple-darwin'
+        shell: bash
+        working-directory: src-tauri
+        run: cargo test --release --locked --target ${{ matrix.target }} --no-default-features --features custom-protocol,ort-static
+      - uses: actions/setup-node@v4
+        if: matrix.platform == 'ubuntu-22.04'
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - name: Native and WASM masks agree on real images
+        if: matrix.platform == 'ubuntu-22.04'
+        shell: bash
+        env:
+          TAMIAS_ORT_HARNESS: src-tauri/target/${{ matrix.target }}/release/examples/ort_stdio
+        run: |
+          set -euo pipefail
+          (cd src-tauri && cargo build --release --locked --target ${{ matrix.target }} --example ort_stdio --no-default-features --features custom-protocol,ort-static)
+          npm ci --no-audit --no-fund
+          npx vitest run tests/native-ort-parity.test.ts
+
+  bundle:
+    if: github.event_name == 'workflow_dispatch' && inputs.bundle
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: macos-latest, target: aarch64-apple-darwin, updater: 'macos/{p}.app.tar.gz' }
+          - { platform: macos-latest, target: x86_64-apple-darwin, updater: 'macos/{p}.app.tar.gz' }
+          - { platform: ubuntu-22.04, target: x86_64-unknown-linux-gnu, updater: 'appimage/{p}_{v}_amd64.AppImage' }
+          - { platform: windows-latest, target: x86_64-pc-windows-msvc, updater: 'nsis/{p}_{v}_x64-setup.exe' }
+    runs-on: ${{ matrix.platform }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: check-${{ runner.os }}-${{ matrix.target }}-cargo-${{ hashFiles('src-tauri/Cargo.lock') }}
+          restore-keys: check-${{ runner.os }}-${{ matrix.target }}-cargo-
+      - name: Linux system dependencies
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+      - run: npm ci --no-audit --no-fund
+      - name: Throwaway updater signing key (never used for a release)
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx tauri signer generate --ci -p throwaway -w "$RUNNER_TEMP/throwaway.key"
+          {
+            echo "TAURI_SIGNING_PRIVATE_KEY<<KEY_EOF"
+            cat "$RUNNER_TEMP/throwaway.key"
+            echo ""
+            echo "KEY_EOF"
+            echo "TAURI_SIGNING_PRIVATE_KEY_PASSWORD=throwaway"
+          } >> "$GITHUB_ENV"
+      - name: Bundle as the release does (unsigned for Apple)
+        shell: bash
+        run: npx tauri build --target ${{ matrix.target }} --config src-tauri/tauri.updater.conf.json --features custom-protocol,ort-static -- --no-default-features
+      # tauri-action later uploads the macOS bundle as <p>_aarch64 / <p>_x64.app.tar.gz;
+      # the AppImage and NSIS names are uploaded as built.
+      - name: Check the updater bundle and its .sig
+        shell: bash
+        env:
+          UPDATER: ${{ matrix.updater }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          P=$(jq -r .productName src-tauri/tauri.conf.json)
+          V=$(jq -r .version src-tauri/tauri.conf.json)
+          F="src-tauri/target/$TARGET/release/bundle/${UPDATER//\{p\}/$P}"
+          F="${F//\{v\}/$V}"
+          ls -la "$(dirname "$F")"
+          [ -s "$F" ] || { echo "::error::missing updater bundle $F"; exit 1; }
+          [ -s "$F.sig" ] || { echo "::error::missing signature $F.sig"; exit 1; }
+          echo "ok: $F and $F.sig"

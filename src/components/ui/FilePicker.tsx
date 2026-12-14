@@ -5,10 +5,12 @@ import { Button } from './Button';
 
 /**
  * File picker (spec 5.2): a visible label, a "Choose file…" button, the
- * chosen file's name (or a muted "No file chosen") and help text. The native
+ * chosen file's name (before one is picked, "No file chosen" for screen
+ * readers only) and help text. The native
  * <input type="file"> is visually hidden and out of the tab order; it keeps
  * its label (so tests and assistive tech can still reach it by name) and is
  * reset after every change, so choosing the same file again re-reads it.
+ * The wrapper is positioned so the hidden input stays inside it.
  */
 export function FilePicker({
   label,
@@ -24,6 +26,8 @@ export function FilePicker({
   className,
   testId,
   chosen,
+  reopen,
+  actions,
 }: {
   /** Visible field label. */
   label: ReactNode;
@@ -44,6 +48,10 @@ export function FilePicker({
   testId?: string;
   /** Override the shown file name, e.g. null after the parent clears its state. */
   chosen?: string | null;
+  /** `data-reopen` on the button, so a palette command can focus it. */
+  reopen?: string;
+  /** More buttons on the button's line (such as "Load example"), above the help text. */
+  actions?: ReactNode;
 }) {
   const ids = { input: useId(), label: useId(), status: useId(), help: useId() };
   const input = useRef<HTMLInputElement>(null);
@@ -53,7 +61,10 @@ export function FilePicker({
   const folderAttrs = (directory ? { webkitdirectory: '', directory: '' } : {}) as InputHTMLAttributes<HTMLInputElement>;
 
   return (
-    <div className={cn('flex min-w-0 flex-col gap-1', className)}>
+    // `relative` contains the visually hidden (position: absolute) input. Without
+    // a positioned ancestor it is placed against the page, below the fold of
+    // a scrolled panel, and makes the whole document scrollable (#58).
+    <div className={cn('relative flex min-w-0 flex-col gap-1', className)}>
       <label htmlFor={ids.input} id={ids.label} className={hideLabel ? 'sr-only' : 'text-body-sm text-muted'}>
         {label}
       </label>
@@ -85,6 +96,7 @@ export function FilePicker({
       <div className="flex min-w-0 items-center gap-2">
         <Button
           disabled={disabled}
+          data-reopen={reopen}
           onClick={() => input.current?.click()}
           aria-describedby={[ids.label, ids.status, help ? ids.help : ''].filter(Boolean).join(' ')}
         >
@@ -93,11 +105,14 @@ export function FilePicker({
         </Button>
         <span
           id={ids.status}
-          className={cn('min-w-0 truncate text-body-sm', shown ? 'text-fg' : 'text-subtle')}
+          // Until a file is picked the status is for screen readers only: a visible
+          // "No file chosen" beside every import button is noise.
+          className={cn('min-w-0 truncate text-body-sm', shown ? 'text-fg' : 'sr-only')}
           title={shown ?? undefined}
         >
           {shown ?? (directory ? 'No folder chosen' : 'No file chosen')}
         </span>
+        {actions}
       </div>
       {help && (
         <span id={ids.help} className="text-caption text-subtle">

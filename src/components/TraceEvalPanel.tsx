@@ -11,7 +11,7 @@
  * Files are parsed on this device. Schema and formulas: docs/EVALUATION.md.
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useBenchmarkStore } from '../lib/state/benchmarkStore';
 import { loadTraceFiles, saveTraceFiles } from '../lib/state/profile-data';
 import { Trash2 } from 'lucide-react';
@@ -26,9 +26,13 @@ import {
   type Verdict,
 } from '../lib/eval/trace';
 import { Button } from './ui/Button';
+import { EmptyState } from './ui/EmptyState';
+import { exampleTraceFile, traceTemplate } from '../lib/ui/templates';
 import { FilePicker } from './ui/FilePicker';
 import { Field, Input, Select } from './ui/Input';
 import { count } from '../lib/ui/format';
+import { DOCS_BASE } from '../lib/ui/glossary';
+import { ExternalLink } from './ExternalLink';
 
 const VERDICT_LABEL: Record<Verdict, string> = {
   ok: 'Acceptable',
@@ -141,8 +145,20 @@ function EncounterCard({ fix }: { fix: EncounterFix }) {
   );
 }
 
-export function TraceEvalPanel() {
-  const [files, setFiles] = useState<LoadedFile[]>([]);
+/**
+ * Agent traces: import, score and find the cheapest fix. With `bound` (a
+ * saved agent work-ups comparison), only that comparison's trace files and
+ * models are scored, and nothing is imported or cleared here.
+ */
+export function TraceEvalPanel({ bound }: { bound?: { files: readonly string[]; models: readonly string[] } } = {}) {
+  const [allFiles, setFiles] = useState<LoadedFile[]>([]);
+  const files = useMemo(() => {
+    if (!bound) return allFiles;
+    const keep = new Set(bound.models);
+    return allFiles
+      .filter((f) => bound.files.includes(f.key))
+      .map((f) => ({ ...f, traces: f.traces.filter((t) => keep.has(t.modelId)) }));
+  }, [allFiles, bound]);
   const [errors, setErrors] = useState<FileError[]>([]);
   const [model, setModel] = useState('');
   const [beta, setBeta] = useState(0.25);
@@ -151,12 +167,14 @@ export function TraceEvalPanel() {
   const [decay, setDecay] = useState(0.85);
   const [ratio, setRatio] = useState(0);
   const profileId = useBenchmarkStore((s) => s.currentProfileId);
+  const [restored, setRestored] = useState(false);
   // Restore this profile's imported traces (IndexedDB); an import made meanwhile wins.
   useEffect(() => {
     let cancelled = false;
     if (profileId) {
       void loadTraceFiles<Trace>(profileId).then((saved) => {
         if (!cancelled && saved.length > 0) setFiles((cur) => (cur.length ? cur : saved));
+        if (!cancelled) setRestored(true);
       });
     }
     return () => {
@@ -167,7 +185,7 @@ export function TraceEvalPanel() {
   async function onFiles(list: File[]) {
     if (list.length === 0) return;
     const errs: FileError[] = [];
-    const next = new Map(files.map((f) => [f.key, f]));
+    const next = new Map(allFiles.map((f) => [f.key, f]));
     for (const file of Array.from(list)) {
       // Two different files can share a name; re-importing the identical file replaces it.
       const key = `${file.name}|${file.size}|${file.lastModified}`;
@@ -186,6 +204,13 @@ export function TraceEvalPanel() {
     setErrors(errs);
   }
 
+  /** "8 traces from 1 file": focus lands here after the example loads. */
+  const loadedHeading = useRef<HTMLSpanElement>(null);
+  async function onExample() {
+    const ex = await exampleTraceFile();
+    await onFiles([new File([ex.text], ex.name, { type: 'application/json' })]);
+  }
+
   const traces = useMemo(() => files.flatMap((f) => f.traces), [files]);
   const models = useMemo(() => [...new Set(traces.map((t) => t.modelId))].sort(), [traces]);
   const fixes = useMemo(
@@ -198,17 +223,20 @@ export function TraceEvalPanel() {
   return (
     <section className="space-y-2 text-body-sm" aria-label="Diagnostic trace evaluation">
       <div className="text-muted">
-        Score a model&apos;s work-up step by step (tamias.trace.v1 JSON): each step against its acceptable answer,
-        test choices by value of information, plus coherence and calibration. Runs under prompt variants, retrieval
-        and correct upstream inputs show the cheapest fix for each failing step.
+        Score each step of a model&apos;s work-up against its acceptable answer and find the cheapest fix.{' '}
+        <ExternalLink href={`${DOCS_BASE}EVALUATION.md#3-step-level-scoring-of-diagnostic-traces`} className="text-accent hover:underline">
+          Learn more
+        </ExternalLink>
       </div>
-      <FilePicker
-        label="Trace files (.json)"
-        inputLabel="Trace files"
-        multiple
-        accept=".json,application/json"
-        onFiles={(f) => void onFiles(f)}
-      />
+      {!bound && (
+        <FilePicker
+          label="Trace files (.json)"
+          inputLabel="Trace files"
+          multiple
+          accept=".json,application/json"
+          onFiles={(f) => void onFiles(f)}
+        />
+      )}
       {errors.length > 0 && (
         <ul className="space-y-0.5 text-danger" aria-label="Trace import errors">
           {errors.map((e, i) => (
@@ -226,27 +254,44 @@ export function TraceEvalPanel() {
         </ul>
       )}
 
-      {files.length === 0 ? (
-        <div className="text-subtle">
-          No traces loaded. Import a trace file; examples/traces/pe-workup.json in the repository shows the format.
-        </div>
+      {bound && traces.length === 0 ? (
+        restored ? (
+          <EmptyState compact title="This comparison's traces were removed">
+            Its trace files are no longer in this profile. Import them again under Agent traces, or delete the comparison.
+          </EmptyState>
+        ) : (
+          <p className="text-body text-muted" role="status">
+            Reading the traces…
+          </p>
+        )
+      ) : files.length === 0 ? (
+        <EmptyState
+          compact
+          title="Score an agent's step-by-step work-up"
+          example={{ label: 'Use the example work-up', onLoad: onExample, focusTarget: () => loadedHeading.current }}
+          template={{ file: traceTemplate }}
+        >
+          No traces loaded. Import trace files to score each step and find the cheapest fix for each failure.
+        </EmptyState>
       ) : (
         <>
           <div className="flex flex-wrap items-center gap-2 text-muted">
-            <span>
+            <span ref={loadedHeading} tabIndex={-1}>
               {count(traces.length, 'trace')} from {count(files.length, 'file')}
             </span>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => {
-                setFiles([]);
-                setErrors([]);
-                if (profileId) void saveTraceFiles(profileId, []);
-              }}
-            >
-              <Trash2 className="h-3 w-3" /> Clear
-            </Button>
+            {!bound && (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setFiles([]);
+                  setErrors([]);
+                  if (profileId) void saveTraceFiles(profileId, []);
+                }}
+              >
+                <Trash2 className="h-3 w-3" /> Clear
+              </Button>
+            )}
           </div>
           <div
             className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(10rem,1fr))]"

@@ -40,6 +40,22 @@
   --data-5: 240 228 66; /* #F0E442 */
   --data-6: 224 112 58; /* #E0703A */
   --data-ref: 163 161 176; /* #A3A1B0: reference lines, treat-all, limits */
+  /*
+   * Heat-grid ramp: one hue (the hue of --data-1), five steps from low to
+   * high. On the dark theme low values sit near the surface and high values
+   * are bright. --ramp-ink-N is the text colour printed on step N, the one of
+   * the two inks with the higher contrast (4.5:1 or more; tests/plot-kit.test.tsx).
+   */
+  --ramp-1: 23 55 88; /* #173758 */
+  --ramp-2: 32 82 130; /* #205282 */
+  --ramp-3: 36 112 173; /* #2470AD */
+  --ramp-4: 74 157 217; /* #4A9DD9 */
+  --ramp-5: 131 198 245; /* #83C6F5 */
+  --ramp-ink-1: 255 255 255;
+  --ramp-ink-2: 255 255 255;
+  --ramp-ink-3: 255 255 255;
+  --ramp-ink-4: 5 6 21;
+  --ramp-ink-5: 5 6 21;
   --shadow-overlay: 0 8px 24px rgba(0, 0, 0, 0.45);
   color-scheme: dark;
 }
@@ -73,6 +89,17 @@ html.light {
   --data-5: 122 106 0; /* #7A6A00 */
   --data-6: 196 68 27; /* #C4441B */
   --data-ref: 107 114 128; /* #6B7280 */
+  /* The same hue; on the light theme low values are pale and high values dark. */
+  --ramp-1: 185 217 243; /* #B9D9F3 */
+  --ramp-2: 133 187 231; /* #85BBE7 */
+  --ramp-3: 79 153 212; /* #4F99D4 */
+  --ramp-4: 13 109 178; /* #0D6DB2 */
+  --ramp-5: 12 74 125; /* #0C4A7D */
+  --ramp-ink-1: 20 22 31;
+  --ramp-ink-2: 20 22 31;
+  --ramp-ink-3: 20 22 31;
+  --ramp-ink-4: 255 255 255;
+  --ramp-ink-5: 255 255 255;
   --shadow-overlay: 0 8px 24px rgba(20, 22, 31, 0.12);
   color-scheme: light;
 }
@@ -81,6 +108,21 @@ html,
 body,
 #root {
   height: 100%;
+}
+
+/*
+ * The app shell is exactly the viewport; only its panels scroll. A visually
+ * hidden (sr-only, position: absolute) element with no positioned ancestor
+ * is placed against the page and, below the fold of a scrolled panel, made
+ * the document taller than the viewport, so an anchor jump or
+ * scrollIntoView scrolled the whole shell, top bar included (#58).
+ * Positioning #root contains such elements; `overflow: clip` (unlike
+ * hidden) clips them without making #root a scroll container that
+ * scrollIntoView could move.
+ */
+#root {
+  position: relative;
+  overflow: clip;
 }
 
 body {
@@ -168,5 +210,27 @@ body {
   *::after {
     transition-duration: 0ms !important;
     animation-duration: 0ms !important;
+  }
+}
+
+/*
+ * Forced colours (Windows contrast themes), #139 L-08. A transparent border
+ * is drawn in the text colour there, so every tab looked underlined and every
+ * segment boxed. Unselected ones lose the line; the selected one gets it in
+ * the system highlight colour. Tabs and Segmented (components/ui/Tabs.tsx)
+ * are the only `tab` and `radio` buttons.
+ */
+@media (forced-colors: active) {
+  button[role='tab'][aria-selected='false'],
+  button[role='radio'][aria-checked='false'] {
+    border-color: Canvas;
+  }
+  button[role='tab'][aria-selected='true'],
+  button[role='radio'][aria-checked='true'] {
+    border-color: Highlight;
+  }
+  button[role='radio'][aria-checked='true'] {
+    outline: 1px solid Highlight;
+    outline-offset: -2px;
   }
 }

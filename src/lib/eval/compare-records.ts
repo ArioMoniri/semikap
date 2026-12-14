@@ -10,22 +10,33 @@
  *  - Patient ids per case, for the patient-level bootstrap.
  *  - Stored classification runs (one record = one model on a dataset, with per-case
  *    label and score) and their pairing by case id.
+ *  - Foundation-model records (src/lib/foundation/eval/records.ts): every stored
+ *    (evaluation kind, metric) pair, such as CHAIR's per-image CHAIRi or POPE's per-image
+ *    accuracy, is offered as a per-case metric under the key "fm:<kind>:<metric>", with
+ *    the direction the records carry.
  */
 
-import { count } from '../ui/format';
+import { count, formatP } from '../ui/format';
 import { classificationMetrics } from '../metrics/classification';
 import type { BenchmarkRecord, ClassificationCase } from '../benchmark/types';
 import { deLongTest, type DeLongResult } from '../stats/roc-compare';
 import { alignByCase, pairedTTest, type PairedTResult } from '../stats/paired-t';
 import { bootstrapDiffCI, pairedClusterBootstrap } from '../stats/paired-tests';
 
-export type CompareMetric = 'dice' | 'iou' | 'hd95' | 'assd' | 'auroc' | 'brier';
+type BuiltinMetric = 'dice' | 'iou' | 'hd95' | 'assd' | 'auroc' | 'brier';
+/** A built-in metric, or a stored foundation-model metric "fm:<kind>:<metric>". */
+export type CompareMetric = BuiltinMetric | `fm:${string}`;
+
+/** Whether `m` is a built-in metric rather than a foundation-model "fm:…" key. */
+export function isBuiltinMetric(m: CompareMetric): m is BuiltinMetric {
+  return !m.startsWith('fm:');
+}
 
 export interface CompareMetricInfo {
   key: CompareMetric;
   label: string;
   higherIsBetter: boolean;
-  task: 'segmentation' | 'classification';
+  task: 'segmentation' | 'classification' | 'foundation';
   /**
    * Whether the metric has one value per case. AUROC does not: it is one value
    * per run, so a paired per-case test cannot use it (DeLong compares the runs).
@@ -42,6 +53,54 @@ const COMPARE_METRICS: readonly CompareMetricInfo[] = [
   { key: 'brier', label: 'Brier score (per case)', higherIsBetter: false, task: 'classification', perCase: true },
 ];
 
+const FOUNDATION_KIND_LABEL: Record<string, string> = {
+  knn: 'kNN',
+  'linear-probe': 'Linear probe',
+  retrieval: 'Retrieval',
+  'closed-vqa': 'Closed VQA',
+  'open-vqa': 'Open VQA',
+  chair: 'CHAIR',
+  pope: 'POPE',
+  'latent-prediction': 'Latent prediction',
+};
+
+function foundationKey(kind: string, metric: string): CompareMetric {
+  return `fm:${kind}:${metric}`;
+}
+
+function parseFoundationKey(m: CompareMetric): { kind: string; metric: string } | null {
+  if (!m.startsWith('fm:')) return null;
+  const rest = m.slice(3);
+  const i = rest.indexOf(':');
+  return i < 0 ? null : { kind: rest.slice(0, i), metric: rest.slice(i + 1) };
+}
+
+/** Per-case foundation-model metrics present in the records, in first-seen order. */
+function foundationMetrics(records: readonly BenchmarkRecord[]): CompareMetricInfo[] {
+  const out = new Map<string, CompareMetricInfo>();
+  for (const r of records) {
+    const f = r.foundation;
+    if (!f || typeof f.value !== 'number') continue;
+    const key = foundationKey(f.kind, f.metric);
+    if (out.has(key)) continue;
+    out.set(key, {
+      key,
+      label: `${FOUNDATION_KIND_LABEL[f.kind] ?? f.kind} · ${f.metric}`,
+      higherIsBetter: f.higherIsBetter,
+      task: 'foundation',
+      perCase: true,
+    });
+  }
+  return [...out.values()];
+}
+
+/** Display name of a metric key. */
+function compareMetricLabel(m: CompareMetric, records: readonly BenchmarkRecord[] = []): string {
+  const fk = parseFoundationKey(m);
+  if (fk) return foundationMetrics(records).find((x) => x.key === m)?.label ?? `${FOUNDATION_KIND_LABEL[fk.kind] ?? fk.kind} · ${fk.metric}`;
+  return COMPARE_METRICS.find((x) => x.key === m)?.label ?? m;
+}
+
 function hasSegmentation(records: readonly BenchmarkRecord[]): boolean {
   return records.some((r) => r.task === 'segmentation' && (r.segmentation?.length ?? 0) > 0);
 }
@@ -57,8 +116,9 @@ function hasClassification(records: readonly BenchmarkRecord[]): boolean {
 export function compareMetricsFor(records: readonly BenchmarkRecord[]): CompareMetricInfo[] {
   const seg = hasSegmentation(records);
   const cls = hasClassification(records);
-  if (!seg && !cls) return [...COMPARE_METRICS];
-  return COMPARE_METRICS.filter((m) => (m.task === 'segmentation' ? seg : cls));
+  const fm = foundationMetrics(records);
+  if (!seg && !cls) return fm.length > 0 ? fm : [...COMPARE_METRICS];
+  return [...COMPARE_METRICS.filter((m) => (m.task === 'segmentation' ? seg : cls)), ...fm];
 }
 
 /**
@@ -73,7 +133,8 @@ export function defaultCompareMetric(records: readonly BenchmarkRecord[], opts: 
   return opts.perCase && first === 'auroc' ? 'brier' : first;
 }
 
-function recordModelKey(r: BenchmarkRecord): string {
+/** The model id the comparison uses: "name@version". */
+export function recordModelKey(r: BenchmarkRecord): string {
   return `${r.model.name}@${r.model.version}`;
 }
 
@@ -82,6 +143,11 @@ function recordModelKey(r: BenchmarkRecord): string {
  * has no such metric at all; NaN when some label's value is missing.
  */
 export function recordMetric(r: BenchmarkRecord, m: CompareMetric): number | undefined {
+  const fk = parseFoundationKey(m);
+  if (fk) {
+    const f = r.foundation;
+    return f && f.kind === fk.kind && f.metric === fk.metric && typeof f.value === 'number' ? f.value : undefined;
+  }
   if (m === 'brier') {
     const v = r.classification?.brier;
     return v !== undefined && Number.isFinite(v) ? v : undefined;
@@ -97,8 +163,64 @@ export function recordMetric(r: BenchmarkRecord, m: CompareMetric): number | und
   return vals.reduce((a, b) => a + b, 0) / vals.length;
 }
 
+/** How cases are keyed for pairing and counting: see {@link casePairing}. */
+export interface CasePairing {
+  (r: BenchmarkRecord, caseId: string): string;
+  /** Case ids kept apart by file (empty when none are). */
+  readonly apart: ReadonlySet<string>;
+  /** The files those cases are in, sorted (shown on the page, never stored). */
+  readonly files: readonly string[];
+}
+
 /**
- * model key → (case id → metric value), in record order. Models with no finite value
+ * The key a case is paired by. Usually its id, so model A from one file and
+ * model B from another pair on the cases they share. When two or more files
+ * each hold that case id for two or more models (siteA.csv and siteB.csv,
+ * both case001 to case024), the cases are different and the key is
+ * "<case id> · <file>", so each file's cases pair within that file and none
+ * replaces another. Counts of cases use the same key.
+ */
+export function casePairing(records: readonly BenchmarkRecord[]): CasePairing {
+  // case id → dataset → models with that case there.
+  const where = new Map<string, Map<string, Set<string>>>();
+  for (const r of records) {
+    const model = recordModelKey(r);
+    for (const id of caseIdsOf(r)) {
+      let byDataset = where.get(id);
+      if (!byDataset) where.set(id, (byDataset = new Map()));
+      let models = byDataset.get(r.datasetName);
+      if (!models) byDataset.set(r.datasetName, (models = new Set()));
+      models.add(model);
+    }
+  }
+  const apart = new Set<string>();
+  const files = new Set<string>();
+  for (const [id, byDataset] of where) {
+    let paired = 0;
+    for (const models of byDataset.values()) if (models.size >= 2) paired++;
+    if (paired < 2) continue;
+    apart.add(id);
+    for (const name of byDataset.keys()) files.add(name);
+  }
+  const key = (r: BenchmarkRecord, caseId: string) => (apart.has(caseId) ? `${caseId} · ${r.datasetName}` : caseId);
+  return Object.assign(key, { apart, files: [...files].sort() });
+}
+
+/** The case ids a record holds: its case, or a classification run's cases. */
+export function caseIdsOf(r: BenchmarkRecord): string[] {
+  return r.classificationCases?.length ? r.classificationCases.map((c) => c.caseId) : [r.case.caseId];
+}
+
+/** How many cases the records cover, counted by the pairing key (so siteA's and siteB's case001 are two). */
+export function caseCount(records: readonly BenchmarkRecord[], keyOf: CasePairing = casePairing(records)): number {
+  const keys = new Set<string>();
+  for (const r of records) for (const id of caseIdsOf(r)) keys.add(keyOf(r, id));
+  return keys.size;
+}
+
+/**
+ * model key → (case key → metric value), in record order; the case key is the
+ * case id, or "<case id> · <file>" for files that share case ids (casePairing). Models with no finite value
  * for this metric (e.g. HD95 was never computed or imported) are left out. For
  * 'brier', stored classification runs contribute one value per case,
  * (score − label)²; for 'auroc' each run contributes one value (its AUROC).
@@ -108,30 +230,38 @@ export function metricMapsByModel(
   metric: CompareMetric,
 ): Map<string, Map<string, number>> {
   const out = new Map<string, Map<string, number>>();
+  const keyOf = casePairing(records);
   for (const r of records) {
     if (metric === 'brier' && r.classificationCases?.length) {
       // Per-case squared error: the paired unit is the case, not the run.
       const k = recordModelKey(r);
       if (!out.has(k)) out.set(k, new Map());
-      for (const c of r.classificationCases) out.get(k)!.set(c.caseId, (c.score - c.label) ** 2);
+      for (const c of r.classificationCases) out.get(k)!.set(keyOf(r, c.caseId), (c.score - c.label) ** 2);
       continue;
     }
     const v = recordMetric(r, metric);
     if (v === undefined) continue;
     const k = recordModelKey(r);
     if (!out.has(k)) out.set(k, new Map());
-    out.get(k)!.set(r.case.caseId, v);
+    out.get(k)!.set(keyOf(r, r.case.caseId), v);
   }
   for (const [k, m] of out) if (![...m.values()].some(Number.isFinite)) out.delete(k);
   return out;
 }
 
-/** Lookup case id → patient id from the records that carry one. */
+/**
+ * Lookup case key (as metricMapsByModel keys it) → patient (cluster) id, from
+ * the records that carry one. When cases are kept apart by file, patients are
+ * too: siteA's P001 and siteB's P001 are "P001 · siteA.csv" and
+ * "P001 · siteB.csv", two clusters.
+ */
 export function patientOfCase(records: readonly BenchmarkRecord[]): (caseId: string) => string | undefined {
   const m = new Map<string, string>();
+  const keyOf = casePairing(records);
+  const patient = (r: BenchmarkRecord, id: string) => (keyOf.apart.size > 0 ? `${id} · ${r.datasetName}` : id);
   for (const r of records) {
-    if (r.case.patientId) m.set(r.case.caseId, r.case.patientId);
-    for (const c of r.classificationCases ?? []) if (c.patientId) m.set(c.caseId, c.patientId);
+    if (r.case.patientId) m.set(keyOf(r, r.case.caseId), patient(r, r.case.patientId));
+    for (const c of r.classificationCases ?? []) if (c.patientId) m.set(keyOf(r, c.caseId), patient(r, c.patientId));
   }
   return (caseId) => m.get(caseId);
 }
@@ -397,7 +527,7 @@ export function compareClassificationRuns(
  * is ("24 paired cases", "1 paired run"), plus what was left unpaired.
  */
 export function describePairs(p: PairedMetricValues): string {
-  const label = COMPARE_METRICS.find((m) => m.key === p.metric)?.label ?? p.metric;
+  const label = compareMetricLabel(p.metric);
   const parts = [`${count(p.n, `paired ${p.unit}`)} · ${label}`];
   const unpaired = p.onlyA.length + p.onlyB.length;
   if (unpaired > 0) parts.push(`${count(unpaired, p.unit)} scored by only one model, not used`);
@@ -406,7 +536,6 @@ export function describePairs(p: PairedMetricValues): string {
 }
 
 const f3 = (x: number) => (Number.isFinite(x) ? x.toFixed(3) : '—');
-const fp = (p: number) => (!Number.isFinite(p) ? '—' : p < 0.0001 ? '< 0.0001' : p.toFixed(4));
 
 /** Result lines for a classification-run comparison: test, effect size, CI, p, resampling. */
 export function describeClassificationComparison(c: ClassificationRunComparison): string[] {
@@ -417,7 +546,7 @@ export function describeClassificationComparison(c: ClassificationRunComparison)
   return [
     `${count(c.n, 'paired case')} (${c.nPos} positive, ${c.nNeg} negative)${c.patients !== undefined ? ` from ${count(c.patients, 'patient')}` : ''}`,
     `AUROC A ${f3(d.auc1)} (${lvl}% CI ${f3(d.auc1Ci[0])} to ${f3(d.auc1Ci[1])}) · B ${f3(d.auc2)} (${lvl}% CI ${f3(d.auc2Ci[0])} to ${f3(d.auc2Ci[1])})`,
-    `ΔAUC (A − B) ${f3(d.aucDiff)}, ${lvl}% CI ${f3(d.ciLow)} to ${f3(d.ciHigh)} · ${d.test}: z ${f3(d.z)}, p ${fp(d.pValue)}`,
+    `ΔAUC (A − B) ${f3(d.aucDiff)}, ${lvl}% CI ${f3(d.ciLow)} to ${f3(d.ciHigh)} · ${d.test}: z ${f3(d.z)}, p ${formatP(d.pValue, { digits: 4 })}`,
     `Brier A ${f3(c.brier.scoreA)} · B ${f3(c.brier.scoreB)} · Δ ${f3(c.brier.meanDiff)}, ${lvl}% CI ${f3(c.brier.ciLow)} to ${f3(c.brier.ciHigh)} (${units})`,
     ...c.notes,
   ];

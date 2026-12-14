@@ -15,79 +15,47 @@
  */
 
 import { useMemo, useRef, useState } from 'react';
-import * as Comlink from 'comlink';
 import { Play, Square, Layers } from 'lucide-react';
-import { useBenchmarkStore } from '../lib/state/benchmarkStore';
 import { entrySource, MODEL_SOURCE_LABELS, type RegistryEntry } from '../lib/registry/registry';
-import { loadCachedModel } from '../lib/fs/opfs';
-import { readNiftiVolume, type VolumeVoxels } from '../lib/datasets/nifti-volume';
-import { readNiftiMask } from '../lib/datasets/nifti-mask';
 import { pairImagesAndMasks, type BatchCase } from '../lib/benchmark/batch';
 import {
   batchDiceByModel,
-  runBatch,
   summarizeBatch,
   type BatchCaseOutcome,
   type BatchProgress,
 } from '../lib/benchmark/batch-runner';
-import { diffVolume, maxDisagreementSlice, type DiffSlice } from '../lib/metrics/mask-diff';
-import { scoreSegmentation } from '../lib/metrics/score';
-import { appendRecord } from '../lib/benchmark/store';
+import { runModelPair, saveRecords } from '../lib/benchmark/batch-pair';
+import type { DiffSlice } from '../lib/metrics/mask-diff';
 import type { BenchmarkRecord } from '../lib/benchmark/types';
-import type { InferenceApi, InferenceProgressEvent } from '../workers/inference.worker';
-import type { Bytes, ModelManifest } from '../types';
+import { useAppStore } from '../lib/state/store';
 import { ActionButton, Button } from './ui/Button';
 import { FilePicker } from './ui/FilePicker';
 import { count } from '../lib/ui/format';
 import { Checkbox, Field, Select } from './ui/Input';
 import { MaskDiffCanvas } from './MaskDiffCanvas';
-import { watchWorker } from '../lib/diagnostics/crash-log';
+import { Term } from './ui/Term';
+import { PrerequisiteLink, Prerequisites } from './ui/Prerequisites';
+import { batchPrerequisites } from '../lib/ui/prerequisites';
+import { loadTaskModel } from '../lib/registry/library-actions';
+import { useLabelSchemaStore } from '../lib/labels/store';
+import { activeList } from '../lib/labels/lists';
+
+/** After a run: which models were scored under a saved label mapping, and what was said about the others. */
+function mappedText(records: readonly BenchmarkRecord[], notes: readonly string[]): string {
+  const mapped = [...new Map(records.filter((r) => r.labelMapping).map((r) => [`${r.model.name} ${r.model.version}`, r.labelMapping!.list])).entries()];
+  const lines = mapped.map(([model, list]) => `${model} was scored with its label mapping for ${list}.`);
+  return [...lines, ...notes].map((l) => ` ${l}`).join('');
+}
 
 interface Props {
   profileId: string;
   entries: RegistryEntry[];
 }
 
-interface LoadedModel {
-  hash: string;
-  name: string;
-  version: string;
-  bytes: Bytes;
-  manifest: ModelManifest;
-}
-
-function uniqueForeground(mask: Uint8Array, cap = 64): number[] {
-  const set = new Set<number>();
-  for (let i = 0; i < mask.length; i++) {
-    const v = mask[i]!;
-    if (v !== 0) {
-      set.add(v);
-      if (set.size >= cap) break;
-    }
-  }
-  return [...set].sort((a, b) => a - b);
-}
-
-/** Run one inference on an already-decoded volume; returns the mask + grid. */
-async function infer(
-  api: InferenceApi,
-  voxels: VolumeVoxels,
-  dims: [number, number, number],
-  spacing: [number, number, number],
-  origin: [number, number, number],
-  model: LoadedModel,
-): Promise<{ mask: Uint8Array; dims: [number, number, number]; spacing: [number, number, number]; elapsedMs: number; provider: string }> {
-  const noop = Comlink.proxy((_e: InferenceProgressEvent) => {});
-  const res = await api.run(
-    { voxels, dims, spacing, origin, modelBytes: model.bytes, manifest: model.manifest },
-    noop,
-  );
-  return { mask: res.mask, dims: res.dims, spacing: res.spacing, elapsedMs: res.elapsedMs, provider: res.provider };
-}
-
 export function BenchmarkBatchPanel({ profileId, entries }: Props) {
-  const records = useBenchmarkStore((s) => s.records);
-  const setRecords = useBenchmarkStore((s) => s.setRecords);
+  const backend = useAppStore((s) => s.backend);
+  // Under the active label list, models run with the label mapping saved for them in Review.
+  const labelList = useLabelSchemaStore((s) => activeList(s.record));
 
   const cancelRef = useRef(false);
 
@@ -130,88 +98,29 @@ export function BenchmarkBatchPanel({ profileId, entries }: Props) {
     setOutcomes([]);
     setPreviews({});
 
-    const imageByName = new Map(imageFiles.map((f) => [f.name, f]));
-    const maskByName = new Map(maskFiles.map((f) => [f.name, f]));
-    const newPreviews: Record<string, DiffSlice> = {};
-
-    const worker = watchWorker(new Worker(new URL('../workers/inference.worker.ts', import.meta.url), { type: 'module' }), 'inference');
-    const api = Comlink.wrap<InferenceApi>(worker);
-    const collected: BenchmarkRecord[] = [];
-
     try {
-      const a = await loadCachedModel(modelAEntry.hash);
-      const b = await loadCachedModel(modelBEntry.hash);
-      if (!a || !b) throw new Error('A selected model is not in the local cache — re-register it.');
-      const mA: LoadedModel = { hash: modelAEntry.hash, name: a.meta.name, version: a.meta.manifest.version, bytes: a.bytes, manifest: a.meta.manifest as LoadedModel['manifest'] };
-      const mB: LoadedModel = { hash: modelBEntry.hash, name: b.meta.name, version: b.meta.manifest.version, bytes: b.bytes, manifest: b.meta.manifest as LoadedModel['manifest'] };
-
-      const runOne = async (bc: BatchCase) => {
-        const imgFile = imageByName.get(bc.imageName);
-        if (!imgFile) throw new Error(`image file "${bc.imageName}" missing`);
-        const vol = await readNiftiVolume(new Uint8Array(await imgFile.arrayBuffer()), bc.imageName);
-
-        const rA = await infer(api, vol.voxels, vol.dims, vol.spacing, vol.origin, mA);
-        const rB = await infer(api, vol.voxels, vol.dims, vol.spacing, vol.origin, mB);
-
-        // Model-vs-model difference on the shared source grid.
-        const d = diffVolume(rA.mask, rB.mask);
-        const slice = maxDisagreementSlice(d.diff, rA.dims);
-        newPreviews[bc.caseId] = slice;
-
-        const recs: BenchmarkRecord[] = [];
-        let scored = false;
-        if (bc.referenceName) {
-          const refFile = maskByName.get(bc.referenceName);
-          if (refFile) {
-            const ref = await readNiftiMask(new Uint8Array(await refFile.arrayBuffer()), bc.referenceName);
-            const labels = [...new Set([...uniqueForeground(ref.mask), ...uniqueForeground(rA.mask), ...uniqueForeground(rB.mask)])].sort((x, y) => x - y);
-            for (const [res, model] of [[rA, mA], [rB, mB]] as const) {
-              const m = scoreSegmentation({
-                refMask: ref.mask,
-                refGrid: { dims: ref.dims, spacing: ref.spacing },
-                predMask: res.mask,
-                predGrid: { dims: res.dims, spacing: res.spacing },
-                labels,
-                options: { surface },
-              });
-              recs.push({
-                schema: 'tamias.benchmark.v1',
-                id: `batch:${model.name}:${bc.caseId}:${res.provider}`,
-                profileId,
-                datasetName: `batch (${count(imageFiles.length, 'image')})`,
-                task: 'segmentation',
-                model: { name: model.name, version: model.version, sha256: model.hash },
-                case: { caseId: bc.caseId, imageName: bc.imageName, referenceName: bc.referenceName },
-                runtime: { provider: res.provider, inferMs: res.elapsedMs, totalMs: res.elapsedMs },
-                segmentation: m.perLabel,
-                env: { provider: res.provider, appVersion: __APP_VERSION__ },
-                createdAt: new Date().toISOString(),
-                appVersion: __APP_VERSION__,
-              });
-            }
-            scored = true;
-          }
-        }
-        collected.push(...recs);
-        return {
-          records: recs,
-          diff: { both: d.both, aOnly: d.aOnly, bOnly: d.bOnly, agreeFraction: d.agreeFraction },
-          scored,
-        };
-      };
-
-      const result = await runBatch(cases, runOne, {
+      const run = await runModelPair({
+        profileId,
+        backend,
+        images: imageFiles,
+        masks: maskFiles,
+        cases,
+        modelA: modelAEntry,
+        modelB: modelBEntry,
+        surface,
         onProgress: (p) => setProgress(p),
         shouldCancel: () => cancelRef.current,
+        loadModel: (hash) => loadTaskModel(profileId, hash),
+        labelList,
       });
+      const result = run.outcomes;
+      const newPreviews = run.previews;
+      const collected = run.records;
       setOutcomes(result);
       setPreviews(newPreviews);
 
       // Persist + merge scored records into the store (dedupe by id).
-      for (const r of collected) await appendRecord(profileId, r);
-      const byId = new Map(records.map((r) => [r.id, r]));
-      for (const r of collected) byId.set(r.id, r);
-      setRecords([...byId.values()]);
+      await saveRecords(profileId, collected);
 
       const s = summarizeBatch(result);
       const firstWithPreview = result.find((o) => newPreviews[o.caseId]);
@@ -223,12 +132,12 @@ export function BenchmarkBatchPanel({ profileId, entries }: Props) {
             ? `, ${s.scored} scored against ground truth`
             : '. No ground-truth masks, so the two models are compared with each other') +
           '. ' +
-          (collected.length ? `${count(collected.length, 'record')} added to the comparison.` : ''),
+          (collected.length ? `${count(collected.length, 'record')} added to the comparison.` : '') +
+          mappedText(collected, run.notes),
       );
     } catch (e) {
       setError(`Batch failed: ${(e as Error).message}`);
     } finally {
-      worker.terminate();
       setRunning(false);
       setProgress(null);
     }
@@ -247,81 +156,88 @@ export function BenchmarkBatchPanel({ profileId, entries }: Props) {
         see how the two models agree. Volumes are read one at a time and nothing is uploaded.
       </p>
 
-      <div className="grid gap-3 md:grid-cols-2">
-        <FilePicker
-          label="Images"
-          help="NIfTI (.nii, .nii.gz). Choose several."
-          multiple
-          accept=".nii,.nii.gz,.gz"
-          onFiles={setImageFiles}
+      {/* A run in progress keeps its form (and Stop) even if a model leaves the registry. */}
+      {entries.length < 2 && !running ? (
+        <Prerequisites
+          title="Before you can run a batch"
+          items={batchPrerequisites({ models: entries.length }).map((i) => ({
+            ...i,
+            action: <PrerequisiteLink href="#/library/models">Open Library</PrerequisiteLink>,
+          }))}
         />
-        <FilePicker
-          label="Ground-truth masks (optional)"
-          help="Paired with images by file name."
-          multiple
-          accept=".nii,.nii.gz,.gz"
-          onFiles={setMaskFiles}
-        />
-        <Field label="Model A">
-          <Select value={modelA || entries[0]?.hash || ''} onChange={(e) => setModelA(e.target.value)}>
-            {entries.length === 0 && <option value="">No models. Add them in Models or load one in Radiology.</option>}
-            {entries.map((e) => (
-              <option key={e.hash} value={e.hash}>
-                {e.name} {e.version} ({MODEL_SOURCE_LABELS[entrySource(e)].toLowerCase()})
-              </option>
-            ))}
-          </Select>
-        </Field>
-        <Field label="Model B">
-          <Select value={modelB || entries[1]?.hash || ''} onChange={(e) => setModelB(e.target.value)}>
-            {entries.length === 0 && <option value="">No models. Add them in Models or load one in Radiology.</option>}
-            {entries.map((e) => (
-              <option key={e.hash} value={e.hash}>
-                {e.name} {e.version} ({MODEL_SOURCE_LABELS[entrySource(e)].toLowerCase()})
-              </option>
-            ))}
-          </Select>
-        </Field>
-      </div>
+      ) : (
+        <>
+          <div className="grid gap-3 md:grid-cols-2">
+            <FilePicker
+              label="Images"
+              help="NIfTI (.nii, .nii.gz). Choose several."
+              multiple
+              accept=".nii,.nii.gz,.gz"
+              onFiles={setImageFiles}
+            />
+            <FilePicker
+              label="Ground-truth masks (optional)"
+              help="Paired with images by file name."
+              multiple
+              accept=".nii,.nii.gz,.gz"
+              onFiles={setMaskFiles}
+            />
+            <Field label="Model A">
+              <Select value={modelA || entries[0]?.hash || ''} onChange={(e) => setModelA(e.target.value)}>
+                {entries.map((e) => (
+                  <option key={e.hash} value={e.hash}>
+                    {e.name} {e.version} ({MODEL_SOURCE_LABELS[entrySource(e)].toLowerCase()})
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Model B">
+              <Select value={modelB || entries[1]?.hash || ''} onChange={(e) => setModelB(e.target.value)}>
+                {entries.map((e) => (
+                  <option key={e.hash} value={e.hash}>
+                    {e.name} {e.version} ({MODEL_SOURCE_LABELS[entrySource(e)].toLowerCase()})
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          </div>
 
-      {cases.length > 0 && (
-        <div className="text-muted tabular-nums">
-          {cases.length} {cases.length === 1 ? 'case' : 'cases'}, {pairedRefs} with ground truth
-        </div>
+          {cases.length > 0 && (
+            <div className="text-muted tabular-nums">
+              {cases.length} {cases.length === 1 ? 'case' : 'cases'}, {pairedRefs} with ground truth
+            </div>
+          )}
+
+          <Checkbox
+            checked={surface}
+            onChange={(e) => setSurface(e.target.checked)}
+            label="Compute surface distances (HD95, ASSD). Slower across a batch."
+          />
+
+          <div className="flex items-center gap-2">
+            {!running ? (
+              <ActionButton
+                variant="primary"
+                onClick={() => void onRun()}
+                disabled={cases.length === 0}
+                reason="Choose the images to run on."
+              >
+                <Play /> Run batch
+              </ActionButton>
+            ) : (
+              <Button onClick={() => { cancelRef.current = true; }}>
+                <Square /> Stop after current
+              </Button>
+            )}
+            {progress && (
+              <span className={progress.phase === 'error' ? 'text-danger' : 'text-muted'} role="status">
+                Case {progress.index + 1} of {progress.total} · {progress.caseId}
+                {progress.phase === 'error' ? ' · failed' : ''}
+              </span>
+            )}
+          </div>
+        </>
       )}
-
-      <Checkbox
-        checked={surface}
-        onChange={(e) => setSurface(e.target.checked)}
-        label="Compute surface distances (HD95, ASSD). Slower across a batch."
-      />
-
-      <div className="flex items-center gap-2">
-        {!running ? (
-          <ActionButton
-            variant="primary"
-            onClick={() => void onRun()}
-            disabled={cases.length === 0 || entries.length < 2}
-            reason={
-              entries.length < 2
-                ? 'Add at least two models under Models first.'
-                : 'Choose the images to run on.'
-            }
-          >
-            <Play /> Run batch
-          </ActionButton>
-        ) : (
-          <Button onClick={() => { cancelRef.current = true; }}>
-            <Square /> Stop after current
-          </Button>
-        )}
-        {progress && (
-          <span className={progress.phase === 'error' ? 'text-danger' : 'text-muted'} role="status">
-            Case {progress.index + 1} of {progress.total} · {progress.caseId}
-            {progress.phase === 'error' ? ' · failed' : ''}
-          </span>
-        )}
-      </div>
 
       {outcomes.length > 0 && (
         <div className="space-y-2">
@@ -333,7 +249,9 @@ export function BenchmarkBatchPanel({ profileId, entries }: Props) {
                   <tr className="text-muted">
                     <th className="py-1 pr-2">Model</th>
                     <th className="py-1 pr-2 text-right">Cases</th>
-                    <th className="py-1 pr-2 text-right">Mean Dice</th>
+                    <th className="py-1 pr-2 text-right">
+                      <Term id="dice">Mean overlap (Dice)</Term>
+                    </th>
                     <th className="py-1 pr-2 text-right">95% CI</th>
                   </tr>
                 </thead>

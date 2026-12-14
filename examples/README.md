@@ -1,10 +1,10 @@
-# TAMIAS test kit
+# TAMIAS examples
 
-A self-contained 3-file bundle that lets you verify your TAMIAS install end-to-end without hunting for medical imaging data or ML models elsewhere. Total size: **~470 KB**.
+Three files that let you verify your TAMIAS install end-to-end without hunting for medical imaging data or ML models elsewhere. Total size: **~470 KB**.
 
 | File | Size | What it is | Source |
 |---|---|---|---|
-| [`CT_AVM.nii.gz`](CT_AVM.nii.gz) | 463 KB | Compressed NIfTI of a small CT scan (head/neck arteriovenous malformation) | [niivue-demo-images](https://github.com/niivue/niivue-demo-images) — CC-BY-SA |
+| [`CT_AVM.nii.gz`](CT_AVM.nii.gz) | 463 KB | Compressed NIfTI of a real CT angiogram of the head, with everything but the vessels removed (256 × 242 × 154 voxels, 0.72 × 0.72 × 1.0 mm) | [niivue-demo-images](https://github.com/niivue/niivue-demo-images): repository BSD 2-Clause; image licence not stated. See [Sources and licences](#sources-and-licences) |
 | [`threshold_seg.onnx`](threshold_seg.onnx) | 310 B | Trivial ONNX segmentation model: marks every voxel above the normalised midpoint as `bright_voxels` | Hand-built for this repo |
 | [`threshold_seg.json`](threshold_seg.json) | 531 B | Manifest matching the ONNX model | Hand-written |
 
@@ -69,7 +69,7 @@ via webgpu                     ← or webnn / wasm
 Volumetrics row should look something like:
 - `bright_voxels — N voxels — N mL`
 
-Where N is roughly the number of CT voxels with HU > midpoint of the volume's intensity range. Visually it'll highlight bone + dense contrast in the CT.
+Where N is the number of CT voxels brighter than the midpoint of the manifest's intensity range. On this image that is the larger vessels (the image holds the vessels only).
 
 ## Going beyond the smoke test — more imaging data
 
@@ -77,8 +77,8 @@ If you want larger / more diverse images to play with, all of the below are free
 
 | Source | What | License | Size |
 |---|---|---|---|
-| **[niivue-demo-images](https://github.com/niivue/niivue-demo-images)** | 30+ small CT/MR/fMRI NIfTI files (the source of `CT_AVM.nii.gz`) | CC-BY-SA | ~80 MB total |
-| **[Medical Decathlon](http://medicaldecathlon.com/)** | 10 organ-segmentation tasks (Spleen smallest, ~1.5 GB) | CC-BY-SA | 1.5–60 GB per task |
+| **[niivue-demo-images](https://github.com/niivue/niivue-demo-images)** | 30+ small CT/MR/fMRI NIfTI files (the source of `CT_AVM.nii.gz`) | repository BSD 2-Clause; image licences not stated (each image has its own origin, listed in that repository's README) | ~80 MB total |
+| **[Medical Decathlon](http://medicaldecathlon.com/)** | 10 organ-segmentation tasks (Spleen smallest, ~1.5 GB) | CC BY-SA 4.0 | 1.5–60 GB per task |
 | **[TCIA — The Cancer Imaging Archive](https://www.cancerimagingarchive.net/collections/)** | Hundreds of de-identified DICOM collections | varies (mostly CC-BY) | varies |
 | **[OpenNeuro](https://openneuro.org/)** | Neuroimaging datasets in BIDS format (NIfTI + JSON) | CC0 / PDDL | varies |
 | **[Visible Human (NIH)](https://www.nlm.nih.gov/research/visible/visible_human.html)** | Whole-body cryosections + CT + MR | public domain | very large |
@@ -96,7 +96,74 @@ Swap the toy threshold model for a real medical AI:
 - **[nnU-Net pre-trained models](https://github.com/MIC-DKFZ/nnUNet)** — DKFZ's task-specific models. Convert via `nnUNet_export_model_to_onnx`.
 - **[Hugging Face](https://huggingface.co/models?search=medical+onnx)** — search "medical onnx".
 
-Pair any of these with a matching modality + spacing + normalisation in your manifest, and TAMIAS will run them. See **[Bring your own model](../README.md#-bring-your-own-model)** for the full manifest schema.
+Pair any of these with a matching modality + spacing + normalisation in your manifest, and TAMIAS will run them. See **[Bring your own model](../README.md#bring-your-own-model)** for the full manifest schema.
+
+## Comes with the app (no download)
+
+The examples the app opens first ship inside the build, so they need no download (Home's Get
+started, the empty viewer's "Open the example", and the first row of Review › Radiology › Open ›
+Examples). The desktop app works offline from the start. In a browser, the viewer (~50 MB) and the
+model runtime (~27 MB) are cached the first time they load, or all at once with Settings › Storage ›
+Make available offline; after that the examples open and run offline.
+
+Every example image the app offers is a real, public image. The radiology example is described in
+one place, [`src/lib/fs/shipped-example.ts`](../src/lib/fs/shipped-example.ts) (the image and its
+model) with its words beside it in
+[`src/lib/fs/shipped-example-text.ts`](../src/lib/fs/shipped-example-text.ts) (names, credit and
+licence); the numbers the end-to-end tests expect are in
+[`e2e/fixtures/example-ct.ts`](../e2e/fixtures/example-ct.ts). Another study can replace it with a
+change to those three files.
+
+| File | Size | What it is |
+|---|---|---|
+| [`real/chest_ct.nii.gz`](real/chest_ct.nii.gz) | 2.35 MB | The radiology example, "Chest CT": a real chest CT with contrast in Hounsfield units, 256 × 196 × 41 voxels at 1.32 × 1.32 × 5 mm, from the collection Lung-PET-CT-Dx, CC BY 4.0. [`real/README.md`](real/README.md) has its source, derivation and attribution. |
+| [`offline/threshold_demo_chest.json`](offline/threshold_demo_chest.json) | 0.5 KB | Manifest of "Example model: threshold demo" for that image: the `threshold_seg.onnx` graph above on the image's own grid with a 64 × 64 × 32 patch, marking every voxel over 150 HU (bone, and vessels with contrast): 89,644 voxels, 776.73 mL. Not a clinical model. |
+
+The app shows the image's credit line where it offers the example (Home, the empty viewer, the
+first row of Open › Examples) and the full attribution under Manage downloads and in Settings ›
+About:
+
+> Chest CT: Lung-PET-CT-Dx (Li et al. 2020, TCIA) via NCI Imaging Data Commons, CC BY 4.0, modified.
+
+The pathology files in [`pathology/`](pathology/) and the Foundation toy demo in
+[`foundation/`](foundation/) (two toy encoders and 24 labelled 32 × 32 images) ship the same
+way. The 24 images (`foundation/images/*.png`, with `labels.csv`) are synthetic: random noise with a
+brighter left band, upper band or central square (the three labels), drawn with a fixed seed by
+`scripts/build_foundation_fixtures.py`. Apache-2.0 like the toy encoders and the rest of the
+repository; no patient data.
+
+### Test images that are not offered as examples
+
+| File | Size | What it is |
+|---|---|---|
+| [`offline/synthetic_ct.nii.gz`](offline/synthetic_ct.nii.gz) | 208 KB | A drawn CT phantom of the upper abdomen, 112 × 112 × 56 int16 voxels at 3.5 × 3.5 × 4.5 mm, made of ellipsoids with plausible HU values. Not patient data. Generated by `node scripts/make-example-phantom.mjs` (deterministic; `--check` compares). It was the shipped example until a real CT replaced it; it stays for tests that need an image with known contents. |
+| [`offline/threshold_demo.json`](offline/threshold_demo.json) | 0.5 KB | The threshold graph windowed for the phantom (voxels over 150 HU). Used by tests only. |
+
+## Downloaded on request
+
+Review › Radiology › Open › Examples lists these with their size; nothing is fetched before
+"Download and open" is pressed. They come from `raw.githubusercontent.com` only.
+
+| Example | Files | Size | Source and licence |
+|---|---|---|---|
+| Abdominal CT | `CT_Abdo.nii.gz`, `liver_vessel_band.onnx`, `liver_vessel_band.json` | 7.4 MB | Image: niivue-demo-images, BSD 2-Clause. Model: made for TAMIAS, CC0. It marks every voxel between 100 and 280 HU, so bone is marked as well as vessels. |
+| Brain MR template | `mni152.nii.gz` | 4.1 MB | niivue-demo-images, BSD 2-Clause. |
+| Head CT angiogram | `CT_AVM.nii.gz`, `threshold_seg.onnx`, `threshold_seg.json` | 464 KB | Image: niivue-demo-images, BSD 2-Clause. Its values are scaled from 0 to 563 and are not Hounsfield units. Model: made for TAMIAS, CC0. It marks the brightest voxels. |
+| Head CT angiogram, second model | `CT_AVM.nii.gz` (the same file), `avm_vessel_bandpass.onnx`, `avm_vessel_bandpass.json` | 464 KB, or 1 KB once the image is saved | Image: as above. Model: made for TAMIAS, CC0. |
+| Threshold model, for your own CT | `liver_vessel_band.onnx`, `liver_vessel_band.json` | 1 KB | Model: made for TAMIAS, CC0. |
+
+## Label mapping test model
+
+Test only, not a clinical model. It gives the label mapping sheet (Review › Run, "Match labels")
+five labels to match against the example list "Brain AVM (CT angiography)".
+
+| File | Size | What it is |
+|---|---|---|
+| [`label-mapping/vessel_bands.onnx`](label-mapping/vessel_bands.onnx) | 1.1 KB | A tiny graph that sorts the voxels of `CT_AVM.nii.gz` into five intensity bands named `small_vessels`, `veins`, `arteries`, `nidus` and `bleed`. The names are only there to be matched; the bands are not anatomy. Built by `python3 scripts/build_vessel_bands_onnx.py`, which also prints the voxel count of each band on that scan. |
+| [`label-mapping/vessel_bands.json`](label-mapping/vessel_bands.json) | 1 KB | Its manifest, on the scan's own grid (0.72 × 0.72 × 1 mm). CC0, like the graph. |
+
+It is made for `CT_AVM.nii.gz` (from niivue-demo-images, whose repository licence is BSD 2-Clause
+but whose upstream image licence is not stated, so it is an interim test image only).
 
 ## Benchmark result tables
 
@@ -112,7 +179,22 @@ and need no model or images:
 Their reference statistics (paired t, DeLong ΔAUC and AUC CIs, per-case Brier) are listed in
 [docs/EVALUATION.md](../docs/EVALUATION.md#verification) and checked in `tests/example-results.test.ts`.
 
-## License
+## Sources and licences
 
-- `CT_AVM.nii.gz` — CC-BY-SA (from `niivue-demo-images`)
-- `threshold_seg.onnx` and `threshold_seg.json` — CC0
+Checked against the source repositories in December 2026. The app shows the same lines under
+Review › Radiology › Open › Examples › Manage downloads.
+
+| Image | Where it is from | Licence | Attribution |
+|---|---|---|---|
+| `real/chest_ct.nii.gz` (comes with the app) | One CT series of the collection [Lung-PET-CT-Dx](https://doi.org/10.7937/TCIA.2020.NNC2-0461) (The Cancer Imaging Archive), read from the NCI Imaging Data Commons and cropped and averaged by `scripts/build_real_example_ct.py`. | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The evidence is in [`real/SOURCES.json`](real/SOURCES.json); the collection page behind the DOI has still to be opened once by a person. | The text in [`real/README.md`](real/README.md), which the app shows word for word. |
+| `CT_AVM.nii.gz` (download) | [niivue/niivue-demo-images](https://github.com/niivue/niivue-demo-images). Its README names [IbisNeuronav/PRISMDatabase](https://github.com/IbisNeuronav/PRISMDatabase) as the origin ("an example for IBIS"); the file's NIfTI description field holds that address. | BSD 2-Clause for the niivue-demo-images repository. The PRISMDatabase repository states no terms of its own that we could find, so the upstream terms of the image are not stated, and it is an interim test image only. | © 2022 Chris Rorden (niivue-demo-images). |
+| `CT_Abdo.nii.gz` (download) | niivue/niivue-demo-images. Its README says the image was provided by Steve Pieper and comes from a 3D Slicer example dataset (CTA-cardio). | BSD 2-Clause for the niivue-demo-images repository. No separate terms are given for the image. | © 2022 Chris Rorden (niivue-demo-images); image provided by Steve Pieper. |
+| `mni152.nii.gz` (download) | niivue/niivue-demo-images. Its README says it is derived from the [ICBM 152 Nonlinear atlases, version 2009](https://www.bic.mni.mcgill.ca/ServicesAtlases/ICBM152NLin2009). | BSD 2-Clause for the niivue-demo-images repository. The ICBM atlases have their own copyright notice and terms on that page; they were not re-read for this list. | © 2022 Chris Rorden (niivue-demo-images); derived from the ICBM 152 Nonlinear atlases 2009 (McConnell Brain Imaging Centre, Montreal Neurological Institute, McGill University). |
+
+The images are de-identified research images. NIfTI files have no patient name, id or birth-date
+fields; `tests/shipped-example.test.ts` and `tests/real-example-ct.test.ts` check that the free-text
+header fields of the shipped image are empty apart from a description that names the public source.
+
+- `threshold_seg.onnx`, `threshold_seg.json`, `offline/*.json`, `avm_vessel_bandpass.*` and
+  `liver_vessel_band.*`: made for this repository, CC0.
+- `offline/synthetic_ct.nii.gz`: generated by this repository's script, CC0.

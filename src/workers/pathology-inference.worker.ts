@@ -31,7 +31,11 @@ const api: PathologyInferenceApi = {
     const manifest = validatePathologyRunInputs(inputs);
     const t0 = performance.now();
     onProgress({ stage: 'opening-slide', fraction: 0 });
-    const loader = await openSlide({ bytes: inputs.slideBytes, filename: inputs.slideName });
+    const loader = await openSlide({
+      bytes: inputs.slideBytes,
+      filename: inputs.slideName,
+      ...(inputs.slideFiles ? { files: inputs.slideFiles } : {}),
+    });
     try {
       if (inputs.displayRange && loader.display) loader.display.set(inputs.displayRange);
       const slideMpp = loader.meta.mppX ?? inputs.mppOverride ?? null;

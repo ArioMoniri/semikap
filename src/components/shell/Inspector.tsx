@@ -3,13 +3,32 @@ import { useAppStore } from '../../lib/state/store';
 import { useBenchmarkStore } from '../../lib/state/benchmarkStore';
 import { CollapsibleSection } from '../ui/Collapsible';
 import { KeyValue, PanelHeader } from '../ui/Panel';
+import { MeasurementsList } from '../review/MeasurementsList';
+import { providerLabel } from '../../lib/inference/where-models-run';
+import { runModelOf } from '../../lib/inference/run-inputs';
+import { cn } from '../../lib/ui/cn';
 
 /** Right-hand detail panel (spec 3.2), 320px. */
-export function InspectorFrame({ children, label = 'Inspector' }: { children: ReactNode; label?: string }) {
+export function InspectorFrame({
+  children,
+  label = 'Details',
+  stackWhenNarrow = false,
+}: {
+  children: ReactNode;
+  label?: string;
+  /** Below 1024 px, come under the page at full width (see lib/ui/narrow). */
+  stackWhenNarrow?: boolean;
+}) {
   return (
-    <aside aria-label={label} className="flex w-80 min-h-0 shrink-0 flex-col border-l border-line bg-panel">
+    <aside
+      aria-label={label}
+      className={cn(
+        'flex w-80 min-h-0 shrink-0 flex-col border-l border-line bg-panel',
+        stackWhenNarrow && 'max-lg:w-full max-lg:flex-none max-lg:border-l-0 max-lg:border-t'
+      )}
+    >
       <PanelHeader title={label} />
-      <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
+      <div className={cn('min-h-0 flex-1 overflow-y-auto', stackWhenNarrow && 'max-lg:overflow-visible')}>{children}</div>
     </aside>
   );
 }
@@ -18,7 +37,7 @@ function mm(v: readonly number[], digits = 2) {
   return `${v.map((x) => x.toFixed(digits)).join(' × ')} mm`;
 }
 
-/** Radiology inspector: the open series, the loaded model and its last run. */
+/** Radiology inspector: the open series, its measurements, the loaded model and its last run. */
 export function RadiologyInspector() {
   const volume = useAppStore((s) => s.volume);
   const model = useAppStore((s) => s.model);
@@ -36,7 +55,7 @@ export function RadiologyInspector() {
 
   const labels = model?.manifest.output.labels ?? {};
   const scored = records
-    .filter((r) => r.case.caseId === volume?.name && r.model.sha256 === model?.hash)
+    .filter((r) => r.case.caseId === volume?.name && r.model.sha256 === runModelOf(model, runMeta?.model)?.sha256)
     .slice(-1)[0];
 
   return (
@@ -49,11 +68,12 @@ export function RadiologyInspector() {
               ['Modality', volume.meta.modality ?? 'Unknown'],
               ['Dimensions', volume.meta.dims.join(' × ')],
               ['Voxel size', mm(volume.meta.spacing)],
-              ['Source', volume.origin === 'idc' ? 'IDC archive' : volume.sourceFormat.toUpperCase()],
+              ['Source', volume.origin === 'idc' ? 'Public archive (IDC)' : volume.sourceFormat.toUpperCase()],
             ]}
           />
         </CollapsibleSection>
       )}
+      {volume && <MeasurementsList />}
       {model && (
         <CollapsibleSection title="Model" defaultOpen>
           <KeyValue
@@ -72,7 +92,7 @@ export function RadiologyInspector() {
         {result ? (
           <KeyValue
             rows={[
-              ['Backend', runMeta?.provider?.toUpperCase() ?? 'Unknown'],
+              ['Backend', runMeta ? providerLabel(runMeta.provider) : 'Unknown'],
               ['Time', `${(result.elapsedMs / 1000).toFixed(1)} s`],
               ...Object.entries(result.labelCounts)
                 .filter(([k]) => k !== '0')

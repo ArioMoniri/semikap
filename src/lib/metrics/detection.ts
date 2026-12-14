@@ -32,7 +32,25 @@ export interface DetectionResult {
   /** Mean center-to-center distance over matched pairs; 0 when there are no TPs. */
   localizationErrorMean: number;
   /** FROC operating points, ascending in `fpPerImage`. */
-  froc: { scoreThreshold: number; sensitivity: number; fpPerImage: number }[];
+  froc: FrocPoint[];
+  /**
+   * Reference boxes no prediction matched at any threshold (missed lesions), in
+   * case order; lesions of cases not listed in `caseIds` come last. For the
+   * lesions missed at one operating point use {@link missedLesionsAt}.
+   */
+  missed: Box[];
+  /**
+   * Every reference box with the score of the prediction that matched it
+   * (undefined when none did), in the order of `missed`.
+   */
+  lesions: { ref: Box; detectedAt?: number }[];
+}
+
+/** One FROC operating point: keep predictions with score >= `scoreThreshold`. */
+export interface FrocPoint {
+  scoreThreshold: number;
+  sensitivity: number;
+  fpPerImage: number;
 }
 
 /** Confidence used for ordering/thresholding; ground-truth-less boxes count as 1. */
@@ -98,11 +116,12 @@ function matchCase(
   preds: Box[],
   refs: Box[],
   iouThreshold: number
-): { outcomes: MatchOutcome[]; fn: number } {
+): { outcomes: MatchOutcome[]; detectedAt: (number | undefined)[] } {
   const order = preds
     .map((b, i) => ({ b, i }))
     .sort((p, q) => scoreOf(q.b) - scoreOf(p.b));
   const refUsed = new Array<boolean>(refs.length).fill(false);
+  const detectedAt = new Array<number | undefined>(refs.length).fill(undefined);
   const outcomes: MatchOutcome[] = [];
   for (const { b } of order) {
     let bestIdx = -1;
@@ -117,13 +136,13 @@ function matchCase(
     }
     if (bestIdx >= 0) {
       refUsed[bestIdx] = true;
+      detectedAt[bestIdx] = scoreOf(b);
       outcomes.push({ score: scoreOf(b), isTp: true, locErr: centerDistance(b, refs[bestIdx]!) });
     } else {
       outcomes.push({ score: scoreOf(b), isTp: false, locErr: 0 });
     }
   }
-  const fn = refUsed.reduce((acc, used) => acc + (used ? 0 : 1), 0);
-  return { outcomes, fn };
+  return { outcomes, detectedAt };
 }
 
 /** VOC all-points average precision from score-desc TP/FP outcomes. */
@@ -160,6 +179,9 @@ function averagePrecision(outcomes: MatchOutcome[], totalRefs: number): number {
  * mean AP, mean localization error, and the FROC curve, matching at
  * `iouThreshold` (default 0.3). `caseIds` enumerates every image (its length is
  * the FP-per-image and FROC denominator); boxes are grouped by their `caseId`.
+ * Reference lesions of a case missing from `caseIds` were never looked for, so
+ * they count as false negatives and are listed as missed; predictions in such a
+ * case are not scored (they have no image in the denominator).
  */
 export function detectionMetrics(
   preds: Box[],
@@ -182,13 +204,14 @@ export function detectionMetrics(
   const outcomes: MatchOutcome[] = [];
   let tp = 0;
   let fp = 0;
-  let fn = 0;
+  const lesions: DetectionResult['lesions'] = [];
   let locSum = 0;
-  for (const caseId of caseIds) {
+  const listed = new Set(caseIds);
+  for (const caseId of listed) {
     const cp = predsByCase.get(caseId) ?? [];
     const cr = refsByCase.get(caseId) ?? [];
-    const { outcomes: cout, fn: cfn } = matchCase(cp, cr, iouThreshold);
-    fn += cfn;
+    const { outcomes: cout, detectedAt } = matchCase(cp, cr, iouThreshold);
+    cr.forEach((ref, j) => lesions.push(detectedAt[j] === undefined ? { ref } : { ref, detectedAt: detectedAt[j] }));
     for (const o of cout) {
       outcomes.push(o);
       if (o.isTp) {
@@ -200,8 +223,13 @@ export function detectionMetrics(
     }
   }
 
+  // Lesions of cases that were not listed: never looked for, so missed.
+  for (const ref of refs) if (!listed.has(ref.caseId)) lesions.push({ ref });
+  const missed = lesions.filter((l) => l.detectedAt === undefined).map((l) => l.ref);
+
+  const fn = missed.length;
   const totalRefs = tp + fn;
-  const numImages = caseIds.length;
+  const numImages = listed.size;
   const lesionSensitivity = totalRefs === 0 ? 0 : tp / totalRefs;
   const fpPerImage = numImages === 0 ? 0 : fp / numImages;
   const localizationErrorMean = tp === 0 ? 0 : locSum / tp;
@@ -228,5 +256,40 @@ export function detectionMetrics(
     })
     .sort((a, b) => a.fpPerImage - b.fpPerImage);
 
-  return { tp, fp, fn, lesionSensitivity, fpPerImage, meanAp, localizationErrorMean, froc };
+  return { tp, fp, fn, lesionSensitivity, fpPerImage, meanAp, localizationErrorMean, froc, missed, lesions };
+}
+
+/**
+ * Reference lesions not found at an operating point: those whose matching
+ * prediction scored below `scoreThreshold`, or that no prediction matched.
+ * Matching is greedy from the highest score down, so a lesion's match does not
+ * depend on predictions below it and dropping them never changes it.
+ */
+export function missedLesionsAt(result: Pick<DetectionResult, 'lesions'>, scoreThreshold: number): Box[] {
+  return result.lesions.filter((l) => l.detectedAt === undefined || l.detectedAt < scoreThreshold).map((l) => l.ref);
+}
+
+/** False-positive rates of the FROC summary score (LUNA16 CPM). */
+const CPM_RATES = [0.125, 0.25, 0.5, 1, 2, 4, 8];
+
+/**
+ * FROC summary score: the mean lesion sensitivity at 1/8, 1/4, 1/2, 1, 2, 4 and 8
+ * false positives per image (the LUNA16 competition performance metric).
+ *
+ * The curve starts at (0 false positives, sensitivity 0), the operating point
+ * that keeps no prediction, and is read with the step rule: the sensitivity at a
+ * rate r is the best sensitivity of any operating point with at most r false
+ * positives per image. No interpolation: a rate the model never reaches without
+ * more false positives gets the sensitivity it actually had below that rate,
+ * so one lesion found only at 1 FP per image scores 0 at 1/8, 1/4 and 1/2 (an
+ * interpolating reader that holds the first point would give it 1 there).
+ * An empty curve gives NaN.
+ */
+export function frocSummary(froc: readonly FrocPoint[]): { rates: number[]; sensitivities: number[]; cpm: number } {
+  if (froc.length === 0) return { rates: [...CPM_RATES], sensitivities: CPM_RATES.map(() => NaN), cpm: NaN };
+  const points = [{ fpPerImage: 0, sensitivity: 0 }, ...froc];
+  const sensitivities = CPM_RATES.map((r) =>
+    points.reduce((best, p) => (p.fpPerImage <= r && p.sensitivity > best ? p.sensitivity : best), 0)
+  );
+  return { rates: [...CPM_RATES], sensitivities, cpm: sensitivities.reduce((s, v) => s + v, 0) / sensitivities.length };
 }

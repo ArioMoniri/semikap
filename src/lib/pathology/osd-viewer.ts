@@ -166,6 +166,9 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
   });
   overlayCanvas.dataset.testid = 'pathology-overlay-canvas';
   viewer.canvas.appendChild(overlayCanvas);
+  // OpenSeadragon's canvas takes focus (arrow keys pan, + and - zoom): name it.
+  viewer.canvas.setAttribute('role', 'img');
+  viewer.canvas.setAttribute('aria-label', 'Slide');
 
   const overlays: Record<OverlayLayer, { overlay: MaskOverlay; canvas: HTMLCanvasElement } | null> =
     { model: null, sam: null };
@@ -225,6 +228,30 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
   viewer.addHandler('update-viewport', repaint);
   viewer.addHandler('open', repaint);
   window.addEventListener('resize', repaint);
+
+  // The app keeps Pathology mounted under a `hidden` wrapper while another
+  // view is on screen. A hidden container measures 0×0, which OSD's
+  // auto-resize reads as 1×1: it would shrink the canvas and the viewport
+  // to one pixel, and grow them back only on an animation frame after the
+  // view is shown again, so the user would first see a blank frame. Pause
+  // auto-resize while the container has no size. Resize observations are
+  // delivered before the next animation frame, so OSD never resizes to the
+  // hidden size; when the view comes back at the size it left with, the
+  // canvas and the view are as they were on the first paint.
+  // `autoResize` is an OSD option copied onto the viewer and read on every
+  // frame; the type definitions only list it among the options.
+  const resizing = viewer as unknown as { autoResize: boolean };
+  const hiddenWatch = new ResizeObserver((entries) => {
+    const box = entries[entries.length - 1]?.contentRect;
+    if (!box) return;
+    const visible = box.width > 0 && box.height > 0;
+    if (visible === resizing.autoResize) return;
+    resizing.autoResize = visible;
+    // The window may have been resized while hidden: OSD's own observer
+    // has flagged the change, and resizes on its next frame.
+    if (visible) viewer.forceResize();
+  });
+  hiddenWatch.observe(viewer.container);
 
   const measurementFor = (a: [number, number], b: [number, number]): DistanceMeasurement => {
     const dx = b[0] - a[0];
@@ -434,6 +461,7 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     },
     destroy() {
       destroyed = true;
+      hiddenWatch.disconnect();
       window.removeEventListener('resize', repaint);
       viewer.element.removeEventListener('contextmenu', suppressContextMenu);
       tracker.destroy();

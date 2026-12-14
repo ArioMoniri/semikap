@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>TAMIAS mockup: Home (task-first entry)</title>
+<link rel="stylesheet" href="mockup.css" />
+<style>
+  .home { max-width: 1120px; margin: 0 auto; padding: 40px 32px 32px; display: grid; grid-template-columns: 1fr 320px; gap: 32px; }
+  .hero h1 { font-size: 22px; line-height: 28px; font-weight: 600; }
+  .hero p { margin-top: 4px; }
+  .tasks { margin-top: 20px; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .task { display: flex; gap: 12px; padding: 16px; border: 1px solid rgb(var(--border)); border-radius: 6px; background: rgb(var(--bg-panel)); }
+  .task:hover, .task.focus { border-color: rgb(var(--border-control)); background: rgb(var(--bg-raised)); }
+  .task .ic { width: 36px; height: 36px; border-radius: 6px; display: grid; place-items: center; background: var(--accent-soft); color: rgb(var(--accent)); flex: none; }
+  .task .t { font-weight: 600; font-size: 14px; }
+  .task .d { color: rgb(var(--text-muted)); margin-top: 2px; }
+  .task .w { margin-top: 10px; display: flex; align-items: center; gap: 6px; font-size: 12px; color: rgb(var(--text-subtle)); }
+  .more { margin-top: 14px; display: flex; flex-wrap: wrap; gap: 6px 16px; color: rgb(var(--text-muted)); font-size: 12px; }
+  .more a { color: rgb(var(--text-muted)); text-decoration: none; display: inline-flex; align-items: center; gap: 4px; }
+  .more a:hover { color: rgb(var(--text)); }
+  h2.sec { font-size: 14px; font-weight: 600; margin: 32px 0 8px; }
+  .recent { border: 1px solid rgb(var(--border)); border-radius: 6px; background: rgb(var(--bg-panel)); }
+  .recent .item { display: grid; grid-template-columns: 20px 1fr auto; gap: 12px; align-items: center; padding: 10px 14px; border-top: 1px solid rgb(var(--border)); }
+  .recent .item:first-child { border-top: 0; }
+  .recent .item .i { color: rgb(var(--text-muted)); }
+  .check { padding: 14px; }
+  .check .bar { height: 4px; border-radius: 4px; background: rgb(var(--bg-hover)); margin: 8px 0 10px; overflow: hidden; }
+  .check .bar i { display: block; height: 100%; width: 40%; background: rgb(var(--accent)); }
+  .check li { list-style: none; display: flex; gap: 8px; align-items: flex-start; padding: 6px 0; }
+  .check ul { margin: 0; padding: 0; }
+  .check li .i { width: 16px; height: 16px; margin-top: 2px; color: rgb(var(--text-subtle)); }
+  .check li.done { color: rgb(var(--text-subtle)); text-decoration: line-through; }
+  .check li.done .i { color: rgb(var(--success)); }
+  .check li.next { color: rgb(var(--text)); }
+  .check li.next .i { color: rgb(var(--accent)); }
+  .alert { margin-top: 12px; padding: 12px 14px; border: 1px solid rgba(232,176,74,.35); background: rgba(232,176,74,.06); border-radius: 6px; }
+  .alert .row .i { color: rgb(var(--warning)); width: 16px; height: 16px; }
+  .privacy { margin-top: 12px; padding: 12px 14px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="topbar"><span class="wordmark">TAMIAS</span><span class="sep"></span>
+  <div class="crumbs"><b>Home</b></div>
+  <button class="search-trigger" type="button"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg><span>Search or run a command</span><span class="kbd">Ctrl K</span></button>
+  <div class="top-actions"><span class="icon-btn"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg></span><span class="sep"></span><span class="row" style="gap:6px;padding:0 6px"><span class="avatar">L</span>Local</span></div></header>
+  <div class="body">
+    <nav class="rail" aria-label="Workspaces"><div class="group"><a href="#" class="active" aria-current="page"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Home</a><a href="#" class=""><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 12h10"/></svg>Review</a><a href="#" class=""><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><path d="M11 18H8a2 2 0 0 1-2-2V9"/></svg>Evaluate</a><a href="#" class=""><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg>Monitor<span class="dot" title="1 alert"></span></a><a href="#" class=""><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="8" height="18" x="3" y="3" rx="1"/><path d="M7 3v18"/><path d="M20.4 18.9c.2.5-.1 1.1-.6 1.3l-1.9.7c-.5.2-1.1-.1-1.3-.6L11.1 5.1c-.2-.5.1-1.1.6-1.3l1.9-.7c.5-.2 1.1.1 1.3.6Z"/></svg>Library</a></div>
+  <div class="group"><a href="#" class=""><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>Settings</a></div></nav>
+    <main class="content">
+      <div class="home">
+        <div>
+          <div class="hero">
+            <h1>What do you want to do?</h1>
+            <p class="muted">Pick a task. TAMIAS opens the right workspace and walks you through it. Everything runs on this computer.</p>
+          </div>
+          <div class="tasks">
+            <a class="task focus">
+              <span class="ic"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><path d="M11 18H8a2 2 0 0 1-2-2V9"/></svg></span>
+              <span><div class="t">Compare two models</div>
+                <div class="d">Run both on the same cases and see which is better, and where they disagree.</div>
+                <div class="w"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"/><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"/></svg>4 short steps · opens Evaluate</div></span>
+            </a>
+            <a class="task">
+              <span class="ic"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg></span>
+              <span><div class="t">Check a model over time</div>
+                <div class="d">Track agreement with radiologists, spot input changes, and get an alert when a stop rule trips.</div>
+                <div class="w"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"/><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"/></svg>Import exam records · opens Monitor</div></span>
+            </a>
+            <a class="task">
+              <span class="ic"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 12h10"/></svg></span>
+              <span><div class="t">Review a study</div>
+                <div class="d">Open a CT, MR or slide, run a model on it, and check the result in the viewer.</div>
+                <div class="w"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"/><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"/></svg>Radiology or pathology · opens Review</div></span>
+            </a>
+            <a class="task">
+              <span class="ic"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15.707 21.293a1 1 0 0 1-1.414 0l-1.586-1.586a1 1 0 0 1 0-1.414l5.586-5.586a1 1 0 0 1 1.414 0l1.586 1.586a1 1 0 0 1 0 1.414z"/><path d="m18 13-1.375-6.874a1 1 0 0 0-.746-.776L3.235 2.028a1 1 0 0 0-1.207 1.207L5.35 15.879a1 1 0 0 0 .776.746L13 18"/><path d="m2.3 2.3 7.286 7.286"/><circle cx="11" cy="11" r="2"/></svg></span>
+              <span><div class="t">Annotate</div>
+                <div class="d">Draw or correct masks with SAM, using a label list you choose, then export them.</div>
+                <div class="w"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"/><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"/></svg>Opens Review with segment tools</div></span>
+            </a>
+          </div>
+          <div class="more">
+            <span class="subtle">Also:</span>
+            <a href="#"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg>Import results from a spreadsheet</a>
+            <a href="#"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></svg>Score an agent's work-up</a>
+            <a href="#"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.97 12.92A2 2 0 0 0 2 14.63v3.24a2 2 0 0 0 .97 1.71l3 1.8a2 2 0 0 0 2.06 0L12 19v-5.5l-5-3-4.03 2.42Z"/><path d="m7 16.5-4.74-2.85"/><path d="m7 16.5 5-3"/><path d="M7 16.5v5.17"/><path d="M12 13.5V19l3.97 2.38a2 2 0 0 0 2.06 0l3-1.8a2 2 0 0 0 .97-1.71v-3.24a2 2 0 0 0-.97-1.71L17 10.5l-5 3Z"/><path d="m17 16.5-5-3"/><path d="m17 16.5 4.74-2.85"/><path d="M17 16.5v5.17"/><path d="M7.97 4.42A2 2 0 0 0 7 6.13v4.37l5 3 5-3V6.13a2 2 0 0 0-.97-1.71l-3-1.8a2 2 0 0 0-2.06 0l-3 1.8Z"/><path d="M12 8 7.26 5.15"/><path d="m12 8 4.74-2.85"/><path d="M12 13.5V8"/></svg>Try a foundation model</a>
+            <a href="#"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>Search the public archive (IDC)</a>
+          </div>
+
+          <h2 class="sec">Continue where you left off</h2>
+          <div class="recent">
+            <div class="item"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><path d="M11 18H8a2 2 0 0 1-2-2V9"/></svg>
+              <div><div>nnU-Net vs SegResNet · liver, 50 CT cases</div>
+                <div class="body-sm muted">nnU-Net overlaps the reference better on 41 of 50 cases</div></div>
+              <span class="body-sm subtle">Evaluate · 2 h ago</span></div>
+            <div class="item"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 12h10"/></svg>
+              <div><div>LIDC-IDRI-0012 · CT chest</div>
+                <div class="body-sm muted">Lung nodule model run, mask not exported yet</div></div>
+              <span class="body-sm subtle">Review · yesterday</span></div>
+            <div class="item"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg>
+              <div><div>Lung nodule model · site A</div>
+                <div class="body-sm muted">Agreement 0.91 this month, down from 0.94</div></div>
+              <span class="body-sm subtle">Monitor · 3 days ago</span></div>
+          </div>
+        </div>
+
+        <aside>
+          <div class="card check">
+            <div class="row" style="justify-content:space-between"><span class="title">Get started</span><span class="body-sm subtle">2 of 5</span></div>
+            <div class="bar"><i></i></div>
+            <ul>
+              <li class="done"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>Open an example study</li>
+              <li class="done"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>Run a model on it</li>
+              <li class="next"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/></svg><span>Compare two models<div class="body-sm muted" style="text-decoration:none">Uses the two example models. About 2 minutes.</div>
+                <button class="btn sm primary" style="margin-top:6px">Start</button></span></li>
+              <li><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/></svg>Set up monitoring with the sample records</li>
+              <li><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/></svg>Choose where models are saved</li>
+            </ul>
+            <div class="divider" style="margin:6px 0 8px"></div>
+            <a class="body-sm link" href="#">Hide this list</a>
+          </div>
+          <div class="alert">
+            <div class="row"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg><span class="title" style="font-size:13px">1 alert in Monitor</span></div>
+            <p class="body-sm muted" style="margin-top:4px">Lung nodule model: input brightness changed after a scanner update at site A. Stop rule not tripped.</p>
+            <a class="body-sm link" href="#" style="display:inline-block;margin-top:6px">Review alert</a>
+          </div>
+          <div class="card privacy body-sm muted">
+            Studies, models and results stay on this computer. Downloads you start (models, examples, IDC) are the only network requests.
+          </div>
+        </aside>
+      </div>
+    </main>
+  </div>
+  <footer class="statusbar"><div><span><i class="status-dot"></i>WebGPU</span></div>
+  <div><span>Profile Local</span><span>Nothing leaves this device</span><span>Research use only</span><span>0.15.0</span></div></footer>
+</div>
+</body>
+</html>

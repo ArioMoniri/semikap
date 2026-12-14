@@ -4,10 +4,15 @@ Whole-slide image viewing, tile-based ONNX inference and Segment Anything
 (SAM) for non-DICOM slides, in the browser and without upload. Research use
 only; not for diagnostic use.
 
-Switch to it with **Pathology** in the header. The sidebar has these
-sections: Slide, Examples, Model, Inference, SAM, Tools, Export and Slide
-info. Errors from any section (an unreadable slide, a failed SAM download)
-appear in a red box at the top of the sidebar until dismissed.
+Open it with **Review** in the rail, then **Pathology** in the breadcrumb
+switch at the top (or Alt+Shift+2). The left panel has the same four steps as
+Radiology: **Open** (a local slide or an example, and the display window),
+**Run** (model and inference), **Segment** (SAM) and **Export**. Pan, Measure,
+Brush and Eraser are in the floating toolbar over the slide; slide and model
+information is under **Details** in the top bar. A slide that cannot be opened is
+said under the button that was used, once, with the file name once; the longer
+explanation is behind **Supported formats** or **What to try**. Links: `#/review/pathology/open`, `…/run`, `…/segment`,
+`…/export`; the old `#/pathology` still works.
 
 DICOM whole-slide images are not opened here; they belong to the DICOM
 viewer. This view uses OpenSeadragon for everything else.
@@ -18,6 +23,8 @@ viewer. This view uses OpenSeadragon for everything else.
 |---|---|
 | Pyramidal viewer (pan, zoom, fit, 1:1, reset) | OpenSeadragon with an in-memory tile bridge; no tile ever touches the network |
 | OME-TIFF, pyramidal TIFF, Aperio SVS, Hamamatsu NDPI | Pyramids as a top-level IFD chain or as SubIFDs (OME-TIFF 6); 2× and 4× level steps |
+| Leica SCN, 3DHISTECH MRXS, Zeiss CZI | Read natively; limits per format are in the table under [Opening your own slides](#opening-your-own-slides) |
+| JPEG 2000 | Aperio SVS tiles (compression 33003, 33005) and other JPEG 2000 TIFFs; stand-alone `.jp2` / `.j2k` images |
 | PNG and JPEG | Single level |
 | Scan resolution (µm/px) | Read from OME-XML, the Aperio description or the TIFF resolution tags; otherwise from a sidecar or entered by hand |
 | Cursor readout | Level-0 pixel and µm position |
@@ -30,27 +37,35 @@ viewer. This view uses OpenSeadragon for everything else.
 
 ## Quick start with the example kit
 
-1. Open **Examples** and click **Download examples (about 220 KB)**. The kit
-   is fetched once from the repository into browser storage (OPFS).
-2. Click **Load example slide and model**. This opens a 512 × 512 synthetic
-   H&E image at 0.5 µm/px (from its sidecar) and a 448-byte tissue-mask
-   model.
-3. Click **Run on whole slide** in **Inference**. Pixels darker than the
-   ImageNet mean are painted green. The model is a pipeline check, not a
-   tissue detector.
-4. Use **Export** to save the result.
+1. Click **Open the example** in the empty viewer (or **Open › Examples › Open**; the palette has
+   "Open the example tissue slide"). The slide and its model open together. The kit comes with
+   the app (nothing is downloaded): a 2560 × 1024 px region of a real H&E slide, a whole section
+   of colon tissue at 4 µm/px (from its sidecar), and a 457-byte tissue-mask model. The
+   slide is from the CPTAC-COAD collection of the public archive IDC, CC BY 4.0; the row shows the
+   source, the licence and the credit line, and
+   [examples/pathology/README.md](../examples/pathology/README.md) says how the file was derived.
+2. The row's next step is **Run on whole slide**, with focus on it. Pixels clearly darker than
+   bare glass are painted green: the tissue section. The model is a pipeline check, not a tissue
+   detector.
+3. The **Export** step opens with the result.
 
 ## Opening your own slides
 
-Click **Open slide** or drop a file on the Slide section. The format is
-detected from the file content, so the extension does not matter.
+In the **Open** step, click **Open slide** or drop a file on the Slide section. The format is
+detected from the file content, so the extension does not matter. An MRXS
+slide is several files; use **Open folder** or drop the folder (see
+[MRXS](#3dhistech-mrxs)).
 
 | Format | How it is read | Resolution source |
 |---|---|---|
 | OME-TIFF (`.ome.tif`) | geotiff.js; levels from the IFD chain or SubIFDs; little- or big-endian | OME-XML `PhysicalSizeX/Y` (converted from mm or nm when given) |
 | Pyramidal TIFF (`.tif`) | as OME-TIFF | `XResolution`/`YResolution` with `ResolutionUnit` cm or inch |
-| Aperio SVS (`.svs`) | TIFF path; the label and macro images are skipped; JPEG tiles only | `MPP = …` in `ImageDescription` |
+| Aperio SVS (`.svs`) | TIFF path; the label and macro images are skipped; JPEG or JPEG 2000 tiles | `MPP = …` in `ImageDescription` |
 | Hamamatsu NDPI (`.ndpi`) | TIFF path, files under 4 GB; YCbCr converted to RGB | resolution tags |
+| Leica SCN (`.scn`) | TIFF path; the XML description picks the pyramid of the first brightfield image; the macro (overview) image is skipped | `<pixels>` sizes against the image's physical size in the XML |
+| 3DHISTECH MRXS (`.mrxs` and its folder) | `Slidedat.ini`, `Index.dat` and `Data*.dat`; JPEG, PNG and BMP camera images placed by the stored camera positions | `MICROMETER_PER_PIXEL_X/Y` in `Slidedat.ini` |
+| Zeiss CZI (`.czi`) | subblock directory; uncompressed, JPEG and Zstandard subblocks; pyramid subblocks as zoom levels | `Scaling` in the XML metadata |
+| JPEG 2000 (`.jp2`, `.j2k`) | OpenJPEG (WebAssembly); the wavelet levels serve as the pyramid; up to 64 megapixels | `res` box of a `.jp2`, else sidecar or manual entry |
 | PNG, JPEG | decoded once with `createImageBitmap` | sidecar or manual entry |
 
 TIFF compression: none, JPEG, LZW, Deflate, PackBits, LERC, Zstandard and
@@ -61,54 +76,108 @@ YCbCr (NDPI), MinIsWhite, palette, CMYK and CIELab are converted to RGB.
 A slide file is held in browser memory while it is open. If a file cannot be
 opened, the error says why and the current slide stays on screen.
 
-- **JPEG 2000** (Aperio compression 33003 or 33005) is detected when the
-  slide opens. TAMIAS does not decode it in the browser: no maintained
-  JPEG 2000 decoder ships with the app, and adding OpenJPEG compiled to
-  WebAssembly would add about a megabyte for one scanner setting. Re-save
-  the slide with JPEG tiles, which keeps the pyramid and the calibration:
-
-  ```sh
-  vips tiffsave input.svs out.tif --tile --pyramid --compression jpeg --Q 90 --bigtiff
-  ```
-
-  or open it in QuPath and use File > Export > OME-TIFF with JPEG
-  compression.
 - Other TIFF-family failures include a conversion recipe for the vendor
   format (`bioformats2raw input.svs out.zarr && raw2ometiff out.zarr
   out.ome.tif`, or QuPath). For an OME-TIFF the error suggests re-exporting
   it instead.
+
+### Support by format
+
+What each format does today, and what it does not. Every format below was
+checked with small synthetic files written by the tests (unit tests, and
+in Chromium by `e2e/pathology.spec.ts`); none was checked against a real
+scanner file of that format yet. The opt-in real-slide suite runs against
+real files when they are present:
+
+```sh
+E2E_WSI_DIR=/path/to/slides npx playwright test e2e/pathology.spec.ts -g "real slides"
+```
+
+It opens the OpenSlide test slides it knows by name (including
+`CMU-1-JP2K-33005.svs` and `Leica-1.scn`), every `.czi` file in the folder,
+and every `.mrxs` file whose data folder sits next to it.
+
+| Format | Opens | Not supported (the error says so) |
+|---|---|---|
+| JPEG 2000 in TIFF / SVS | Aperio 33003 (YCbCr) and 33005 (RGB), and TIFF compression 34712; 8- to 16-bit, 1, 3 or 4 components | subsampled components, signed samples, more than 16 bits |
+| Stand-alone JPEG 2000 | `.jp2`, `.j2k`, `.j2c`; sYCC converted to RGB | images over 64 megapixels (decoded whole: convert with `vips tiffsave … --tile --pyramid`) |
+| Leica SCN | the first brightfield image of the collection, its pyramid and pixel size | fluorescence images, and any further tissue regions of the slide (only one is shown) |
+| 3DHISTECH MRXS | JPEG, PNG and BMP camera images, all zoom levels, camera positions, slides with empty areas | JPEG XR or other image formats, a slide whose `Data*.dat` files are missing; label and macro images are not shown |
+| Zeiss CZI | uncompressed, JPEG and Zstandard subblocks; Gray8, Gray16, Bgr24, Bgr48, Bgra32; all scenes and mosaic tiles; pyramid subblocks | JPEG XR (the usual Zeiss scanner setting), LZW, floating-point and complex pixels, CZI split over several files; without a pyramid, slides over 256 megapixels |
+
+JPEG 2000 is decoded by OpenJPEG compiled to WebAssembly
+(`@cornerstonejs/codec-openjpeg`, BSD-2-Clause, about 260 KB), in up to four
+workers. When a JPEG 2000 slide cannot be decoded, the error appears when it
+opens, not as blank tiles. Zstandard in CZI uses `zstddec` (MIT and
+BSD-3-Clause), the decoder geotiff.js already uses for Zstandard TIFF.
+
+#### 3DHISTECH MRXS
+
+A scanner writes `Slide.mrxs` next to a folder `Slide/` with the images.
+The `.mrxs` file alone holds no image, so pick both:
+
+- click **Open folder** and choose the folder that holds `Slide.mrxs` and
+  `Slide/` (or the `Slide/` folder itself), or
+- drop the `.mrxs` file and its folder together, or the folder that holds
+  them.
+
+Only the files of the slide's own folder are used. Selecting a folder with
+two slides in it is refused; open one at a time. Camera images are placed
+where the scanner's position record (`VIMSLIDE_POSITION_BUFFER` or the
+compressed `StitchingIntensityLayer`) puts them, as OpenSlide does; without
+one they sit on a grid with the stated overlap. Overlapping areas are
+averaged. Every file of the slide is read into memory, like every other
+format. For an MRXS slide the SHA-256 in exports and the audit log is that
+of `Slidedat.ini`, which carries the slide's unique ID, not of the image
+data.
+
+#### Zeiss CZI
+
+The first channel, focal plane and time point are shown, with every scene
+and mosaic tile of it composited on one canvas. Files saved by ZEN with an
+image pyramid open fast at any zoom; files without one are shown from full
+resolution, which is slow for large scans. Most Zeiss slide scanners store
+JPEG XR, which no decoder in the app reads. Those files are refused with a
+message; convert them first:
+
+```sh
+bioformats2raw scan.czi out.zarr && raw2ometiff out.zarr out.ome.tif
+```
+
+or open them in QuPath and use File > Export > OME-TIFF, or export
+OME-TIFF from ZEN.
 
 ### More than 8 bits per sample
 
 Fluorescence and other 16-bit or floating-point slides are mapped to the
 screen through one display window for the whole slide, so neighbouring
 tiles match. The window starts at the 0.5th to 99.5th percentile of the
-coarsest pyramid level. **Display window** in the Slide section shows it
+coarsest pyramid level (16-bit CZI files work the same way). **Display window** in the Slide section shows it
 and accepts a manual minimum and maximum; **Automatic** restores the
 computed one. Inference reads the slide through the same window.
 
 ### Scan resolution
 
 Models and the ruler need the scan resolution in µm per pixel. The Slide
-info section shows where it came from: the slide file, a sidecar, or manual
-entry. When the file has none, the Inference section asks for it (typical
+section of **Details** shows where it came from: the slide file, a sidecar, or manual
+entry. When the file has none, the **Run** step asks for it (typical
 values: 0.25 µm/px at 40×, 0.5 at 20×, 1.0 at 10×) and the run buttons stay
 disabled until it is entered. The example kit supplies it with a sidecar
-JSON (`{"mpp": 0.5}`).
+JSON (`{"mpp": 4.0}`).
 
 ## Models
 
 A pathology model is an ONNX file plus a JSON manifest. Load them in the
-**Model** section with **Model .onnx** and then **Manifest .json**, or drop
+**Run** step's Model section with **Model .onnx** and then **Manifest .json**, or drop
 both files together. A rejected manifest shows the first problem found and
 leaves the previous model loaded.
 
 ```json
 {
   "name": "Tissue mask",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "license": "Apache-2.0",
-  "mpp": 1.0,
+  "mpp": 4.0,
   "patch": [256, 256],
   "stride": [256, 256],
   "channelOrder": "rgb",
@@ -173,7 +242,7 @@ The slide is read at the model's resolution, one patch at a time, from the
 coarsest pyramid level that is still at least as detailed. Patches at the
 slide edge are padded with `padColor` (white by default, like glass), not
 stretched. Progress is shown per patch. When the
-run finishes the result is drawn over the slide and the Export section opens.
+run finishes the result is drawn over the slide and the **Export** step opens.
 
 Results are limited to 16 384 × 16 384 pixels at the model's resolution
 (about 16 mm at 1 µm/px). Larger requests are refused with a message to zoom
@@ -181,8 +250,10 @@ in and run on the visible area.
 
 ## SAM
 
-1. In **SAM**, download a checkpoint (SAM 2.1 Tiny is the smallest, about
-   59 MB) or use **Custom URL** or **Local manifest and ONNX files**.
+1. In the **Segment** step, click **Download** next to the recommended SAM 2.1 Tiny (about
+   59 MB, the smallest). The other checkpoints and **Use your own encoder and decoder
+   URLs** are under **Other SAM models**; **Choose model files** loads a manifest and ONNX
+   files from disk.
    Downloads come from Hugging Face and are cached in browser storage.
 2. Choose a region size (512 to 8192 px), click **Place region**, then click
    the slide. The region is a square around the click, kept inside the
@@ -243,11 +314,12 @@ an export made before it finishes waits for it.
 - Slides are read into browser memory; very large SVS or NDPI files may
   exceed what the browser allows. Inference also gives the worker its own
   copy of the file.
-- JPEG 2000 compressed slides (some Aperio scanners) must be re-saved with
-  JPEG tiles; NDPI files over 4 GB and CZI, MRXS and SCN files must be
-  converted to OME-TIFF first.
+- NDPI files over 4 GB, CZI files with JPEG XR compression and the other
+  cases in [Support by format](#support-by-format) must be converted to
+  OME-TIFF first.
 - Only the first image series and the first Z-plane are shown; there is no
-  focal-stack or channel selection.
+  focal-stack or channel selection. For CZI that means the first channel;
+  for Leica SCN the first brightfield image.
 - There is no stain normalisation.
 - Segmentation overlap is last-write-wins (no soft blending).
 - The model overlay and the SAM overlay each hold one result; a new run
@@ -256,7 +328,7 @@ an export made before it finishes waits for it.
 ## Privacy
 
 No upload and no server. Slides, models and results stay on the device.
-The only network requests are the ones you start: the example kit from
-`raw.githubusercontent.com` and SAM checkpoints from Hugging Face. The
+The only network requests are the ones you start: SAM checkpoints from
+Hugging Face. The example kit comes with the app. The
 local audit log records slide names, model SHA-256, provider and timing,
 never image data.

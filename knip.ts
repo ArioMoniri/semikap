@@ -18,6 +18,10 @@ const config: KnipConfig = {
     'scripts/*.mjs',
     // Type declarations for scripts/ohif-sw-routes.mjs (imported by vite.config.ts).
     'scripts/ohif-sw-routes.d.mts',
+    // Type declarations for scripts/offline-pack.mjs (imported by vite.config.ts and a test).
+    'scripts/offline-pack.d.mts',
+    // Type declarations for scripts/pin-idc-series.mjs (imported by a test).
+    'scripts/pin-idc-series.d.mts',
     // Copied into public/ohif/ by scripts/vendor-ohif.mjs and loaded by the
     // OHIF page, never imported.
     'ohif/app-config.js',
@@ -26,6 +30,8 @@ const config: KnipConfig = {
     // Target of the onnxruntime-node / sharp overrides in package.json.
     'tools/stubs/empty/index.js',
   ],
+  // Static design mockups (docs/design/mockups/*.html link their own CSS).
+  ignore: ['docs/**'],
   // Exported types that are used in their own file are part of a module's
   // public signature (parameter and return types); only flag types nobody uses.
   ignoreExportsUsedInFile: { interface: true, type: true },

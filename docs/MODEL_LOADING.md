@@ -262,7 +262,43 @@ example `input RAS` or `input LPI (native)`.
 
 ---
 
-## 11. OHIF's own AI labelmap tools
+## 11. Segmentation models: a study smaller than the patch
+
+A sliding-window model runs on patches of `inference.patch` voxels. Where the
+study is smaller than the patch on an axis (a thin slab, a study with few
+slices), the volume is placed in the middle of the patch (the odd voxel after
+it, as MONAI and nnU-Net place it), the rest of the patch is padded, and the
+padding is cropped from the output again. `inference.padding` says what the
+padding holds:
+
+| Value | Padded positions hold |
+|---|---|
+| `"constant"` (default when the field is absent) | 0 |
+| `{ "mode": "constant", "value": -1 }` | the number given |
+| `"edge"` | a copy of the nearest voxel of the volume (the first or last row, column or slice) |
+
+The value is in the model's input space, after normalisation: with a CT
+window, 0 stands for the bottom of the window (anything at or below it, such
+as air); with z-score, 0 is the mean. The default is 0 because MONAI's `sliding_window_inference`
+(`padding_mode="constant"`, `cval=0`) and nnU-Net pad with 0 after
+normalisation, so a model trained there has seen zero-padded borders. A model
+that looks at one voxel at a time gives the same mask with any setting; one
+that looks at a neighbourhood can differ within its reach of the first and
+last slices. Where the study is at least the patch on every axis nothing is
+padded and the setting changes nothing. Any other value is refused when the
+model is added.
+
+```json
+"inference": { "type": "sliding_window", "patch": [64, 64, 64], "overlap": 0.25, "padding": "edge" }
+```
+
+Code: `src/lib/inference/sliding-window.ts`; tests:
+`tests/sliding-window.test.ts`, `tests/sliding-window-real-images.test.ts`,
+`tests/manifest-padding.test.ts`.
+
+---
+
+## 12. OHIF's own AI labelmap tools
 
 The OHIF viewer has two AI-assisted tools of its own in the segmentation
 toolbox, **Marker Guided Labelmap** and **Labelmap Assist**. They run SAM
@@ -292,3 +328,47 @@ Limits, stated plainly:
   URLs that call `importScripts(blob:)`, which the viewer's
   `script-src 'self'` policy forbids. With WebGPU the heavy work is on the
   GPU, so this costs little.
+
+---
+
+## 13. Segmentation models: intensity normalisation
+
+A segmentation model's manifest says in `normalization` how voxel values are
+scaled before the network sees them. It is applied after resampling to the
+manifest `spacing`.
+
+| `type` | Other fields | Each voxel becomes |
+|---|---|---|
+| `"window"` | `level`, `width` | (x − (level − width/2)) / width, kept within 0 to 1 |
+| `"zscore"` | `mean`, `std` | (x − mean) / std, with the fixed mean and std given |
+| `"zscore_volume"` | `clip` (optional, `[low, high]` with low < high) | (x − m) / s, where m and s are the mean and the population standard deviation of this volume, after clipping every voxel to `clip` when given |
+| `"minmax"` | `min`, `max` | (x − min) / (max − min) |
+| `"none"` | none | x, unchanged |
+
+`zscore_volume` is nnU-Net's `ZScoreNormalization`, its default for modalities
+other than CT (for CT nnU-Net defaults to `CTNormalization`, which uses fixed
+dataset statistics: a `zscore` with a fixed mean and std here), and used by any
+model whose nnU-Net plans name it. Each study is standardised with its own
+statistics. Two differences from nnU-Net:
+
+- **Order.** TAMIAS takes the mean and standard deviation of the volume after
+  it has been resampled to the manifest `spacing`, as v0.16.2 did. nnU-Net
+  normalises on the image's own grid and then resamples. Interpolation changes
+  the statistics a little: measured on the example CT (`CT_AVM.nii.gz`,
+  resampled to 1 mm) the two orders differ by up to 0.33 standard deviations
+  at a voxel, and on the chest CT (to 1.5 × 1.5 × 3 mm) by up to 0.07.
+- **Region.** TAMIAS always uses the whole volume, as nnU-Net does when the
+  plans say `use_mask_for_norm: false`; with `true`, nnU-Net uses the non-zero
+  region only.
+
+A volume whose voxels are all equal becomes all zeros. A `mean` or `std` given
+beside `zscore_volume` is ignored, and adding the model says so. A missing or
+unknown `type`, or a `clip` that is not two numbers with low < high, is refused
+when the model is added.
+
+```json
+"normalization": { "type": "zscore_volume", "clip": [-1000, 1000] }
+```
+
+Code: `src/lib/inference/preprocess.ts` (`normalize`),
+`src/lib/inference/manifest.ts`; tests: `tests/normalize.test.ts`.

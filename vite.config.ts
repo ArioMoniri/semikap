@@ -1,10 +1,11 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Connect, Plugin } from 'vite';
 import { ohifRuntimeCaching } from './scripts/ohif-sw-routes.mjs';
+import { buildOfflinePack, packBudgetProblems } from './scripts/offline-pack.mjs';
 
 const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf-8')) as {
   version: string;
@@ -56,6 +57,29 @@ function ohifSpaFallback(): Plugin {
   };
 }
 
+/**
+ * dist/offline-pack.json: the files Settings › Storage › "Make available
+ * offline" fetches (scripts/offline-pack.mjs). Written in writeBundle, before
+ * the PWA plugin's closeBundle generates the service worker, so the list
+ * itself is precached.
+ */
+function offlinePack(): Plugin {
+  let outDir = 'dist';
+  return {
+    name: 'tamias-offline-pack',
+    apply: 'build',
+    configResolved(config) {
+      outDir = config.build.outDir;
+    },
+    writeBundle() {
+      const pack = buildOfflinePack({ ohifDir: join(outDir, 'ohif'), assetsDir: join(outDir, 'assets') });
+      const problems = packBudgetProblems(pack);
+      if (problems.length) this.error(problems.join(' '));
+      writeFileSync(join(outDir, 'offline-pack.json'), JSON.stringify(pack));
+    },
+  };
+}
+
 export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
@@ -63,9 +87,16 @@ export default defineConfig({
   plugins: [
     ohifSpaFallback(),
     react(),
+    offlinePack(),
     VitePWA({
-      registerType: 'autoUpdate',
-      injectRegister: 'auto',
+      // "prompt": a new version's service worker installs and then waits. The
+      // app shows "Update ready" in the status bar and only "Reload now" lets
+      // it take over (src/lib/offline/sw-update.ts). With "autoUpdate" the page
+      // reloaded by itself 1 to 2 s after a new build was found, and the open
+      // study was gone (issue #138, B-05).
+      registerType: 'prompt',
+      // The app registers the worker itself (src/components/UpdatePrompt.tsx).
+      injectRegister: false,
       strategies: 'generateSW',
       includeAssets: ['favicon.svg', 'coi-serviceworker.min.js'],
       manifest: {
@@ -89,22 +120,36 @@ export default defineConfig({
         ],
       },
       workbox: {
+        // A first install takes control of the page that installed it, so the
+        // viewer and model runtime it fetches are cached from the first visit.
+        // (autoUpdate used to turn this on; an update still waits, see above.)
+        clientsClaim: true,
+        skipWaiting: false,
         // Precache only the small, always-needed shell. WASM (25+ MB ORT
         // bundle) and large model files are deliberately fetched on demand
         // via runtimeCaching, so the first install pays only ~1 MB.
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,json,webmanifest}'],
+        // The JPEG 2000 decoder (OpenJPEG, about 260 KB) is the one WASM file
+        // precached, so JPEG 2000 slides open offline from the first visit.
+        // The example study that ships with the app (the NIfTI named in
+        // src/lib/fs/shipped-example.ts; today examples/real/chest_ct.nii.gz,
+        // about 2.4 MB) is precached, whatever its name, and the example tissue
+        // slide by its name; the example models and toy-demo files are inside JS
+        // chunks or PNGs. The study still needs the viewer,
+        // and the models the ORT binary: Settings › "Make available offline"
+        // fetches those (the list is offline-pack.json, written above).
+        globPatterns: [
+          '**/*.{js,css,html,ico,png,svg,json,webmanifest}',
+          'assets/colon_he_cptac_coad-*.jpg', // the example tissue slide (about 490 KB)
+          '**/openjpegwasm_decode-*.wasm',
+          'assets/*.nii-*.gz',
+        ],
         // Not precached, cached at runtime on first use (see runtimeCaching below) so
         // the shell install stays small and both still work offline afterwards:
-        //  - the vendored OHIF viewer (~30 MB);
-        //  - foundation-model chunks (Transformers.js and the workers that import it),
-        //    only needed on #/foundation.
-        globIgnores: [
-          'ohif/**',
-          '**/transformers.web-*.js',
-          '**/tjs-engine-*.js',
-          '**/foundation.worker-*.js',
-          '**/foundation-eval.worker-*.js',
-        ],
+        //  - the vendored OHIF viewer (~50 MB);
+        //  - Transformers.js and the chunk that loads it (~480 KB), only needed for
+        //    Hugging Face model folders. The foundation workers themselves are small
+        //    and precached, so the toy demo's worker always starts.
+        globIgnores: ['ohif/**', '**/transformers.web-*.js', '**/tjs-engine-*.js'],
         navigateFallbackDenylist: [/^\/ohif(\/|$)/],
         // Some shell assets (sourcemaps in dev builds, large JS chunks) can
         // breach the default 2 MB cap; lift it to 8 MB so precache succeeds.

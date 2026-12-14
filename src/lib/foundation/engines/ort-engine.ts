@@ -12,7 +12,7 @@
 import { ort } from '../../inference/ort-runtime';
 import type { ImageItem } from '../image-source';
 import type { ModelFile, OrtEmbeddingManifest, WorldModelManifest } from '../manifest';
-import { batchTensor, clipTensor } from '../preprocess';
+import { batchTensor, clipTensor, repeatedFrameBatch } from '../preprocess';
 import { sha256OfBytes } from '../sha256';
 import { browserGpu, deviceChain, type Device } from './device';
 import {
@@ -152,14 +152,14 @@ export async function embedItems(
   // Dynamically quantised graphs compute activation scales over the whole batch, so an
   // item's embedding would depend on its batch neighbours; run those one image at a time.
   const dynamicQuant = m.files.some((f) => f.dtype === 'int8' || f.dtype === 'uint8' || f.dtype === 'quantized');
-  const batch = Math.max(1, opts.batchSize ?? (dynamicQuant ? 1 : 8));
+  const batch = Math.max(1, Math.min(m.maxBatch ?? Infinity, opts.batchSize ?? (dynamicQuant ? 1 : 8)));
   const d = m.output.dim;
   const out = new Float32Array(items.length * d);
   let inferMs = 0;
   for (let start = 0; start < items.length; start += batch) {
     if (opts.cancelled?.()) throw new Error('Cancelled.');
     const chunk = items.slice(start, start + batch);
-    const t = batchTensor(chunk, m.input);
+    const t = m.input.kind === 'image-sequence' ? repeatedFrameBatch(chunk, m.input) : batchTensor(chunk, m.input);
     const t0 = performance.now();
     const res = await session.run({ [m.input.name]: new ort.Tensor('float32', t.data, t.dims) });
     inferMs += performance.now() - t0;

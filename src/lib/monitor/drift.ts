@@ -23,11 +23,11 @@
  * and climbs back. Pure functions.
  */
 
-import { binaryPairs, proportion, type Proportion, type ReferenceKind } from './concordance';
+import { binaryPairs, periodKey, proportion, type PeriodUnit, type Proportion, type ReferenceKind } from './concordance';
 import type { MonitorRecord } from './schema';
 // Holm step-down adjustment shared with the paired model comparison.
 import { holmAdjust } from '../stats/paired-t';
-import { fieldLabel } from '../ui/format';
+import { fieldLabel, formatP } from '../ui/format';
 import {
   chiSquareHomogeneity,
   ksTwoSample,
@@ -64,7 +64,8 @@ export const DRIFT_DEFAULTS = {
   phLambdaSigmas: 20,
 } as const;
 
-export type DriftParameters = typeof DRIFT_DEFAULTS;
+/** The parameters as numbers (DRIFT_DEFAULTS holds literal types). */
+export type DriftParameters = { -readonly [K in keyof typeof DRIFT_DEFAULTS]: number };
 
 // ---------------------------------------------------------------------------
 // SPC primitives
@@ -186,7 +187,7 @@ function inRange(t: number, range: WindowRange): boolean {
  * baseline.
  */
 export function splitWindows(records: readonly MonitorRecord[], cfg: WindowConfig = {}): Windows {
-  const placed = records.map((r) => ({ r, t: Date.parse(r.examDateTime) })).sort((a, b) => a.t - b.t);
+  const placed = records.map((r) => ({ r, t: Date.parse(r.examDate) })).sort((a, b) => a.t - b.t);
   if (cfg.baseline) {
     const base = cfg.baseline;
     checkRange(base, 'baseline');
@@ -214,19 +215,49 @@ export function splitWindows(records: readonly MonitorRecord[], cfg: WindowConfi
 // Alarms
 // ---------------------------------------------------------------------------
 
-export type DriftLayer = 'input' | 'output' | 'performance';
+/** `embedding`: image-embedding drift from `embedding-drift.ts`, merged in by the report. */
+export type DriftLayer = 'input' | 'output' | 'performance' | 'embedding';
 
 export interface DriftAlarm {
   layer: DriftLayer;
   severity: 'alarm' | 'warning';
-  method: 'chi-square' | 'ks' | 'psi' | 'new-category' | 'bernoulli-cusum' | 'page-hinkley' | 'two-proportion-z';
+  method:
+    | 'chi-square'
+    | 'ks'
+    | 'psi'
+    | 'new-category'
+    | 'bernoulli-cusum'
+    | 'page-hinkley'
+    | 'two-proportion-z'
+    | 'mmd'
+    | 'domain-classifier'
+    | 'ks-pca';
   field?: string;
   stratum?: string;
   direction?: 'up' | 'down';
   statistic: number;
+  /** The limit the alarm compares with: on the scale of `statistic`, or α when `compared` is "p-value". */
   threshold: number;
+  /**
+   * What was compared with `threshold`: the statistic itself (CUSUM,
+   * Page–Hinkley, PSI, new-category count; the default) or the p-value of a
+   * window test (KS, chi-square, z-test), for which `threshold` is α.
+   */
+  compared?: 'statistic' | 'p-value';
+  /** The p-value compared with α (adjusted when `pAdjustment` is set). */
+  pValue?: number;
+  /** The p-value before multiple-testing adjustment, when it was adjusted. */
+  pUnadjusted?: number;
+  pAdjustment?: 'holm' | 'bonferroni';
+  /** Name of `statistic` for display: "KS D", "chi-square", "z". */
+  statisticName?: string;
+  /**
+   * When `compared` is "statistic" and the alarm also needs a p-value below α
+   * (the embedding domain classifier: AUC at its bar and p < α), that α.
+   */
+  alpha?: number;
   /** Exam at which the alarm started, when the method is sequential. */
-  examId?: string;
+  accessionNumber?: string;
   at?: string;
   message: string;
 }
@@ -235,9 +266,6 @@ function fmt(n: number, d = 3): string {
   return Number.isFinite(n) ? n.toFixed(d) : 'n/a';
 }
 
-function fmtP(p: number): string {
-  return p < 0.001 ? '< 0.001' : p.toFixed(3);
-}
 
 // ---------------------------------------------------------------------------
 // Input drift
@@ -246,16 +274,16 @@ function fmtP(p: number): string {
 const CATEGORICAL_FIELDS = [
   'site',
   'manufacturer',
-  'scannerModel',
+  'modelName',
   'stationName',
   'softwareVersion',
   'convolutionKernel',
   'modality',
-  'bodyPart',
+  'bodyPartExamined',
   'sex',
   'ageBand',
 ] as const;
-const NUMERIC_FIELDS = ['kvp', 'sliceThicknessMm'] as const;
+const NUMERIC_FIELDS = ['kvp', 'sliceThickness'] as const;
 
 type CategoricalField = (typeof CATEGORICAL_FIELDS)[number];
 type NumericField = (typeof NUMERIC_FIELDS)[number];
@@ -418,7 +446,7 @@ export function inputDrift(w: Windows, params: Partial<DriftParameters> = {}): I
     const field = f.field;
     const name = fieldLabel(field);
     const sig = f.pAdjusted !== undefined && f.pAdjusted < p.alpha;
-    const pText = (raw: number) => `p ${fmtP(raw)}, Holm-adjusted p ${fmtP(f.pAdjusted!)}`;
+    const pText = (raw: number) => `p ${formatP(raw)}, Holm-adjusted p ${formatP(f.pAdjusted!)}`;
     if (f.kind === 'numeric') {
       f.alarm = sig || f.psi >= p.psiAlarm;
       f.warning = !f.alarm && f.psi >= p.psiWarning;
@@ -430,6 +458,9 @@ export function inputDrift(w: Windows, params: Partial<DriftParameters> = {}): I
           field,
           statistic: sig ? f.ks!.d : f.psi,
           threshold: sig ? p.alpha : f.alarm ? p.psiAlarm : p.psiWarning,
+          ...(sig
+            ? { compared: 'p-value' as const, pValue: f.pAdjusted!, pUnadjusted: f.ks!.p, pAdjustment: 'holm' as const, statisticName: 'KS D' }
+            : { compared: 'statistic' as const, statisticName: 'PSI' }),
           message: `${name}: distribution changed between windows (KS D ${fmt(f.ks!.d)}, ${pText(f.ks!.p)}; PSI ${fmt(f.psi, 2)}).`,
         });
       }
@@ -453,9 +484,10 @@ export function inputDrift(w: Windows, params: Partial<DriftParameters> = {}): I
         field,
         statistic: n,
         threshold: p.minNewCategory,
-        examId: first.examId,
-        at: first.examDateTime,
-        message: `${name}: new value "${v}" first seen ${first.examDateTime.slice(0, 10)} (${n} exam${n === 1 ? '' : 's'} in the monitoring window, none in baseline${n < p.minNewCategory ? `; fewer than ${p.minNewCategory}, so a warning` : ''}).`,
+        compared: 'statistic',
+        accessionNumber: first.accessionNumber,
+        at: first.examDate,
+        message: `${name}: new value "${v}" first seen ${first.examDate.slice(0, 10)} (${n} exam${n === 1 ? '' : 's'} in the monitoring window, none in baseline${n < p.minNewCategory ? `; fewer than ${p.minNewCategory}, so a warning` : ''}).`,
       });
     }
     if (sig) {
@@ -469,6 +501,11 @@ export function inputDrift(w: Windows, params: Partial<DriftParameters> = {}): I
         field,
         statistic: f.chi2!.chi2,
         threshold: p.alpha,
+        compared: 'p-value',
+        pValue: f.pAdjusted!,
+        pUnadjusted: f.chi2!.p,
+        pAdjustment: 'holm',
+        statisticName: 'chi-square',
         message: `${name}: distribution changed between windows (chi-square ${fmt(f.chi2!.chi2, 2)}, df ${f.chi2!.df}, ${pText(f.chi2!.p)}; PSI ${fmt(f.psi, 2)}).${pooledNote}${sparseNote}`,
       });
     } else if (f.psi >= p.psiWarning) {
@@ -482,6 +519,8 @@ export function inputDrift(w: Windows, params: Partial<DriftParameters> = {}): I
         field,
         statistic: f.psi,
         threshold: f.psi >= p.psiAlarm ? p.psiAlarm : p.psiWarning,
+        compared: 'statistic',
+        statisticName: 'PSI',
         message: `${name}: population stability index ${fmt(f.psi, 2)} between windows.${pooledNote}${sparseNote}`,
       });
     }
@@ -489,6 +528,91 @@ export function inputDrift(w: Windows, params: Partial<DriftParameters> = {}): I
     f.warning = !alarm && warning;
   }
   return { fields, alarms };
+}
+
+/** A DICOM field the input checks compare. */
+export type InputField = FieldDrift['field'];
+
+/** The reference (baseline) period: first and last exam, and how many exams. */
+export interface ReferencePeriod {
+  from: string;
+  to: string;
+  n: number;
+}
+
+/** Share of each main value of a field per period, for the Inputs chart. */
+export interface FieldShares {
+  field: InputField;
+  /** Main values, most common first; the rest pooled as "Other values" (last). */
+  values: string[];
+  /** Periods in order; `shares` follows `values` and sums to 1 when n > 0. */
+  periods: { key: string; n: number; shares: number[] }[];
+  reference: ReferencePeriod | null;
+}
+
+const OTHER_VALUES = 'Other values';
+
+/** A record's value for an input field, as text: "(missing)" when absent. */
+export function inputValue(r: MonitorRecord, field: InputField): string {
+  const v = r[field];
+  return v === undefined || v === null ? MISSING : String(v);
+}
+
+/** The baseline window's first and last exam (null when it is empty). */
+export function referencePeriod(records: readonly MonitorRecord[], windows: WindowConfig = {}): ReferencePeriod | null {
+  const base = splitWindows(records, windows).baseline;
+  return base.length ? { from: base[0]!.examDate, to: base[base.length - 1]!.examDate, n: base.length } : null;
+}
+
+/**
+ * Share of each of a field's main values per period. The `maxValues` most
+ * common values over all the records given are kept; the rest are pooled as
+ * "Other values". The reference period comes from `splitWindows` over the
+ * same records unless `reference` is given (for a chart that shows fewer
+ * records than the checks used). Display only: no test reads this.
+ */
+export function fieldSharesByPeriod(
+  records: readonly MonitorRecord[],
+  field: InputField,
+  unit: PeriodUnit,
+  opts: { windows?: WindowConfig; maxValues?: number; reference?: ReferencePeriod | null; values?: readonly string[] } = {},
+): FieldShares {
+  const maxValues = opts.maxValues ?? 4;
+  let values: string[];
+  if (opts.values) {
+    // Given (ranked over more records): keep them; "Other values" only if a record needs it.
+    values = [...opts.values];
+    const known = new Set(values);
+    if (!known.has(OTHER_VALUES) && records.some((r) => !known.has(inputValue(r, field)))) values.push(OTHER_VALUES);
+  } else {
+    const totals = new Map<string, number>();
+    for (const r of records) {
+      const v = inputValue(r, field);
+      totals.set(v, (totals.get(v) ?? 0) + 1);
+    }
+    const ranked = [...totals.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([v]) => v);
+    const main = ranked.length > maxValues + 1 ? ranked.slice(0, maxValues) : ranked;
+    values = main.length < ranked.length ? [...main, OTHER_VALUES] : main;
+  }
+  const main = values.filter((v) => v !== OTHER_VALUES);
+  const index = new Map(main.map((v, i) => [v, i]));
+  const byPeriod = new Map<string, number[]>();
+  for (const r of records) {
+    const key = periodKey(r.examDate, unit);
+    let counts = byPeriod.get(key);
+    if (!counts) byPeriod.set(key, (counts = values.map(() => 0)));
+    const i = index.get(inputValue(r, field));
+    if (i !== undefined) counts[i]! += 1;
+    else counts[values.length - 1]! += 1;
+  }
+  const periods = [...byPeriod.entries()]
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([key, counts]) => {
+      const n = counts.reduce((a, b) => a + b, 0);
+      return { key, n, shares: counts.map((c) => (n > 0 ? c / n : 0)) };
+    });
+  const reference = opts.reference !== undefined ? opts.reference : referencePeriod(records, opts.windows);
+  return { field, values, periods, reference };
 }
 
 // ---------------------------------------------------------------------------
@@ -517,7 +641,7 @@ export interface OutputDriftResult {
 }
 
 function binaryAi(rs: readonly MonitorRecord[]): MonitorRecord[] {
-  return rs.filter((r) => r.ai.result === 'positive' || r.ai.result === 'negative');
+  return rs.filter((r) => r.aiResult.result === 'positive' || r.aiResult.result === 'negative');
 }
 
 function emptySeq(): { cusum: BernoulliCusumResult; ph: PageHinkleyResult } {
@@ -563,8 +687,8 @@ function rateDetectors(
 function outputForSet(base: MonitorRecord[], mon: MonitorRecord[], p: DriftParameters, stratum?: string): OutputDriftResult {
   const b = binaryAi(base);
   const m = binaryAi(mon);
-  const p0 = b.length > 0 ? b.filter((r) => r.ai.result === 'positive').length / b.length : NaN;
-  const seq = m.map((r) => (r.ai.result === 'positive' ? 1 : 0) as 0 | 1);
+  const p0 = b.length > 0 ? b.filter((r) => r.aiResult.result === 'positive').length / b.length : NaN;
+  const seq = m.map((r) => (r.aiResult.result === 'positive' ? 1 : 0) as 0 | 1);
   const det = rateDetectors(seq, p0, p);
   const res: OutputDriftResult = {
     ...(stratum !== undefined ? { stratum } : {}),
@@ -593,9 +717,11 @@ function outputForSet(base: MonitorRecord[], mon: MonitorRecord[], p: DriftParam
         ...(stratum !== undefined ? { stratum } : {}),
         statistic: stat[i]!,
         threshold,
-        examId: r.examId,
-        at: r.examDateTime,
-        message: `AI positive rate${where} ${word}: ${method === 'bernoulli-cusum' ? 'Bernoulli CUSUM' : 'Page-Hinkley'} crossed its limit on ${r.examDateTime.slice(0, 10)} (baseline ${fmt(p0, 2)}, monitoring window ${fmt(res.monitoringRate, 2)}).`,
+        compared: 'statistic',
+        accessionNumber: r.accessionNumber,
+        at: r.examDate,
+        // Plain names, as Alerts uses them; the page shows the technical name in a Term.
+        message: `AI positive rate${where} ${word}: ${method === 'bernoulli-cusum' ? 'running-total limit passed' : 'gradual shift check fired'} on ${r.examDate.slice(0, 10)} (baseline ${fmt(p0, 2)}, monitoring window ${fmt(res.monitoringRate, 2)}).`,
       });
     }
   };
@@ -605,8 +731,8 @@ function outputForSet(base: MonitorRecord[], mon: MonitorRecord[], p: DriftParam
   push('page-hinkley', 'up', det.phUp.alarms, det.phUp.ph, det.phLambda);
   push('page-hinkley', 'down', det.phDown.alarms, det.phDown.ph, det.phLambda);
 
-  const sb = b.map((r) => r.ai.score).filter((v): v is number => v !== undefined);
-  const sm = m.map((r) => r.ai.score).filter((v): v is number => v !== undefined);
+  const sb = b.map((r) => r.aiResult.score).filter((v): v is number => v !== undefined);
+  const sm = m.map((r) => r.aiResult.score).filter((v): v is number => v !== undefined);
   if (sb.length >= p.minSamples && sm.length >= p.minSamples) {
     res.scoreKs = ksTwoSample(sb, sm);
     res.scorePsi = numericPsi(sb, sm);
@@ -619,7 +745,10 @@ function outputForSet(base: MonitorRecord[], mon: MonitorRecord[], p: DriftParam
         ...(stratum !== undefined ? { stratum } : {}),
         statistic: res.scoreKs.d,
         threshold: p.alpha,
-        message: `AI score distribution${where} changed between windows (KS D ${fmt(res.scoreKs.d)}, p ${fmtP(res.scoreKs.p)}).`,
+        compared: 'p-value',
+        pValue: res.scoreKs.p,
+        statisticName: 'KS D',
+        message: `AI score distribution${where} changed between windows (KS D ${fmt(res.scoreKs.d)}, p ${formatP(res.scoreKs.p)}).`,
       });
     }
   }
@@ -692,7 +821,7 @@ function labelLag(records: readonly MonitorRecord[], reference: ReferenceKind): 
       pending++;
       continue;
     }
-    if (label.labelDateTime) lags.push((Date.parse(label.labelDateTime) - Date.parse(r.examDateTime)) / 86_400_000);
+    if (label.labelDateTime) lags.push((Date.parse(label.labelDateTime) - Date.parse(r.examDate)) / 86_400_000);
   }
   lags.sort((a, b) => a - b);
   return { labelled: records.length - pending, pending, medianDays: quantile(lags, 0.5), p90Days: quantile(lags, 0.9) };
@@ -730,9 +859,10 @@ export function performanceDrift(
       direction: 'up',
       statistic: cusum.s[i]!,
       threshold: p.cusumH,
-      examId: r.examId,
-      at: r.examDateTime,
-      message: `Discordance with ${refWord} rose: Bernoulli CUSUM crossed its limit on ${r.examDateTime.slice(0, 10)} (baseline discordance ${fmt(q0, 2)}).`,
+      compared: 'statistic',
+      accessionNumber: r.accessionNumber,
+      at: r.examDate,
+      message: `Discordance with ${refWord} rose: running-total limit passed on ${r.examDate.slice(0, 10)} (baseline discordance ${fmt(q0, 2)}).`,
     });
   }
   if (Number.isFinite(test.p) && test.p < p.alpha) {
@@ -742,7 +872,10 @@ export function performanceDrift(
       method: 'two-proportion-z',
       statistic: test.z,
       threshold: p.alpha,
-      message: `Agreement with ${refWord} changed between windows: ${fmt(test.p1, 2)} to ${fmt(test.p2, 2)} (z ${fmt(test.z, 2)}, p ${fmtP(test.p)}).`,
+      compared: 'p-value',
+      pValue: test.p,
+      statisticName: 'z',
+      message: `Agreement with ${refWord} changed between windows: ${fmt(test.p1, 2)} to ${fmt(test.p2, 2)} (z ${fmt(test.z, 2)}, p ${formatP(test.p)}).`,
     });
   } else if (Number.isFinite(test.p) && test.p < 0.05) {
     alarms.push({
@@ -751,7 +884,10 @@ export function performanceDrift(
       method: 'two-proportion-z',
       statistic: test.z,
       threshold: 0.05,
-      message: `Agreement with ${refWord} ${test.p2 < test.p1 ? 'fell' : 'rose'} between windows: ${fmt(test.p1, 2)} to ${fmt(test.p2, 2)} (z ${fmt(test.z, 2)}, p ${fmtP(test.p)}).`,
+      compared: 'p-value',
+      pValue: test.p,
+      statisticName: 'z',
+      message: `Agreement with ${refWord} ${test.p2 < test.p1 ? 'fell' : 'rose'} between windows: ${fmt(test.p1, 2)} to ${fmt(test.p2, 2)} (z ${fmt(test.z, 2)}, p ${formatP(test.p)}).`,
     });
   }
   return {
@@ -803,8 +939,8 @@ export function monitorDrift(
     windows: {
       baseline: w.baseline.length,
       monitoring: w.monitoring.length,
-      ...(w.baseline.length ? { baselineEnd: w.baseline[w.baseline.length - 1]!.examDateTime } : {}),
-      ...(w.monitoring.length ? { monitoringStart: w.monitoring[0]!.examDateTime } : {}),
+      ...(w.baseline.length ? { baselineEnd: w.baseline[w.baseline.length - 1]!.examDate } : {}),
+      ...(w.monitoring.length ? { monitoringStart: w.monitoring[0]!.examDate } : {}),
       config: w.config,
     },
     input,

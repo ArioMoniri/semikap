@@ -4,27 +4,25 @@
  * active profile's benchmark records.
  */
 
-import { useState } from 'react';
-import { completenessSentence, summarizeCompleteness } from '../lib/benchmark/completeness';
-import { subgroupByModel, type SubgroupCell, type SubgroupKey } from '../lib/benchmark/subgroup';
-import { concordanceFromRecords } from '../lib/benchmark/concordance';
+import { useMemo, useState } from 'react';
+import { completenessSentence } from '../lib/benchmark/completeness';
+import { SUBGROUP_KEYS, type SubgroupKey } from '../lib/benchmark/subgroup';
+import { newestPerCase } from '../lib/benchmark/result-sets';
+import { analysisBase, analysisSubgroups } from '../lib/benchmark/analysis';
 import { auditNetwork, type NetEntry } from '../lib/benchmark/network-log';
-import { caseReviewRows, sortRows, type SortKey } from '../lib/benchmark/case-review';
-import { summarizeFailures } from '../lib/benchmark/failure';
+import { sortRows, type SortKey } from '../lib/benchmark/case-review';
 import { setAdjudication, getAdjudication, type AdjudicationStatus, type DiscordanceReason } from '../lib/benchmark/adjudication';
-import { blandAltman, pearson, type Pair } from '../lib/plots/agreement';
-import { histogram, forestFromGroups } from '../lib/plots/distributions';
 import type { BenchmarkRecord } from '../lib/benchmark/types';
 import { count, fieldLabel } from '../lib/ui/format';
 import { Scatter, BarChart, ForestPlot } from './plots/Plots';
 import { EmptyState } from './ui/EmptyState';
 import { Field, Select } from './ui/Input';
 import { Table, THead, Th, Tr, Td } from './ui/Table';
+import { Term } from './ui/Term';
+import { LabelInsights } from './evaluate/LabelInsights';
 
 const ADJ_STATUSES: AdjudicationStatus[] = ['pending', 'agree-ai', 'agree-reference', 'indeterminate'];
 const ADJ_REASONS: DiscordanceReason[] = ['ai-false-positive', 'ai-false-negative', 'labeling-error', 'borderline', 'protocol-difference', 'other'];
-
-const SUBGROUP_KEYS: SubgroupKey[] = ['modality', 'bodyPart', 'contrast', 'manufacturer', 'sex', 'ageBand'];
 
 const SORT_KEYS: SortKey[] = ['dice', 'iou', 'hd95Mm', 'auroc', 'inferMs', 'caseId'];
 
@@ -50,39 +48,32 @@ function fmt(n: number, digits = 3): string {
 
 const H3 = 'text-body font-medium text-fg';
 
-/** Group value for a record under the selected subgroup key (mirrors subgroup.ts). */
-function keyOf(r: BenchmarkRecord, key: SubgroupKey): string {
-  const m = r.case.meta;
-  if (key === 'contrast') return m?.contrast === undefined ? 'unknown' : m.contrast ? 'contrast' : 'non-contrast';
-  if (key === 'ageBand') {
-    const a = m?.ageYears;
-    if (a === undefined) return 'unknown';
-    if (a < 30) return '<30';
-    if (a < 50) return '30-49';
-    if (a < 70) return '50-69';
-    return '70+';
-  }
-  const v = m?.[key];
-  return v === undefined || v === null ? 'unknown' : String(v);
-}
-
-function macroDice(r: BenchmarkRecord): number {
-  const vals = (r.segmentation ?? []).map((s) => s.dice).filter((n) => Number.isFinite(n));
-  return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : NaN;
-}
-
 export function BenchmarkAnalysisPanel({
-  records,
+  records: given,
   profileId,
+  subgroups = true,
 }: {
   records: BenchmarkRecord[];
   profileId: string | null;
+  /**
+   * Show the per-model subgroup table and forest plot. A comparison's
+   * Subgroups tab has its own paired table and leaves them out.
+   */
+  subgroups?: boolean;
 }) {
+  // The results that count: each model's newest per case, keyed as the paired
+  // tests key cases (siteA's and siteB's case001 are two), as every other view.
+  const records = useMemo(() => newestPerCase(given).records, [given]);
   const [subKey, setSubKey] = useState<SubgroupKey>('modality');
   const [sortKey, setSortKey] = useState<SortKey>('dice');
   const [adjTick, setAdjTick] = useState(0);
+  // Each part is kept until its own inputs change (issue #161): picking a
+  // grouping key, a sort column or an adjudication redoes only what depends on it.
+  const base = useMemo(() => (records.length ? analysisBase(records) : null), [records]);
+  const grouped = useMemo(() => (base && subgroups ? analysisSubgroups(records, subKey, base) : null), [records, subKey, base, subgroups]);
+  const reviewRows = useMemo(() => (base ? sortRows(base.reviewRows, sortKey) : []), [base, sortKey]);
 
-  if (records.length === 0) {
+  if (!base) {
     return (
       <EmptyState title="Nothing to analyse yet">
         Score cases or import results first. Completeness, subgroups, concordance and case review appear here.
@@ -90,64 +81,16 @@ export function BenchmarkAnalysisPanel({
     );
   }
 
-  const completeness = summarizeCompleteness(records);
-  // Subgroups per model, then per group: models are never pooled, each case
-  // counts once per model (a re-run replaces the earlier record), and each
-  // cell has its n of distinct cases and a 95% CI.
-  const byMetric = {
-    dice: subgroupByModel(records, subKey, 'dice'),
-    iou: subgroupByModel(records, subKey, 'iou'),
-    hd95: subgroupByModel(records, subKey, 'hd95Mm'),
-  };
-  const cell = (m: keyof typeof byMetric, model: string, key: string): SubgroupCell | undefined =>
-    byMetric[m].find((g) => g.model === model)?.rows.find((r) => r.key === key);
-  const subgroupRows = byMetric.dice.flatMap((g) =>
-    g.rows.map((r) => ({ model: g.model, key: r.key, dice: r, iou: cell('iou', g.model, r.key), hd95: cell('hd95', g.model, r.key) }))
-  );
-  const severalModels = completeness.summary.models > 1;
-  const concordance = concordanceFromRecords(records);
-  // Network audit from the page's own resource timings (doc §4.10).
+  const { completeness, nameOf, severalModels, concordance, volume, ba, corr, runtimeBins, failures, failureKinds } = base;
+  const subgroupRows = grouped?.subgroupRows ?? [];
+  const forestRows = grouped?.forestRows ?? [];
+  // Network audit from the page's own resource timings (doc §4.10), read on every render.
   const selfOrigin = typeof location !== 'undefined' ? location.origin : 'app://local';
   const netEntries: NetEntry[] =
     typeof performance !== 'undefined' && typeof performance.getEntriesByType === 'function'
       ? performance.getEntriesByType('resource').map((e) => ({ url: (e as PerformanceResourceTiming).name, method: 'GET' }))
       : [];
   const netAudit = auditNetwork(netEntries, selfOrigin);
-
-  // Volume agreement (Bland-Altman + correlation) over per-label voxel counts.
-  // Imported (metric-only) records carry NaN voxel counts, so drop non-finite
-  // pairs — they have no voxel data to plot.
-  const volPairs: Pair[] = [];
-  for (const r of records) {
-    for (const s of r.segmentation ?? []) {
-      if (Number.isFinite(s.refVoxels) && Number.isFinite(s.predVoxels)) {
-        volPairs.push({ ref: s.refVoxels, pred: s.predVoxels });
-      }
-    }
-  }
-  const ba = volPairs.length >= 2 ? blandAltman(volPairs) : null;
-  const corr = volPairs.length >= 2 ? pearson(volPairs) : NaN;
-
-  const runtimeBins = histogram(
-    records.map((r) => r.runtime.inferMs).filter((n) => Number.isFinite(n)),
-    8
-  );
-
-  // Subgroup forest (mean Dice and 95% CI per model and group).
-  const groupMap = new Map<string, number[]>();
-  for (const r of records) {
-    if (r.task !== 'segmentation' || !r.segmentation) continue;
-    const d = macroDice(r);
-    if (!Number.isFinite(d)) continue;
-    const k = severalModels ? `${r.model.name}: ${keyOf(r, subKey)}` : keyOf(r, subKey);
-    groupMap.set(k, [...(groupMap.get(k) ?? []), d]);
-  }
-  const forestRows = forestFromGroups([...groupMap].map(([label, values]) => ({ label, values })));
-
-  // Case-level review (doc §4.6) + failure-mode summary (doc §4.5).
-  const reviewRows = sortRows(caseReviewRows(records), sortKey);
-  const failures = summarizeFailures(records);
-  const failureKinds = Object.entries(failures.byKind).filter(([k, n]) => k !== 'none' && n > 0);
 
   function onAdjudicate(caseId: string, patch: { status?: AdjudicationStatus; reason?: DiscordanceReason }) {
     if (!profileId) return;
@@ -175,6 +118,7 @@ export function BenchmarkAnalysisPanel({
       </div>
 
       {/* Subgroup metrics */}
+      {subgroups && (
       <div className="space-y-2">
         <div className="flex flex-wrap items-end justify-between gap-2">
           <h3 className={H3}>Subgroups</h3>
@@ -197,30 +141,37 @@ export function BenchmarkAnalysisPanel({
                 <Th>Model</Th>
                 <Th>{fieldLabel(subKey)}</Th>
                 <Th numeric>Cases</Th>
-                <Th numeric>Dice</Th>
+                <Th numeric>
+                  <Term id="dice" variant="short" />
+                </Th>
                 <Th numeric>95% CI</Th>
-                <Th numeric>IoU</Th>
-                <Th numeric>HD95 (mm)</Th>
+                <Th numeric>
+                  <Term id="hd95" variant="short" />
+                </Th>
+                <Th numeric>
+                  <Term id="iou" variant="short" />
+                </Th>
               </tr>
             </THead>
             <tbody>
               {subgroupRows.map((g) => (
                 <Tr key={`${g.model}|${g.key}`}>
-                  <Td>{g.model}</Td>
+                  <Td>{nameOf(g.model)}</Td>
                   <Td>{g.key === 'unknown' ? 'Not recorded' : g.key}</Td>
                   <Td numeric>{g.dice.n}</Td>
                   <Td numeric>{fmt(g.dice.mean)}</Td>
                   <Td numeric title={g.dice.ciMethod}>
                     {g.dice.n < 2 ? 'n < 2' : `${fmt(g.dice.ciLow)} to ${fmt(g.dice.ciHigh)}`}
                   </Td>
-                  <Td numeric>{fmt(g.iou?.mean ?? NaN)}</Td>
                   <Td numeric>{fmt(g.hd95?.mean ?? NaN, 2)}</Td>
+                  <Td numeric>{fmt(g.iou?.mean ?? NaN)}</Td>
                 </Tr>
               ))}
             </tbody>
           </Table>
         )}
       </div>
+      )}
 
       {/* Concordance (Assess-AI) */}
       <div className="space-y-1">
@@ -312,10 +263,18 @@ export function BenchmarkAnalysisPanel({
               <tr>
                 <Th>Case</Th>
                 <Th>Model</Th>
-                <Th numeric>Dice</Th>
-                <Th numeric>HD95 (mm)</Th>
-                <Th numeric>AUROC</Th>
-                <Th numeric>Time (ms)</Th>
+                <Th numeric>
+                  <Term id="dice" variant="short" />
+                </Th>
+                <Th numeric>
+                  <Term id="hd95" variant="short" />
+                </Th>
+                <Th numeric>
+                  <Term id="auroc" variant="short" />
+                </Th>
+                <Th numeric>
+                  <Term id="inference-time" variant="short" />
+                </Th>
               </tr>
             </THead>
             <tbody>
@@ -346,12 +305,13 @@ export function BenchmarkAnalysisPanel({
         {ba && (
           <figure className="min-w-0 space-y-1">
             <figcaption className="text-body-sm font-medium text-fg">
-              Volume agreement (Bland-Altman): bias {fmt(ba.bias, 0)} voxels, r = {fmt(corr, 2)}
+              Volume agreement (Bland-Altman): bias {fmt(ba.bias, volume.unit === 'mL' ? 2 : 0)} {volume.unit}, r ={' '}
+              {fmt(corr, 2)}
             </figcaption>
             <Scatter
               points={ba.points.map((p) => ({ x: p.mean, y: p.diff }))}
-              xLabel="Mean of model and reference (voxels)"
-              yLabel="Model minus reference (voxels)"
+              xLabel={`Mean of model and reference (${volume.unit})`}
+              yLabel={`Model minus reference (${volume.unit})`}
               refLines={[
                 { y: ba.bias, color: 2, label: 'Bias' },
                 { y: ba.loaLow, color: 'ref', dash: true, label: '95% limits of agreement' },
@@ -366,7 +326,7 @@ export function BenchmarkAnalysisPanel({
             <BarChart bars={runtimeBins.map((b) => ({ label: `${Math.round(b.x0)} ms`, value: b.count }))} />
           </figure>
         )}
-        {forestRows.length > 0 && (
+        {subgroups && forestRows.length > 0 && (
           <figure className="min-w-0 space-y-1">
             <figcaption className="text-body-sm font-medium text-fg">Dice by {fieldLabel(subKey)} (95% CI)</figcaption>
             <ForestPlot rows={forestRows} />
@@ -374,6 +334,9 @@ export function BenchmarkAnalysisPanel({
         )}
       </div>
 
+      {/* One slot with the audit line, so the section's other children keep the ids React gives them. */}
+      <>
+      <LabelInsights records={records} id={subgroups ? 'analysis' : 'comparison'} />
       {/* Network audit from this session's resource timings (doc §4.10). */}
       <p className={netAudit.uploadedExternally ? 'text-body-sm text-danger' : 'text-body-sm text-muted'}>
         Network this session: {count(netAudit.total, 'request')},{' '}
@@ -381,6 +344,7 @@ export function BenchmarkAnalysisPanel({
         {netAudit.uploadedExternally ? 'An external upload was detected.' : 'No images or results were uploaded.'}
         {netAudit.externalHosts.length > 0 ? ` External hosts: ${netAudit.externalHosts.slice(0, 5).join(', ')}.` : ''}
       </p>
+      </>
     </section>
   );
 }

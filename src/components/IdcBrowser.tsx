@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Search, Loader2, Trash2, ChevronRight } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Search, Loader2, Trash2, ChevronRight, RotateCw } from 'lucide-react';
 import {
   searchStudies,
   listSeries,
@@ -25,6 +25,7 @@ import { openIdcSeries } from '../lib/ohif/session';
 import { useBenchmarkStore } from '../lib/state/benchmarkStore';
 import { loadLastIdcStudy, reopenLastIdcStudy, type OpenStudyRef } from '../lib/state/profile-data';
 import { isIdcProxyError } from '../lib/idc/proxy-errors';
+import { NEVER_TRIED, recordResult, retryDue, type RetryState } from '../lib/idc/retry';
 
 /**
  * IDC (Imaging Data Commons) browser panel.
@@ -52,6 +53,14 @@ import { isIdcProxyError } from '../lib/idc/proxy-errors';
 export function IdcBrowser() {
   const pushError = useAppStore((s) => s.pushError);
   const [proxyOk, setProxyOk] = useState<boolean | null>(null);
+  const [proxyChecking, setProxyChecking] = useState(false);
+  /** Failures in a row and when, for the back-off before a search checks again. */
+  const proxyRetry = useRef<RetryState>(NEVER_TRIED);
+  const proxyInFlight = useRef(false);
+  const setProxyResult = useCallback((ok: boolean) => {
+    proxyRetry.current = recordResult(proxyRetry.current, ok, Date.now());
+    setProxyOk(ok);
+  }, []);
   const [cacheUsage, setCacheUsage] = useState<{ bytes: number; series: number }>({
     bytes: 0,
     series: 0,
@@ -59,7 +68,11 @@ export function IdcBrowser() {
 
   // Filter state — kept simple. Power users can use the IDC web portal.
   const [collection, setCollection] = useState('');
+  // Stays null after a failed load, so the list can be asked for again.
   const [collections, setCollections] = useState<IdcCollection[] | null>(null);
+  const [collectionsStatus, setCollectionsStatus] = useState<'idle' | 'loading' | 'error'>('idle');
+  const collectionsRetry = useRef<RetryState>(NEVER_TRIED);
+  const collectionsInFlight = useRef(false);
   const [patientId, setPatientId] = useState('');
   const [modality, setModality] = useState('');
   const [studyDescription, setStudyDescription] = useState('');
@@ -97,28 +110,65 @@ export function IdcBrowser() {
       setOpening({ label, stage: 'Starting', since });
       try {
         await open((stage) => setOpening({ label, stage, since }));
-        setProxyOk(true);
+        setProxyResult(true);
       } catch (e) {
-        if (isIdcProxyError(e)) setProxyOk(false);
+        if (isIdcProxyError(e)) setProxyResult(false);
         throw e;
       } finally {
         setOpening(null);
       }
     },
-    []
+    [setProxyResult]
   );
 
-  // Check the proxy and the cache when the panel mounts. Cheap calls (HEAD
-  // ping + OPFS dir-walk) that keep the panel honest about whether opening
-  // will work and how much disk is in use.
+  // Opening the panel makes no network request ("the only network requests
+  // are downloads you start"): only the local cache size is read. The proxy
+  // check and the collection list wait for the first search or "List
+  // collections". After a failure, a later search tries again once a short
+  // back-off has passed (lib/idc/retry); Retry tries again at once.
   useEffect(() => {
-    void pingProxy().then(setProxyOk);
     void getCacheUsage().then(setCacheUsage);
-    void listCollections().then(setCollections, () => setCollections([]));
   }, []);
+  const checkProxy = useCallback(
+    (force: boolean) => {
+      if (proxyInFlight.current) return;
+      if (!force && !retryDue(proxyRetry.current, Date.now())) return;
+      proxyInFlight.current = true;
+      setProxyChecking(true);
+      void pingProxy().then((ok) => {
+        proxyInFlight.current = false;
+        setProxyChecking(false);
+        setProxyResult(ok);
+      });
+    },
+    [setProxyResult]
+  );
+  const loadCollections = useCallback((force: boolean) => {
+    if (collectionsInFlight.current) return;
+    if (!force && !retryDue(collectionsRetry.current, Date.now())) return;
+    collectionsInFlight.current = true;
+    setCollectionsStatus('loading');
+    const done = (ok: boolean) => {
+      collectionsInFlight.current = false;
+      collectionsRetry.current = recordResult(collectionsRetry.current, ok, Date.now());
+      setCollectionsStatus(ok ? 'idle' : 'error');
+    };
+    void listCollections().then(
+      (list) => {
+        setCollections(list);
+        done(true);
+      },
+      () => done(false)
+    );
+  }, []);
+  const goOnline = useCallback(() => {
+    checkProxy(false);
+    loadCollections(false);
+  }, [checkProxy, loadCollections]);
 
   const handleSearch = useCallback(async () => {
     if (dateError) return;
+    goOnline();
     setSearching(true);
     setError(null);
     setResults([]);
@@ -140,7 +190,7 @@ export function IdcBrowser() {
     } finally {
       setSearching(false);
     }
-  }, [collection, patientId, modality, studyDescription, studyDate, dateError]);
+  }, [collection, patientId, modality, studyDescription, studyDate, dateError, goOnline]);
 
   const toggleStudy = useCallback(
     async (study: IdcStudy) => {
@@ -248,12 +298,31 @@ export function IdcBrowser() {
   return (
     <>
       <Section
-        title="Search the IDC archive"
+        title="Search the public archive (IDC)"
         actions={
-          <span className="flex items-center gap-1.5 text-caption text-muted" title="The IDC proxy serves the images">
-            {proxyOk !== null && <StatusDot status={proxyOk ? 'success' : 'warning'} />}
-            {proxyOk === null ? 'Checking the image proxy' : proxyOk ? 'Image proxy reachable' : 'Image proxy not reachable'}
-          </span>
+          <>
+            <span className="flex items-center gap-1.5 text-caption text-muted" title="The IDC proxy serves the images">
+              {proxyOk !== null && !proxyChecking && <StatusDot status={proxyOk ? 'success' : 'warning'} />}
+              {proxyChecking
+                ? 'Checking the image proxy'
+                : proxyOk === null
+                  ? 'Image proxy checked when you search'
+                  : proxyOk
+                    ? 'Image proxy reachable'
+                    : 'Image proxy not reachable'}
+            </span>
+            {proxyOk === false && !proxyChecking && (
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label="Retry the image proxy check"
+                title="Retry"
+                onClick={() => checkProxy(true)}
+              >
+                <RotateCw aria-hidden />
+              </Button>
+            )}
+          </>
         }
       >
         <p className="text-body-sm text-muted">
@@ -272,17 +341,35 @@ export function IdcBrowser() {
             void handleSearch();
           }}
         >
-          <Field label="Collection" className="col-span-2">
-            <Select value={collection} onChange={(e) => setCollection(e.target.value)}>
-              <option value="">{collections === null ? 'Any (loading the list)' : 'Any'}</option>
-              {(collections ?? []).map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                  {c.cancerTypes ? ` · ${c.cancerTypes}` : ''}
-                </option>
+          <div className="col-span-2 flex items-end gap-2">
+            <Field label="Collection" className="flex-1">
+              <Select value={collection} onChange={(e) => setCollection(e.target.value)} data-reopen="radiology-idc">
+                <option value="">{collectionsStatus === 'loading' ? 'Any (loading the list)' : 'Any'}</option>
+                {(collections ?? []).map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                    {c.cancerTypes ? ` · ${c.cancerTypes}` : ''}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            {collections === null &&
+              collectionsStatus !== 'loading' &&
+              (collectionsStatus === 'error' ? (
+                <Button variant="ghost" aria-label="Retry the collection list" onClick={() => loadCollections(true)}>
+                  Retry
+                </Button>
+              ) : (
+                <Button variant="ghost" onClick={goOnline} title="Fetch the list of IDC collections">
+                  List collections
+                </Button>
               ))}
-            </Select>
-          </Field>
+          </div>
+          {collectionsStatus === 'error' && (
+            <InlineMessage tone="danger" className="col-span-2 -mt-1">
+              Could not load the collection list.
+            </InlineMessage>
+          )}
           <Field label="Patient ID">
             <Input value={patientId} onChange={(e) => setPatientId(e.target.value)} placeholder="e.g. TCGA-CC-A8KK" />
           </Field>

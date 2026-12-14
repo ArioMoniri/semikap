@@ -1,22 +1,28 @@
-// TIFF / OME-TIFF / SVS / NDPI tile source, backed by geotiff.js.
+// TIFF / OME-TIFF / SVS / NDPI / Leica SCN tile source, backed by geotiff.js.
 //
 //   1. Open the file and collect every image: the top-level IFD chain plus
 //      any SubIFDs of IFD 0 (OME-TIFF 6 and raw2ometiff store reduced
 //      resolutions there, older exports chain them as top-level IFDs).
 //   2. Keep the chain of images whose width and height strictly decrease;
 //      that drops label / macro thumbnails stored alongside the pyramid.
-//   3. Read MPP from, in order: OME-XML PhysicalSizeX/Y, the Aperio
-//      "MPP = " token, TIFF XResolution/YResolution with ResolutionUnit.
+//      Leica SCN files say in their XML which directories form the main
+//      image's pyramid (leica-scn.ts); that list is used instead.
+//   3. Read MPP from, in order: the Leica SCN XML, OME-XML PhysicalSizeX/Y,
+//      the Aperio "MPP = " token, TIFF XResolution/YResolution with
+//      ResolutionUnit.
 //   4. readRegion picks the coarsest level that still satisfies the
 //      requested downsample, reads that window and resamples to the target
 //      size. Parts of the region outside the slide come back transparent.
 //
 // Colour: RGB and greyscale samples are read as stored; YCbCr (NDPI),
 // MinIsWhite, palette, CMYK and CIELab go through geotiff's readRGB.
+// JPEG 2000 tiles (Aperio 33003 / 33005, and 33004 / 34712) are decoded by
+// OpenJPEG through a geotiff decoder registered here (jp2k.ts); Aperio
+// 33003 tiles hold YCbCr and come out of that decoder as RGB.
 // Slides with more than 8 bits per sample are mapped to 0..255 through one
 // display window per slide (`display`), never per tile.
 
-import { addDecoder, fromArrayBuffer, getDecoder, GeoTIFFImage } from 'geotiff';
+import { addDecoder, BaseDecoder, fromArrayBuffer, getDecoder, GeoTIFFImage } from 'geotiff';
 import type {
   DisplayRange,
   SlideDisplayWindow,
@@ -24,7 +30,10 @@ import type {
   TileBitmap,
   TileLoader,
 } from '../../../types';
+import { SlideFormatError } from './errors';
+import { decodeJp2kOffThread } from './jp2k-pool';
 import { withStandardHuffmanTables } from './jpeg-tables';
+import { isLeicaScn, parseLeicaScn, type ScnLayout } from './leica-scn';
 
 interface LevelInfo {
   image: GeoTIFFImage;
@@ -52,19 +61,14 @@ type Sample =
   | Float32Array
   | Float64Array;
 
-/** A slide TAMIAS recognised but cannot open. The message is complete and
- *  says what to do; callers show it as is. */
-export class SlideFormatError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'SlideFormatError';
-  }
-}
-
 /** Aperio 33003 (YCbCr) and 33005 (RGB), 33004, and OME 34712: JPEG 2000. */
-const JPEG2000_COMPRESSION = new Set([33003, 33004, 33005, 34712]);
-/** Codecs geotiff decodes in the browser. */
-const SUPPORTED_COMPRESSION = new Set([1, 5, 7, 8, 32773, 32946, 34887, 50000, 50001]);
+const JPEG2000_COMPRESSION = [33003, 33004, 33005, 34712];
+/** Aperio JPEG 2000: the decoder returns RGB whatever the photometric tag says. */
+const APERIO_JPEG2000 = new Set([33003, 33005]);
+/** Codecs geotiff decodes, plus JPEG 2000 through OpenJPEG. */
+const SUPPORTED_COMPRESSION = new Set([
+  1, 5, 7, 8, 32773, 32946, 34887, 50000, 50001, ...JPEG2000_COMPRESSION,
+]);
 /** PhotometricInterpretation read as stored: 1 BlackIsZero, 2 RGB. */
 const AS_STORED_PHOTOMETRIC = new Set([1, 2]);
 /** Converted by readRGB: 0 WhiteIsZero, 3 palette, 5 CMYK, 6 YCbCr, 8 CIELab. */
@@ -85,6 +89,7 @@ export async function createOmeTiffTileLoader(
     throw new Error(`Could not open ${filename} as a TIFF: ${(e as Error).message}.`);
   }
   await installJpegDecoder();
+  installJp2kDecoder();
 
   // geotiff 3.0.5 decodes lazily loaded tag arrays (tile offsets, SubIFDs)
   // as little-endian whatever the file's byte order; re-read them here.
@@ -121,47 +126,33 @@ export async function createOmeTiffTileLoader(
     images.push(new GeoTIFFImage(ifd, tiff.littleEndian, tiff.cache, tiff.source));
   }
 
-  const all: LevelInfo[] = images
-    .map((image) => {
-      const fd = image.getFileDirectory();
-      const photometric = Number(fd.getValue('PhotometricInterpretation') ?? 2);
-      return {
-        image,
-        width: image.getWidth(),
-        height: image.getHeight(),
-        samples: image.getSamplesPerPixel(),
-        dsX: 1,
-        dsY: 1,
-        convert: CONVERTED_PHOTOMETRIC.has(photometric),
-        highBit:
-          AS_STORED_PHOTOMETRIC.has(photometric) &&
-          (image.getBitsPerSample(0) > 8 || image.getSampleFormat(0) === 3),
-      };
-    })
-    .filter((l) => l.width > 0 && l.height > 0);
-  if (all.length === 0) throw new Error(`${filename} contains no readable images.`);
-
-  // Largest first, then keep strictly shrinking images with the base image's
-  // aspect ratio. This drops SVS label and macro images, which sit in the
-  // same IFD chain but show the glass slide, not the scanned area.
-  const byArea = [...all].sort((a, b) => b.width * b.height - a.width * a.height);
-  const top = byArea[0]!;
-  const sameShape = (l: LevelInfo) => {
-    const expectedH = (l.width * top.height) / top.width;
-    return Math.abs(l.height - expectedH) <= Math.max(2, expectedH * 0.02);
+  const scn = await readScnLayout(images[0]!, filename);
+  const toLevel = (image: GeoTIFFImage): LevelInfo => {
+    const fd = image.getFileDirectory();
+    const photometric = Number(fd.getValue('PhotometricInterpretation') ?? 2);
+    const aperioJp2k = APERIO_JPEG2000.has(Number(fd.getValue('Compression') ?? 1));
+    return {
+      image,
+      width: image.getWidth(),
+      height: image.getHeight(),
+      samples: image.getSamplesPerPixel(),
+      dsX: 1,
+      dsY: 1,
+      convert: CONVERTED_PHOTOMETRIC.has(photometric) && !aperioJp2k,
+      highBit:
+        AS_STORED_PHOTOMETRIC.has(photometric) &&
+        (image.getBitsPerSample(0) > 8 || image.getSampleFormat(0) === 3),
+    };
   };
-  const levels: LevelInfo[] = [];
-  for (const lvl of byArea) {
-    const prev = levels[levels.length - 1];
-    if (!prev) levels.push(lvl);
-    else if (lvl.width < prev.width && lvl.height < prev.height && sameShape(lvl)) levels.push(lvl);
-  }
+  const levels = scn ? scnLevels(scn, images, toLevel, filename) : pyramidLevels(images.map(toLevel));
+  if (levels.length === 0) throw new Error(`${filename} contains no readable images.`);
   const base = levels[0]!;
   for (const lvl of levels) {
     lvl.dsX = base.width / lvl.width;
     lvl.dsY = base.height / lvl.height;
     checkCodec(lvl.image, filename);
   }
+  await probeJp2k(levels[levels.length - 1]!, filename);
 
   const display = levels.some((l) => l.highBit)
     ? createDisplayWindow(await autoDisplayRange(levels[levels.length - 1]!))
@@ -170,6 +161,7 @@ export async function createOmeTiffTileLoader(
   const fd = base.image.getFileDirectory();
   const desc = await loadString(fd, 'ImageDescription');
   const mpp =
+    scn?.mpp ??
     parseOmeMpp(desc) ??
     parseAperioMpp(desc) ??
     parseResolutionMpp(
@@ -177,7 +169,7 @@ export async function createOmeTiffTileLoader(
       await fd.loadValue('YResolution'),
       await fd.loadValue('ResolutionUnit')
     );
-  const vendor = parseVendor(desc, filename);
+  const vendor = scn ? 'Leica' : parseVendor(desc, filename);
 
   const meta: SlideMetadata = {
     width: base.width,
@@ -206,6 +198,62 @@ export async function createOmeTiffTileLoader(
       levels.length = 0;
     },
   };
+}
+
+/** Largest first, then strictly shrinking images with the base image's
+ *  aspect ratio. This drops SVS label and macro images, which sit in the
+ *  same IFD chain but show the glass slide, not the scanned area. */
+function pyramidLevels(all: LevelInfo[]): LevelInfo[] {
+  const byArea = all
+    .filter((l) => l.width > 0 && l.height > 0)
+    .sort((a, b) => b.width * b.height - a.width * a.height);
+  const top = byArea[0];
+  if (!top) return [];
+  const sameShape = (l: LevelInfo) => {
+    const expectedH = (l.width * top.height) / top.width;
+    return Math.abs(l.height - expectedH) <= Math.max(2, expectedH * 0.02);
+  };
+  const levels: LevelInfo[] = [];
+  for (const lvl of byArea) {
+    const prev = levels[levels.length - 1];
+    if (!prev) levels.push(lvl);
+    else if (lvl.width < prev.width && lvl.height < prev.height && sameShape(lvl)) levels.push(lvl);
+  }
+  return levels;
+}
+
+/** Leica SCN layout from the first directory's XML, or null for other TIFFs. */
+async function readScnLayout(first: GeoTIFFImage, filename: string): Promise<ScnLayout | null> {
+  const desc = await loadString(first.getFileDirectory(), 'ImageDescription');
+  return isLeicaScn(desc) ? parseLeicaScn(desc!, filename) : null;
+}
+
+/** The directories the SCN XML names, checked against the TIFF itself. */
+function scnLevels(
+  scn: ScnLayout,
+  images: GeoTIFFImage[],
+  toLevel: (image: GeoTIFFImage) => LevelInfo,
+  filename: string
+): LevelInfo[] {
+  const levels: LevelInfo[] = [];
+  for (const l of scn.levels) {
+    const image = images[l.ifd];
+    if (!image) {
+      throw new SlideFormatError(
+        `Leica SCN file ${filename} could not be opened: its XML names TIFF directory ${l.ifd}, ` +
+          `but the file has ${images.length}.`
+      );
+    }
+    const lvl = toLevel(image);
+    if (lvl.width !== l.width || lvl.height !== l.height) {
+      throw new SlideFormatError(
+        `Leica SCN file ${filename} could not be opened: TIFF directory ${l.ifd} is ` +
+          `${lvl.width} × ${lvl.height} pixels, its XML says ${l.width} × ${l.height}.`
+      );
+    }
+    levels.push(lvl);
+  }
+  return levels;
 }
 
 async function readLevelRegion(
@@ -498,13 +546,6 @@ function checkCodec(image: GeoTIFFImage, filename: string): void {
   const convert =
     `  vips tiffsave "${filename}" out.tif --tile --pyramid --compression jpeg --Q 90 --bigtiff\n\n` +
     `or open it in QuPath and use File > Export > OME-TIFF with JPEG compression.`;
-  if (JPEG2000_COMPRESSION.has(c)) {
-    throw new SlideFormatError(
-      `${filename} uses JPEG 2000 compression (TIFF compression ${c}), which TAMIAS ` +
-        `cannot decode in the browser. Re-save it with JPEG tiles first, for example:\n\n` +
-        convert
-    );
-  }
   if (!SUPPORTED_COMPRESSION.has(c)) {
     throw new SlideFormatError(
       `${filename} uses TIFF compression ${c}, which TAMIAS cannot decode. ` +
@@ -512,6 +553,87 @@ function checkCodec(image: GeoTIFFImage, filename: string): void {
         convert
     );
   }
+}
+
+/** Decode one tile of the coarsest level when the slide opens, so a JPEG 2000
+ *  problem (an unsupported variant, a decoder that cannot load) is reported
+ *  then, with the file name, instead of as blank tiles. */
+async function probeJp2k(lvl: LevelInfo, filename: string): Promise<void> {
+  const c = Number(lvl.image.getFileDirectory().getValue('Compression') ?? 1);
+  if (!JPEG2000_COMPRESSION.includes(c)) return;
+  try {
+    await lvl.image.readRasters({ window: [0, 0, 1, 1] });
+  } catch (e) {
+    throw new SlideFormatError(
+      `${filename} uses JPEG 2000 compression (TIFF compression ${c}) and its tiles could not ` +
+        `be decoded: ${(e as Error).message}\n\nRe-save it with JPEG tiles, for example:\n\n` +
+        `  vips tiffsave "${filename}" out.tif --tile --pyramid --compression jpeg --Q 90 --bigtiff`
+    );
+  }
+}
+
+interface Jp2kDecoderParameters {
+  tileWidth: number;
+  tileHeight: number;
+  compression: number;
+  samplesPerPixel: number;
+}
+
+/** Rows in one tile or strip. RowsPerStrip may exceed ImageLength (it is
+ *  often 2^32 - 1, meaning one strip); a strip then holds ImageLength rows,
+ *  as in geotiff's own getTileHeight. */
+async function blockRows(fd: FileDirectory, tiled: boolean): Promise<number> {
+  if (tiled) return Number(await fd.loadValue('TileLength'));
+  const length = Number(await fd.loadValue('ImageLength'));
+  const perStrip = Number(await fd.loadValue('RowsPerStrip')) || length;
+  return Math.min(perStrip, length);
+}
+
+let jp2kDecoderInstalled = false;
+
+/** Register JPEG 2000 (OpenJPEG) for the TIFF compressions that carry it.
+ *  Each tile is one codestream; Aperio 33003 tiles hold YCbCr. Tiles are
+ *  padded or cropped to the TIFF tile size, as libtiff does. */
+function installJp2kDecoder(): void {
+  if (jp2kDecoderInstalled) return;
+  jp2kDecoderInstalled = true;
+  class Jp2kTiffDecoder extends BaseDecoder {
+    async decodeBlock(buffer: ArrayBufferLike): Promise<ArrayBufferLike> {
+      const p = this.parameters as unknown as Jp2kDecoderParameters;
+      const img = await decodeJp2kOffThread(new Uint8Array(buffer), { ycbcr: p.compression === 33003 });
+      if (img.components !== p.samplesPerPixel) {
+        throw new Error(
+          `JPEG 2000 tile has ${img.components} components, the TIFF says ${p.samplesPerPixel}.`
+        );
+      }
+      if (img.width === p.tileWidth && img.height === p.tileHeight) return img.data.buffer;
+      const Ctor = img.data instanceof Uint16Array ? Uint16Array : Uint8Array;
+      const out = new Ctor(p.tileWidth * p.tileHeight * img.components);
+      const rowLen = Math.min(img.width, p.tileWidth) * img.components;
+      for (let y = 0; y < Math.min(img.height, p.tileHeight); y++) {
+        const from = y * img.width * img.components;
+        out.set(img.data.subarray(from, from + rowLen), y * p.tileWidth * img.components);
+      }
+      return out.buffer;
+    }
+  }
+  addDecoder(
+    JPEG2000_COMPRESSION,
+    async () => Jp2kTiffDecoder,
+    async (fd) => {
+      const tiled = !fd.hasTag('StripOffsets');
+      return {
+        tileWidth: Number(await fd.loadValue(tiled ? 'TileWidth' : 'ImageWidth')),
+        tileHeight: await blockRows(fd, tiled),
+        planarConfiguration: Number(await fd.loadValue('PlanarConfiguration')),
+        bitsPerSample: (await fd.loadValue('BitsPerSample')) as number[],
+        predictor: 1,
+        compression: Number(await fd.loadValue('Compression')),
+        samplesPerPixel: Number((await fd.loadValue('SamplesPerPixel')) ?? 1),
+      };
+    },
+    false
+  );
 }
 
 type DecoderClass = Awaited<ReturnType<Parameters<typeof addDecoder>[1]>>;
@@ -535,12 +657,9 @@ function installJpegDecoder(): Promise<void> {
       async () => JpegDecoder,
       async (fd) => {
         const tiled = !fd.hasTag('StripOffsets');
-        const rows = tiled
-          ? await fd.loadValue('TileLength')
-          : (await fd.loadValue('RowsPerStrip')) || (await fd.loadValue('ImageLength'));
         const params = {
           tileWidth: Number(await fd.loadValue(tiled ? 'TileWidth' : 'ImageWidth')),
-          tileHeight: Number(rows),
+          tileHeight: await blockRows(fd, tiled),
           planarConfiguration: Number(await fd.loadValue('PlanarConfiguration')),
           bitsPerSample: (await fd.loadValue('BitsPerSample')) as number[],
           predictor: Number((await fd.loadValue('Predictor')) || 1),

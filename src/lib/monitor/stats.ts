@@ -266,3 +266,15 @@ export interface Estimate {
   low: number;
   high: number;
 }
+
+/** Smallest and largest of many numbers, in a loop (a spread overflows the stack past about 100,000). */
+export function minMax(values: readonly number[]): { min: number; max: number } | null {
+  if (values.length === 0) return null;
+  let min = Infinity;
+  let max = -Infinity;
+  for (const v of values) {
+    if (v < min) min = v;
+    if (v > max) max = v;
+  }
+  return { min, max };
+}

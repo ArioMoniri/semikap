@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 import {
   DRIFT_DEFAULTS,
   bernoulliCusum,
+  fieldSharesByPeriod,
   inputDrift,
   monitorDrift,
   outputDrift,
@@ -62,8 +63,8 @@ describe('windows', () => {
     const w = splitWindows(RECORDS);
     expect(w.baseline).toHaveLength(66);
     expect(w.monitoring).toHaveLength(134);
-    expect(w.baseline.at(-1)!.examDateTime).toBe('2024-02-22T18:23:42Z');
-    expect(w.monitoring[0]!.examDateTime).toBe('2024-02-23T21:07:29Z');
+    expect(w.baseline.at(-1)!.examDate).toBe('2024-02-22T18:23:42Z');
+    expect(w.monitoring[0]!.examDate).toBe('2024-02-23T21:07:29Z');
     expect(w.config).toEqual({ baselineFraction: 1 / 3 });
   });
 
@@ -72,13 +73,13 @@ describe('windows', () => {
     expect(() => splitWindows(RECORDS, { baseline: { from: '2024-03-01', to: '2024-02-01' } })).toThrow(/starts after it ends/);
     expect(() => splitWindows(RECORDS, { baseline: { to: 'soon' } })).toThrow(/not a date/);
     const w = splitWindows(RECORDS, { baseline: { from: '2024-01-01' }, monitoring: { from: '2024-04-01' } });
-    expect(w.monitoring.every((r) => r.examDateTime >= '2024-04-01')).toBe(true);
+    expect(w.monitoring.every((r) => r.examDate >= '2024-04-01')).toBe(true);
   });
 
   it('accepts explicit date windows (from inclusive, to exclusive)', () => {
     const w = splitWindows(RECORDS, { baseline: { to: '2024-04-01' }, monitoring: { from: '2024-04-01' } });
-    expect(w.baseline.every((r) => r.examDateTime < '2024-04-01')).toBe(true);
-    expect(w.monitoring.every((r) => r.examDateTime >= '2024-04-01')).toBe(true);
+    expect(w.baseline.every((r) => r.examDate < '2024-04-01')).toBe(true);
+    expect(w.monitoring.every((r) => r.examDate >= '2024-04-01')).toBe(true);
     expect(w.baseline.length + w.monitoring.length).toBe(200);
   });
 });
@@ -108,10 +109,10 @@ describe('input drift on the fixture', () => {
   });
 
   it('uses KS for numeric DICOM fields', () => {
-    expect(by('sliceThicknessMm').kind).toBe('numeric');
-    expect(by('sliceThicknessMm').ks!.d).toBeCloseTo(0.291044776119403, 10);
-    expect(by('sliceThicknessMm').ks!.p).toBeCloseTo(0.0008367842429013613, 10);
-    expect(by('sliceThicknessMm').alarm).toBe(true);
+    expect(by('sliceThickness').kind).toBe('numeric');
+    expect(by('sliceThickness').ks!.d).toBeCloseTo(0.291044776119403, 10);
+    expect(by('sliceThickness').ks!.p).toBeCloseTo(0.0008367842429013613, 10);
+    expect(by('sliceThickness').alarm).toBe(true);
     expect(by('kvp').ks!.p).toBeCloseTo(0.9999998189206548, 8);
     expect(by('kvp').alarm).toBe(false);
   });
@@ -131,7 +132,7 @@ describe('input drift on the fixture', () => {
   it('words alarms with field labels, not record field names', () => {
     const msgs = res.alarms.filter((a) => a.layer === 'input').map((a) => a.message);
     expect(msgs.some((m) => m.startsWith('Software version: '))).toBe(true);
-    for (const m of msgs) expect(m).not.toMatch(/^(softwareVersion|convolutionKernel|sliceThicknessMm|stationName|scannerModel|kvp):/);
+    for (const m of msgs) expect(m).not.toMatch(/^(softwareVersion|convolutionKernel|sliceThickness|stationName|modelName|kvp):/);
   });
 
   it('marks too-small windows as not tested instead of guessing', () => {
@@ -142,11 +143,11 @@ describe('input drift on the fixture', () => {
 
 function mk(i: number, stationName: string, ai: 'positive' | 'negative' = 'negative'): MonitorRecord {
   return {
-    schema: 'tamias.monitor.v1',
-    examId: `e${String(i).padStart(15, '0')}`,
-    examDateTime: new Date(Date.UTC(2024, 0, 1) + i * 3_600_000).toISOString(),
+    schema: 'tamias.monitor.v2',
+    accessionNumber: `e${String(i).padStart(15, '0')}`,
+    examDate: new Date(Date.UTC(2024, 0, 1) + i * 3_600_000).toISOString(),
     stationName,
-    ai: { modelId: 'm', modelVersion: '1', result: ai },
+    aiResult: { model: 'm', swVersion: '1', result: ai },
   };
 }
 
@@ -224,7 +225,7 @@ describe('output drift on the fixture', () => {
   });
 
   it('per-scanner CUSUM localises the drift to the updated scanner', () => {
-    const strata = outputDrift(splitWindows(RECORDS), { stratifyBy: 'scannerModel' });
+    const strata = outputDrift(splitWindows(RECORDS), { stratifyBy: 'modelName' });
     const alarmed = strata.alarms.filter((a) => a.method === 'bernoulli-cusum').map((a) => a.stratum);
     expect(alarmed).toEqual(['Revolution CT']);
     const ge = strata.alarms.find((a) => a.stratum === 'Revolution CT' && a.method === 'bernoulli-cusum')!;
@@ -249,11 +250,79 @@ describe('performance drift against delayed labels', () => {
 
 describe('monitorDrift', () => {
   it('collects alarms from all three layers with documented parameters', () => {
-    const d = monitorDrift(RECORDS, { stratifyBy: 'scannerModel' });
+    const d = monitorDrift(RECORDS, { stratifyBy: 'modelName' });
     const layers = new Set(d.alarms.map((a) => a.layer));
     expect(layers).toEqual(new Set(['input', 'output', 'performance']));
     expect(d.alarms.some((a) => a.layer === 'input' && a.field === 'softwareVersion')).toBe(true);
     expect(d.parameters).toEqual(DRIFT_DEFAULTS);
     for (const a of d.alarms) expect(a.message.length).toBeGreaterThan(10);
+  });
+});
+
+describe('what each alarm compared (#57)', () => {
+  it('the agreement z-test records its p-value and α, from performanceDrift itself', () => {
+    const atDefault = performanceDrift(splitWindows(RECORDS));
+    // p = 0.011 is above α = 0.01: a warning, compared at 0.05.
+    const warn = atDefault.alarms.find((a) => a.method === 'two-proportion-z')!;
+    expect(warn).toMatchObject({ severity: 'warning', compared: 'p-value', threshold: 0.05, statisticName: 'z' });
+    expect(warn.pValue).toBeCloseTo(0.011237621839716284, 6);
+    const atFive = performanceDrift(splitWindows(RECORDS), { params: { alpha: 0.05 } });
+    const alarm = atFive.alarms.find((a) => a.method === 'two-proportion-z')!;
+    expect(alarm).toMatchObject({ severity: 'alarm', compared: 'p-value', threshold: 0.05 });
+    expect(alarm.pValue!).toBeLessThan(alarm.threshold);
+    expect(alarm.statistic).toBeCloseTo(2.53522158240122, 8);
+  });
+
+  it('sequential detectors, PSI and new categories mark "statistic" themselves; window tests mark "p-value"', () => {
+    const d = monitorDrift(RECORDS, { stratifyBy: 'modelName' });
+    const byStatistic = new Set(['bernoulli-cusum', 'page-hinkley', 'psi', 'new-category']);
+    const byP = new Set(['ks', 'chi-square', 'two-proportion-z']);
+    const seen = new Set(d.alarms.map((a) => a.method));
+    expect([...seen].some((m) => byStatistic.has(m))).toBe(true);
+    expect([...seen].some((m) => byP.has(m))).toBe(true);
+    for (const a of d.alarms) {
+      if (byStatistic.has(a.method)) expect(a.compared, a.method).toBe('statistic');
+      if (byP.has(a.method)) {
+        expect(a.compared, a.method).toBe('p-value');
+        expect(a.pValue!, a.method).toBeLessThan(a.threshold);
+      }
+    }
+  });
+});
+
+describe('fieldSharesByPeriod (Monitor › Inputs chart)', () => {
+  it('gives each period shares that sum to 1, main values first', () => {
+    const s = fieldSharesByPeriod(RECORDS, 'softwareVersion', 'month');
+    expect(s.periods.map((p) => p.key)).toEqual(['2024-01', '2024-02', '2024-03', '2024-04', '2024-05', '2024-06']);
+    for (const p of s.periods) {
+      expect(p.shares).toHaveLength(s.values.length);
+      expect(p.shares.reduce((a, b) => a + b, 0)).toBeCloseTo(1, 12);
+    }
+    expect(s.periods.reduce((a, p) => a + p.n, 0)).toBe(RECORDS.length);
+    expect(s.values).toContain('revo_ct_23');
+  });
+
+  it('pools values beyond the main ones into "Other values"', () => {
+    const s = fieldSharesByPeriod(RECORDS, 'softwareVersion', 'month', { maxValues: 2 });
+    expect(s.values).toHaveLength(3);
+    expect(s.values[2]).toBe('Other values');
+    for (const p of s.periods) expect(p.shares.reduce((a, b) => a + b, 0)).toBeCloseTo(1, 12);
+  });
+
+  it('reference period bounds match splitWindows, by default and with a baseline end', () => {
+    for (const cfg of [{}, { baseline: { to: '2024-03-01' } }]) {
+      const w = splitWindows(RECORDS, cfg);
+      const s = fieldSharesByPeriod(RECORDS, 'site', 'month', { windows: cfg });
+      expect(s.reference).toEqual({ from: w.baseline[0]!.examDate, to: w.baseline[w.baseline.length - 1]!.examDate, n: w.baseline.length });
+    }
+  });
+
+  it('numeric fields count each value, and the reference comes from all records even when fewer are shown', () => {
+    const s = fieldSharesByPeriod(RECORDS, 'sliceThickness', 'month');
+    expect(s.values.every((v) => v === 'Other values' || !Number.isNaN(Number(v)))).toBe(true);
+    const late = RECORDS.filter((r) => r.examDate >= '2024-05-01');
+    const shown = fieldSharesByPeriod(late, 'sliceThickness', 'month', { reference: s.reference });
+    expect(shown.reference).toEqual(s.reference);
+    expect(shown.periods.map((p) => p.key)).toEqual(['2024-05', '2024-06']);
   });
 });

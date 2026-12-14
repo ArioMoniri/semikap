@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { count, formatDate, formatDateTime, fieldLabel } from '../src/lib/ui/format';
+import {
+  count,
+  formatDate,
+  formatDateTime,
+  formatLocalDateTime,
+  formatLocalMinute,
+  formatP,
+  fieldLabel,
+  pClause,
+  relativeTime,
+} from '../src/lib/ui/format';
 
 describe('count (plural copy)', () => {
   it('uses the singular for exactly one', () => {
@@ -60,5 +70,74 @@ describe('fieldLabel', () => {
   it('splits an unknown camelCase or snake_case name into words', () => {
     expect(fieldLabel('scannerModel')).toBe('Scanner model');
     expect(fieldLabel('site_name')).toBe('Site name');
+  });
+});
+
+describe('formatP', () => {
+  it('never prints p 0.0000', () => {
+    expect(formatP(0)).toBe('< 0.001');
+    expect(formatP(0.00004)).toBe('< 0.001');
+    expect(formatP(0.001)).toBe('0.001');
+    expect(formatP(0.0072)).toBe('0.007');
+    expect(formatP(1)).toBe('1.000');
+    expect(formatP(NaN)).toBe('—');
+    expect(formatP(null)).toBe('—');
+  });
+});
+
+describe('formatP digits and pClause', () => {
+  it('takes more digits when asked, with the floor moving with them', () => {
+    expect(formatP(0.00004, { digits: 4 })).toBe('< 0.0001');
+    expect(formatP(0.00012, { digits: 4 })).toBe('0.0001');
+    expect(formatP(0.0372, { digits: 4 })).toBe('0.0372');
+  });
+  it('reads "p < 0.001" and "p = 0.007", never "p = < 0.001"', () => {
+    expect(pClause(0.00001)).toBe('p < 0.001');
+    expect(pClause(0.0072)).toBe('p = 0.007');
+    expect(pClause(null)).toBe('p = —');
+    expect(pClause(0.00004, { digits: 4 })).toBe('p < 0.0001');
+  });
+});
+
+describe('relative time (recent files on Home)', () => {
+  // Local wall-clock times: "yesterday" means the user's yesterday.
+  const now = new Date(2026, 11, 8, 14, 30).getTime();
+  const at = (d: number, h: number, m = 0) => new Date(2026, 11, d, h, m).toISOString();
+
+  it('counts minutes and hours today', () => {
+    expect(relativeTime(new Date(now - 20_000).toISOString(), now)).toBe('just now');
+    expect(relativeTime(at(8, 14, 25), now)).toBe('5 min ago');
+    expect(relativeTime(at(8, 12, 20), now)).toBe('2 h ago');
+    expect(relativeTime(at(8, 0, 5), now)).toBe('14 h ago');
+  });
+
+  it('names yesterday and counts days in the last week', () => {
+    expect(relativeTime(at(7, 9), now)).toBe('yesterday');
+    expect(relativeTime(at(7, 23, 50), now)).toBe('yesterday');
+    expect(relativeTime(at(5, 9), now)).toBe('3 days ago');
+  });
+
+  it('shows the local date past a week, and nothing odd for the future or bad input', () => {
+    expect(relativeTime(at(1, 9), now)).toBe('2026-12-01');
+    expect(relativeTime(new Date(now + 60_000).toISOString(), now)).toBe('just now');
+    expect(relativeTime('nope', now)).toBe('Unknown');
+  });
+
+  it('spells out the full local date and time for the tooltip and screen readers', () => {
+    const full = formatLocalDateTime(at(8, 12, 20));
+    expect(full).toMatch(/2026/);
+    expect(full).not.toMatch(/UTC/);
+    expect(formatLocalDateTime('nope')).toBe('Unknown');
+  });
+});
+
+describe('formatLocalMinute', () => {
+  it('reads the time in the local time zone, to the minute', () => {
+    const iso = '2024-03-01T22:05:00Z';
+    const d = new Date(iso);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const want = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    expect(formatLocalMinute(iso)).toBe(want);
+    expect(formatLocalMinute(undefined)).toBe('Unknown');
   });
 });

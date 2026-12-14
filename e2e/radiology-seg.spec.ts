@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Frame, type Page } from '@playwright/test';
-import { captureSaves, dropFiles, example, ohifFrame, openCtAvm, savedFile, viewportInk, waitForViewer, type DropFile } from './fixtures/ohif';
+import { addModelInReview, captureSaves, dropFiles, example, ohifFrame, openCtAvm, savedFile, viewportInk, waitForViewer, type DropFile } from './fixtures/ohif';
+import { shownError } from './fixtures/notices';
 
 /**
  * DICOM-SEG round trip in OHIF: a model result on CT_AVM is exported as a
@@ -51,8 +52,8 @@ async function segmentationVoxels(frame: Frame): Promise<Record<string, number> 
 async function runThresholdModel(page: Page, frame: Frame): Promise<void> {
   const manifest = JSON.parse(readFileSync('examples/threshold_seg.json', 'utf8'));
   manifest.spacing = [0.72, 0.721, 1];
-  await page.getByRole('tab', { name: 'Model' }).click();
-  await dropFiles(page.getByTestId('model-dropzone'), [
+  await page.getByRole('tab', { name: 'Run' }).click();
+  await addModelInReview(page, [
     example('threshold_seg.onnx'),
     { name: 'threshold_seg.json', base64: Buffer.from(JSON.stringify(manifest)).toString('base64') },
   ]);
@@ -74,7 +75,7 @@ test.describe('DICOM-SEG in OHIF', () => {
     // Opening the series again replaces the study with the model result.
     page.on('dialog', (d) => void d.accept());
     await captureSaves(page);
-    await page.goto('/');
+    await page.goto('/#/radiology');
     await waitForViewer(page);
     let frame = await openCtAvm(page);
     await runThresholdModel(page, frame);
@@ -95,7 +96,7 @@ test.describe('DICOM-SEG in OHIF', () => {
     expect(series).toHaveLength(154);
 
     // Load the series and the SEG together.
-    await page.getByRole('tab', { name: 'Data' }).click();
+    await page.getByRole('tab', { name: 'Open' }).click();
     await dropFiles(page.getByTestId('image-dropzone'), [
       ...series,
       { name: segName, base64: seg.toString('base64') },
@@ -122,7 +123,7 @@ test.describe('DICOM-SEG in OHIF', () => {
   test('a DICOM-SEG opened on its own joins the study it labels, or says what is missing', async ({ page }) => {
     page.on('dialog', (d) => void d.accept());
     await captureSaves(page);
-    await page.goto('/');
+    await page.goto('/#/radiology');
     await waitForViewer(page);
     const frame = await openCtAvm(page);
     await runThresholdModel(page, frame);
@@ -133,7 +134,7 @@ test.describe('DICOM-SEG in OHIF', () => {
     const seg = { name: 'only_seg.dcm', base64: (await savedFile(page, /_seg\.dcm$/)).toString('base64') };
 
     // CT_AVM is open and the SEG labels it: the study is reopened with it.
-    await page.getByRole('tab', { name: 'Data' }).click();
+    await page.getByRole('tab', { name: 'Open' }).click();
     await dropFiles(page.getByTestId('image-dropzone'), [seg]);
     const modalities = () =>
       frame
@@ -149,9 +150,9 @@ test.describe('DICOM-SEG in OHIF', () => {
     // Nothing open: the SEG alone is refused with the reason.
     await page.reload();
     await waitForViewer(page);
-    await page.getByRole('tab', { name: 'Data' }).click();
+    await page.getByRole('tab', { name: 'Open' }).click();
     await dropFiles(page.getByTestId('image-dropzone'), [seg]);
-    await expect(page.getByText(/only_seg\.dcm is a DICOM-SEG and the image series it labels is not loaded/)).toBeVisible();
+    await expect(shownError(page, /only_seg\.dcm is a DICOM-SEG and the image series it labels is not loaded/)).toBeVisible();
     await expect(page.getByRole('status', { name: 'Study' })).toContainText('No study open');
 
     // The next open that works clears that error.
@@ -162,7 +163,7 @@ test.describe('DICOM-SEG in OHIF', () => {
   test('a local DICOM series opened again after its NIfTI shows its middle slice', async ({ page }) => {
     page.on('dialog', (d) => void d.accept());
     await captureSaves(page);
-    await page.goto('/');
+    await page.goto('/#/radiology');
     await waitForViewer(page);
     let frame = await openCtAvm(page);
     await runThresholdModel(page, frame);
@@ -172,7 +173,7 @@ test.describe('DICOM-SEG in OHIF', () => {
     await zipButton.click();
     const series = unzipStored(await savedFile(page, /__dicom_series\.zip$/));
     // Same UIDs as the NIfTI conversion on screen (OHIF has cached them).
-    await page.getByRole('tab', { name: 'Data' }).click();
+    await page.getByRole('tab', { name: 'Open' }).click();
     await dropFiles(page.getByTestId('image-dropzone'), series);
     await expect(page.getByRole('status', { name: 'Study' })).toContainText('CT_AVM.nii.gz (CT, series 1)', { timeout: 120_000 });
     frame = await ohifFrame(page);
@@ -193,9 +194,11 @@ test.describe('DICOM-SEG in OHIF', () => {
     page.on('console', (m) => {
       if (m.type() === 'error' && /EvalError|Content Security Policy/.test(m.text())) errors.push(m.text());
     });
-    await page.goto('/');
+    await page.goto('/#/radiology');
     await waitForViewer(page);
-    await page.getByRole('radio', { name: 'IDC archive' }).click();
+    await page.getByRole('radio', { name: 'Public archive (IDC)' }).click();
+    // The collection list is fetched only when asked for.
+    await page.getByRole('button', { name: 'List collections' }).click();
     await page.getByLabel('Collection').selectOption('lidc_idri');
     await page.getByLabel('Modality').selectOption('SEG');
     await page.getByPlaceholder('e.g. TCGA-CC-A8KK').fill('LIDC-IDRI-0001');

@@ -5,6 +5,7 @@ import {
   compareClassificationRuns,
   compareMetricsFor,
   defaultCompareMetric,
+  describeClassificationComparison,
   metricMapsByModel,
   pairClassificationRuns,
   pairedMetricValues,
@@ -84,6 +85,13 @@ describe('per-case values and n for classification runs', () => {
 });
 
 describe('compareClassificationRuns: DeLong with CI, paired Brier, and the resampling used', () => {
+  it('prints the DeLong p with four decimals and a "< 0.0001" floor', () => {
+    const r = compareClassificationRuns(runs, 'Alpha@run', 'Beta@run');
+    expect(describeClassificationComparison(r).join('\n')).toMatch(/z 3\.576, p 0\.0003$/m);
+    const tiny = { ...r, auc: { ...r.auc, pValue: 1e-9 } };
+    expect(describeClassificationComparison(tiny).join('\n')).toMatch(/, p < 0\.0001$/m);
+  });
+
   // References (examples/results/classification-results.csv): independent NumPy DeLong
   // with scipy.stats.norm; scipy.stats.ttest_rel for the per-case Brier differences.
   it('matches the NumPy/SciPy reference', () => {

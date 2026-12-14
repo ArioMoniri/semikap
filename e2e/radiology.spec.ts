@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { expect, test, type Frame } from '@playwright/test';
-import { captureSaves, dropFiles, example, ohifFrame, savedFile, viewportInk, waitForViewer } from './fixtures/ohif';
+import { addModelInReview, captureSaves, dropFiles, example, ohifFrame, savedFile, viewportInk, waitForViewer } from './fixtures/ohif';
 
 /**
  * Radiology viewer (OHIF) end to end: local NIfTI → OHIF viewport, model
@@ -118,7 +118,7 @@ test.describe('radiology viewer (OHIF)', () => {
   test('opens a local NIfTI in OHIF and shows a model result as a segmentation', async ({ page }) => {
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
-    await page.goto('/');
+    await page.goto('/#/radiology');
     await waitForViewer(page);
 
     // 1) CT_AVM.nii.gz → OHIF viewport renders a non-blank image.
@@ -129,8 +129,8 @@ test.describe('radiology viewer (OHIF)', () => {
     await expect.poll(() => viewportInk(frame), { timeout: 60_000 }).toBeGreaterThan(2000);
 
     // 2) threshold_seg.onnx → result appears in OHIF's segmentation panel.
-    await page.getByRole('tab', { name: 'Model' }).click();
-    await dropFiles(page.getByTestId('model-dropzone'), [
+    await page.getByRole('tab', { name: 'Run' }).click();
+    await addModelInReview(page, [
       example('threshold_seg.onnx'),
       example('threshold_seg.json'),
     ]);
@@ -215,7 +215,7 @@ test.describe('radiology viewer (OHIF)', () => {
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
     await captureSaves(page);
-    await page.goto('/');
+    await page.goto('/#/radiology');
     await waitForViewer(page);
     await dropFiles(page.getByTestId('image-dropzone'), [example('CT_AVM.nii.gz')]);
     await expect(page.getByRole('status', { name: 'Study' })).toContainText('CT_AVM.nii.gz', { timeout: 120_000 });
@@ -232,8 +232,8 @@ test.describe('radiology viewer (OHIF)', () => {
     // array exactly (RAS model; OHIF shows the series in its own LPS order).
     const manifest = JSON.parse(readFileSync('examples/threshold_seg.json', 'utf8'));
     manifest.spacing = [0.72, 0.721, 1];
-    await page.getByRole('tab', { name: 'Model' }).click();
-    await dropFiles(page.getByTestId('model-dropzone'), [
+    await page.getByRole('tab', { name: 'Run' }).click();
+    await addModelInReview(page, [
       example('threshold_seg.onnx'),
       { name: 'threshold_seg.json', base64: Buffer.from(JSON.stringify(manifest)).toString('base64') },
     ]);
@@ -298,7 +298,7 @@ test.describe('radiology viewer (OHIF)', () => {
     await expect.poll(activeDisplaySet).not.toBe('');
     expect(await activeDisplaySet()).not.toBe(before);
     await expect(page.getByRole('status', { name: 'Study' })).toContainText('CT_AVM.nii.gz');
-    await page.getByRole('tab', { name: 'Model' }).click();
+    await page.getByRole('tab', { name: 'Run' }).click();
     await run.click();
     await expect(frame.getByText('bright_voxels').first()).toBeVisible({ timeout: 120_000 });
     await expect(page.getByText(/No image series is displayed|no longer shows/)).toHaveCount(0);
@@ -307,9 +307,9 @@ test.describe('radiology viewer (OHIF)', () => {
   });
 
   test('opens an IDC CT series in OHIF', async ({ page }) => {
-    await page.goto('/');
+    await page.goto('/#/radiology');
     await waitForViewer(page);
-    await page.getByRole('radio', { name: 'IDC archive' }).click();
+    await page.getByRole('radio', { name: 'Public archive (IDC)' }).click();
     await page.getByPlaceholder('e.g. TCGA-CC-A8KK').fill('LIDC-IDRI-0001');
     await page.getByRole('button', { name: /^Search$/ }).click();
     // The patient has a DX and a CT study: expand both, open the CT series.

@@ -3,8 +3,8 @@ import { join } from 'node:path';
 import { expect, test, type Browser, type Page } from '@playwright/test';
 
 /**
- * The shell: every workspace is reachable by mouse and by keyboard, Back and
- * Forward move between workspaces, focus lands in the workspace shown, the
+ * The shell: a first run lands on Home (PR 7); every workspace is reachable
+ * by mouse and by keyboard, Back and Forward move between workspaces, focus lands in the workspace shown, the
  * OHIF viewer is never reloaded by a switch, nothing logs a console error,
  * and (with UPDATE_SCREENSHOTS=1) the README screenshots in
  * docs/assets/screenshots/ are regenerated.
@@ -13,19 +13,30 @@ import { expect, test, type Browser, type Page } from '@playwright/test';
 const VIEWPORT = { width: 1440, height: 900 };
 test.use({ viewport: VIEWPORT });
 
-type View = 'radiology' | 'pathology' | 'benchmark' | 'models' | 'settings';
+type View = 'home' | 'radiology' | 'pathology' | 'evaluate' | 'monitor' | 'library' | 'settings';
 
+/**
+ * `label` is the rail item that shows the view. Radiology and Pathology are
+ * Review's two viewers: one rail item (it opens the viewer used last), and the
+ * breadcrumb switches between them (e2e/review.spec.ts).
+ */
 const VIEWS: ReadonlyArray<{ id: View; label: string; key: string }> = [
-  { id: 'radiology', label: 'Radiology', key: 'Alt+Shift+1' },
-  { id: 'pathology', label: 'Pathology', key: 'Alt+Shift+2' },
-  { id: 'benchmark', label: 'Benchmark', key: 'Alt+Shift+3' },
-  { id: 'models', label: 'Models', key: 'Alt+Shift+4' },
+  { id: 'radiology', label: 'Review', key: 'Alt+Shift+1' },
+  { id: 'pathology', label: 'Review', key: 'Alt+Shift+2' },
+  { id: 'evaluate', label: 'Evaluate', key: 'Alt+Shift+3' },
+  // Rail order; Monitor came after the first four, so it takes the next digit.
+  { id: 'monitor', label: 'Monitor', key: 'Alt+Shift+5' },
+  { id: 'library', label: 'Library', key: 'Alt+Shift+4' },
   { id: 'settings', label: 'Settings', key: 'Alt+Shift+0' },
 ];
 
 /** Resolves when the given view is the one on screen. */
 async function expectView(page: Page, view: View): Promise<void> {
   switch (view) {
+    case 'home':
+      await expect(page.getByRole('main', { name: 'Home' })).toBeVisible();
+      await expect(page.getByRole('heading', { level: 1, name: 'What do you want to do?' })).toBeVisible();
+      break;
     case 'radiology':
       await expect(page.getByRole('main', { name: 'Radiology' })).toBeVisible();
       await expect(page.getByRole('region', { name: 'Image viewer' })).toBeVisible();
@@ -33,13 +44,17 @@ async function expectView(page: Page, view: View): Promise<void> {
     case 'pathology':
       await expect(page.getByRole('region', { name: 'Whole-slide viewer' })).toBeVisible();
       break;
-    case 'benchmark':
-      await expect(page.getByRole('main', { name: 'Benchmark' })).toBeVisible();
-      await expect(page.getByRole('heading', { level: 1, name: 'Score cases' })).toBeVisible();
+    case 'evaluate':
+      await expect(page.getByRole('main', { name: 'Evaluate' })).toBeVisible();
+      await expect(page.getByRole('heading', { level: 1, name: 'Comparisons' })).toBeVisible();
       break;
-    case 'models':
-      await expect(page.getByRole('main', { name: 'Models' })).toBeVisible();
-      await expect(page.getByRole('heading', { level: 1, name: 'Task models' })).toBeVisible();
+    case 'monitor':
+      await expect(page.getByRole('main', { name: 'Monitor' })).toBeVisible();
+      await expect(page.getByRole('heading', { level: 1, name: 'Overview' })).toBeVisible();
+      break;
+    case 'library':
+      await expect(page.getByRole('main', { name: 'Library' })).toBeVisible();
+      await expect(page.getByRole('heading', { level: 1, name: 'Models' })).toBeVisible();
       break;
     case 'settings':
       await expect(page.getByRole('main', { name: 'Settings' })).toBeVisible();
@@ -60,6 +75,20 @@ function watchErrors(page: Page): string[] {
 }
 
 const rail = (page: Page) => page.getByRole('navigation', { name: 'Workspaces' });
+
+/** Show a view with the mouse: its rail item, then for a Review viewer the breadcrumb switch. */
+async function clickTo(page: Page, v: { id: View; label: string }): Promise<void> {
+  const item = rail(page).getByRole('button', { name: v.label, exact: true });
+  const review = v.id === 'radiology' || v.id === 'pathology';
+  // Clicking the Review item while in Review would fold its left panel.
+  if (!review || (await item.getAttribute('aria-current')) !== 'page') await item.click();
+  if (!review) return;
+  const viewer = v.id === 'radiology' ? 'Radiology' : 'Pathology';
+  const crumb = page.getByRole('button', { name: /^Viewer: / });
+  if ((await crumb.getAttribute('aria-label'))?.includes(viewer)) return;
+  await crumb.click();
+  await page.getByRole('menuitemradio', { name: new RegExp(`^${viewer}`) }).click();
+}
 const mainOf = (page: Page, view: View) => page.locator(`main[data-view="${view}"]`);
 
 /** Waits until OHIF inside the iframe has started (the top bar reports it). */
@@ -69,26 +98,27 @@ async function waitForOhif(page: Page): Promise<void> {
 
 test('every workspace is reachable with the mouse', async ({ page }) => {
   const errors = watchErrors(page);
+  // A first run (no hash, nothing stored) lands on Home.
   await page.goto('/');
-  await expectView(page, 'radiology');
-  for (const v of [...VIEWS.slice(1), VIEWS[0]!]) {
+  await expectView(page, 'home');
+  for (const v of [...VIEWS, { id: 'home' as const, label: 'Home' }]) {
     const button = rail(page).getByRole('button', { name: v.label, exact: true });
-    await button.click();
+    await clickTo(page, v);
     await expectView(page, v.id);
     if (v.id !== 'settings') await expect(button).toHaveAttribute('aria-current', 'page');
   }
   // Settings toggles back to the workspace it was opened from.
-  await rail(page).getByRole('button', { name: 'Benchmark', exact: true }).click();
+  await rail(page).getByRole('button', { name: 'Evaluate', exact: true }).click();
   await rail(page).getByRole('button', { name: 'Settings', exact: true }).click();
   await expectView(page, 'settings');
   await page.getByRole('button', { name: 'Exit settings' }).click();
-  await expectView(page, 'benchmark');
+  await expectView(page, 'evaluate');
   expect(errors).toEqual([]);
 });
 
 test('every workspace is reachable with the keyboard', async ({ page }) => {
   const errors = watchErrors(page);
-  await page.goto('/');
+  await page.goto('/#/review/radiology');
   await expectView(page, 'radiology');
 
   // Alt+Shift+digit shortcuts; each moves focus into the workspace shown.
@@ -106,12 +136,12 @@ test('every workspace is reachable with the keyboard', async ({ page }) => {
 
   // Tab reaches the rail; arrow keys move along it; Enter opens.
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-  const first = rail(page).getByRole('button', { name: 'Radiology', exact: true });
+  const first = rail(page).getByRole('button', { name: 'Review', exact: true });
   for (let i = 0; i < 40 && !(await first.evaluate((el) => el === document.activeElement)); i++) {
     await page.keyboard.press('Tab');
   }
   await expect(first).toBeFocused();
-  for (const v of VIEWS.slice(1)) {
+  for (const v of VIEWS.slice(2)) {
     await page.keyboard.press('ArrowDown');
     const button = rail(page).getByRole('button', { name: v.label, exact: true });
     await expect(button).toBeFocused();
@@ -126,41 +156,46 @@ test('every workspace is reachable with the keyboard', async ({ page }) => {
   expect(outline).not.toBe('none');
 
   // The URL hash restores a view and its panel.
-  await page.goto('/#/benchmark/leaderboard');
+  await page.goto('/#/evaluate/leaderboard');
   await expect(page.getByRole('heading', { level: 1, name: 'Leaderboard' })).toBeVisible();
   expect(errors).toEqual([]);
 });
 
 test('the skip link is the first Tab stop and moves focus into the workspace', async ({ page }) => {
-  await page.goto('/#/benchmark');
-  await expectView(page, 'benchmark');
+  await page.goto('/#/evaluate');
+  await expectView(page, 'evaluate');
   await page.keyboard.press('Tab');
   const skip = page.getByRole('link', { name: 'Skip to content' });
   await expect(skip).toBeFocused();
   await expect(skip).toBeVisible();
   await page.keyboard.press('Enter');
-  await expect(mainOf(page, 'benchmark')).toBeFocused();
+  await expect(mainOf(page, 'evaluate')).toBeFocused();
 });
 
 test('Back and Forward move between workspaces and panels', async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto('/');
+  await expectView(page, 'home');
+  await rail(page).getByRole('button', { name: 'Review', exact: true }).click();
   await expectView(page, 'radiology');
-  await rail(page).getByRole('button', { name: 'Benchmark', exact: true }).click();
-  await expectView(page, 'benchmark');
+  await rail(page).getByRole('button', { name: 'Evaluate', exact: true }).click();
+  await expectView(page, 'evaluate');
   await page
-    .getByRole('navigation', { name: 'Benchmark' })
+    .getByRole('navigation', { name: 'Evaluate' })
     .getByRole('button', { name: /^Leaderboard/ })
     .click();
   await expect(page.getByRole('heading', { level: 1, name: 'Leaderboard' })).toBeVisible();
-  await expect(page).toHaveURL(/#\/benchmark\/leaderboard$/);
+  await expect(page).toHaveURL(/#\/evaluate\/leaderboard$/);
 
   await page.goBack();
-  await expect(page.getByRole('heading', { level: 1, name: 'Score cases' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Comparisons' })).toBeVisible();
   await page.goBack();
   await expectView(page, 'radiology');
+  await page.goBack();
+  await expectView(page, 'home');
   await page.goForward();
-  await expectView(page, 'benchmark');
+  await page.goForward();
+  await expectView(page, 'evaluate');
   await page.goForward();
   await expect(page.getByRole('heading', { level: 1, name: 'Leaderboard' })).toBeVisible();
 
@@ -174,11 +209,67 @@ test('Back and Forward move between workspaces and panels', async ({ page }) => 
 });
 
 test('aliases and unknown hashes are rewritten in place', async ({ page }) => {
-  await page.goto('/#/benchmark/classification');
+  await page.goto('/#/evaluate/classification');
   await expect(page.getByRole('heading', { level: 1, name: 'Classification and detection' })).toBeVisible();
-  await expect(page).toHaveURL(/#\/benchmark\/tasks$/);
+  await expect(page).toHaveURL(/#\/evaluate\/tasks$/);
   await page.goto('/#/nowhere/at-all');
   await expect(page).not.toHaveURL(/nowhere/);
+});
+
+test('an address change that lands while the app is still starting is kept', async ({ page }) => {
+  // The address changes right after the shell's first frame is in the page and
+  // before its effects have run (the moment a link opened at start-up lands in).
+  // The app must show that address, not write its first one back over it.
+  await page.addInitScript(() => {
+    const seen = new MutationObserver(() => {
+      if (!document.querySelector('#root > *')) return;
+      seen.disconnect();
+      window.location.hash = '#/library/models';
+    });
+    seen.observe(document, { childList: true, subtree: true });
+  });
+  await page.goto('/#/home');
+  await expect(page.getByRole('main', { name: 'Library' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Models' })).toBeVisible();
+  await expect(page).toHaveURL(/#\/library\/models$/);
+});
+
+test('old Benchmark and Models links open Evaluate and Library', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto('/#/benchmark/leaderboard');
+  await expect(page.getByRole('main', { name: 'Evaluate' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Leaderboard' })).toBeVisible();
+  await expect(page).toHaveURL(/#\/evaluate\/leaderboard$/);
+  await expect(rail(page).getByRole('button', { name: 'Evaluate', exact: true })).toHaveAttribute('aria-current', 'page');
+
+  await page.goto('/#/models');
+  await expect(page.getByRole('main', { name: 'Library' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Models' })).toBeVisible();
+  await expect(page).toHaveURL(/#\/library\/models$/);
+  await expect(rail(page).getByRole('button', { name: 'Library', exact: true })).toHaveAttribute('aria-current', 'page');
+  await expect(rail(page).getByRole('button', { name: 'Evaluate', exact: true })).not.toHaveAttribute('aria-current', 'page');
+  expect(errors).toEqual([]);
+});
+
+test('navigation saved by an older version reopens under the new names', async ({ page }) => {
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem('seeded')) return;
+    sessionStorage.setItem('seeded', '1');
+    localStorage.setItem(
+      'tamias.nav.v1',
+      JSON.stringify({ view: 'models', lastWorkspace: 'models', panel: { benchmark: 'traces', models: 'foundation' } })
+    );
+  });
+  await page.goto('/');
+  await expect(page.getByRole('main', { name: 'Library' })).toBeVisible();
+  // The Foundation page is now Library's Models list filtered to encoders and vision-language models.
+  await expect(page).toHaveURL(/#\/library\/models\?kind=foundation$/);
+  await rail(page).getByRole('button', { name: 'Evaluate', exact: true }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Agent traces' })).toBeVisible();
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('tamias.nav.v1') ?? '{}') as { view: string; panel: Record<string, unknown> });
+  expect(saved.view).toBe('evaluate');
+  expect(saved.panel).toMatchObject({ evaluate: 'traces', library: 'models' });
+  expect(saved.panel).not.toHaveProperty('benchmark');
 });
 
 test('the Settings theme control follows the top-bar toggle', async ({ page }) => {
@@ -198,7 +289,7 @@ test('the Settings theme control follows the top-bar toggle', async ({ page }) =
 
 test('switching workspaces never reloads the OHIF viewer', async ({ page }) => {
   const errors = watchErrors(page);
-  await page.goto('/');
+  await page.goto('/#/radiology');
   await waitForOhif(page);
   const frame = page.locator('iframe[title="OHIF viewer"]');
   // A marker on the frame's window survives only if the frame is never
@@ -210,12 +301,13 @@ test('switching workspaces never reloads the OHIF viewer', async ({ page }) => {
       (window as Window & { __ohifLoads?: number }).__ohifLoads! += 1;
     });
   });
-  for (const v of [...VIEWS.slice(1), VIEWS[0]!, VIEWS[2]!, VIEWS[0]!]) {
-    await rail(page).getByRole('button', { name: v.label, exact: true }).click();
+  const HOME = { id: 'home' as const, label: 'Home' };
+  for (const v of [...VIEWS.slice(1), VIEWS[0]!, HOME, VIEWS[2]!, VIEWS[0]!]) {
+    await clickTo(page, v);
     await expectView(page, v.id);
   }
   await page.keyboard.press('Alt+Shift+4');
-  await expectView(page, 'models');
+  await expectView(page, 'library');
   await page.goBack();
   await expectView(page, 'radiology');
   const state = await page.locator('iframe[title="OHIF viewer"]').evaluate((el: HTMLIFrameElement) => ({
@@ -227,7 +319,7 @@ test('switching workspaces never reloads the OHIF viewer', async ({ page }) => {
 });
 
 test('workspace shortcuts work while the OHIF viewer has focus', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/#/radiology');
   await waitForOhif(page);
   await page.locator('iframe[title="OHIF viewer"]').evaluate((el: HTMLIFrameElement) => {
     el.focus();
@@ -237,19 +329,21 @@ test('workspace shortcuts work while the OHIF viewer has focus', async ({ page }
   // The shell attaches its listener when focus moves into the frame.
   await page.waitForTimeout(100);
   await page.frameLocator('iframe[title="OHIF viewer"]').locator('body').press('Alt+Shift+3');
-  await expectView(page, 'benchmark');
+  await expectView(page, 'evaluate');
 });
 
 test('icon-only buttons have accessible names', async ({ page }) => {
-  await page.goto('/');
-  await expectView(page, 'radiology');
-  const unnamed = await page.evaluate(() =>
-    Array.from(document.querySelectorAll('button'))
-      .filter((b) => b.offsetParent !== null)
-      .filter((b) => !(b.getAttribute('aria-label') || b.textContent?.trim() || b.getAttribute('aria-labelledby')))
-      .map((b) => b.outerHTML.slice(0, 120))
-  );
-  expect(unnamed).toEqual([]);
+  for (const view of ['home', 'radiology'] as const) {
+    await page.goto(`/#/${view}`);
+    await expectView(page, view);
+    const unnamed = await page.evaluate(() =>
+      Array.from(document.querySelectorAll('button'))
+        .filter((b) => b.offsetParent !== null)
+        .filter((b) => !(b.getAttribute('aria-label') || b.textContent?.trim() || b.getAttribute('aria-labelledby')))
+        .map((b) => b.outerHTML.slice(0, 120))
+    );
+    expect(unnamed, view).toEqual([]);
+  }
 });
 
 const MAX_PNG_BYTES = 600 * 1024;

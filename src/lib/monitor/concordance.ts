@@ -30,7 +30,7 @@ export interface TwoByTwo {
 }
 
 export interface BinaryPair {
-  examId: string;
+  accessionNumber: string;
   ai: 0 | 1;
   ref: 0 | 1;
   record: MonitorRecord;
@@ -74,11 +74,11 @@ export function binaryPairs(
   const excluded: ExclusionCounts = { aiIndeterminate: 0, aiFailed: 0, referenceUncertain: 0, referenceMissing: 0 };
   const pairs: BinaryPair[] = [];
   for (const r of records) {
-    if (r.ai.result === 'indeterminate') {
+    if (r.aiResult.result === 'indeterminate') {
       excluded.aiIndeterminate++;
       continue;
     }
-    if (r.ai.result === 'failed') {
+    if (r.aiResult.result === 'failed') {
       excluded.aiFailed++;
       continue;
     }
@@ -91,7 +91,7 @@ export function binaryPairs(
       excluded.referenceUncertain++;
       continue;
     }
-    pairs.push({ examId: r.examId, ai: r.ai.result === 'positive' ? 1 : 0, ref: ref === 'positive' ? 1 : 0, record: r });
+    pairs.push({ accessionNumber: r.accessionNumber, ai: r.aiResult.result === 'positive' ? 1 : 0, ref: ref === 'positive' ? 1 : 0, record: r });
   }
   return { pairs, excluded };
 }
@@ -227,8 +227,8 @@ function summarisePairs(pairs: readonly BinaryPair[], excluded: ExclusionCounts,
       [t.c, t.d],
     ]),
     pabak: pabak(t),
-    aiPositiveReferenceNegative: pairs.filter((p) => p.ai === 1 && p.ref === 0).map((p) => p.examId),
-    aiNegativeReferencePositive: pairs.filter((p) => p.ai === 0 && p.ref === 1).map((p) => p.examId),
+    aiPositiveReferenceNegative: pairs.filter((p) => p.ai === 1 && p.ref === 0).map((p) => p.accessionNumber),
+    aiNegativeReferencePositive: pairs.filter((p) => p.ai === 0 && p.ref === 1).map((p) => p.accessionNumber),
     excluded,
   };
 }
@@ -266,9 +266,9 @@ export function ordinalAgreement(records: readonly MonitorRecord[]): OrdinalAgre
   const pairs: [number, number][] = [];
   let declared: number | undefined;
   for (const r of records) {
-    if (r.ai.ordinal !== undefined && r.read?.ordinal !== undefined) {
-      pairs.push([r.ai.ordinal, r.read.ordinal]);
-      if (r.ai.ordinalLevels !== undefined) declared = Math.max(declared ?? 0, r.ai.ordinalLevels);
+    if (r.aiResult.ordinal !== undefined && r.read?.ordinal !== undefined) {
+      pairs.push([r.aiResult.ordinal, r.read.ordinal]);
+      if (r.aiResult.ordinalLevels !== undefined) declared = Math.max(declared ?? 0, r.aiResult.ordinalLevels);
     }
   }
   const maxSeen = pairs.reduce((m, [x, y]) => Math.max(m, x, y), -1);
@@ -322,7 +322,7 @@ export function concordanceSeries(
   const { pairs } = binaryPairs(records, reference);
   const groups = new Map<string, BinaryPair[]>();
   for (const p of pairs) {
-    const key = periodKey(p.record.examDateTime, unit);
+    const key = periodKey(p.record.examDate, unit);
     const arr = groups.get(key) ?? [];
     arr.push(p);
     groups.set(key, arr);

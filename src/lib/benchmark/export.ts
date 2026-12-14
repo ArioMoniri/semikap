@@ -6,7 +6,7 @@
 
 import type { BenchmarkRecord } from './types';
 
-function csvCell(value: unknown): string {
+export function csvCell(value: unknown): string {
   if (value === undefined || value === null) return '';
   let s: string;
   if (typeof value === 'number') {

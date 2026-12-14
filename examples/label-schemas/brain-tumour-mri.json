@@ -1,0 +1,87 @@
+{
+  "schema": "tamias.labelschema.v1",
+  "name": "Brain tumour (MRI)",
+  "version": "1",
+  "description": "Glioma sub-regions on multi-parametric MRI. Values follow recent BraTS releases (enhancing tumour 3; older releases used 4).",
+  "labels": [
+    {
+      "value": 1,
+      "name": "Necrotic core",
+      "color": "#d55e00",
+      "description": "Necrotic and non-enhancing tumour core inside the enhancing rim.",
+      "synonyms": [
+        "ncr",
+        "necrosis",
+        "necrotic tumor core",
+        "ncr net"
+      ],
+      "category": {
+        "scheme": "SCT",
+        "value": "49755003",
+        "meaning": "Morphologically Abnormal Structure"
+      },
+      "type": {
+        "scheme": "SCT",
+        "value": "6574001",
+        "meaning": "Necrosis"
+      },
+      "anatomicRegion": {
+        "scheme": "SCT",
+        "value": "12738006",
+        "meaning": "Brain"
+      }
+    },
+    {
+      "value": 2,
+      "name": "Oedema",
+      "color": "#009e73",
+      "description": "Peritumoural FLAIR hyperintensity outside the tumour core.",
+      "synonyms": [
+        "ed",
+        "edema",
+        "peritumoral edema"
+      ],
+      "category": {
+        "scheme": "SCT",
+        "value": "49755003",
+        "meaning": "Morphologically Abnormal Structure"
+      },
+      "type": {
+        "scheme": "SCT",
+        "value": "79654002",
+        "meaning": "Edema"
+      },
+      "anatomicRegion": {
+        "scheme": "SCT",
+        "value": "12738006",
+        "meaning": "Brain"
+      }
+    },
+    {
+      "value": 3,
+      "name": "Enhancing tumour",
+      "color": "#f0e442",
+      "description": "Tissue that enhances on T1 after contrast, compared with T1 before contrast.",
+      "synonyms": [
+        "et",
+        "enhancing tumor",
+        "enhancing lesion"
+      ],
+      "category": {
+        "scheme": "SCT",
+        "value": "49755003",
+        "meaning": "Morphologically Abnormal Structure"
+      },
+      "type": {
+        "scheme": "NCIt",
+        "value": "C113842",
+        "meaning": "Enhancing Lesion"
+      },
+      "anatomicRegion": {
+        "scheme": "SCT",
+        "value": "12738006",
+        "meaning": "Brain"
+      }
+    }
+  ]
+}

@@ -6,11 +6,14 @@ describe('cn (class merge) knows the type scale', () => {
     expect(cn('text-fg', 'text-body').split(' ').sort()).toEqual(['text-body', 'text-fg']);
     expect(cn('text-body', 'text-muted').split(' ').sort()).toEqual(['text-body', 'text-muted']);
     expect(cn('text-caption text-subtle')).toBe('text-caption text-subtle');
+    // Home's heading size (tailwind.config.js `display`).
+    expect(cn('text-display', 'text-fg').split(' ').sort()).toEqual(['text-display', 'text-fg']);
   });
 
   it('lets a later size replace an earlier one', () => {
     expect(cn('text-body', 'text-caption')).toBe('text-caption');
     expect(cn('text-title', 'text-body-sm')).toBe('text-body-sm');
+    expect(cn('text-display', 'text-title')).toBe('text-title');
   });
 
   it('lets a later colour replace an earlier one', () => {

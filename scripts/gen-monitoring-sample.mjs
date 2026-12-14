@@ -49,9 +49,9 @@ const DRIFT = Date.UTC(2024, 3, 1);
 const DAY = 86_400_000;
 
 const SCANNERS = [
-  { key: 'siemens', site: 'site-a', manufacturer: 'Siemens Healthineers', scannerModel: 'SOMATOM Force', stationName: 'CT-A1', w: 0.35 },
-  { key: 'ge', site: 'site-a', manufacturer: 'GE MEDICAL SYSTEMS', scannerModel: 'Revolution CT', stationName: 'CT-A2', w: 0.35 },
-  { key: 'canon', site: 'site-b', manufacturer: 'Canon Medical Systems', scannerModel: 'Aquilion ONE', stationName: 'CT-B1', w: 0.3 },
+  { key: 'siemens', site: 'site-a', manufacturer: 'Siemens Healthineers', modelName: 'SOMATOM Force', stationName: 'CT-A1', w: 0.35 },
+  { key: 'ge', site: 'site-a', manufacturer: 'GE MEDICAL SYSTEMS', modelName: 'Revolution CT', stationName: 'CT-A2', w: 0.35 },
+  { key: 'canon', site: 'site-b', manufacturer: 'Canon Medical Systems', modelName: 'Aquilion ONE', stationName: 'CT-B1', w: 0.3 },
 ];
 
 const times = Array.from({ length: N }, () => START + rand() * (END - START)).sort((a, b) => a - b);
@@ -61,11 +61,11 @@ const lines = times.map((t, i) => {
   const scanner = pick(SCANNERS.map((s) => [s, s.w]));
   const drifted = scanner.key === 'ge' && t >= DRIFT;
   const acq = {
-    siemens: { softwareVersion: 'syngo CT VA50', convolutionKernel: 'Hr38', sliceThicknessMm: 5 },
+    siemens: { softwareVersion: 'syngo CT VA50', convolutionKernel: 'Hr38', sliceThickness: 5 },
     ge: drifted
-      ? { softwareVersion: 'revo_ct_23', convolutionKernel: 'BONEPLUS', sliceThicknessMm: 1.25 }
-      : { softwareVersion: 'revo_ct_22', convolutionKernel: 'STANDARD', sliceThicknessMm: 5 },
-    canon: { softwareVersion: 'V10.12', convolutionKernel: 'FC21', sliceThicknessMm: 5 },
+      ? { softwareVersion: 'revo_ct_23', convolutionKernel: 'BONEPLUS', sliceThickness: 1.25 }
+      : { softwareVersion: 'revo_ct_22', convolutionKernel: 'STANDARD', sliceThickness: 5 },
+    canon: { softwareVersion: 'V10.12', convolutionKernel: 'FC21', sliceThickness: 5 },
   }[scanner.key];
   const diseased = rand() < 0.15;
   const sens = drifted ? 0.92 : 0.9;
@@ -81,33 +81,33 @@ const lines = times.map((t, i) => {
   // Pseudonyms: lowercase hex, as a salted hash would give. The patient key
   // reuses four characters of the exam id so it stays 16 hex characters long
   // without drawing more numbers from the PRNG.
-  const examId = hex(24);
-  const patientKey = `pt-${hex(12)}${examId.slice(0, 4)}`;
+  const accessionNumber = hex(24);
+  const acrId = `pt-${hex(12)}${accessionNumber.slice(0, 4)}`;
   const rec = {
-    schema: 'tamias.monitor.v1',
-    examId,
-    patientKey,
-    examDateTime: iso(t),
+    schema: 'tamias.monitor.v2',
+    accessionNumber,
+    acrId,
+    examDate: iso(t),
     site: scanner.site,
     modality: 'CT',
-    bodyPart: 'HEAD',
+    bodyPartExamined: 'HEAD',
     manufacturer: scanner.manufacturer,
-    scannerModel: scanner.scannerModel,
+    modelName: scanner.modelName,
     stationName: scanner.stationName,
     softwareVersion: acq.softwareVersion,
     kvp: rand() < 0.15 ? 100 : 120,
-    sliceThicknessMm: acq.sliceThicknessMm,
+    sliceThickness: acq.sliceThickness,
     convolutionKernel: acq.convolutionKernel,
     ageBand,
     sex: rand() < 0.5 ? 'F' : 'M',
-    ai: {
-      modelId: 'ich-triage',
-      modelVersion: '3.1.0',
-      useCase: 'ICH',
+    aiResult: {
+      model: 'ich-triage',
+      swVersion: '3.1.0',
+      resultIndicator: 'ICH',
       result: aiPositive ? 'positive' : 'negative',
       score: round(score, 3),
       threshold: 0.5,
-      resultDateTime: iso(t + 4 * 60_000),
+      inferenceDate: iso(t + 4 * 60_000),
     },
   };
   if (!pending) {

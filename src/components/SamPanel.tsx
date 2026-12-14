@@ -1,9 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as Comlink from 'comlink';
 import {
   Sparkles,
   Download,
-  FolderOpen,
   Trash2,
   X as XIcon,
   Wand2,
@@ -11,6 +10,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { useAppStore } from '../lib/state/store';
+import { useHfTokenStore } from '../lib/state/hf-token';
 import { useSmoothedProgress, useThrottledBusy } from '../lib/ui/useThrottledBusy';
 import { Section } from './ui/Panel';
 import { Button } from './ui/Button';
@@ -24,6 +24,7 @@ import type {
 } from '../lib/sam/types';
 import type { SamApi } from '../workers/sam.worker';
 import { ExternalLink } from './ExternalLink';
+import { SamModelChooser } from './SamModelChooser';
 import {
   PRESET_SAM_MODELS,
   loadSamModel,
@@ -44,6 +45,10 @@ import {
   type ViewPlane,
 } from '../lib/ohif/planes';
 import { watchWorker } from '../lib/diagnostics/crash-log';
+import { useLabelSchemaStore } from '../lib/labels/store';
+import { annotationList, chosenLabelValue, orderedLabels, segmentLabel } from '../lib/labels/lists';
+import type { SchemaLabel } from '../lib/labels/schema';
+import { LabelListChooser } from './LabelListChooser';
 
 const SAM_DOC_URL = 'https://github.com/ArioMoniri/semikap/blob/main/docs/SAM.md';
 
@@ -94,12 +99,12 @@ export function SamPanel() {
   const clearPrompts = useAppStore((s) => s.clearSamPrompts);
   const pushError = useAppStore((s) => s.pushError);
   /**
-   * v0.8.0 — HuggingFace personal access token from Settings. Empty
+   * The active profile's Hugging Face token from Settings. Empty
    * string = none; loader skips the Authorization header. Required
    * only for gated repos (Meta SAM 3 mirrors, research-licensed
    * checkpoints).
    */
-  const huggingfaceToken = useAppStore((s) => s.prefs.huggingfaceToken);
+  const huggingfaceToken = useHfTokenStore((s) => s.token);
   /**
    * v0.8.2 — user-chosen download folder. When set, model downloads
    * go to `<folder>/sam-cache/` instead of the invisible OPFS cache.
@@ -112,6 +117,27 @@ export function SamPanel() {
   >([]);
 
   const [maskColor, setMaskColor] = useState<string>(MASK_COLORS[0]!.id);
+  /**
+   * The annotation list (chosen here, #94) names and colours new segments;
+   * without one, "SAM mask" in the chosen colour. Scoring is not affected.
+   */
+  const labelList = useLabelSchemaStore((s) => annotationList(s.record));
+  const [chosen, setChosen] = useState<{ listId: string; value: number } | null>(null);
+  const labelValue = chosenLabelValue(labelList, chosen);
+  const setLabelValue = useCallback(
+    (value: number | null) => setChosen(labelList && value !== null ? { listId: labelList.id, value } : null),
+    [labelList]
+  );
+  /** The committed segment: its name and colour, and the list and value it came from, so its export finds the label after a rename. */
+  const segment = useMemo(() => {
+    const fromList = labelList ? segmentLabel(labelList, labelValue) : null;
+    return {
+      index: 1,
+      label: fromList?.label ?? 'SAM mask',
+      color: fromList?.color ?? maskColor,
+      ...(labelList && fromList ? { labelListId: labelList.id, labelValue: fromList.value } : {}),
+    };
+  }, [labelList, labelValue, maskColor]);
   /** Pixel data of the displayed series, read once per series. */
   const volRef = useRef<OhifVolume | null>(null);
   const loadVolume = useCallback(async (): Promise<OhifVolume> => {
@@ -200,7 +226,7 @@ export function SamPanel() {
                       // the user picked a download folder.
                       modelDownloadDir
                       ? `Saving to ${modelDownloadDir.name}/sam-cache…`
-                      : 'Caching to OPFS…'
+                      : 'Saving to browser storage…'
                     : 'Done',
                 bytesLoaded: p.bytesLoaded,
                 ...(p.bytesTotal !== undefined ? { bytesTotal: p.bytesTotal } : {}),
@@ -316,7 +342,7 @@ export function SamPanel() {
                     : p.stage === 'cache'
                     ? modelDownloadDir
                       ? `Saving to ${modelDownloadDir.name}/sam-cache…`
-                      : 'Caching to OPFS…'
+                      : 'Saving to browser storage…'
                     : 'Done',
                 bytesLoaded: p.bytesLoaded,
                 ...(p.bytesTotal !== undefined ? { bytesTotal: p.bytesTotal } : {}),
@@ -560,7 +586,9 @@ export function SamPanel() {
         labels: full,
         dims: vol.dims,
         name: `SAM ${plane.orientation} slice ${plane.index + 1}`,
-        segments: [{ index: 1, label: 'SAM mask', color: maskColor }],
+        segments: [segment],
+        // Prompted by a person: SEMIAUTOMATIC even before any edit.
+        ...(sam.manifest ? { algorithm: { name: sam.manifest.name, version: sam.manifest.version, type: 'SEMIAUTOMATIC' as const } } : {}),
         displaySetInstanceUID: vol.displaySetInstanceUID,
       });
     } catch (e) {
@@ -569,7 +597,7 @@ export function SamPanel() {
     }
     setSam({ preview: null });
     void appendAudit({ kind: 'export', message: 'SAM mask added to the viewer as a segmentation' });
-  }, [sam, setSam, pushError, maskColor, loadVolume]);
+  }, [sam, setSam, pushError, segment, loadVolume]);
 
   /**
    * Phase D — cross-slice propagation. Given the user has a committed
@@ -688,7 +716,8 @@ export function SamPanel() {
           labels: multi,
           dims: vol.dims,
           name: `SAM propagated (${startPlane.orientation} slice ${startZ + 1} ±${radius})`,
-          segments: [{ index: 1, label: 'SAM mask', color: maskColor }],
+          segments: [segment],
+          ...(sam.manifest ? { algorithm: { name: sam.manifest.name, version: sam.manifest.version, type: 'SEMIAUTOMATIC' as const } } : {}),
           displaySetInstanceUID: vol.displaySetInstanceUID,
         });
       } catch (e) {
@@ -700,7 +729,7 @@ export function SamPanel() {
         message: `SAM propagated mask across ${sliceOrder.length + 1} slices (z=${startZ} ±${radius})`,
       });
     },
-    [sam, setSam, pushError, maskColor, loadVolume]
+    [sam, setSam, pushError, segment, loadVolume]
   );
 
   const handleForget = useCallback(() => {
@@ -728,6 +757,7 @@ export function SamPanel() {
         <p className="text-body-sm text-muted">
           Place points or a box in the viewer and SAM draws the mask on that slice. Runs on this device.
         </p>
+        <LabelListChooser />
           {/*
             Same flash guard as InferencePanel: cached encode/decode can
             finish in under 100 ms, so BusyView only shows after 150 ms and
@@ -758,8 +788,10 @@ export function SamPanel() {
                   </Button>
                 </div>
               )}
-              <OnboardingView
-                onPickLocal={handlePickLocal}
+              <SamModelChooser
+                intro="Load a SAM model to start. Downloads come from Hugging Face once and are then kept on this device."
+                onChooseFiles={handlePickLocal}
+                chooseFilesReopen="radiology-segment"
                 onDownload={handleDownloadPreset}
                 onCustomUrl={() => runCustomUrlFlow()}
               />
@@ -799,6 +831,9 @@ export function SamPanel() {
               onPropagate={handlePropagate}
               maskColor={maskColor}
               setMaskColor={setMaskColor}
+              labels={labelList ? orderedLabels(labelList) : null}
+              labelValue={labelValue}
+              setLabelValue={setLabelValue}
               writePaths={lastWritePaths}
               volumeLoaded={volumeLoaded}
             />
@@ -893,57 +928,6 @@ function BusyView({
   );
 }
 
-function OnboardingView({
-  onPickLocal,
-  onDownload,
-  onCustomUrl,
-}: {
-  onPickLocal: () => void;
-  onDownload: (id: string) => void;
-  onCustomUrl: () => void;
-}) {
-  return (
-    <div className="space-y-3">
-      <p className="text-body-sm text-muted">
-        Load a SAM model to start. Downloads come from Hugging Face once and are then kept on this device.
-      </p>
-      <Button variant="primary" className="w-full" onClick={onPickLocal}>
-        <FolderOpen /> Choose model files
-      </Button>
-      <ul className="-mx-1 divide-y divide-line" aria-label="SAM models to download">
-        {PRESET_SAM_MODELS.map((preset) => {
-          const sizeMB = ((preset.approxBytesEncoder + preset.approxBytesDecoder) / (1024 * 1024)).toFixed(0);
-          const isBYO = preset.manifest.encoder.url === null;
-          return (
-            <li key={preset.id} className="flex items-center gap-2 px-1 py-1.5">
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-body text-fg">{preset.manifest.name}</span>
-                <span className="block truncate text-caption text-muted" title={preset.manifest.license}>
-                  {isBYO ? 'Your own URL' : `${sizeMB} MB`} · {preset.manifest.license}
-                </span>
-              </span>
-              <Button
-                size="xs"
-                onClick={() => onDownload(preset.id)}
-                aria-label={`${isBYO ? 'Set up' : 'Download'} ${preset.manifest.name}`}
-                title={isBYO ? 'Opens the form for your own encoder and decoder URLs.' : `Download about ${sizeMB} MB.`}
-              >
-                {isBYO ? 'Set up' : <><Download /> Download</>}
-              </Button>
-            </li>
-          );
-        })}
-      </ul>
-      <Button variant="ghost" size="sm" onClick={onCustomUrl}>
-        Use your own encoder and decoder URLs
-      </Button>
-      <p className="text-caption text-subtle">
-        Start with SAM 2.1 Tiny for speed, or MedSAM, which is fine-tuned on medical images.
-      </p>
-    </div>
-  );
-}
-
 function ReadyView(props: {
   prompts: SamPrompt[];
   /** Slice index the embedding was computed on (null before encoding). */
@@ -966,6 +950,11 @@ function ReadyView(props: {
   /** Colour of the OHIF segment created on commit (CSS hex). */
   maskColor: string;
   setMaskColor: (c: string) => void;
+  /** The annotation list's labels, in its order; null without one (then the colour is chosen). */
+  labels: SchemaLabel[] | null;
+  /** The label new segments take; null for the first. */
+  labelValue: number | null;
+  setLabelValue: (v: number | null) => void;
   /** v0.8.2 — every cache path the loader wrote (or hit) for the
    *  currently loaded model. Surfaced as a small "Saved to:" chip so
    *  the user knows where the bytes live. Empty when the model came
@@ -996,6 +985,9 @@ function ReadyView(props: {
     onPropagate,
     maskColor,
     setMaskColor,
+    labels,
+    labelValue,
+    setLabelValue,
     writePaths,
     volumeLoaded,
   } = props;
@@ -1084,25 +1076,51 @@ function ReadyView(props: {
             prompts are not supported by the registered models.
           </div>
 
-          {/* Colour of the segment added to the viewer on commit. */}
-          <div className="flex items-center gap-1.5">
-            <label className="text-caption text-muted" htmlFor="sam-mask-color">
-              Mask color
-            </label>
-            <select
-              id="sam-mask-color"
-              value={maskColor}
-              onChange={(e) => setMaskColor(e.target.value)}
-              className="rounded border border-line bg-raised px-1.5 py-0.5 text-caption"
-              aria-label="SAM mask color"
-            >
-              {MASK_COLORS.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.label}
-                </option>
-              ))}
-            </select>
-          </div>
+          {labels && labels.length > 0 ? (
+            /* The label (name and colour) of the segment added on commit, from the annotation list. */
+            <div className="flex items-center gap-1.5">
+              <label className="text-caption text-muted" htmlFor="sam-label">
+                Label
+              </label>
+              <select
+                id="sam-label"
+                value={labels.some((l) => l.value === labelValue) ? String(labelValue) : String(labels[0]!.value)}
+                onChange={(e) => setLabelValue(Number(e.target.value))}
+                className="rounded border border-line bg-raised px-1.5 py-0.5 text-caption"
+              >
+                {labels.map((l) => (
+                  <option key={l.value} value={l.value}>
+                    {l.name}
+                  </option>
+                ))}
+              </select>
+              <span
+                aria-hidden
+                className="h-3 w-3 shrink-0 rounded-sm border border-line"
+                style={{ backgroundColor: (labels.find((l) => l.value === labelValue) ?? labels[0]!).color }}
+              />
+            </div>
+          ) : (
+            /* Without a list: the colour of the "SAM mask" segment added on commit. */
+            <div className="flex items-center gap-1.5">
+              <label className="text-caption text-muted" htmlFor="sam-mask-color">
+                Mask color
+              </label>
+              <select
+                id="sam-mask-color"
+                value={maskColor}
+                onChange={(e) => setMaskColor(e.target.value)}
+                className="rounded border border-line bg-raised px-1.5 py-0.5 text-caption"
+                aria-label="SAM mask color"
+              >
+                {MASK_COLORS.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           <div className="space-y-1">
             <div className="flex items-center justify-between text-caption font-medium text-muted">
@@ -1186,53 +1204,7 @@ function ReadyView(props: {
                   <XIcon className="h-3.5 w-3.5" /> Cancel
                 </Button>
               </div>
-              {/* Phase D — cross-slice propagation. SAM is 2D by
-                  design — encodes one slice at a time. To get a
-                  full-volume mask, commit a slice and propagate
-                  outward; each neighbour reuses the prior mask's
-                  bbox as its box prompt. v0.8.12 — added an
-                  explainer + a "Whole volume" button that
-                  propagates ±N where N covers the entire Z range
-                  (capped at 200 slices to keep the UI responsive). */}
-              <div className="space-y-1.5 border-t border-line pt-1.5">
-                <div className="text-caption font-medium text-success">
-                  Propagate to neighbours
-                </div>
-                <div className="text-caption text-success">
-                  SAM is 2D — encodes one slice. Propagate to grow the
-                  mask through neighbouring slices of the same plane; each
-                  new slice reuses the prior mask&apos;s bbox as a prompt.
-                </div>
-                <div className="grid grid-cols-3 gap-1.5">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => onPropagate(5)}
-                    className="gap-1.5"
-                    title="Encode ±5 neighbour slices (~10 total)"
-                  >
-                    <Sparkles className="h-3.5 w-3.5" /> ±5
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => onPropagate(15)}
-                    className="gap-1.5"
-                    title="Encode ±15 neighbour slices (~30 total)"
-                  >
-                    <Sparkles className="h-3.5 w-3.5" /> ±15
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ink"
-                    onClick={() => onPropagate(200)}
-                    className="gap-1.5"
-                    title="Encode every slice along the plane normal (capped at ±200; ~400 total). Stops automatically when the mask becomes empty."
-                  >
-                    <Sparkles className="h-3.5 w-3.5" /> Whole volume
-                  </Button>
-                </div>
-              </div>
+              <PropagateControls onPropagate={onPropagate} />
             </div>
           )}
         </>
@@ -1247,6 +1219,56 @@ function ReadyView(props: {
  * propagation loop to feed the prior-slice mask into the next slice's
  * decoder as a box prompt.
  */
+
+/**
+ * Cross-slice propagation. SAM is 2D: it encodes one slice at a time, so a
+ * full-volume mask comes from committing a slice and growing it outward;
+ * each neighbour reuses the prior mask's bounding box as its box prompt.
+ * "Whole volume" propagates far enough to cover the Z range (capped at ±200
+ * slices to keep the UI responsive). The two small steps share a row and
+ * "Whole volume" has its own, so nothing runs past the narrow sidebar.
+ */
+export function PropagateControls({ onPropagate }: { onPropagate: (radius: number) => void }) {
+  return (
+    <div className="space-y-1.5 border-t border-line pt-1.5">
+      <div className="text-caption font-medium">Propagate to neighbours</div>
+      <div className="text-caption text-muted">
+        SAM works on one slice at a time. Propagate grows the mask through the neighbouring
+        slices of this plane, using each new slice&apos;s mask outline as the next prompt.
+      </div>
+      <div className="grid grid-cols-2 gap-1.5">
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => onPropagate(5)}
+          className="min-w-0 gap-1.5"
+          title="Encode 5 slices on each side (about 10 in total)"
+        >
+          <Sparkles className="h-3.5 w-3.5 shrink-0" /> ±5 slices
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => onPropagate(15)}
+          className="min-w-0 gap-1.5"
+          title="Encode 15 slices on each side (about 30 in total)"
+        >
+          <Sparkles className="h-3.5 w-3.5 shrink-0" /> ±15 slices
+        </Button>
+        <Button
+          size="sm"
+          variant="ink"
+          onClick={() => onPropagate(200)}
+          className="col-span-2 min-w-0 gap-1.5"
+          title="Encode every slice of this plane (at most 200 on each side). Stops by itself when the mask becomes empty."
+        >
+          <Sparkles className="h-3.5 w-3.5 shrink-0" /> Whole volume
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 function bboxOfMask(
   mask: Uint8Array,
   width: number,

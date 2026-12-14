@@ -139,3 +139,49 @@ describe('detectionMetrics', () => {
     expect(r.meanAp).toBeCloseTo(0.5, 12);
   });
 });
+
+describe('frocSummary', () => {
+  it('starts the curve at (0 FP, 0 sensitivity) and reads it with the step rule', async () => {
+    const { frocSummary } = await import('../src/lib/metrics/detection');
+    // One image, one lesion: a false positive at 0.9 and the true positive at 0.8.
+    const r = detectionMetrics([b('a', 50, 50, 5, 5, 0.9), b('a', 0, 0, 10, 10, 0.8)], [b('a', 0, 0, 10, 10)], ['a']);
+    const f = frocSummary(r.froc);
+    // Below 1 FP per image no threshold detects the lesion; at 1 and above it is found.
+    expect(f.sensitivities).toEqual([0, 0, 0, 1, 1, 1, 1]);
+    expect(f.cpm).toBeCloseTo(4 / 7, 12);
+    expect(f.cpm).not.toBe(1);
+  });
+
+  it('uses the best sensitivity reached at or below each rate', async () => {
+    const { frocSummary } = await import('../src/lib/metrics/detection');
+    const froc = [
+      { scoreThreshold: 0.9, sensitivity: 0.5, fpPerImage: 0.1 },
+      { scoreThreshold: 0.5, sensitivity: 0.75, fpPerImage: 0.3 },
+      { scoreThreshold: 0, sensitivity: 1, fpPerImage: 3 },
+    ];
+    expect(frocSummary(froc).sensitivities).toEqual([0.5, 0.5, 0.75, 0.75, 0.75, 1, 1]);
+  });
+});
+
+describe('detectionMetrics: lesions in cases not listed', () => {
+  it('counts them as missed false negatives', () => {
+    const refs = [b('a', 0, 0, 10, 10), b('z', 0, 0, 10, 10)];
+    const r = detectionMetrics([b('a', 0, 0, 10, 10, 0.9), b('z', 0, 0, 10, 10, 0.9)], refs, ['a']);
+    expect([r.tp, r.fp, r.fn]).toEqual([1, 0, 1]);
+    expect(r.missed).toEqual([refs[1]]);
+    expect(r.lesionSensitivity).toBe(0.5);
+    expect(r.froc.at(-1)!.sensitivity).toBe(0.5);
+  });
+});
+
+describe('missedLesionsAt', () => {
+  it('lists the lesions not found at a score threshold', async () => {
+    const { missedLesionsAt } = await import('../src/lib/metrics/detection');
+    const refs = [b('a', 0, 0, 10, 10), b('a', 50, 50, 10, 10), b('b', 0, 0, 10, 10)];
+    const r = detectionMetrics([b('a', 0, 0, 10, 10, 0.9), b('a', 50, 50, 10, 10, 0.4)], refs, ['a', 'b']);
+    expect(missedLesionsAt(r, 0)).toEqual([refs[2]]);
+    expect(missedLesionsAt(r, 0.5)).toEqual([refs[1], refs[2]]);
+    expect(missedLesionsAt(r, 0.95)).toEqual(refs);
+    expect(r.missed).toEqual(missedLesionsAt(r, 0));
+  });
+});

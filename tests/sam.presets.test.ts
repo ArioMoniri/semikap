@@ -21,3 +21,12 @@ describe('SAM 2.1 presets', () => {
     }
   );
 });
+
+describe('the bring-your-own-URL preset', () => {
+  it('does not claim a licence for a model the user supplies', () => {
+    const byo = PRESET_SAM_MODELS.find((p) => p.id === 'sam3-byo')!;
+    expect(byo.manifest.encoder.url).toBeNull();
+    expect(byo.manifest.license).not.toMatch(/Apache|MIT|BSD/i);
+    expect(byo.manifest.license).toBe("Your model's licence (check it)");
+  });
+});

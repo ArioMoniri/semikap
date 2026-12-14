@@ -1,3 +1,4 @@
+import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import {
   Hand,
   Ruler,
@@ -5,18 +6,17 @@ import {
   ZoomIn,
   ZoomOut,
   RotateCcw,
-  Scan,
   Brush,
   Eraser,
   Undo2,
   Trash2,
 } from 'lucide-react';
 import { Button } from '../ui/Button';
+import { cn } from '../../lib/ui/cn';
 import { BRUSH_PALETTE, type DragMode, type OsdViewer } from '../../lib/pathology/osd-viewer';
 
 interface Props {
   viewer(): OsdViewer | null;
-  enabled: boolean;
   dragMode: DragMode;
   onDragMode(mode: DragMode): void;
   brushLabel: number;
@@ -25,12 +25,29 @@ interface Props {
   onBrushRadius(r: number): void;
 }
 
-/** Navigation, ruler and annotation brush. RGB slides have no
- *  window/level; slides with more than 8 bits per sample get a display
- *  window in the Slide section. */
+interface Tool {
+  id: string;
+  label: string;
+  icon: ReactNode;
+  title?: string;
+  /** A drag mode: the button shows whether it is the active tool. */
+  mode?: DragMode;
+  onClick?(): void;
+}
+
+const ICON = 'h-3.5 w-3.5 stroke-[1.5]';
+
+/**
+ * The slide's tools as a small floating bar over the viewer (UX spec §7.3):
+ * pan, measure, brush and eraser, then zoom, fit, 1:1 and reset. Settings for
+ * the active tool (the brush label and radius, the ruler hint) open in a
+ * popover under the bar. One Tab stop (WAI-ARIA toolbar): Left and Right move
+ * between tools, Home and End jump, Enter or Space uses the tool. RGB slides
+ * have no window/level; slides with more than 8 bits per sample get a display
+ * window under Open.
+ */
 export function PathologyTools({
   viewer,
-  enabled,
   dragMode,
   onDragMode,
   brushLabel,
@@ -38,45 +55,106 @@ export function PathologyTools({
   brushRadius,
   onBrushRadius,
 }: Props) {
+  const bar = useRef<HTMLDivElement>(null);
+  const [focus, setFocus] = useState(0);
+  const groups: Tool[][] = [
+    [
+      { id: 'pan', label: 'Pan', icon: <Hand className={ICON} />, mode: 'pan' },
+      { id: 'measure', label: 'Measure', icon: <Ruler className={ICON} />, mode: 'distance' },
+      { id: 'brush', label: 'Brush', icon: <Brush className={ICON} />, mode: 'brush' },
+      { id: 'eraser', label: 'Eraser', icon: <Eraser className={ICON} />, mode: 'eraser' },
+    ],
+    [
+      { id: 'zoom-in', label: 'Zoom in', icon: <ZoomIn className={ICON} />, onClick: () => viewer()?.zoomBy(1.25) },
+      { id: 'zoom-out', label: 'Zoom out', icon: <ZoomOut className={ICON} />, onClick: () => viewer()?.zoomBy(0.8) },
+      { id: 'fit', label: 'Fit', icon: <Maximize2 className={ICON} />, onClick: () => viewer()?.fit() },
+      {
+        id: 'one-to-one',
+        label: '1:1',
+        title: 'One slide pixel per screen pixel',
+        icon: <span className="text-caption font-medium tabular-nums">1:1</span>,
+        onClick: () => viewer()?.oneToOne(),
+      },
+      {
+        id: 'reset',
+        label: 'Reset',
+        title: 'Fit the slide and clear the measurement. Overlays stay.',
+        icon: <RotateCcw className={ICON} />,
+        onClick: () => viewer()?.reset(),
+      },
+    ],
+  ];
+  const tools = groups.flat();
+
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    const n = tools.length;
+    let next: number;
+    if (e.key === 'ArrowRight') next = (focus + 1) % n;
+    else if (e.key === 'ArrowLeft') next = (focus - 1 + n) % n;
+    else if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = n - 1;
+    else return;
+    e.preventDefault();
+    setFocus(next);
+    bar.current?.querySelectorAll<HTMLButtonElement>('[data-tool]')[next]?.focus();
+  };
+
+  const painting = dragMode === 'brush' || dragMode === 'eraser';
+  let index = 0;
+
   return (
-    <div className="space-y-2">
-      <div className="grid grid-cols-2 gap-1.5">
-        <ToolButton
-          icon={<Hand className="h-3.5 w-3.5" />}
-          label="Pan"
-          active={dragMode === 'pan'}
-          disabled={!enabled}
-          onClick={() => onDragMode('pan')}
-        />
-        <ToolButton
-          icon={<Ruler className="h-3.5 w-3.5" />}
-          label="Measure"
-          active={dragMode === 'distance'}
-          disabled={!enabled}
-          onClick={() => onDragMode('distance')}
-        />
-        <ToolButton
-          icon={<Brush className="h-3.5 w-3.5" />}
-          label="Brush"
-          active={dragMode === 'brush'}
-          disabled={!enabled}
-          onClick={() => onDragMode('brush')}
-        />
-        <ToolButton
-          icon={<Eraser className="h-3.5 w-3.5" />}
-          label="Eraser"
-          active={dragMode === 'eraser'}
-          disabled={!enabled}
-          onClick={() => onDragMode('eraser')}
-        />
+    <div className="pointer-events-none absolute left-1/2 top-2 z-30 flex -translate-x-1/2 flex-col items-center gap-1">
+      <div
+        ref={bar}
+        role="toolbar"
+        aria-label="Slide tools"
+        aria-orientation="horizontal"
+        onKeyDown={onKeyDown}
+        data-pathology-toolbar=""
+        className="pointer-events-auto flex items-center gap-0.5 rounded-md border border-line bg-panel p-0.5 shadow-overlay"
+      >
+        {groups.map((group, g) => (
+          <div key={g} className="flex items-center gap-0.5">
+            {g > 0 && <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-line" />}
+            {group.map((t) => {
+              const i = index++;
+              const active = t.mode !== undefined && dragMode === t.mode;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  data-tool={t.id}
+                  aria-label={t.label}
+                  title={t.title ?? t.label}
+                  aria-pressed={t.mode !== undefined ? active : undefined}
+                  tabIndex={i === focus ? 0 : -1}
+                  onFocus={() => setFocus(i)}
+                  onClick={() => (t.mode !== undefined ? onDragMode(t.mode) : t.onClick?.())}
+                  className={cn(
+                    'grid h-7 min-w-7 place-items-center rounded-sm px-1 transition-colors motion-reduce:transition-none',
+                    active
+                      ? 'bg-accent-soft text-accent forced-colors:outline forced-colors:outline-1 forced-colors:[outline-color:Highlight]'
+                      : 'text-muted hover:bg-hover hover:text-fg'
+                  )}
+                >
+                  {t.icon}
+                </button>
+              );
+            })}
+          </div>
+        ))}
       </div>
       {dragMode === 'distance' ? (
-        <p className="text-caption text-muted">
+        <p className="pointer-events-auto rounded-sm border border-line bg-panel px-2 py-1 text-caption text-muted shadow-overlay">
           Drag across the slide to measure. The line stays until the next measurement or Reset.
         </p>
       ) : null}
-      {dragMode === 'brush' || dragMode === 'eraser' ? (
-        <div className="space-y-2 rounded-sm border border-line bg-raised p-2">
+      {painting ? (
+        <div
+          role="group"
+          aria-label={dragMode === 'brush' ? 'Brush settings' : 'Eraser settings'}
+          className="pointer-events-auto w-60 space-y-2 rounded-md border border-line bg-panel p-2 shadow-overlay"
+        >
           <div>
             <div className="mb-1 text-caption text-muted">Label</div>
             <div className="flex flex-wrap gap-1.5">
@@ -89,9 +167,7 @@ export function PathologyTools({
                   aria-pressed={brushLabel === c.label}
                   title={`Label ${c.label} (${c.name})`}
                   className={`h-6 w-6 rounded-sm border-2 transition ${
-                    brushLabel === c.label
-                      ? 'border-line ring-2 ring-accent'
-                      : 'border-transparent hover:border-line'
+                    brushLabel === c.label ? 'border-line ring-2 ring-accent' : 'border-transparent hover:border-line'
                   }`}
                   style={{ backgroundColor: c.hex }}
                 />
@@ -101,9 +177,7 @@ export function PathologyTools({
           <div>
             <div className="mb-1 flex items-center justify-between text-caption text-muted">
               <span>Radius</span>
-              <span className="tabular-nums text-fg">
-                {brushRadius} px
-              </span>
+              <span className="tabular-nums text-fg">{brushRadius} px</span>
             </div>
             <input
               type="range"
@@ -116,84 +190,17 @@ export function PathologyTools({
             />
           </div>
           <div className="grid grid-cols-2 gap-1.5">
-            <ToolButton
-              icon={<Undo2 className="h-3.5 w-3.5" />}
-              label="Undo stroke"
-              onClick={() => viewer()?.undoBrush()}
-            />
-            <ToolButton
-              icon={<Trash2 className="h-3.5 w-3.5" />}
-              label="Clear all"
-              onClick={() => viewer()?.clearBrush()}
-            />
+            <Button variant="outline" size="sm" className="h-7 gap-1.5 px-2 text-caption" onClick={() => viewer()?.undoBrush()}>
+              <Undo2 className={ICON} />
+              Undo stroke
+            </Button>
+            <Button variant="outline" size="sm" className="h-7 gap-1.5 px-2 text-caption" onClick={() => viewer()?.clearBrush()}>
+              <Trash2 className={ICON} />
+              Clear all
+            </Button>
           </div>
         </div>
       ) : null}
-      <div className="grid grid-cols-3 gap-1.5">
-        <ToolButton
-          icon={<ZoomIn className="h-3.5 w-3.5" />}
-          label="Zoom in"
-          disabled={!enabled}
-          onClick={() => viewer()?.zoomBy(1.25)}
-        />
-        <ToolButton
-          icon={<ZoomOut className="h-3.5 w-3.5" />}
-          label="Zoom out"
-          disabled={!enabled}
-          onClick={() => viewer()?.zoomBy(0.8)}
-        />
-        <ToolButton
-          icon={<Maximize2 className="h-3.5 w-3.5" />}
-          label="Fit"
-          disabled={!enabled}
-          onClick={() => viewer()?.fit()}
-        />
-        <ToolButton
-          icon={<Scan className="h-3.5 w-3.5" />}
-          label="1:1"
-          title="One slide pixel per screen pixel"
-          disabled={!enabled}
-          onClick={() => viewer()?.oneToOne()}
-        />
-        <ToolButton
-          icon={<RotateCcw className="h-3.5 w-3.5" />}
-          label="Reset"
-          title="Fit the slide and clear the measurement. Overlays stay."
-          disabled={!enabled}
-          onClick={() => viewer()?.reset()}
-        />
-      </div>
     </div>
-  );
-}
-
-function ToolButton({
-  icon,
-  label,
-  title,
-  active,
-  disabled,
-  onClick,
-}: {
-  icon: React.ReactNode;
-  label: string;
-  title?: string;
-  active?: boolean;
-  disabled?: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <Button
-      variant={active ? 'ink' : 'outline'}
-      size="sm"
-      className="h-8 justify-start gap-1.5 px-2 text-caption"
-      onClick={onClick}
-      disabled={disabled}
-      title={title}
-      {...(active !== undefined ? { 'aria-pressed': active } : {})}
-    >
-      {icon}
-      {label}
-    </Button>
   );
 }

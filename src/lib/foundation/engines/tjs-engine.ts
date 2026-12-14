@@ -9,13 +9,17 @@
  * (../../inference/ort-runtime.ts): same onnxruntime-web build, same self-hosted WASM
  * binary, instead of the library's public-CDN default.
  *
- * Florence-2 (encoder-decoder with task tokens) needs its own prompt handling and is not
- * wired yet.
+ * Florence-2 (encoder-decoder with task tokens, `architecture: "florence-2"`) goes
+ * through the same model class (AutoModelForImageTextToText maps it to
+ * Florence2ForConditionalGeneration) but has its own entry point, `tjsFlorence`: the
+ * processor expands a task token into the prompt, and the output is parsed into text or
+ * boxes by ../florence.ts.
  */
 
 import type { ImageItem } from '../image-source';
 import type { Dtype, TjsEmbeddingManifest, VlmManifest } from '../manifest';
 import { toRgb8 } from '../preprocess';
+import { florencePrompt, parseFlorenceOutput, type FlorenceOutput, type FlorenceTask } from '../florence';
 import { buildChatMessages, createLocalFetch, LOCAL_MODEL_PREFIX, localModelId, poolOutputs, type TensorOut } from './tjs-local';
 import type { EmbedResult } from './ort-engine';
 import { browserGpu, deviceChain, type Device } from './device';
@@ -73,6 +77,8 @@ interface ProcessorLike {
   (...args: unknown[]): Promise<Record<string, TensorLike>>;
   apply_chat_template(messages: unknown, opts: Record<string, unknown>): string;
   batch_decode(t: TensorLike, opts: Record<string, unknown>): string[];
+  /** Florence-2 processors: task token (+ text) to the model's prompt. */
+  construct_prompts?(text: string): string[];
   tokenizer: unknown;
 }
 
@@ -209,6 +215,9 @@ export async function tjsGenerate(
   interrupt?: Interrupt,
 ): Promise<GenerateResult> {
   if (m.manifest.task !== 'vlm') throw new Error('This model is not a vision-language model.');
+  if (m.manifest.architecture === 'florence-2') {
+    throw new Error('Florence-2 takes task prompts (caption, detection, grounding), not free-form questions.');
+  }
   const t = await tjsPromise!;
   const tStart = performance.now();
   const gen = m.manifest.generation;
@@ -252,5 +261,59 @@ export async function tjsGenerate(
     generateMs,
     cancelled: stop.interrupted,
     decoding,
+  };
+}
+
+export interface FlorenceRequest {
+  image: ImageItem;
+  task: FlorenceTask;
+  /** Phrase or caption for grounding tasks. */
+  text?: string;
+  maxNewTokens?: number;
+}
+
+export interface FlorenceResult {
+  task: FlorenceTask;
+  /** Generated text with special and location tokens. */
+  raw: string;
+  output: FlorenceOutput;
+  tokens: number;
+  ms: number;
+  preprocessMs: number;
+  generateMs: number;
+  cancelled: boolean;
+}
+
+/** One Florence-2 task on one image: greedy decoding, output parsed to text or boxes. */
+export async function tjsFlorence(m: TjsModel, req: FlorenceRequest, interrupt?: Interrupt): Promise<FlorenceResult> {
+  if (m.manifest.task !== 'vlm' || m.manifest.architecture !== 'florence-2') throw new Error('This model is not a Florence-2 model.');
+  const construct = m.processor.construct_prompts?.bind(m.processor);
+  if (!construct) throw new Error('The model folder has no Florence-2 processor (preprocessor_config.json).');
+  const t = await tjsPromise!;
+  const tStart = performance.now();
+  const image = await rawImage(req.image);
+  const inputs = await m.processor(image, construct(florencePrompt(req.task, req.text)));
+  const preprocessMs = performance.now() - tStart;
+  const stop = new t.InterruptableStoppingCriteria();
+  interrupt?.onInterrupt?.(() => stop.interrupt());
+  const t0 = performance.now();
+  const out = await m.model.generate({
+    ...inputs,
+    max_new_tokens: Math.min(req.maxNewTokens ?? m.manifest.generation.maxNewTokens, 4096),
+    do_sample: false,
+    num_beams: 1,
+    stopping_criteria: stop,
+  });
+  const generateMs = performance.now() - t0;
+  const [raw = ''] = m.processor.batch_decode(out, { skip_special_tokens: false });
+  return {
+    task: req.task,
+    raw,
+    output: parseFlorenceOutput(req.task, raw, [req.image.width, req.image.height]),
+    tokens: out.dims.at(-1) ?? 0,
+    ms: performance.now() - tStart,
+    preprocessMs,
+    generateMs,
+    cancelled: stop.interrupted,
   };
 }
