@@ -296,7 +296,7 @@ export interface LibraryDatasetChoice {
   fingerprint: string;
   cases: readonly { caseId: string; reference: boolean }[];
   /** Built from a DICOM folder (case ids are keyed hashes of series UIDs), imported as a manifest, or the example. */
-  kind?: 'dicom' | 'manifest' | 'example';
+  kind?: 'dicom' | 'manifest' | 'example' | 'catalogue';
   /** When it last changed (ISO): the newest is chosen first. */
   changedAt?: string;
 }

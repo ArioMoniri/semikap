@@ -1,0 +1,1947 @@
+{
+ "schema": "tamias.idc-pins.v1",
+ "datasets": [
+  {
+   "id": "hcc-tace-seg",
+   "cases": [
+    {
+     "ct": {
+      "uuid": "463d9b31-b4b6-4b01-897d-209ef1770324",
+      "files": 218,
+      "bytes": 114860822,
+      "listing": "25a09596a5484e05ce1e9b20f4f0554c8adc03bd073c041f9a2cf3950737fc3d"
+     },
+     "seg": {
+      "uuid": "fdd409a9-54d8-481c-bba3-28c3833007bc",
+      "files": 1,
+      "bytes": 14656534,
+      "listing": "49d34de3fcf9c26ded0a9f38f2cb52ec685cf05cfd1e95ab092f8831bb759121"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "0f198f98-6b02-4639-932c-1660791a1891",
+      "files": 190,
+      "bytes": 100107966,
+      "listing": "f211e114d7d67fb76d0b2c6ef5e539de5d2d74b0d9d2ea92cd819ae5eed8258d"
+     },
+     "seg": {
+      "uuid": "0daa5e91-9799-4c1c-bcce-2907ec27a07f",
+      "files": 1,
+      "bytes": 12774606,
+      "listing": "05d5c35f763d9b0d981cd0eb21434459d55d5e9520fd6d8617b59c3b7aac58df"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "b009d1ee-15c9-4bad-ac04-201c8b58ac19",
+      "files": 79,
+      "bytes": 41623850,
+      "listing": "37eb93ecf53459f00e4a7c5ca6723af74f21f874e647f8eab16409e01fc3d5cc"
+     },
+     "seg": {
+      "uuid": "36232fd0-f272-469d-9aac-b7aef5a374ea",
+      "files": 1,
+      "bytes": 10548952,
+      "listing": "6740458cb88e3379347e377d61b4cf4293f7fae66483dde00f8e62d615c4eaaf"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "9e3e7ce3-fb19-45d9-b278-d12ee5be003d",
+      "files": 89,
+      "bytes": 46892184,
+      "listing": "5712f55edc50c4ca8d004a98bf5facde6e8fbe0e99e31a8c547e1f7a38f62bd1"
+     },
+     "seg": {
+      "uuid": "21562084-d672-48f3-80e8-7b52944d25b2",
+      "files": 1,
+      "bytes": 11883852,
+      "listing": "b61a6d8c398133f956a77d3e15444ef3decf0ad7f8ac853abe526afa035b8170"
+     },
+     "acquisition": 3
+    },
+    {
+     "ct": {
+      "uuid": "e9c83837-1ad7-4c8a-8087-54b953e1e8ad",
+      "files": 109,
+      "bytes": 57418492,
+      "listing": "5abd90520cb03c2959bf988b033bce9ea3f60167b30e4386ee93d96d788cf37f"
+     },
+     "seg": {
+      "uuid": "a10dd44a-b1d5-4036-8c39-3bb1968e3604",
+      "files": 1,
+      "bytes": 9214056,
+      "listing": "a41dc9795c37f6e1fb6dab76ac4199648ffa09479f12b02cc73ac4ba5380d1e2"
+     },
+     "acquisition": 3
+    },
+    {
+     "ct": {
+      "uuid": "cb1fd5fe-1fbb-47a4-947f-b8ab4b3b8a4e",
+      "files": 150,
+      "bytes": 79034208,
+      "listing": "19d1857818c76ace854841b66dfc2b2c49bb9c682e4ff1eee2e73d36cc88ed3b"
+     },
+     "seg": {
+      "uuid": "a45a40a1-6bc3-42a0-9704-6f80658709a9",
+      "files": 1,
+      "bytes": 10085800,
+      "listing": "42fdb57f4b9c9f7df20bc3941bfedf8f6f03134e3c24a2190516f59e00fa9fbc"
+     },
+     "acquisition": 3
+    },
+    {
+     "ct": {
+      "uuid": "705d51cc-51a9-497d-9558-4ada63b1f9a0",
+      "files": 69,
+      "bytes": 36356100,
+      "listing": "44ed614e81306b066b497e3405cd48228170f375727221dfdcc1d6bcbae0127f"
+     },
+     "seg": {
+      "uuid": "3fda7848-7291-4c72-9fd9-b0d7c31615ae",
+      "files": 1,
+      "bytes": 9214062,
+      "listing": "994a08038b1a5e6898a082f13f7496400a0c3ae4a0dcb0b7c4094cd3f2eae7bf"
+     },
+     "acquisition": 3
+    },
+    {
+     "ct": {
+      "uuid": "65db8ce9-1cdd-4576-aeab-30007213a880",
+      "files": 81,
+      "bytes": 42677520,
+      "listing": "c1ebea8d3eed5b6cf4e7b33e4357c5c3000ebb0c0904e760226f674ec37afb8c"
+     },
+     "seg": {
+      "uuid": "a46cf2ec-3f3d-45c2-a431-2fdd5a195797",
+      "files": 1,
+      "bytes": 10815930,
+      "listing": "2bbbc080b1984855bf2bed4af87422468852aa44730814da1276f683b78e1a10"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "c405524b-ac99-471d-a408-8febe47b6bf6",
+      "files": 63,
+      "bytes": 33193998,
+      "listing": "4f3c31666a9800779dcb6c9a6d9b1e584d4417d885a4cb78c66aeabca8f81ad0"
+     },
+     "seg": {
+      "uuid": "e8309777-003d-466c-b08a-effdd00d1fad",
+      "files": 1,
+      "bytes": 8413122,
+      "listing": "828cb35be039e355085140b0e8030bcaf054d9c28e7b63d949117ab9321cf726"
+     },
+     "acquisition": 3
+    },
+    {
+     "ct": {
+      "uuid": "ae1d957e-8130-4138-81ee-527bbc2d4dc5",
+      "files": 62,
+      "bytes": 32667144,
+      "listing": "59a8fd79b31cc43a8d11402dc90c3f0205524073cc48c38a0f8ba445994d8d50"
+     },
+     "seg": {
+      "uuid": "6223b771-010a-47c8-b238-9a35083d0051",
+      "files": 1,
+      "bytes": 8146142,
+      "listing": "8d072cb4b4f9bb7a47ca605f6cc2edaca0d513335ddd1c1878e060a5a7288d0a"
+     },
+     "acquisition": 3
+    },
+    {
+     "ct": {
+      "uuid": "82858106-9137-4058-9367-23850386455f",
+      "files": 98,
+      "bytes": 51634172,
+      "listing": "9ddfb87f4b99a5bb82cc16ed8c21d51b0a60acc174899402ad634f94869e085f"
+     },
+     "seg": {
+      "uuid": "8f6c5d3e-b613-448c-a1d2-61629734f112",
+      "files": 1,
+      "bytes": 12951772,
+      "listing": "124209b1d191ecb5bfaee88e47c8aa7b51df0865dc61d86c869e489932077b98"
+     },
+     "acquisition": 3
+    },
+    {
+     "ct": {
+      "uuid": "4fef7115-a89b-4e4e-a887-26cf84f9a6eb",
+      "files": 63,
+      "bytes": 33297082,
+      "listing": "da2ddf8a939f11f337125777636c5cabf7cfd7fa2021750276f1558ac06a759a"
+     },
+     "seg": {
+      "uuid": "9b7610db-d977-4cea-a34b-f27de6e3e543",
+      "files": 1,
+      "bytes": 10513972,
+      "listing": "72133e9e9aeaa3d9cf7760a3b231ccc5310a7b813c24f7532ad6d46158438205"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "77645d96-1019-4593-8dca-70834dc74071",
+      "files": 40,
+      "bytes": 21075520,
+      "listing": "2883e1e32a07bfa880a29f2a9f059445894b9dac00e2af74ce769a21949251ed"
+     },
+     "seg": {
+      "uuid": "44562f26-0e7e-494c-9a18-198f077b3268",
+      "files": 1,
+      "bytes": 5342844,
+      "listing": "a49fc062141b094ccd63a94f5b17b4e46e34a8439cc50eb173da90338cbf0dc1"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "0aec27f1-2c9c-4abf-8109-e5a7e2194e31",
+      "files": 67,
+      "bytes": 35300738,
+      "listing": "7a1af7cc11215b0a1c9cef0e6c0755a6541eb7d29d93e5f4ad43c8501c75ac44"
+     },
+     "seg": {
+      "uuid": "11003b29-1200-40a0-841c-42e215eb4794",
+      "files": 1,
+      "bytes": 8947070,
+      "listing": "88d71512acf6a8fb0bf31ccf2333c4adee763f6ebd45283cb14c4e5947b01683"
+     },
+     "acquisition": 3
+    },
+    {
+     "ct": {
+      "uuid": "87d98c68-bd40-4bc5-a452-0685c56adbc7",
+      "files": 83,
+      "bytes": 43732534,
+      "listing": "f79eae7079abf6b5f1acc3aeb45c8ec8d025dabe7c731050b7fdb23f5c8038ad"
+     },
+     "seg": {
+      "uuid": "7a356c40-eba6-406b-90f8-257ad84b3752",
+      "files": 1,
+      "bytes": 11082916,
+      "listing": "e07dcda67d7f96616a0c1db91cd7946e3b6e43876713f6ef6f044e2f5492ba8e"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "8e67d3a2-4265-4dac-8faa-d954578d098a",
+      "files": 79,
+      "bytes": 41623404,
+      "listing": "d955bc2e3c0f45a1b8f90a4896769b9fe5957ad177ae5b5310e50e10732546a0"
+     },
+     "seg": {
+      "uuid": "2af6530a-68d1-428e-b38a-240668c32b5f",
+      "files": 1,
+      "bytes": 10548952,
+      "listing": "73d7cebd1f40342b61c4f83fe852615de5f116c2d90d3fbeeb7c5e825f18878e"
+     },
+     "acquisition": 3
+    },
+    {
+     "ct": {
+      "uuid": "45d8a313-0022-46fc-b3dc-58cd48ce841f",
+      "files": 71,
+      "bytes": 37403936,
+      "listing": "10810c914343dff8377fc3041705aa60652fccf9b9fa7202821a5b8e120362bb"
+     },
+     "seg": {
+      "uuid": "ca093ac0-ff56-4ebc-898b-b54daecac7be",
+      "files": 1,
+      "bytes": 9481042,
+      "listing": "a12f2e80a5530b949a75ca0a520c985941d46236f2913633758c97ff26cc606a"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "662105e5-8b77-45b5-b99e-7c54cafd89d1",
+      "files": 65,
+      "bytes": 34241992,
+      "listing": "1a52bb5a1389b6045c0e4c639d173a71e6dfcc4d0fb8cef49140c414159a8ac8"
+     },
+     "seg": {
+      "uuid": "c05152f6-41b5-420f-b554-0327ece9839b",
+      "files": 1,
+      "bytes": 8680094,
+      "listing": "53c3cd4f24e9a75f89434dfa6ba53c49574ef80964784a29808dc925f1b0433d"
+     },
+     "acquisition": 3
+    },
+    {
+     "ct": {
+      "uuid": "f77f6519-dd9b-4c89-83c8-8b13d0f0668a",
+      "files": 75,
+      "bytes": 39510212,
+      "listing": "342818a3a1cc74851fe4f97457a800e0daa3298dde4576f929bece54f6d5ab74"
+     },
+     "seg": {
+      "uuid": "a48e724f-b1d2-4173-b1b1-a94fa14125b5",
+      "files": 1,
+      "bytes": 10014992,
+      "listing": "3991a453cc303286fdf163f86f6a00c5025251c014c2030feb5938480c9e977e"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "b7429039-6284-42db-ac3f-8bbf18bc35a2",
+      "files": 73,
+      "bytes": 38457276,
+      "listing": "4b3aea60d9e345e77f1d5fac3c4e48db3b6bd9b8a8d5ea86c8a5bdeabb6e6817"
+     },
+     "seg": {
+      "uuid": "debea2b1-9253-4a40-953f-b379199621ba",
+      "files": 1,
+      "bytes": 9748018,
+      "listing": "e08f6f3cdfb1d5ed88ecc636be699c1047baad69f853b90fe56c12a4b2455f4c"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "18066828-2353-49c5-8360-ced8c6e74e99",
+      "files": 79,
+      "bytes": 41597766,
+      "listing": "4620cb860951bd51396400494c8aca45534b9447cda9db9b2e33a1c00e3c1c32"
+     },
+     "seg": {
+      "uuid": "03ffa4cd-8b8b-425f-87b0-480cbafa8b14",
+      "files": 1,
+      "bytes": 10548952,
+      "listing": "be7479c003e95a5fd24e2bc42c45f7b0c77b6ce014326d07c3913d167c93c7c5"
+     },
+     "acquisition": 3
+    },
+    {
+     "ct": {
+      "uuid": "55ad1938-40a1-4eed-a7da-d314bf254ab6",
+      "files": 113,
+      "bytes": 59527896,
+      "listing": "72ba3170848e4e7e6565d1a94652a906be2edda5828d0a9813bf0463b2c7689c"
+     },
+     "seg": {
+      "uuid": "f34a2125-7151-4e8c-8cc0-b2faf03a49db",
+      "files": 1,
+      "bytes": 15087610,
+      "listing": "4e856eea1c31276fc78684695c11921deaca55540a7e76245892685e5b5fee8d"
+     },
+     "acquisition": 3
+    },
+    {
+     "ct": {
+      "uuid": "cb5cee02-e8d4-4bbf-a9da-0dd6ab72263e",
+      "files": 79,
+      "bytes": 41618306,
+      "listing": "e42782b9ea5a9721af8190dc6f71354eb9b695b44e4e6247573ca5661f4a0ca2"
+     },
+     "seg": {
+      "uuid": "75f6c577-9fc0-4d02-996d-b05fc49ec045",
+      "files": 1,
+      "bytes": 10548960,
+      "listing": "a22ecb9ab17e465c80f0276a8648a71f1bb8e778990859ccddd63c85e118489a"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "8aaa0d11-8efd-45b0-8258-e47bc943da25",
+      "files": 178,
+      "bytes": 93772522,
+      "listing": "b5b4651ca5d80ec4c5b326f62af356535fe3a828fbd8df1e2dbc4ad04aa58fca"
+     },
+     "seg": {
+      "uuid": "ea22050d-7fd1-4719-b236-e72a1679d75f",
+      "files": 1,
+      "bytes": 11967876,
+      "listing": "e902cd5b9e183b1e8602b5020890fa6fccd1d0a8231fa840ef55a13b80f68dc5"
+     },
+     "acquisition": 3
+    },
+    {
+     "ct": {
+      "uuid": "cd2f5f4c-3eb6-45e5-9f2c-ca8c93b679b7",
+      "files": 87,
+      "bytes": 45832386,
+      "listing": "4a6b94474467f384d358814be1e137948f675d921884b616d32bf444ba291b85"
+     },
+     "seg": {
+      "uuid": "4ff72120-8ca2-4572-a689-4aeafe769500",
+      "files": 1,
+      "bytes": 11616878,
+      "listing": "9add0cd5bedd3164c837d6e23f6cbaef322478d507d3c554f8df4edc693c75d4"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "9fb5d350-94e9-4666-a84d-14f5e47f68c6",
+      "files": 59,
+      "bytes": 31082026,
+      "listing": "78f80223b2c3393eb678c761851f9370f68dd5f4eb9210d96e110dd0e40958b0"
+     },
+     "seg": {
+      "uuid": "cf27609e-c548-4e6d-92ea-db1fc734aa19",
+      "files": 1,
+      "bytes": 7879160,
+      "listing": "75576831476710ee4674d01d4e355953ed699b4e8075778aaeab015b752af4a2"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "4af3bc9f-37fc-42fe-b82f-6ac4b41c6212",
+      "files": 71,
+      "bytes": 37403398,
+      "listing": "533882f346f178bd3db4263c0aa024765ea93619e29ca5e839f3c8cc2ccadfa0"
+     },
+     "seg": {
+      "uuid": "16a227de-9b5d-4ea5-a4a5-06f977e650ef",
+      "files": 1,
+      "bytes": 9481038,
+      "listing": "5a048a4dfe7d03f3e30d75864c83133cf56a76a9acec2809a46b422f093dc7f7"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "75982c55-7af3-4d73-9377-5026715ac9dc",
+      "files": 95,
+      "bytes": 50052650,
+      "listing": "e72a29a868846a608366c6dc8ed9209558dc32111cb6dc43d6eccabad7b025d1"
+     },
+     "seg": {
+      "uuid": "c5c19bc5-b12c-44d0-9c45-57f7a5149b6e",
+      "files": 1,
+      "bytes": 12684792,
+      "listing": "034735bd1c55cd35f06b0636ad930b1210520367fc02c049f8305a4db412fe56"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "882fe15d-8cdf-4796-bf7b-3177fe1c84d4",
+      "files": 103,
+      "bytes": 54262674,
+      "listing": "18fff6ac4c713d315069351f97765824417f90af3ce1b26657e70ff3e7d87e17"
+     },
+     "seg": {
+      "uuid": "efe04bbc-cf15-44f2-86c5-157f77a42e5c",
+      "files": 1,
+      "bytes": 13752720,
+      "listing": "e74e7eb77233f9e56cf531933e7e55b403481fc33c4430c331b7561785f28fd8"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "f3dde21b-4166-4cad-bb8a-bd12165477fd",
+      "files": 85,
+      "bytes": 44779360,
+      "listing": "a79f153591ef2982d30f6f34986ed8a3678a7f9a95ebe6c57fe62b36d5fcd338"
+     },
+     "seg": {
+      "uuid": "625e9784-b120-4054-95f1-878474cae06e",
+      "files": 1,
+      "bytes": 11349902,
+      "listing": "0deb372eaf14bb13266e4b26036f264c780aa01fbecc52c9815f9b46e8f6a4ba"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "b588ba95-4960-4a94-b2cc-fd2f9829212b",
+      "files": 77,
+      "bytes": 40564906,
+      "listing": "684d78f0c2f1924115a7923c2fb9c7426621d5bf8f4b8f0a2b920bb26bf2666f"
+     },
+     "seg": {
+      "uuid": "ccb21708-7c76-4599-9605-a78efe8fe7eb",
+      "files": 1,
+      "bytes": 10281982,
+      "listing": "b8838c122614a02e2cdfd787c27e63abe14db02f4b3567c9b02529224afb769c"
+     },
+     "acquisition": 3
+    },
+    {
+     "ct": {
+      "uuid": "fb42b33a-3455-4e60-83c2-de0e7f626a96",
+      "files": 103,
+      "bytes": 54261232,
+      "listing": "7e0ab828546391cedb70a76d6a515fa458b7205ba9450dfd8d9fa67a3308889c"
+     },
+     "seg": {
+      "uuid": "4c4e259c-893a-4b2d-bd31-64b0d3dd33cc",
+      "files": 1,
+      "bytes": 14016614,
+      "listing": "4417f930313ebefd678b7520116ecb7b556f8042476f44651514d8c23abbfbd0"
+     },
+     "acquisition": 3
+    },
+    {
+     "ct": {
+      "uuid": "8d42ce41-5f5e-4c44-a24e-63149f2ec7ad",
+      "files": 105,
+      "bytes": 55314336,
+      "listing": "a4981e475c3af7e1d65f0781bc26708a9d74a71c8b53e8266f33d5e0fcda2a3a"
+     },
+     "seg": {
+      "uuid": "e433441c-a992-4a47-81f9-3ddb1cd11d1c",
+      "files": 1,
+      "bytes": 14019692,
+      "listing": "68a5017d1cb29b946e12b70c63d4e1c304a215d28b21d41c746a24a5f5e0c7e4"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "be96c481-9dca-499e-a945-051f8454855c",
+      "files": 73,
+      "bytes": 38456912,
+      "listing": "d734d942cd7c1797ff955ea3b9989f5c4c99231c405d669303a5134dd9d9cdce"
+     },
+     "seg": {
+      "uuid": "0765deff-9478-43ef-ac1f-bf36200cd265",
+      "files": 1,
+      "bytes": 9748014,
+      "listing": "2347a7ce5878e96e940e929ea4cdbc59a4be9eb3174fdc55be19d7a093900874"
+     },
+     "acquisition": 3
+    },
+    {
+     "ct": {
+      "uuid": "4737e5ee-3667-4879-a069-dc1111100ff6",
+      "files": 85,
+      "bytes": 44780040,
+      "listing": "8a8fd7ec9190db6f06099a36acd918c66b8e47440b12505399fd383cccbaa894"
+     },
+     "seg": {
+      "uuid": "95762c7d-5aa4-4eb3-869d-09a3d12d2d89",
+      "files": 1,
+      "bytes": 11349902,
+      "listing": "2f982fb6777f36475a6710a06b957f341ed2d95d6e1f5bd85b59ed52e4f053fd"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "4de1261a-8878-4902-9e79-d2d4a8f10077",
+      "files": 73,
+      "bytes": 38456838,
+      "listing": "07b96d9f1f1a39d0659fe454f471da788340946dcbf8fa295b2df375c7270b80"
+     },
+     "seg": {
+      "uuid": "b0eeeb6a-95a0-4f9d-b8b6-f0837bfb25e8",
+      "files": 1,
+      "bytes": 9748012,
+      "listing": "cc82b81880a5d364b6e8d83851dbff8ba2a61dbe333ed24e4b20835371c8975c"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "78e01602-b43b-4385-93f9-0aa2ea471779",
+      "files": 89,
+      "bytes": 46895702,
+      "listing": "4fb525fedfc28c7532b562f5651c8feb31688948ff3d81c305e1373b52bb1985"
+     },
+     "seg": {
+      "uuid": "a0151ae2-f17b-4066-b51f-6bbbaab27f22",
+      "files": 1,
+      "bytes": 11883860,
+      "listing": "f487ca043ea26e977e218ea57024094e55204c891f9bcbd9774301a690a69b57"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "5ab9c6d8-4e17-45c3-9b1c-5e9ac953666a",
+      "files": 99,
+      "bytes": 52164486,
+      "listing": "e2df288f75dcca1eae56c8a52579d10ce0904c88585b1e743842f25e7284ea13"
+     },
+     "seg": {
+      "uuid": "3253ee0d-093e-4c15-b5f8-ae5805537341",
+      "files": 1,
+      "bytes": 13218760,
+      "listing": "8604bc8f52718cb859710a4365d8dd32ad7eea81c0a5be704998749ac7788726"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "c65fec5c-5eff-4f60-8138-4f74dd60be6e",
+      "files": 99,
+      "bytes": 52164486,
+      "listing": "194abaac7a51157871874f5137389695880f559b60d59577323fc86da89e8b91"
+     },
+     "seg": {
+      "uuid": "19b1aba6-606e-40d0-a0a5-cdf02a3b29ca",
+      "files": 1,
+      "bytes": 13218756,
+      "listing": "a7d2b39d1debbc51b9359e1e770eb086b54eb54da545e7beaa2b06a3a693215a"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "ff651f33-d346-4521-86f2-a30b56f21a9b",
+      "files": 91,
+      "bytes": 47947172,
+      "listing": "d56f1dc2fe83120708f2ff4115d8ba0ba7f1456f89c35d9a7a21e48219b5a528"
+     },
+     "seg": {
+      "uuid": "3b3a1118-bc1f-461f-9db3-8491c7316403",
+      "files": 1,
+      "bytes": 12150826,
+      "listing": "84e417c46a7fca6192f534e6c8244a58c2639c08c720daf21afd18c1ac7b6f71"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "693be323-588f-40e6-8a94-dcffff40ce54",
+      "files": 89,
+      "bytes": 46895740,
+      "listing": "f45e623780f13e8c18a2faf002edc02a17021772e3fcd840e3ff32295f97d612"
+     },
+     "seg": {
+      "uuid": "666db1b6-5b56-4c1b-8dae-51432d4fa6ed",
+      "files": 1,
+      "bytes": 11883860,
+      "listing": "183eb67cf339817346d3e0a45639517821d2e4898e2b5bc740b9b6934432e7d4"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "c64af72e-bebf-4525-8824-812f2fb294cc",
+      "files": 121,
+      "bytes": 63755388,
+      "listing": "0793fb29858ee656ec358ecfeef371352ff230f7749ad3805e49c1d96dc09158"
+     },
+     "seg": {
+      "uuid": "247ed41d-8e42-4c3e-bff5-740a1d71a698",
+      "files": 1,
+      "bytes": 16155528,
+      "listing": "ef3b61234549dc7186a0771df0d36daafb5a084b8e9c6e5851feeefb827f1608"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "f3f66ca6-6c21-46d0-98f2-26024f6ca186",
+      "files": 81,
+      "bytes": 42679872,
+      "listing": "1c5c5f4770942f352b72658868f87a96ba9ccdb7b82aa0dc9c0d57609e59f6ab"
+     },
+     "seg": {
+      "uuid": "6d436033-9dce-413a-9c02-fdef42da366e",
+      "files": 1,
+      "bytes": 10815934,
+      "listing": "76578f16706d1dadf3a0c67e275217678ef37143dd4a7157a1db760a6123ce87"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "c93d04f7-2805-4b29-a62d-bb8c04cd7d48",
+      "files": 89,
+      "bytes": 46882174,
+      "listing": "1c9af7c36f52bb7ac90ea8a5fca0c88be17f1ca968025bbb7dcff3769a2f3260"
+     },
+     "seg": {
+      "uuid": "f34a683e-9310-44da-80e5-7f25f563ec1c",
+      "files": 1,
+      "bytes": 11883852,
+      "listing": "1e763100252d61de487d91e1d900a5f5a8ced279a9ddb6e72bfabedae9c14b59"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "3484233a-92f0-40b2-b3b7-5899e986a8f9",
+      "files": 71,
+      "bytes": 37409758,
+      "listing": "b7c46c938a08866af9837c2cedf60ca388e4b8a2acb4160612f4346a8c9bd8d8"
+     },
+     "seg": {
+      "uuid": "94edb447-7af7-439d-af05-9fc0f93c807f",
+      "files": 1,
+      "bytes": 9481032,
+      "listing": "bfb075f2d98586baa7064c629266eea25d23aaaca27515663ea12509c605c9e0"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "f64e35bf-2c4d-4ff1-9fa9-0d1f5a1567e3",
+      "files": 99,
+      "bytes": 52163768,
+      "listing": "ce8173e253ba683f976e2ff17d9c3b544641ac33d363ab3e9168521126becd34"
+     },
+     "seg": {
+      "uuid": "d1bb3723-791a-42a9-aa2f-b509deabd3af",
+      "files": 1,
+      "bytes": 13218752,
+      "listing": "114999a3f48e5235817411f7d292c453024852c9d7fe4ae2932c91d4f8fd9172"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "4e28ec15-fdbe-4974-bee5-41d96185df99",
+      "files": 81,
+      "bytes": 42680578,
+      "listing": "12465cf2e46ffaa14102c812f2a938f337e0b2af5c7c814763dcfa5f6c89f920"
+     },
+     "seg": {
+      "uuid": "b97c6198-708e-470a-8dd9-5b6da38976e6",
+      "files": 1,
+      "bytes": 10815942,
+      "listing": "cb80ea21351184f6f1217adefd41620eb082f6f50322f7de1bd00d6ce0eafa0b"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "f7032581-396f-411f-a141-aa4ca9ff5faa",
+      "files": 83,
+      "bytes": 43732588,
+      "listing": "980966345e686d9c4b6cc8f560e446b5335c41f77ebfd000551ac0307688f14d"
+     },
+     "seg": {
+      "uuid": "b2736368-baf7-4108-9298-0b53db96648b",
+      "files": 1,
+      "bytes": 11082912,
+      "listing": "b96e61c773acb2dfde917c503129a73d1dffb9ea3e617c070fd481d8b6db82a2"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "70940fc1-19ac-4a9d-bf88-c668fdfb0280",
+      "files": 97,
+      "bytes": 51109688,
+      "listing": "33859440a4bcdb19c8ca8b9accaa5cd3d772f0030ebedb32324896b7b7d82e8c"
+     },
+     "seg": {
+      "uuid": "868db58f-27b2-4eac-9b31-c38f5f7bb982",
+      "files": 1,
+      "bytes": 12951770,
+      "listing": "17a0bd9878a7a2c4c8fd3988ad33c06a9ee75c0ca51495a18070b2f80f378b4a"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "778fd221-8318-45c0-8cc9-cbc76e7039f7",
+      "files": 91,
+      "bytes": 47947536,
+      "listing": "2e52a8f20d41aa755af24502ecffa8d1dcbe14d0d5dddd566d17fd4d21f7982a"
+     },
+     "seg": {
+      "uuid": "4ca44ec3-c198-4d73-824f-817f0809355c",
+      "files": 1,
+      "bytes": 12150836,
+      "listing": "d876b1ff43d178706d43d59dda7912eb20c6c1fdbec00c124bb44b89cd2e3e7f"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "f769bed4-c8d0-4b5c-ac45-99d4fc530add",
+      "files": 87,
+      "bytes": 45840126,
+      "listing": "a55c9a2613a49dd192f1312eb7501e704cdb023a3b12e22908677959015da270"
+     },
+     "seg": {
+      "uuid": "b1e9ca4c-1051-4283-916f-57840e9cc6c4",
+      "files": 1,
+      "bytes": 11616878,
+      "listing": "4eb10afe615a4dbf0976f10abc8d7b574f6df91071877f618e9e1f5feac9fb31"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "28eadad6-e90e-40d8-b668-e4a141970daa",
+      "files": 111,
+      "bytes": 58485924,
+      "listing": "94ed5edcecce9951c7d7916122d25f595f59f1c4e8be36833aea62766dc2d155"
+     },
+     "seg": {
+      "uuid": "b85aa1d3-300a-4204-8dff-4ebb14d2a0a7",
+      "files": 1,
+      "bytes": 14820636,
+      "listing": "36a50827af4cd36e4d4f81e4890b3d21dc13dcef1edce3c02305baca709722b2"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "c0b4219c-5c77-4cce-b9fd-5de6123f04bf",
+      "files": 99,
+      "bytes": 52163298,
+      "listing": "3783e259217064f9a2dcf5078443ccf4c88cda88df85263e32333c6e51a5afe0"
+     },
+     "seg": {
+      "uuid": "2cd5fd72-f57b-485f-a191-7a399644c427",
+      "files": 1,
+      "bytes": 13218758,
+      "listing": "e48f2845b69b97bccb883e765b3de9d30cb0762f27eee27cfd72b29cba32d75e"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "8c373a0d-a062-41b0-9cce-563c172b7dd2",
+      "files": 109,
+      "bytes": 57431466,
+      "listing": "c0d6d638f6516bcef5a80293473c8c4daa00ff66719094ca0428a0720ee290f1"
+     },
+     "seg": {
+      "uuid": "c7589528-28f0-424a-bbcf-1dfc47d58408",
+      "files": 1,
+      "bytes": 14553650,
+      "listing": "89730567edb0022824a0ceb5f85106fd2c5287a430e7499b092e7c215b03d1c9"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "caa97cdf-277c-4725-b78d-5c32efac79f5",
+      "files": 118,
+      "bytes": 62158626,
+      "listing": "216cf063405374b4c94c3751e4faafbe750b018962d7ab23679d5a7b23dcf023"
+     },
+     "seg": {
+      "uuid": "534c5d49-317f-40f9-bf18-a40d7b008269",
+      "files": 1,
+      "bytes": 15755062,
+      "listing": "b356b3c03cf0377180acb96ffc4471acaa56c44b133adfcf03dc21527ba90d2b"
+     }
+    },
+    {
+     "ct": {
+      "uuid": "047ea1be-0111-4c7e-9260-b4cce5150148",
+      "files": 105,
+      "bytes": 55324302,
+      "listing": "f84f58333b807ec3a9ed049b72a508715f8183ec251c0a375c642ebd512001af"
+     },
+     "seg": {
+      "uuid": "07e40b7e-d745-4e46-81c5-a12eef5fcb26",
+      "files": 1,
+      "bytes": 14019698,
+      "listing": "ccfeee940d739944cd9afd0e4fed386ae42d120d53c54de8f48d19c9610a54c1"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "4bebe98d-659d-4229-a1f3-e1cd2f4125ae",
+      "files": 75,
+      "bytes": 39517350,
+      "listing": "8a759fac6035c4b7a5ef2eec49262f4b4a12977f7bc0cd37f4af61e0ba89e547"
+     },
+     "seg": {
+      "uuid": "14151dc7-c880-4c55-96f4-c32bfc8c9a98",
+      "files": 1,
+      "bytes": 10014994,
+      "listing": "a6bfb888dac457106f9f7956ffc1fbb99afa66feb49414477d4f6273ccc83fc7"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "89510641-b629-49fa-a7c1-8b15f1e0eb1a",
+      "files": 99,
+      "bytes": 52163298,
+      "listing": "b767ca92b2e1b368152548a42469cf1f9aa6604dd870dd56ff94303dfa3f670c"
+     },
+     "seg": {
+      "uuid": "15e47056-4844-4ec5-82fa-5990c35ccf64",
+      "files": 1,
+      "bytes": 13218758,
+      "listing": "064d6a7da0443d6eadb827163f5af2d5d01132da3182b26beb2b6c839132912d"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "b1ea344f-1e42-4ce9-9869-30316b1ae720",
+      "files": 77,
+      "bytes": 40570992,
+      "listing": "adf1cb389bb569572a237993e5961feb31ee9ce1f4e608da27dfe9aad6a13021"
+     },
+     "seg": {
+      "uuid": "52ebaa1a-f450-4dec-a721-faeee11f6151",
+      "files": 1,
+      "bytes": 10281972,
+      "listing": "b03ab765a17a9b8b910994f32d946c4166936dba59abef23b5e6e021f39346d6"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "d49f8713-5643-4546-b03e-983832a398f9",
+      "files": 127,
+      "bytes": 66915848,
+      "listing": "114706561eb1feb9e14a3085f42dc2750b6a0f1d2c8a6bedd38f235e766b4e8c"
+     },
+     "seg": {
+      "uuid": "b8c929e9-ed81-4aba-91bc-e1f07cce46f2",
+      "files": 1,
+      "bytes": 16956476,
+      "listing": "af3884fabf32353fabe1b62faab992dcaaa11b92310c6437ad7da5b5ba4b451f"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "b9cb79e9-a188-45f9-9826-aae952783665",
+      "files": 69,
+      "bytes": 36355134,
+      "listing": "18fbbbecce0e6f20332e1a4a4edcf764232b6d41e64103eaba5a228469d252b0"
+     },
+     "seg": {
+      "uuid": "a2904746-e5c7-4d1b-86e5-9606e6d9bd0c",
+      "files": 1,
+      "bytes": 9214046,
+      "listing": "2ba33b3288617a4bddc2ec0d4c537115c227ea7eb89869c6ea41df0a86ba3363"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "687895ac-1d28-4780-a2ba-119fffdbba3c",
+      "files": 105,
+      "bytes": 55324092,
+      "listing": "b3c9a4dfeff1bc413dee3ce5994c35076b6d4c0296876a962bb58f7f17a701c3"
+     },
+     "seg": {
+      "uuid": "4145c73b-57c4-4082-a9df-e097008a8334",
+      "files": 1,
+      "bytes": 14019692,
+      "listing": "8889df820bf9661b520a78875546c272a823f11edf8c5c92895a0c880e6f6f3b"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "d6a7db6b-c74d-4c0b-b574-a068db715d99",
+      "files": 185,
+      "bytes": 97476672,
+      "listing": "a5f9d6f8a43a9b6bb83f72d9a146bfcb6e2d361dff8f30f296c1bd537131ccea"
+     },
+     "seg": {
+      "uuid": "db690201-0960-4efc-865e-6280f9019593",
+      "files": 1,
+      "bytes": 24698900,
+      "listing": "9ec18b1a217e33dbb5ee9a59c9e4c05ed01fe3565458afae95863331b4c71666"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "0159c5b0-89d6-4a24-9356-2d02663c775f",
+      "files": 109,
+      "bytes": 57428850,
+      "listing": "438daed717543c807675c68d19da34e689d663784f3649265a37e02622a6ffd0"
+     },
+     "seg": {
+      "uuid": "bae1603f-d00b-4915-8f08-6ac70a2dddc6",
+      "files": 1,
+      "bytes": 14553652,
+      "listing": "ebcf20d9956caeb29fddf4411b55dc3264674cca23bb9cf30a4da0b2eaaacaae"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "fc548e49-c02f-45c6-a9a6-e74bd671c5e6",
+      "files": 89,
+      "bytes": 46894456,
+      "listing": "3c1630438528d199d7c95529174177c052082af7b554c8eb993ae0183b1e1571"
+     },
+     "seg": {
+      "uuid": "29a303aa-3c3a-43f6-a467-e6dc3f506477",
+      "files": 1,
+      "bytes": 11883860,
+      "listing": "b9611741afb39eef7cabed66289c575d1039e85c327be0d1d5d174bd05b7634f"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "69610bf5-e18a-4086-851d-ca909a388c6e",
+      "files": 87,
+      "bytes": 45839604,
+      "listing": "b075a66283ca9f53250f3610b658a05dc1cade3aab03ee9a83138376b6c4ec12"
+     },
+     "seg": {
+      "uuid": "45ffed4d-746c-4aab-b7d7-baf848309dce",
+      "files": 1,
+      "bytes": 11616872,
+      "listing": "d14931f934bbba37a17b2622b04824ffb4daf3226f1ffbef7bd4e6de68fc6968"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "01de028b-7655-4be4-a479-a5ff3227980d",
+      "files": 77,
+      "bytes": 40570222,
+      "listing": "2a05eea5b551baae4428214be808475a9f24f2f075bdd42f069bd5f1d2a249a2"
+     },
+     "seg": {
+      "uuid": "d1c67a82-c95a-4cc2-8123-7cb69dec787b",
+      "files": 1,
+      "bytes": 10281966,
+      "listing": "e2df2ec169c40db2ea3fc7dadc8ce757952bb920c51608dfe18c8c7b20faa60e"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "edf0f95a-102c-4ff6-9c44-e302ddbead67",
+      "files": 75,
+      "bytes": 39517650,
+      "listing": "90405e023f0bbac258cc7cddd2e5935a921ec8ad65672ed12a6d37215ae7e252"
+     },
+     "seg": {
+      "uuid": "c3a93320-ea97-4742-8acc-303e4ce2f98a",
+      "files": 1,
+      "bytes": 10014998,
+      "listing": "060d457ede38436ad1f169824584d0fd2660343e1aa225fdcf641e869963fe57"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "a9ce5f6f-2c6a-42f1-b961-4eb26c66a735",
+      "files": 109,
+      "bytes": 57430376,
+      "listing": "6acc627ffa7d5bf4e843c8c2314ae8b714036cdd56336bce8d41113e85a5dd77"
+     },
+     "seg": {
+      "uuid": "a826f946-1be3-42ce-ac08-a40d924df975",
+      "files": 1,
+      "bytes": 14553644,
+      "listing": "33334c45db8f1d3bf24339e4b7f8fe75fb10270f38a9ead28153843b18e3b5b9"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "9ff62014-f33c-4b93-ac80-abebe5cfb808",
+      "files": 89,
+      "bytes": 46894456,
+      "listing": "9b3247a55c1d801642be75615bd6ff4e8d4757cdbe194a99acf3107bfba1054f"
+     },
+     "seg": {
+      "uuid": "182fb18a-fb89-4bd7-ab1d-f144a4a4a298",
+      "files": 1,
+      "bytes": 11883860,
+      "listing": "5e557a1d0c02bc73933b8538f92e0c015cec463162d84e8ddd3fdf42127ba77d"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "bdcf8370-197e-4e05-8a14-41e86ec7ad40",
+      "files": 95,
+      "bytes": 50055310,
+      "listing": "5afc867882a2d55d659713caaefabee0b358f95af5bd92ebc426b630bcc4ef99"
+     },
+     "seg": {
+      "uuid": "27640b61-4125-41b3-bdd4-07a0e848f2ac",
+      "files": 1,
+      "bytes": 12684794,
+      "listing": "ecc39297c99b505ff54a5068fd544635523c9c3b2a6ca17053afb117494a073d"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "f75713cc-06a9-4690-be62-1f06f7240c13",
+      "files": 83,
+      "bytes": 43732866,
+      "listing": "b0a08dc18ea494ffe8ca397bd9789593af1fb4442e966063e58ff79ffa784a51"
+     },
+     "seg": {
+      "uuid": "6e5cab46-7482-4b94-b081-76a76e7110e7",
+      "files": 1,
+      "bytes": 11082922,
+      "listing": "c82f9e2efbe878be810cb894538bbf9af5217a407679573a47d294e50fce1a1d"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "8b97a20c-e623-4943-af47-9affc8c02e87",
+      "files": 89,
+      "bytes": 46893388,
+      "listing": "a718147a02f471bf77ea1d32cdebb5e8bb48e5a1d1597c6a82e64136f36d4e8a"
+     },
+     "seg": {
+      "uuid": "9cf5e20d-78e3-4b1c-a81c-5ca80b643d0e",
+      "files": 1,
+      "bytes": 11883848,
+      "listing": "0aec5e1c643a4ed7daefeed09995aaaaebfe9f88c6f32d51e4970fad54c2acb6"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "c2d9fc4a-d0d0-4fe5-aa37-faf70a3e0cb5",
+      "files": 79,
+      "bytes": 41623836,
+      "listing": "68de7a43538698e290d449a25ae3836f579746d01c85a04ece5b95b14da96a8e"
+     },
+     "seg": {
+      "uuid": "ef43d3f7-f843-4f21-b3b0-2ad2f9be136f",
+      "files": 1,
+      "bytes": 10548948,
+      "listing": "98dea439aa7712d4d1c7b4fd5f60750a1877132fbd9824eede8b835d1bc2710f"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "9bb08b01-73aa-4297-8f55-2ba4d016d580",
+      "files": 81,
+      "bytes": 42678738,
+      "listing": "c7fdc1a006b30a04011a1b7555890adb2a50e90f267a5927904b715de1560d34"
+     },
+     "seg": {
+      "uuid": "490f2770-d37c-40e1-9dbf-a46032961f3d",
+      "files": 1,
+      "bytes": 10815934,
+      "listing": "7f73d09e9889daaa6a95dd91d7092f9641fe9e2edcc0f6b93f7a7d7d58de6c78"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "caa03bf2-ae97-44b9-ab51-e2f52d30aa22",
+      "files": 93,
+      "bytes": 49002072,
+      "listing": "e455f06dc90e87c660197a07aaaf88b7affe1ef09ac1a37d7b6c0be137e78b08"
+     },
+     "seg": {
+      "uuid": "7dccb6dc-ad12-4b1b-b8a4-e69097c303d0",
+      "files": 1,
+      "bytes": 12417820,
+      "listing": "df66b71607b29b53a1226fcb4acc1372627c4053a35657690ee37e39a1efba09"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "557a6ff1-68b2-4b26-b492-7d9a906d2873",
+      "files": 206,
+      "bytes": 108538730,
+      "listing": "b6a1839314bf8eb5cdc5b9530096020cf4429bde25f104dd8127417a9663afcf"
+     },
+     "seg": {
+      "uuid": "01445768-c621-4511-aa9d-0adf362ff1ad",
+      "files": 1,
+      "bytes": 13849952,
+      "listing": "3e6baa4d3333a0fd9128ee44aff45b6157d1f45db94521ee4929ced4f9dba00e"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "5b70690a-8019-4ba2-9150-3a35aad93891",
+      "files": 146,
+      "bytes": 76924866,
+      "listing": "bd958a88647b81aa3f67e11635741e664cdf4be652604744871cbc7fcf86c8f3"
+     },
+     "seg": {
+      "uuid": "f4f2bbc1-2945-42e0-a450-29fd6f69260d",
+      "files": 1,
+      "bytes": 9816928,
+      "listing": "277259b126df560733617e6df7f999e4311de1b820b2bbc5346c973a19fac6a1"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "766958f6-be83-430f-bce9-3d7c3afed6d9",
+      "files": 87,
+      "bytes": 45841866,
+      "listing": "cd9ea765adda9055996d38d60fc47d494ffeff23933b6a8ff8ef49aa2dcecb36"
+     },
+     "seg": {
+      "uuid": "a2e4331c-80c6-4add-8761-8aa46b86ea93",
+      "files": 1,
+      "bytes": 11616882,
+      "listing": "157584be80d59128ad1b1b1d0a53f9cdd4ce37adff05762367401375beb50666"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "74dbe10b-d69e-4410-ae78-555125e97283",
+      "files": 262,
+      "bytes": 138043410,
+      "listing": "1775c2e40ff0045d8df98b01020b832289eccef5faed7efa1ac985187eb911fa"
+     },
+     "seg": {
+      "uuid": "a6e6ebe5-c93b-4649-aaf7-5ef48dcca33a",
+      "files": 1,
+      "bytes": 17614100,
+      "listing": "0c9e98b59ae49a073a70198b558d311b5e43ceab45697bb8134417c0377dc305"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "a08f5fba-47d3-4da6-a4b2-f131dcb9c96d",
+      "files": 198,
+      "bytes": 104322834,
+      "listing": "2f3eb46c50e20f94834dc72176f1b430572e197dfda002cd682808d5236d2043"
+     },
+     "seg": {
+      "uuid": "0edc0062-3e99-4e53-9270-4441433a2713",
+      "files": 1,
+      "bytes": 13312212,
+      "listing": "19fd06b8bf94d798399b159a0f42255d2a599dddceb2b8ac091e061a71708ffc"
+     },
+     "acquisition": 2
+    },
+    {
+     "ct": {
+      "uuid": "8a2d219c-78db-418d-b049-a897deee407e",
+      "files": 162,
+      "bytes": 85355982,
+      "listing": "2b7707bf7fc0fc1d59f6ba3727fa39bc7b58fa327d3bf2ae4b218c91fd96cee6"
+     },
+     "seg": {
+      "uuid": "2dfd3310-7e77-4542-ab9e-50ee3d791748",
+      "files": 1,
+      "bytes": 10892406,
+      "listing": "1adaca94675d95b93693da5300004d471a1202cda32151c2c1f8c21d4083f2a6"
+     },
+     "acquisition": 2
+    }
+   ]
+  },
+  {
+   "id": "crlm",
+   "cases": [
+    {
+     "ct": {
+      "uuid": "7e1b9aa1-be25-41ee-b40f-8ffa8e39bb03",
+      "files": 161,
+      "bytes": 84839046,
+      "listing": "46b21926d75eeb7fda6c0501293fc56884c007fe92304b16703094d601ec1b6e"
+     },
+     "seg": {
+      "uuid": "394ba867-3584-45df-8b9e-90bff18f436a",
+      "files": 1,
+      "bytes": 14649418,
+      "listing": "f0af66684471b33f42aad8bbbb3c08f73ec6a7595cdb0a2193889f39dd8db30a"
+     }
+    },
+    {
+     "ct": {
+      "uuid": "cfe8bfbd-fc51-45ba-a62a-b556ebf3d270",
+      "files": 178,
+      "bytes": 93787690,
+      "listing": "bc788b3554ce4698f50f91138e4bc0577fc78016fab99dc220fd9c40e8265c96"
+     },
+     "seg": {
+      "uuid": "b9c641cc-e9e2-49d3-a5ab-55f1a21803d6",
+      "files": 1,
+      "bytes": 8412826,
+      "listing": "06d98b6b0ea2ea1283690b7ffa78867f7e23e81eab2e2fb129c54587db9df308"
+     }
+    },
+    {
+     "ct": {
+      "uuid": "1f63d54b-38a1-4c8b-9975-0012aba80e57",
+      "files": 51,
+      "bytes": 26875164,
+      "listing": "f5b97a876fb015d63bb6512a5a1017aa4f209bb25aac9ea68d0ed3328b4f64b8"
+     },
+     "seg": {
+      "uuid": "c69f8902-bcfa-4c27-84ab-34d3572832b0",
+      "files": 1,
+      "bytes": 4774194,
+      "listing": "f26de0ca18913782c99c8f3de810d21857902bf4f6ec167397074f67339c08fa"
+     }
+    },
+    {
+     "ct": {
+      "uuid": "a192c6ca-69b0-4195-bfa5-4fe9962b2da6",
+      "files": 41,
+      "bytes": 21626680,
+      "listing": "164c49dcefaaf464c953dca9db43468f61bc121f3ec443c6c999cb44309026cf"
+     },
+     "seg": {
+      "uuid": "66d4fafb-bb3f-4b25-92b4-08a35d9ca4e9",
+      "files": 1,
+      "bytes": 4307324,
+      "listing": "4365050dc9cfa9195dd6493e2e173553ca21b582b75fe9d997e57b0a150e103b"
+     }
+    },
+    {
+     "ct": {
+      "uuid": "78c920c6-2047-477c-a141-26d3be32c8a5",
+      "files": 141,
+      "bytes": 74300964,
+      "listing": "f7478686e196a839c0845a4c9564f5f3b87c58a670cd52809dfe5207c2e7a5f1"
+     },
+     "seg": {
+      "uuid": "6c234f24-7326-4e1a-b059-dd19f55857ce",
+      "files": 1,
+      "bytes": 12811090,
+      "listing": "52f2f07b64859f704eb3ee325d342c30a5b4ec1e3db61eabfaa1ea9edfce0ee5"
+     }
+    },
+    {
+     "ct": {
+      "uuid": "379cdaec-5a2b-47c2-ad49-ab0a3f60c72d",
+      "files": 51,
+      "bytes": 26876490,
+      "listing": "e3f68ded00cc2e3f13e963856ab6bf6308992ddaf63ec9dc3a6253fbb450de5c"
+     },
+     "seg": {
+      "uuid": "50944f6f-33ee-4808-848a-dc3eea6bfe7e",
+      "files": 1,
+      "bytes": 4443782,
+      "listing": "20033d60f04f6b6daf9b88c12de5842dc82b736bfe7cf3e28f070f0442179196"
+     }
+    },
+    {
+     "ct": {
+      "uuid": "87e8e675-51b7-452f-8872-b0a0ef0b11bd",
+      "files": 51,
+      "bytes": 26901684,
+      "listing": "4629bd325b63af3dea7991abd773f4fe8b88e50ac861245bc70a6d4da04273e9"
+     },
+     "seg": {
+      "uuid": "a1c877a5-8065-42c7-a93c-bbc3dc333227",
+      "files": 1,
+      "bytes": 3306208,
+      "listing": "4325d56eeaf9a9d4f712e175780842bdd0d0f7f60944583d703f37cde8fd0813"
+     }
+    },
+    {
+     "ct": {
+      "uuid": "d9089940-6fea-4e3a-9470-4cf6a59d2800",
+      "files": 148,
+      "bytes": 78018702,
+      "listing": "fd94f0fdd65463a6a0a2db920c4cfcaccdbeac0eae58a4034af44cb06af1f746"
+     },
+     "seg": {
+      "uuid": "c6f57f00-a9e8-418f-8fe8-5b880d89ae10",
+      "files": 1,
+      "bytes": 12544362,
+      "listing": "77d02efa5ce73d536d1f4c31b077c1cfd2c1d4d780a6e47681ca1bb6dd418b0d"
+     }
+    },
+    {
+     "ct": {
+      "uuid": "5658da22-3d56-4286-8412-ae3775cf7dd8",
+      "files": 141,
+      "bytes": 74301506,
+      "listing": "475130afb5e15845b2db56070dca4614d873ad523ddfef34578ca959fc61dd67"
+     },
+     "seg": {
+      "uuid": "5c6e55ea-097a-4855-968f-1f24560eb7e4",
+      "files": 1,
+      "bytes": 14680076,
+      "listing": "27e9d68e75d1ecca0d31d6d987b967efc9df5f40b3360d16291834153a22818d"
+     }
+    },
+    {
+     "ct": {
+      "uuid": "895a123d-da2b-490e-9e4b-55d300bcc892",
+      "files": 47,
+      "bytes": 24767940,
+      "listing": "5edf6aa8afe5fbc4035b0ab2c23b2353e761d48328929ee640d8874f218d7734"
+     },
+     "seg": {
+      "uuid": "56ba5402-6568-4862-b0fc-485ef5b2fb32",
+      "files": 1,
+      "bytes": 3507158,
+      "listing": "289a1132c5d762db2a63d70f8a01224278d9220585a37507fd66ae988221ab97"
+     }
+    },
+    {
+     "ct": {
+      "uuid": "0fa05b0e-8729-499f-b887-3bc321deb1b7",
+      "files": 36,
+      "bytes": 18993816,
+      "listing": "76a242603bf3f4e6e19cb614adfebc006b65d5706f824e1efe8f2950d7e3ef3c"
+     },
+     "seg": {
+      "uuid": "06598137-a663-4261-8c0b-c09476527115",
+      "files": 1,
+      "bytes": 3674420,
+      "listing": "2e7aec213a41ded7b0c0cfb9a4fbdf6acd3a86a3a963dc28a95ad7ee66a52e37"
+     }
+    },
+    {
+     "ct": {
+      "uuid": "2b4432c8-9b71-4b1d-bdb3-4b9bf6509e7e",
+      "files": 158,
+      "bytes": 83261450,
+      "listing": "70702084a51d64957b6fde4ed064df93961016c3107c5e35c42673028bec1925"
+     },
+     "seg": {
+      "uuid": "ffe070d3-5303-441c-a62d-90889f21236d",
+      "files": 1,
+      "bytes": 12621870,
+      "listing": "0ae00b723d02054d38f1e3c606e1756e944dd4e1a28c3a7f5a17f6d790ddedf7"
+     }
+    },
+    {
+     "ct": {
+      "uuid": "289dca37-07ef-4c14-ace5-896dacf56962",
+      "files": 131,
+      "bytes": 69029818,
+      "listing": "ebed6c2da207cbb6dd3f777c468216ab34327e9a65adabdcb54835e82d190b17"
+     },
+     "seg": {
+      "uuid": "2fb4dac2-2026-4b34-a1ff-436ed4b2cd53",
+      "files": 1,
+      "bytes": 9312436,
+      "listing": "2554ffbe6d3d4f9f8ef3820fda8e262c72dcfab50020df87b92f65aebb12d460"
+     }
+    },
+    {
+     "ct": {
+      "uuid": "2391a044-4adb-40e6-92a3-d2da0781c53f",
+      "files": 55,
+      "bytes": 28982214,
+      "listing": "f2b16dffbb63d2e77dacb93c78b59130774901b5aacbb746bf4635b6af5c550e"
+     },
+     "seg": {
+      "uuid": "5778c922-86e3-44e1-a77a-dcadc1897ea1",
+      "files": 1,
+      "bytes": 3907344,
+      "listing": "79945f0c0f758becf71de26ab5c85f402cd246f1a8ade39e933499a0165bed6f"
+     }
+    },
+    {
+     "ct": {
+      "uuid": "5747c6ed-5d27-4efa-8d9c-532301720f0c",
+      "files": 48,
+      "bytes": 25296288,
+      "listing": "605578de9c6e2b6ea6a39663db3b9100a1a7e33d063f1c99b7f4e8af1c642214"
+     },
+     "seg": {
+      "uuid": "8870993e-96a2-4175-b281-4d85b3f0f97f",
+      "files": 1,
+      "bytes": 4174658,
+      "listing": "c00d1c03ba21d27e42566536a885ee83fd55c8f277579c10fe5c6a62cd4895a4"
+     }
+    },
+    {
+     "ct": {
+      "uuid": "80a88567-44bf-4768-89ae-7566929939c0",
+      "files": 117,
+      "bytes": 61654168,
+      "listing": "7950da31d697e4142bd9ca39a8ce0807d2869958f6d326a76a75d5a4504d9fc0"
+     },
+     "seg": {
+      "uuid": "941bac46-a932-4066-a9d8-5267f3adbf56",
+      "files": 1,
+      "bytes": 11910658,
+      "listing": "b7ef697d61aad2bbab7cdf5c216e1b15f6fac9a23b7d62efc12550b75b07f588"
+     }
+    },
+    {
+     "ct": {
+      "uuid": "df37209a-3a59-4c17-aa69-55b3ae0d3b81",
+      "files": 83,
+      "bytes": 43723696,
+      "listing": "a54ddd3ff80f102bae37ab268ea0dda5c1d777f1283fe53bf8999c07dd5250f8"
+     },
+     "seg": {
+      "uuid": "81cd9a1b-5676-48b9-82dc-c0106b4a480d",
+      "files": 1,
+      "bytes": 9443198,
+      "listing": "1d0cb9beaf34c787c52e6953a0a77c1ea8fe8c858da037c8922dc49600ababd2"
+     }
+    },
+    {
+     "ct": {
+      "uuid": "2dda543a-61af-4bee-b1c3-8351c2d0281c",
+      "files": 145,
+      "bytes": 76407022,
+      "listing": "8597e850fbbee42483cdcfe4014f8703d459b880dd5e0db9f48e2d62654d4c48"
+     },
+     "seg": {
+      "uuid": "47fe43b3-af61-46b8-baa6-9fcc628c0f06",
+      "files": 1,
+      "bytes": 13647168,
+      "listing": "0068f0603d7b700dd136bad21d90f07c715683d16e59c6cf0e91bccf3fd51443"
+     }
+    },
+    {
+     "ct": {
+      "uuid": "12551387-c812-444e-8429-dc4e2ab32ff9",
+      "files": 40,
+      "bytes": 21075920,
+      "listing": "7eed0854c0c652b51b4173d301861c5de7612db8e9cf64fd87592eae622658db"
+     },
+     "seg": {
+      "uuid": "5d7505d6-fa3c-4bd9-bab1-79c0866a6792",
+      "files": 1,
+      "bytes": 3374920,
+      "listing": "ddd60a9661436051eee62e77e851a27cb82ce4c0e7838db668918d9dbdadeafc"
+     }
+    },
+    {
+     "ct": {
+      "uuid": "50835127-ab9d-430c-8002-6d5f69c375c9",
+      "files": 164,
+      "bytes": 86421970,
+      "listing": "ddad463c50f110edea11344c95bc2f4f1a50fcd36ae27462f3aadb4133595c4a"
+     },
+     "seg": {
+      "uuid": "ce9fb1ee-80c4-4b90-b992-3a892139c5a4",
+      "files": 1,
+      "bytes": 12443454,
+      "listing": "fa45389bc8e30dc9d5f5011660e74ef9d525039c71635e00abf3f4c68a758ece"
+     }
+    },
+    {
+     "ct": {
+      "uuid": "1295c825-cd3d-4d9e-b4eb-3496dc07f043",
+      "files": 183,
+      "bytes": 96495764,
+      "listing": "5147a45cfca597d67740b208546c720d61ff6cc96f755edeff46092ae50150e6"
+     },
+     "seg": {
+      "uuid": "a999468b-a698-42c0-bb07-d22a20e3df5f",
+      "files": 1,
+      "bytes": 18775890,
+      "listing": "04f4f6de496d841fd97141dcdb6e45aafe2267b89df86a49f2a42b8ef2e536cb",
+      "sha256": {
+       "77cf468d-3780-4520-85d0-ae02787fdecd.dcm": "ed2cc8f486041bdae2c8003c13604170071625349a63b7615973b2bc65702266"
+      }
+     }
+    },
+    {
+     "ct": {
+      "uuid": "4e990aec-00c0-49e3-90bf-58adcc692897",
+      "files": 45,
+      "bytes": 23736870,
+      "listing": "ad85bc575508319bc85656d6149a397423892e7533687d7404b449b062dc653b"
+     },
+     "seg": {
+      "uuid": "f4bbe027-f5d6-4709-a8eb-b6e9a99ede67",
+      "files": 1,
+      "bytes": 4608108,
+      "listing": "9076dd98c0d85030a28585e97713139dcc2eedb4b914194d8edc9a3ba28a86d7"
+     }
+    },
+    {
+     "ct": {
+      "uuid": "6a1c1691-4085-47f0-b156-9a05c6764d68",
+      "files": 143,
+      "bytes": 75355136,
+      "listing": "904d039774e35d0b24a03187ab6a80a126f027baaa871975d665f69bb413e102"
+     },
+     "seg": {
+      "uuid": "99ec2274-0fd9-4173-8c20-1ecba4fd76cc",
+      "files": 1,
+      "bytes": 12620662,
+      "listing": "6ce3f4535bf2c8f56c6378ab8511bba6ed8cb3c433c938157d1f6cae08967658"
+     }
+    },
+    {
+     "ct": {
+      "uuid": "15fc0810-a2e2-4b32-8c3c-217ebc92ba32",
+      "files": 118,
+      "bytes": 62204538,
+      "listing": "7fef901db853e8207fb93956f501a65f4ac1472e043ffcf7cf768d66a8b8a287"
+     },
+     "seg": {
+      "uuid": "3e195ff0-9c03-45c2-9451-5adddc35ba85",
+      "files": 1,
+      "bytes": 11913388,
+      "listing": "68d872333202d9c82fb9149165b0de1aa9b9836ac3294bf9efd5fe4d336d9f11"
+     }
+    },
+    {
+     "ct": {
+      "uuid": "47c8412a-d085-4101-80f4-f1be66856c84",
+      "files": 44,
+      "bytes": 23205072,
+      "listing": "549a07eb1fd98efe162c797ca7ce66c1c7f4c42cb589cd6b8c42592f72ab61c3"
+     },
+     "seg": {
+      "uuid": "c1b6c277-d73e-4197-a1a3-1b6b02e102ab",
+      "files": 1,
+      "bytes": 3374070,
+      "listing": "8209be55244c4ae637c3e3cbfc25a9dc369a071155e26b28009cfa1c285eeefe"
+     }
+    },
+    {
+     "ct": {
+      "uuid": "cc5e828f-f3df-4fec-9170-c4fc0c3da08f",
+      "files": 168,
+      "bytes": 88528492,
+      "listing": "caba19eb7fd7d1f71a6289def821721a295d3833e06ebf2a3069671f18b48ad6"
+     },
+     "seg": {
+      "uuid": "230590e2-edfb-4dcd-9593-1e5b595157d1",
+      "files": 1,
+      "bytes": 13516922,
+      "listing": "092156d99ad067cffaf9c2b17f4d1052f28cb2b3c4a35c12ae5ca7939e9524e1"
+     }
+    },
+    {
+     "ct": {
+      "uuid": "5b340dac-e939-4e58-963b-b78691352a01",
+      "files": 54,
+      "bytes": 28455732,
+      "listing": "f0e2f43259b0565c5e803457bcc748514f873bc42739eb30033dc169fc8c6816"
+     },
+     "seg": {
+      "uuid": "9dfa461b-66fb-48c7-a873-5f022fbf1ac0",
+      "files": 1,
+      "bytes": 4609296,
+      "listing": "faf2ba183600db28b46029f5f211be67712444913e8fc932a5dbaca02ba0883c"
+     }
+    },
+    {
+     "ct": {
+      "uuid": "75c7167d-2806-4e45-b6ae-efa0c70f5573",
+      "files": 41,
+      "bytes": 21622580,
+      "listing": "ec4e5b25535350ad0c1a93b387f4c4157a6cd8fa84b2914a64547c8b05733710"
+     },
+     "seg": {
+      "uuid": "0df06a32-36c0-4b11-a0b4-40216bb95c2c",
+      "files": 1,
+      "bytes": 3975958,
+      "listing": "19084450d4fb97b7556516bbad0cbcce845ed3821ee4f055306e0e22e272c359"
+     }
+    },
+    {
+     "ct": {
+      "uuid": "fe1986f9-2d33-493f-853e-09bf05202f34",
+      "files": 48,
+      "bytes": 25313568,
+      "listing": "20156b474db7fa979c8ea2a45b0815006b2c330c020307ea6aaa81eae128ee74"
+     },
+     "seg": {
+      "uuid": "073a68ba-baad-4079-be28-eb02c40ee84d",
+      "files": 1,
+      "bytes": 4441988,
+      "listing": "98bf3e99639ee7cbbfe31305be51f4895b552e49e6fbcb3688483e38c492f91c"
+     }
+    },
+    {
+     "ct": {
+      "uuid": "ef5be09a-40c3-4768-8b7b-ff85b5b6f650",
+      "files": 144,
+      "bytes": 75883810,
+      "listing": "993dda8161999ac2d1be0a43080461170cd6cb9cee3056e7fbbbcafa7c87b417"
+     },
+     "seg": {
+      "uuid": "65a2e1e7-21c0-4866-bfdb-0759efdc55a2",
+      "files": 1,
+      "bytes": 12615542,
+      "listing": "4a67bfd15c4efbeede52d83c25188f45bde31f6a2c9fa83e2d92c7896b4ba195"
+     }
+    },
+    {
+     "ct": {
+      "uuid": "c776e6d9-d64c-4138-a991-242ba30f3fa5",
+      "files": 38,
+      "bytes": 20040282,
+      "listing": "e3e1d55de981df43242b91d39f38a2673e68122cfa30e5e87061bb3660cb7715"
+     },
+     "seg": {
+      "uuid": "bf01222c-276d-4876-9b77-9cb52e065da3",
+      "files": 1,
+      "bytes": 3775344,
+      "listing": "406fe37775a9ce03f48a0673a48cf35c9137c6bec4e8cdb06119a533527e169a"
+     }
+    },
+    {
+     "ct": {
+      "uuid": "02113911-d18c-4f74-a8a2-3a7a2135732c",
+      "files": 46,
+      "bytes": 24259204,
+      "listing": "79612507022bf33017df554349033f84ea2350bc36391b65b159a0aa7c5edc7a"
+     },
+     "seg": {
+      "uuid": "a902b6e1-35a9-4d70-ade1-07b09abf1ca7",
+      "files": 1,
+      "bytes": 4141700,
+      "listing": "8f96d3cd7e514061d1667178a08d2dc2d21901320f65d911d4257ea75d7ee633"
+     }
+    },
+    {
+     "ct": {
+      "uuid": "afdc19f0-435c-4c4a-aa07-b8ae47e0e048",
+      "files": 35,
+      "bytes": 18459210,
+      "listing": "dbb07aedc8a6a48b56e09d7550cdff402ff6ef86bb4995a5defba77d3b2cf05c"
+     },
+     "seg": {
+      "uuid": "67a7068d-a0c4-4cb2-b372-6cb18274c151",
+      "files": 1,
+      "bytes": 4239414,
+      "listing": "5210288ce385aba9b40a4a16bf3f7cf9a59fff34525839c79f4bd82599332d45"
+     }
+    },
+    {
+     "ct": {
+      "uuid": "30499731-7baf-4cf2-a642-10828bb418e4",
+      "files": 148,
+      "bytes": 77989746,
+      "listing": "2b351ac19d4066a52ebfaaaf003b7250214e1975993dc6bf7325301c37b99d98"
+     },
+     "seg": {
+      "uuid": "9818bc4e-44d7-49cb-a911-75c3d0672e71",
+      "files": 1,
+      "bytes": 12878044,
+      "listing": "b05e41ca327af4a0036c36e1d05f91921bd25f6b680c69f4dccdbc3387ab5373"
+     }
+    },
+    {
+     "ct": {
+      "uuid": "59a2f999-6694-40f6-996e-bc2e381e543e",
+      "files": 121,
+      "bytes": 63763960,
+      "listing": "d3764da7f7151fd4561d34b5b8ab77b31fb6aafeff2a48ad9ac4065fba58b35e"
+     },
+     "seg": {
+      "uuid": "0f92c1a4-9a32-4f30-9bae-d3a1555d5e8b",
+      "files": 1,
+      "bytes": 14444066,
+      "listing": "48905fc55bf384cf01ef1d46c245c0ee9e58833be0d762df6bbd68cabbba2a38"
+     }
+    },
+    {
+     "ct": {
+      "uuid": "3b5daed1-5a1b-4f7b-ba1c-4a029eb1bc9f",
+      "files": 141,
+      "bytes": 74300498,
+      "listing": "739317426d2d769e6b38a0d06882f02d8c78724f70318a9600a506cec9835be4"
+     },
+     "seg": {
+      "uuid": "c0655310-651d-423b-a2a8-28362fdf2d9f",
+      "files": 1,
+      "bytes": 14849094,
+      "listing": "e7b3435acb179754c5d247d578993e7188836c4879d5e4e59899f53591145342"
+     }
+    },
+    {
+     "ct": {
+      "uuid": "1a87f9b4-7c9b-4e3f-a444-5e6c7843695d",
+      "files": 47,
+      "bytes": 24798328,
+      "listing": "152a19396fb5b65143b35c0284fd8e78bb554d8804f2c186dde5121708ed1801"
+     },
+     "seg": {
+      "uuid": "b9d65142-4dac-409b-b775-30c2dfc389fa",
+      "files": 1,
+      "bytes": 3574118,
+      "listing": "45b88983a501fbd79353464db637475b9c4adb2e7ae5e1e1b473b77c1c2ff050"
+     }
+    },
+    {
+     "ct": {
+      "uuid": "aa972b59-4435-4594-b141-9ec45ba6e844",
+      "files": 45,
+      "bytes": 23735790,
+      "listing": "40eaf897cf81f8b6a7c6158d6ad98b1cdc4047960fb30ec44fa2ab497d51e71a"
+     },
+     "seg": {
+      "uuid": "af0c6535-660d-4277-8aad-40798ff98a7c",
+      "files": 1,
+      "bytes": 3975806,
+      "listing": "6323cc74fa5c6dbfcfcb2e74ea600a554fb1a38c7754fbb56a75749d438fc934"
+     }
+    },
+    {
+     "ct": {
+      "uuid": "ef4317d6-c35c-4355-92a3-f43f1900f364",
+      "files": 46,
+      "bytes": 24239516,
+      "listing": "606d181f9cc17ac0ed5e35ebaec985fb9a031e79a5194c5433414bab4100389a"
+     },
+     "seg": {
+      "uuid": "f8e50ae6-be62-4859-9182-f1170dcac49c",
+      "files": 1,
+      "bytes": 3541534,
+      "listing": "7e9a692aabcfef49f06f3eb712aee4645d5c98be5bfea622f9d42ae87879c617"
+     }
+    },
+    {
+     "ct": {
+      "uuid": "a7f99aee-ee6a-4a1b-b0db-8d8424ca352a",
+      "files": 128,
+      "bytes": 67491982,
+      "listing": "f32f536456d9f3149f03b0ffa396fb68860b67c20a306f947d0e2c586f1abc02"
+     },
+     "seg": {
+      "uuid": "97598b1a-7cae-4d85-9dee-1906e3e681f8",
+      "files": 1,
+      "bytes": 14182912,
+      "listing": "9e8955ecbb511e6c6aad2fdbf5bfb7ded2048b1b2daf5eca0f0fefa5167fba1d"
+     }
+    },
+    {
+     "ct": {
+      "uuid": "db8a5bbe-3af3-4696-8165-9e97d2eed00c",
+      "files": 139,
+      "bytes": 73245778,
+      "listing": "a5cefc75ac6216573d2ae57d017f21674067b2824e6905be5125abab02ba0200"
+     },
+     "seg": {
+      "uuid": "f0c56928-e438-453c-a319-c602fe7954f2",
+      "files": 1,
+      "bytes": 10945838,
+      "listing": "4e4daf351ce7fe8699bc52cdf373946f410e4f1e1ecdc5f6ed1ded904a14da46"
+     }
+    },
+    {
+     "ct": {
+      "uuid": "0806289a-cd8e-4675-9b93-161a7a305fe8",
+      "files": 162,
+      "bytes": 85366998,
+      "listing": "d6aafd56fdf4fd70e1cb984f971ab523194700bfb0036d9176213c03ae1a790e"
+     },
+     "seg": {
+      "uuid": "22a2a594-37c9-4008-9765-dd20631eb627",
+      "files": 1,
+      "bytes": 11046442,
+      "listing": "58e18f7439c4e4065c0aa6bdbe1428cc83be65b38221f7c93d8829910aa0fc70"
+     }
+    },
+    {
+     "ct": {
+      "uuid": "cf6a9249-eb96-43cf-9675-29a5c4b65e6b",
+      "files": 58,
+      "bytes": 30565072,
+      "listing": "ae5b6d0159b4d604df4035b495ee5e585d535dde6924803f952208b18b8d8f1c"
+     },
+     "seg": {
+      "uuid": "e36f10f3-6872-4eca-82b0-6efb8e6bea54",
+      "files": 1,
+      "bytes": 4740888,
+      "listing": "a07e339625d60ebdd248868c727229e0add83b359a29327cd9c8b6cf170bb547"
+     }
+    },
+    {
+     "ct": {
+      "uuid": "0a02b8ed-b7d0-47aa-af59-336664a6c89c",
+      "files": 134,
+      "bytes": 70612506,
+      "listing": "cbd1bf2cfc98c751fcc181e106bb99f3bae36561c4332a2a4715c4de6cc0fcd4"
+     },
+     "seg": {
+      "uuid": "4ed62430-2d86-4fc0-a1c9-d671d98c23c5",
+      "files": 1,
+      "bytes": 12447928,
+      "listing": "749750391a8b083aeb14eee3890ac00f8b3e75f41d9252646ac44c7b896a5747"
+     }
+    },
+    {
+     "ct": {
+      "uuid": "0839cca6-e84c-4e66-87a8-7deeb6f88b96",
+      "files": 46,
+      "bytes": 24270520,
+      "listing": "8d77f88c2b7f4cae155ecc627a9001c631c8797981ed4f188896ef912deefe26"
+     },
+     "seg": {
+      "uuid": "af49ab02-44da-46ff-87d8-d812bfa79ed1",
+      "files": 1,
+      "bytes": 3573140,
+      "listing": "e39df64013ebe71a45fd0924155508646b0c58cfcd523b65abf7fc3b98c2d53e"
+     }
+    },
+    {
+     "ct": {
+      "uuid": "852d473a-9405-43e4-b285-063fe2742202",
+      "files": 121,
+      "bytes": 63801984,
+      "listing": "7f28636e9ca798fa00c9cc87e86026560f21ff77064ad594ce7befa3b7d8a346"
+     },
+     "seg": {
+      "uuid": "f700c879-4b85-464c-a043-dc1e9cc25213",
+      "files": 1,
+      "bytes": 10109204,
+      "listing": "697c9fc6a91d60b4edc5c7dbe2b96f7a60b7889d84b12dfe068754204a0c8e5a"
+     }
+    },
+    {
+     "ct": {
+      "uuid": "d7677e6c-17e5-4138-9e0a-4f8bc7f95812",
+      "files": 144,
+      "bytes": 75880986,
+      "listing": "a13c429380a5a5d5e010afa09036fcbb25ac9be449e3516cf6713a497949f07f"
+     },
+     "seg": {
+      "uuid": "f70eae8d-2f32-4c3a-8046-16eb57c2e981",
+      "files": 1,
+      "bytes": 12079438,
+      "listing": "0f5159f4373cf2485192860d3b7fa2e508281924eaec1db036c8d5ea14636921"
+     }
+    },
+    {
+     "ct": {
+      "uuid": "e4d48452-7642-429a-828a-fcaea405e7f1",
+      "files": 151,
+      "bytes": 79569952,
+      "listing": "7401cb028caf5762982e4d864f183b9d7b5d67fa773b74c24737aae303e1c514"
+     },
+     "seg": {
+      "uuid": "0e3a1bef-ffe0-405a-9386-9aaa863a799e",
+      "files": 1,
+      "bytes": 16480856,
+      "listing": "3ea7a938e721cf404a3661867305f244a2842255f8edb537ad49134a2e4c964a"
+     }
+    },
+    {
+     "ct": {
+      "uuid": "cbe8c245-95ae-4e9f-951b-8f5557375082",
+      "files": 43,
+      "bytes": 22677340,
+      "listing": "12df42e0396575dcb88be6fc05cfe1334130045f2104d016a1e08d08a505127d"
+     },
+     "seg": {
+      "uuid": "da46c1f6-a801-454e-8fc7-5554659072af",
+      "files": 1,
+      "bytes": 3540514,
+      "listing": "d64338f338000c3e00cb0d66b3e5f84594059f2f22d5b0a8a8cc7de567780cfb"
+     }
+    },
+    {
+     "ct": {
+      "uuid": "c050c8a0-804b-4cef-917d-3b70cff8f747",
+      "files": 52,
+      "bytes": 27423592,
+      "listing": "86cb7588e312e2834f770d9e120c8196a3976c93f4d1e41c48d7fdbb66577408"
+     },
+     "seg": {
+      "uuid": "8a784951-1747-4be2-a77f-c5aa2c539cad",
+      "files": 1,
+      "bytes": 4241088,
+      "listing": "bf1912fb95745bec40071863e6909114d5675974238f5a00b1ed44a572c4101a"
+     }
+    }
+   ]
+  }
+ ]
+}

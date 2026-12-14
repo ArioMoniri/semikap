@@ -11,8 +11,9 @@
  */
 
 import { useState } from 'react';
-import { Download, GitCompareArrows, Pencil, RefreshCw, Trash2 } from 'lucide-react';
+import { Download, GitCompareArrows, Pencil, Play, RefreshCw, Trash2 } from 'lucide-react';
 import { comparisonsUsingDataset } from '../../lib/benchmark/comparisons';
+import { catalogueDataset } from '../../lib/catalogue/datasets';
 import { useComparisonStore } from '../../lib/state/comparisonStore';
 import { setupPath } from '../../lib/ui/evaluate-route';
 import {
@@ -41,6 +42,7 @@ import { InlineMessage, KeyValue } from '../ui/Panel';
 import { StatusDot } from '../ui/Tag';
 import { Term } from '../ui/Term';
 import { toast } from '../ui/Toast';
+import { DatasetLicence } from './AddPublicDatasetSheet';
 
 export function DatasetCheckChip({ facts }: { facts: DatasetFacts }) {
   const c = datasetCheck(facts);
@@ -76,11 +78,14 @@ export function DatasetDetails({
   profileId,
   dataset: d,
   onRebuild,
+  onRunModels,
   onDeleted,
 }: {
   profileId: string;
   dataset: DatasetEntry;
   onRebuild(d: DatasetEntry): void;
+  /** A public dataset: run Library models on its cases. */
+  onRunModels?(d: DatasetEntry): void;
   onDeleted(): void;
 }) {
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -91,6 +96,7 @@ export function DatasetDetails({
   const facts = datasetFacts(d);
   const version = currentVersion(d);
   const check = datasetCheck(facts);
+  const pub = d.source === 'catalogue' && d.catalogue ? catalogueDataset(d.catalogue) : undefined;
 
   async function rename() {
     if (renaming === null) return;
@@ -168,9 +174,14 @@ export function DatasetDetails({
           </div>
         )}
         <div className="flex flex-wrap gap-2">
+          {pub && onRunModels && (
+            <Button size="xs" variant="primary" onClick={() => onRunModels(d)} data-testid="dataset-run-models">
+              <Play /> Run models…
+            </Button>
+          )}
           <Button
             size="xs"
-            variant="primary"
+            variant={pub ? 'secondary' : 'primary'}
             onClick={() => {
               location.hash = `#/evaluate/new/${setupPath('cases', { source: 'dataset', dataset: d.id })}`;
             }}
@@ -203,6 +214,14 @@ export function DatasetDetails({
           ]}
         />
       </div>
+      {pub && (
+        <CollapsibleSection title="Licence and citation" defaultOpen className="border-t">
+          <div className="space-y-2" data-testid="dataset-licence">
+            <DatasetLicence d={pub} />
+            <p className="text-caption text-subtle">{pub.reference}</p>
+          </div>
+        </CollapsibleSection>
+      )}
       <CollapsibleSection title="Properties" defaultOpen className="border-t">
         <KeyValue
           rows={[

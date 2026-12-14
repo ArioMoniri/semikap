@@ -8,7 +8,7 @@
  */
 
 import { useEffect, useId, useState, type KeyboardEvent } from 'react';
-import { Download, FileJson, Plus } from 'lucide-react';
+import { Database, Download, FileJson, Plus } from 'lucide-react';
 import { useBenchmarkStore } from '../../lib/state/benchmarkStore';
 import {
   addExampleDataset,
@@ -27,7 +27,11 @@ import { OverflowMenu } from '../ui/Menu';
 import { InlineMessage, PageHeader } from '../ui/Panel';
 import { Table, THead, Td, Th, Tr } from '../ui/Table';
 import { Term } from '../ui/Term';
+import { catalogueDataset } from '../../lib/catalogue/datasets';
+import type { DatasetEntry } from '../../lib/datasets/store';
 import { AddDatasetSheet, type AddDatasetMode } from './AddDatasetSheet';
+import { AddPublicDatasetSheet } from './AddPublicDatasetSheet';
+import { CatalogueRunSheet } from './CatalogueRunSheet';
 import { DatasetCheckChip, DatasetDetails } from './DatasetDetails';
 import { useDatasets } from './useDatasets';
 
@@ -46,6 +50,9 @@ export function DatasetsPage() {
   const { list, ready, unreadable } = useDatasets(profileId);
   const [selected, setSelected] = useState<string | null>(null);
   const [sheet, setSheet] = useState<AddDatasetMode | null>(null);
+  const [publicSheet, setPublicSheet] = useState(false);
+  const [runOn, setRunOn] = useState<DatasetEntry | null>(null);
+  const runDataset = runOn?.catalogue ? catalogueDataset(runOn.catalogue) : undefined;
   const current = list.find((d) => d.id === selected) ?? null;
   const empty = ready && list.length === 0;
 
@@ -97,6 +104,7 @@ export function DatasetsPage() {
                   {addFolder('datasets-add')}
                   <OverflowMenu
                     items={[
+                      { label: 'Add a public dataset…', icon: <Database aria-hidden />, onSelect: () => setPublicSheet(true) },
                       { label: 'Import a manifest…', icon: <FileJson aria-hidden />, onSelect: () => setSheet({ kind: 'manifest' }) },
                       {
                         label: 'Download a template',
@@ -118,6 +126,9 @@ export function DatasetsPage() {
                     {addFolder('datasets-add')}
                     <Button variant="ghost" onClick={() => setSheet({ kind: 'manifest' })}>
                       <FileJson aria-hidden /> Import a manifest…
+                    </Button>
+                    <Button variant="ghost" onClick={() => setPublicSheet(true)} data-testid="datasets-add-public">
+                      <Database aria-hidden /> Add a public dataset…
                     </Button>
                   </>
                 }
@@ -197,6 +208,7 @@ export function DatasetsPage() {
               profileId={profileId}
               dataset={current}
               onRebuild={(d) => setSheet({ kind: 'rebuild', entry: d })}
+              onRunModels={setRunOn}
               onDeleted={() => {
                 // Focus moves to the next row (the one below, else above), or to the Add button once the list is empty.
                 const shown = [...list].reverse();
@@ -217,6 +229,20 @@ export function DatasetsPage() {
             <p className="px-3 py-3 text-body text-muted">Select a dataset to see its details.</p>
           )}
         </InspectorFrame>
+      )}
+      {publicSheet && profileId && (
+        <AddPublicDatasetSheet
+          profileId={profileId}
+          present={list}
+          onClose={() => setPublicSheet(false)}
+          onSaved={(id) => {
+            setPublicSheet(false);
+            setSelected(id);
+          }}
+        />
+      )}
+      {runOn && runDataset && profileId && (
+        <CatalogueRunSheet key={runOn.id} profileId={profileId} entry={runOn} dataset={runDataset} onClose={() => setRunOn(null)} />
       )}
       {sheet && profileId && (
         <AddDatasetSheet

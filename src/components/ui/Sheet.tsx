@@ -22,6 +22,7 @@ export function Sheet({
   children,
   initialFocus,
   keepOnOutsideClick = false,
+  wide = false,
 }: {
   title: string;
   description?: ReactNode;
@@ -32,6 +33,8 @@ export function Sheet({
   initialFocus?: () => HTMLElement | null | undefined;
   /** A click outside does not close it (a changed draft) and keeps focus in it; Esc, Close and Cancel still close it. */
   keepOnOutsideClick?: boolean;
+  /** 880 px, for a sheet that shows results (a table, image tiles) next to its choices. */
+  wide?: boolean;
 }) {
   const ids = { title: useId(), desc: useId() };
   const panelRef = useRef<HTMLDivElement>(null);
@@ -71,7 +74,7 @@ export function Sheet({
           onKeyDown={onKey}
           onMouseDown={(e) => e.stopPropagation()}
           data-sheet=""
-          className="flex h-full w-full max-w-[480px] flex-col border-l border-line bg-panel text-fg shadow-overlay outline-none"
+          className={`flex h-full w-full ${wide ? 'max-w-[880px]' : 'max-w-[480px]'} flex-col border-l border-line bg-panel text-fg shadow-overlay outline-none`}
         >
           <div className="flex items-start justify-between gap-3 border-b border-line px-4 py-3">
             <div className="min-w-0">

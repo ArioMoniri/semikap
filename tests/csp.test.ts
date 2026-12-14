@@ -5,7 +5,8 @@
  *  - The two policies allow the same network hosts.
  *  - Scripts come from the app itself only: no CDN in script-src.
  *  - connect-src lists exactly the hosts the app downloads from (examples,
- *    Hugging Face models, the IDC DICOMweb proxy); a new host needs a reason
+ *    Hugging Face models, the IDC DICOMweb proxy, the IDC open-data bucket for catalogue
+ *    datasets); a new host needs a reason
  *    and an update here.
  *  - Hosts of removed features (TotalSegmentator ran Pyodide from jsDelivr and
  *    installed wheels from PyPI) stay out.
@@ -53,6 +54,10 @@ const ALLOWED_CONNECT_HOSTS = [
   'https://proxy.imaging.datacommons.cancer.gov',
   // Imaging Data Commons API: collections and study / series search (src/lib/idc/dicomweb.ts).
   'https://api.imaging.datacommons.cancer.gov',
+  // Imaging Data Commons open-data bucket: the catalogue datasets' CT series and reference
+  // segmentations (src/lib/catalogue/idc-files.ts, issue #192 slice S9). Each file is checked
+  // against the size and checksum the catalogue pins before it is kept; nothing is uploaded.
+  'https://idc-open-data.s3.amazonaws.com',
 ].sort();
 
 const REMOVED_HOSTS = [
@@ -93,5 +98,11 @@ describe('Content-Security-Policy', () => {
     );
     expect(urls.length).toBeGreaterThan(0);
     for (const origin of new Set(urls)) expect(ALLOWED_CONNECT_HOSTS).toContain(origin);
+  });
+
+  it('the catalogue dataset downloader fetches from the allowed bucket only', () => {
+    const urls = read('src/lib/catalogue/idc-files.ts').match(/https:\/\/[a-z0-9.-]+/g) ?? [];
+    expect([...new Set(urls)]).toEqual(['https://idc-open-data.s3.amazonaws.com']);
+    for (const origin of urls) expect(ALLOWED_CONNECT_HOSTS).toContain(origin);
   });
 });

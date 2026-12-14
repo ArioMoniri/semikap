@@ -46,9 +46,17 @@
          otherwise `npm run tauri dev` floods with "Refused to connect
          to ipc://localhost/plugin%3Aupdater%7Ccheck" on every launch.
     -->
+    <!--
+      v0.17 (#192 S9) — `https://idc-open-data.s3.amazonaws.com`, the NCI Imaging
+      Data Commons open-data bucket. Library › Datasets › "Add a public dataset"
+      downloads the CT series and reference segmentations of the catalogue
+      datasets from it, only when Run is pressed. Every file is checked against
+      the size and checksum the catalogue pins before it is kept; requests send
+      no cookies and nothing is uploaded.
+    -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self' ipc: http://ipc.localhost https://tauri.localhost http://tauri.localhost tauri:; connect-src 'self' blob: data: ipc: ipc://localhost http://ipc.localhost https://tauri.localhost http://tauri.localhost tauri: https://raw.githubusercontent.com https://huggingface.co https://*.huggingface.co https://cdn-lfs.huggingface.co https://cdn-lfs-us-1.huggingface.co https://*.xethub.hf.co https://cas-bridge.xethub.hf.co https://*.cdn.hf.co https://proxy.imaging.datacommons.cancer.gov https://api.imaging.datacommons.cancer.gov; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; img-src 'self' data: blob:; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'none'"
+      content="default-src 'self' ipc: http://ipc.localhost https://tauri.localhost http://tauri.localhost tauri:; connect-src 'self' blob: data: ipc: ipc://localhost http://ipc.localhost https://tauri.localhost http://tauri.localhost tauri: https://raw.githubusercontent.com https://huggingface.co https://*.huggingface.co https://cdn-lfs.huggingface.co https://cdn-lfs-us-1.huggingface.co https://*.xethub.hf.co https://cas-bridge.xethub.hf.co https://*.cdn.hf.co https://proxy.imaging.datacommons.cancer.gov https://api.imaging.datacommons.cancer.gov https://idc-open-data.s3.amazonaws.com; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; img-src 'self' data: blob:; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'none'"
     />
 
     <title>TAMIAS — Local Medical Image Analysis</title>

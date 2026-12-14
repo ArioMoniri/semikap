@@ -28,6 +28,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   huggingface.co only, at a fixed revision, and every file is checked against the size and
   SHA-256 the catalogue pins before it is kept or run. In the desktop app the ensemble runs with
   the native runtime. Ensembles also run in Evaluate's batch and in Library › Label a folder.
+- **Public datasets and batch runs on them (#192).** Ported from 0.16.2. Library › Datasets ›
+  Add a public dataset lists two de-identified liver CT collections from The Cancer Imaging
+  Archive with expert reference segmentations: HCC-TACE-Seg (82 cases) and
+  Colorectal-Liver-Metastases (50 cases), both CC BY 4.0, each with its citation. Adding one saves
+  its case list; nothing is downloaded yet. In its Details, Run models runs any Library
+  segmentation models (ensembles too) over the first cases you choose: each case is downloaded
+  from the NCI Imaging Data Commons open-data bucket when you press Run, every file is checked
+  against the size and checksum the app pins before it is used, and the case is scored on this
+  device for whole liver and tumour, then dropped. Stop ends the run at once. A case or model
+  that fails is named by its case number and the run goes on. The results are saved to the
+  profile, so Evaluate › New comparison › Cases from a dataset can use them, and the tables can be
+  exported as a zip. A mask grid shows, for each case, the slice with the most liver with the
+  reference outlined and each model's mask; masks made elsewhere, named `<model>__<case>.nii.gz`,
+  can be added to it and are scored against the reference (a model not in the run is read as
+  1 = liver, 2 = tumour, and the grid says so). A stopped run keeps only the cases it finished, and
+  a case whose reference has no liver is not scored. The app's network allow-list gains this one bucket
+  (idc-open-data.s3.amazonaws.com). Nothing is uploaded and no patient id is kept.
 
 ## [0.17.0] — New viewer, Evaluate and Monitor workspaces; desktop storage starts empty
 

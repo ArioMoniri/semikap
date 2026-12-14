@@ -3,6 +3,9 @@
  *
  *  - Only src/lib/catalogue/download.ts calls fetch(), once, without cookies, and it refuses
  *    a redirect off the Hugging Face hosts (the ones both Content-Security-Policies allow).
+ *  - Slice S9 adds src/lib/catalogue/idc-files.ts: the dataset downloader. It reads from the
+ *    IDC open-data bucket only, without cookies, refuses any redirect, sends nothing, and
+ *    runs from the Run models sheet's button only.
  *  - The download runs from the Add model sheet's button only, never on its own.
  *  - The catalogue names no host outside huggingface.co to download from: the GitHub
  *    release and Zenodo pages are provenance, shown as links, never fetched.
@@ -26,7 +29,10 @@ const FETCH = /\bfetch\s*\(/;
 describe('model catalogue egress', () => {
   it('only download.ts calls fetch() in the catalogue and the Library code', () => {
     const files = [...collect('src/lib/catalogue'), ...collect('src/lib/registry'), ...collect('src/components/library'), 'src/lib/inference/run-inputs.ts'];
-    expect(files.filter((f) => FETCH.test(read(f))).sort()).toEqual(['src/lib/catalogue/download.ts']);
+    expect(files.filter((f) => FETCH.test(read(f))).sort()).toEqual([
+      'src/lib/catalogue/download.ts',
+      'src/lib/catalogue/idc-files.ts',
+    ]);
   });
 
   it('download.ts fetches once, without cookies, and checks the final host', () => {
@@ -57,5 +63,28 @@ describe('model catalogue egress', () => {
     const hosts = new Set(urls.map((u) => new URL(u).host));
     expect([...hosts].sort()).toEqual(['github.com', 'zenodo.org']);
     expect(src).toMatch(/return hfResolveUrl\(m\.repo, f\.path, m\.revision\);/);
+  });
+
+  it('idc-files.ts reads from the IDC open-data bucket only, without cookies or redirects', () => {
+    const src = read('src/lib/catalogue/idc-files.ts');
+    const urls = src.match(/https?:\/\/[^'"`\s)]+/g) ?? [];
+    expect([...new Set(urls.map((u) => new URL(u).host))]).toEqual(['idc-open-data.s3.amazonaws.com']);
+    // One request helper: GET without cookies, no redirect, refused off the bucket.
+    const calls = src.match(/\bfetchImpl\s*\([^;]*/g) ?? [];
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatch(/fetchImpl\(url, \{ credentials: 'omit', redirect: 'error'/);
+    expect(src).toMatch(/if \(!url\.startsWith\(`\$\{IDC_BUCKET\}\/`\)\) throw/);
+    expect(src).toMatch(/export const IDC_BUCKET = 'https:\/\/idc-open-data\.s3\.amazonaws\.com';/);
+    expect(src).not.toMatch(/method:|body:|headers:/);
+  });
+
+  it('dataset downloads run from a button of the Run models sheet only', () => {
+    const users = [...collect('src/components'), ...collect('src/lib')].filter(
+      (f) => !f.startsWith('src/lib/catalogue/') && /\brunCatalogueBatch\b/.test(read(f))
+    );
+    expect(users).toEqual(['src/components/library/CatalogueRunSheet.tsx']);
+    const sheet = read('src/components/library/CatalogueRunSheet.tsx');
+    expect(sheet).not.toMatch(/useEffect\([^)]*runCatalogue/s);
+    expect(sheet).toMatch(/onClick=\{\(\) => void start\(\)\}/);
   });
 });
