@@ -18,6 +18,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   ONNX Runtime is built into the app (nothing is downloaded) and its licence notices ship with it.
   Models whose weights point at other files (ONNX external data) are refused by the native runtime
   before it loads them, so a model cannot make the app read a file from disk.
+- **Model catalogue with the 5-fold nnU-Net liver model and mirror test-time augmentation
+  (#192).** Ported from 0.16.2. Library › Add a model › Download now also lists the nnU-Net v2
+  liver and lesion model (Zenodo 11582728): one fold (about 125 MB), or all five folds as an
+  ensemble (about 625 MB). The ensemble runs the way nnU-Net runs it: on each patch every fold
+  also sees the 7 mirrored copies of the patch, each output is flipped back, and the outputs are
+  averaged before the patches are blended. Review › Run has a switch to turn the mirroring off
+  for a faster run; such a run is recorded as a different model. The files come from
+  huggingface.co only, at a fixed revision, and every file is checked against the size and
+  SHA-256 the catalogue pins before it is kept or run. In the desktop app the ensemble runs with
+  the native runtime. Ensembles also run in Evaluate's batch and in Library › Label a folder.
 
 ## [0.17.0] — New viewer, Evaluate and Monitor workspaces; desktop storage starts empty
 

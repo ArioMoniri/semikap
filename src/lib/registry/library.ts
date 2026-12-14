@@ -370,8 +370,28 @@ export function unlistedCachedModels<T extends CachedModel>(
   cached: readonly T[],
   store: KVStore | null = defaultStore()
 ): T[] {
-  const listed = new Set(listRegistry(profileId, store).map((e) => e.hash));
+  const registry = listRegistry(profileId, store);
+  // An ensemble's member files belong to its entry: they are not models of their own.
+  const listed = new Set([...registry.map((e) => e.hash), ...registry.flatMap((e) => (e.manifest?.ensemble?.members ?? []).map((m) => m.sha256))]);
   return visibleCachedModels(cached, profileId, store).filter((m) => !listed.has(m.hash));
+}
+
+/**
+ * The size of each Library model's kept files, by its key: a file's own size, and for an
+ * ensemble the sum of its members' when every member is kept.
+ */
+export function librarySizes(
+  registry: readonly Pick<RegistryEntry, 'hash' | 'manifest'>[],
+  cached: readonly { hash: string; bytes: number }[]
+): Map<string, number> {
+  const sizes = new Map(cached.map((c) => [c.hash, c.bytes]));
+  for (const e of registry) {
+    const members = e.manifest?.ensemble?.members;
+    if (!members) continue;
+    const each = members.map((m) => sizes.get(m.sha256));
+    if (each.every((n) => n !== undefined)) sizes.set(e.hash, each.reduce((a, n) => a! + n!, 0)!);
+  }
+  return sizes;
 }
 
 /**

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useBenchmarkStore } from '../state/benchmarkStore';
 import { listCachedModels, loadCachedModel, type CachedModelMeta } from '../fs/opfs';
 import { listFoundationRegistry } from './catalog';
-import { libraryModels, migrateCachedModels, type LibraryModel } from './library';
+import { librarySizes, libraryModels, migrateCachedModels, type LibraryModel } from './library';
 import { listPathologyRegistry } from './pathology-models';
 import { listRegistry } from './registry';
 
@@ -52,6 +52,10 @@ export function useLibrary(): { models: LibraryModel[]; sizes: ReadonlyMap<strin
     // eslint-disable-next-line react-hooks/exhaustive-deps -- re-read on every tick
     [profileId, tick]
   );
-  const sizes = useMemo(() => new Map((cached ?? []).map((c) => [c.hash, c.bytes])), [cached]);
+  const sizes = useMemo(
+    () => librarySizes(profileId ? listRegistry(profileId) : [], cached ?? []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- re-read on every tick
+    [cached, profileId, tick]
+  );
   return { models, sizes, ready: cached !== null };
 }

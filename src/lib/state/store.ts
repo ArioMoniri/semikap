@@ -37,9 +37,13 @@ export interface VolumeRecord {
 
 export interface ModelRecord {
   source: PickedFile;
+  /** The network; for an ensemble, its first member (the members run from `members`). */
   bytes: Bytes;
+  /** The network's SHA-256; for an ensemble, the run identity (src/lib/inference/manifest.ts `ensembleDigestInput`). */
   hash: string;
   manifest: ModelManifest;
+  /** Ensembles: every member's network, in `manifest.ensemble.members` order. */
+  members?: Bytes[];
 }
 
 export interface ProgressState {

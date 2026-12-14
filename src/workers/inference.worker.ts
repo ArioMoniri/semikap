@@ -3,8 +3,15 @@ import * as Comlink from 'comlink';
 import type { Bytes, ModelManifest, RunResult } from '../types';
 import { preparePreprocessing } from '../lib/inference/preprocess';
 import { resampleNearest, labelCounts } from '../lib/inference/postprocess';
-import { manifestWindowOptions, slidingWindowInference } from '../lib/inference/sliding-window';
-import { createSession, type Provider } from '../lib/inference/ort';
+import {
+  manifestWindowOptions,
+  preloadedMembers,
+  sequentialMembers,
+  slidingWindowEnsembleInference,
+  slidingWindowInference,
+  type EnsembleMemberSource,
+} from '../lib/inference/sliding-window';
+import { createSession, type CreatedSession, type Provider } from '../lib/inference/ort';
 import type { ort as Ort } from '../lib/inference/ort-runtime';
 
 export interface InferenceInputs {
@@ -13,8 +20,13 @@ export interface InferenceInputs {
   dims: [number, number, number];
   spacing: [number, number, number];
   origin: [number, number, number];
+  /** The model's ONNX bytes; for an ensemble, member 1's (the members run from `memberBytes`). */
   modelBytes: Bytes;
   manifest: ModelManifest;
+  /** Ensemble manifests: every member's ONNX bytes, in `manifest.ensemble.members` order. */
+  memberBytes?: Bytes[];
+  /** Ensemble manifests: turn the manifest's mirror TTA off (false) or on (true); default as the manifest says. */
+  ensembleTta?: boolean;
 }
 
 export interface InferenceProgressEvent {
@@ -51,6 +63,16 @@ const api: InferenceApi = {
     );
 
     const tPre = performance.now();
+    if (inputs.manifest.ensemble) {
+      onProgress({ stage: 'inference', fraction: 0, message: 'Loading the ensemble…' });
+      const ens = await runEnsemble(inputs, pre, (f) => onProgress({ stage: 'inference', fraction: f }));
+      return finish(inputs, ens.mask, ens.dims, onProgress, ens.session, {
+        t0,
+        preprocessMs: tPre - t0,
+        loadMs: ens.loadMs,
+        inferStart: tPre + ens.loadMs,
+      });
+    }
     onProgress({ stage: 'inference', fraction: 0, message: 'Loading model…' });
     // In the desktop app the model runs in the app's own process (native ONNX Runtime)
     // when that loads; otherwise, and in a browser, in onnxruntime-web as before.
@@ -133,29 +155,117 @@ const api: InferenceApi = {
       await session.release?.().catch(() => {});
     }
 
-    const tInfer = performance.now();
-    onProgress({ stage: 'postprocessing', fraction: 0.5 });
-    // Resample mask back to source-volume grid using nearest neighbour.
-    const finalMask = resampleNearest(modelMask, modelDims, inputs.dims);
-    const counts = labelCounts(finalMask);
-
-    onProgress({ stage: 'done', fraction: 1 });
-
-    const tEnd = performance.now();
-    const elapsedMs = tEnd - t0;
-    return {
-      mask: finalMask,
-      dims: inputs.dims,
-      spacing: inputs.spacing,
-      origin: inputs.origin,
-      labelCounts: counts,
-      elapsedMs,
-      provider,
-      attempted,
-      ...(nativeError ? { nativeError } : {}),
-      timings: { preprocessMs: tPre - t0, loadMs: tLoad - tPre, inferMs: tInfer - tLoad, postprocessMs: tEnd - tInfer },
-    };
+    return finish(inputs, modelMask, modelDims, onProgress, { provider, attempted, ...(nativeError ? { nativeError } : {}) }, {
+      t0,
+      preprocessMs: tPre - t0,
+      loadMs: tLoad - tPre,
+      inferStart: tLoad,
+    });
   },
 };
+
+type RunOutput = Awaited<ReturnType<InferenceApi['run']>>;
+
+/** The mask back on the volume grid, its label counts and the timings. */
+function finish(
+  inputs: InferenceInputs,
+  modelMask: Bytes,
+  modelDims: [number, number, number],
+  onProgress: (e: InferenceProgressEvent) => void,
+  session: Pick<CreatedSession, 'provider' | 'attempted' | 'nativeError'>,
+  t: { t0: number; preprocessMs: number; loadMs: number; inferStart: number }
+): RunOutput {
+  const tInfer = performance.now();
+  onProgress({ stage: 'postprocessing', fraction: 0.5 });
+  // Resample mask back to source-volume grid using nearest neighbour.
+  const finalMask = resampleNearest(modelMask, modelDims, inputs.dims);
+  const counts = labelCounts(finalMask);
+
+  onProgress({ stage: 'done', fraction: 1 });
+
+  const tEnd = performance.now();
+  return {
+    mask: finalMask,
+    dims: inputs.dims,
+    spacing: inputs.spacing,
+    origin: inputs.origin,
+    labelCounts: counts,
+    elapsedMs: tEnd - t.t0,
+    provider: session.provider,
+    attempted: session.attempted,
+    ...(session.nativeError ? { nativeError: session.nativeError } : {}),
+    timings: { preprocessMs: t.preprocessMs, loadMs: t.loadMs, inferMs: tInfer - t.inferStart, postprocessMs: tEnd - tInfer },
+  };
+}
+
+/**
+ * Members whose ONNX bytes sum to at most this are all loaded up front (one
+ * session each, run one after another on each patch); a larger ensemble keeps
+ * one session alive at a time and creates each member again per patch: much
+ * slower, but one member in memory. The 5-fold nnU-Net of the catalogue
+ * (5 × 125 MB) loads at once.
+ */
+const ENSEMBLE_PRELOAD_MAX_BYTES = 1024 * 1024 * 1024;
+
+async function sha256Hex(bytes: Bytes): Promise<string> {
+  const d = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  return Array.from(d, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * Run an ensemble manifest (v0.16.2's runEnsemble, with this app's native
+ * runtime): every member's bytes are checked against the manifest's SHA-256
+ * before any is loaded; the sessions are released after the run, also when it
+ * fails. Messages name members by number only.
+ */
+async function runEnsemble(
+  inputs: InferenceInputs,
+  pre: ReturnType<typeof preparePreprocessing>,
+  onFraction: (f: number) => void
+): Promise<{ mask: Bytes; dims: [number, number, number]; session: CreatedSession; loadMs: number }> {
+  const spec = inputs.manifest.ensemble!;
+  const inf = inputs.manifest.inference;
+  if (inf.type !== 'sliding_window') throw new Error('An ensemble runs with a sliding window.');
+  const bytes = inputs.memberBytes ?? [];
+  if (bytes.length !== spec.members.length) {
+    throw new Error(`The ensemble needs ${spec.members.length} member models, got ${bytes.length}.`);
+  }
+  for (let i = 0; i < bytes.length; i++) {
+    if ((await sha256Hex(bytes[i]!)) !== spec.members[i]!.sha256) {
+      throw new Error(`Ensemble member ${i + 1} does not match the SHA-256 in its manifest; it was not loaded.`);
+    }
+  }
+  const t0 = performance.now();
+  const ep = inputs.manifest.preferredEP ?? 'auto';
+  const total = bytes.reduce((s, b) => s + b.byteLength, 0);
+  const created: CreatedSession[] = [];
+  let first: CreatedSession;
+  let members: EnsembleMemberSource;
+  try {
+    if (total <= ENSEMBLE_PRELOAD_MAX_BYTES) {
+      for (const b of bytes) created.push(await createSession(b, ep, { native: true }));
+      first = created[0]!;
+      members = preloadedMembers(created.map((c) => c.session));
+    } else {
+      // One member at a time, on the provider the first one got, so the members agree.
+      first = await createSession(bytes[0]!, ep, { native: true });
+      await first.session.release?.().catch(() => {});
+      const provider = first.provider;
+      members = sequentialMembers(bytes.length, async (i) => (await createSession(bytes[i]!, provider, { native: provider === 'native' })).session);
+    }
+    const loadMs = performance.now() - t0;
+    const tta = inputs.ensembleTta ?? spec.tta === 'mirror';
+    const sw = await slidingWindowEnsembleInference(members, pre.data, pre.dims, {
+      ...manifestWindowOptions(inf),
+      aggregation: spec.aggregation,
+      tta: tta ? 'mirror' : null,
+      onProgress: onFraction,
+    });
+    return { mask: sw.mask, dims: sw.dims, session: first, loadMs };
+  } finally {
+    // A release that fails (already released, a lost GPU device) must not fail the run.
+    for (const c of created) await c.session.release?.().catch(() => {});
+  }
+}
 
 Comlink.expose(api);

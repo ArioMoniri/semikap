@@ -112,6 +112,35 @@ export interface ModelManifest {
   tta?: TtaSpec;
   /** Optional SHA-256 of the .onnx file for verification. */
   sha256?: string;
+  /**
+   * Present on ensemble manifests (e.g. the 5-fold nnU-Net of the model catalogue). An
+   * ensemble has no network of its own: every member is a separate ONNX file sharing this
+   * manifest's preprocessing, inference and output settings.
+   */
+  ensemble?: EnsembleSpec;
+}
+
+/**
+ * How ensemble members are combined on each sliding-window patch before the Gaussian blend:
+ * 'logit-mean' averages the raw outputs (as nnUNetv2_predict does), 'softmax-mean' the
+ * per-member (and per-mirror) softmax probabilities.
+ */
+export type EnsembleAggregation = 'softmax-mean' | 'logit-mean';
+
+export interface EnsembleMember {
+  /** Model id; its ONNX file is `<id>.onnx` unless `file` says otherwise. */
+  id: string;
+  /** File name, when it differs from `<id>.onnx`. */
+  file?: string;
+  /** SHA-256 of the member's ONNX file (lower-case hex), checked before it is loaded. */
+  sha256: string;
+}
+
+export interface EnsembleSpec {
+  members: EnsembleMember[];
+  aggregation: EnsembleAggregation;
+  /** 'mirror': flip over every subset of the 3 axes (8 variants), flip each output back, average. */
+  tta?: 'mirror';
 }
 
 export interface VolumeMetadata {

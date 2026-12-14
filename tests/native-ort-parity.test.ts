@@ -37,7 +37,14 @@ import { createNativeSession, decodeTensor, type NativeTransport, type NativeOp 
 import { modelInput } from '../src/lib/inference/orientation';
 import type { ort as Ort } from '../src/lib/inference/ort-runtime';
 import { preparePreprocessing } from '../src/lib/inference/preprocess';
-import { manifestWindowOptions, slidingWindowInference, slidingWindowScores } from '../src/lib/inference/sliding-window';
+import {
+  manifestWindowOptions,
+  preloadedMembers,
+  slidingWindowEnsembleInference,
+  slidingWindowEnsembleScores,
+  slidingWindowInference,
+  slidingWindowScores,
+} from '../src/lib/inference/sliding-window';
 import { readNifti, type ScalarVolume } from '../src/lib/ohif/volume-readers';
 
 const HARNESS = process.env.TAMIAS_ORT_HARNESS ?? 'src-tauri/target/release/examples/ort_stdio';
@@ -50,6 +57,8 @@ const CHEST = 'examples/real/chest_ct.nii.gz';
 const HEAD_NECK = 'examples/CT_AVM.nii.gz';
 const BOX3 = 'tests/fixtures/onnx/box3_mean.onnx';
 const CONV3 = 'tests/fixtures/onnx/conv3_asym.onnx';
+/** Three "folds" with fixed random, non-symmetric kernels (tests/fixtures/onnx/make_ensemble_fixtures.py; issue #192, S8). */
+const FOLDS = [0, 1, 2].map((i) => `tests/fixtures/onnx/ens_fold${i}.onnx`);
 /** Largest blended class-score difference allowed between native and WASM. Measured: exactly 0. */
 const MAX_SCORE_DIFF = 1e-6;
 
@@ -286,6 +295,50 @@ describe.skipIf(!have)(`native ONNX Runtime and WASM give the same masks on real
     expect(r.notBorderline).toBe(0);
     expect(r.differ).toBe(0);
     // The scores too, not only the masks: a clean run is bit-identical (0).
+    expect(r.maxScoreDiff).toBeLessThanOrEqual(MAX_SCORE_DIFF);
+  }, 600_000);
+  it('a 3-fold ensemble with mirror TTA (logit-mean) on a crop of the chest CT: native members as WASM members', async () => {
+    harness ??= new Harness(HARNESS);
+    const vol = await readNifti(new Uint8Array(readFileSync(CHEST)));
+    // 40 × 32 × 16 voxels from (96, 80, 10), stored values / 1000: as sliding-window.ensemble-parity.test.ts.
+    const [X, Y] = vol.dims;
+    const dims: [number, number, number] = [40, 32, 16];
+    const data = new Float32Array(dims[0] * dims[1] * dims[2]);
+    for (let z = 0; z < dims[2]; z++)
+      for (let y = 0; y < dims[1]; y++)
+        for (let x = 0; x < dims[0]; x++) data[x + dims[0] * (y + dims[1] * z)] = vol.voxels[96 + x + X * (80 + y + Y * (10 + z))]! / 1000;
+    const opts = { patch: [16, 16, 8] as [number, number, number], overlap: 0.5, aggregation: 'logit-mean', tta: 'mirror' } as const;
+    const files = FOLDS.map((f) => new Uint8Array(readFileSync(f)));
+
+    const ort = await wasmOrt();
+    const wasmSessions = await Promise.all(files.map((b) => ort.InferenceSession.create(b, { executionProviders: ['wasm'] })));
+    let wasm: Backend;
+    try {
+      const { mask, numClasses } = await slidingWindowEnsembleInference(preloadedMembers(wasmSessions), data, dims, opts);
+      const { sums, weights } = await slidingWindowEnsembleScores(preloadedMembers(wasmSessions), data, dims, opts);
+      wasm = { mask, sums, weights, numClasses };
+    } finally {
+      for (const s of wasmSessions) await s.release();
+    }
+
+    const natives = [];
+    for (const b of files) natives.push(await createNativeSession(b, { transport: harness, force: true }));
+    expect(natives.every((n) => n !== null)).toBe(true);
+    let nat: Backend;
+    try {
+      const sessions = natives as unknown as Ort.InferenceSession[];
+      const { mask, numClasses } = await slidingWindowEnsembleInference(preloadedMembers(sessions), data, dims, opts);
+      const { sums, weights } = await slidingWindowEnsembleScores(preloadedMembers(sessions), data, dims, opts);
+      nat = { mask, sums, weights, numClasses };
+    } finally {
+      for (const n of natives) await n!.release();
+    }
+    expect(await harness.open()).toBe(0);
+    const r = compare(wasm, nat);
+    results.push({ image: CHEST, model: 'ens_fold0..2 (mirror TTA)', ...r });
+    expect(r.marked).toBeGreaterThan(0);
+    expect(r.notBorderline).toBe(0);
+    expect(r.differ).toBe(0);
     expect(r.maxScoreDiff).toBeLessThanOrEqual(MAX_SCORE_DIFF);
   }, 600_000);
 });

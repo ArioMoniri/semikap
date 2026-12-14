@@ -45,6 +45,8 @@ import { RUN_MODEL_EVENT } from '../lib/ui/commands';
 import { offlineExplanation } from '../lib/offline/assets';
 import { holdFocus } from '../lib/ui/focus';
 import { getEntry } from '../lib/registry/registry';
+import { modelRunIdentity, modelRunInputs } from '../lib/inference/run-inputs';
+import { Checkbox } from './ui/Input';
 
 /** The mapping a run uses: the rows the reader confirmed, and the list they are for. */
 interface RunMapping {
@@ -86,6 +88,10 @@ export function InferencePanel({ onOpenData }: Props = {}) {
   const profileId = useBenchmarkStore((s) => s.currentProfileId);
 
   const ready = !!volume && !!model && !progress.active;
+  /** Ensembles with mirror TTA: whether this run uses it (on, as the manifest says, unless turned off). */
+  const [mirrorTta, setMirrorTta] = useState(true);
+  const ensemble = model?.manifest.ensemble;
+  const tta = ensemble?.tta === 'mirror' ? mirrorTta : undefined;
 
   /**
    * Smooth out the progress bar so fast inferences (cached
@@ -187,8 +193,7 @@ export function InferencePanel({ onOpenData }: Props = {}) {
           dims: input.dims,
           spacing: input.spacing,
           origin: input.origin,
-          modelBytes: model.bytes,
-          manifest: model.manifest,
+          ...modelRunInputs(model, tta === undefined ? {} : { tta }),
         },
         onProgress
       );
@@ -219,7 +224,7 @@ export function InferencePanel({ onOpenData }: Props = {}) {
       if (profileId) {
         void logRun(profileId, backend, {
           at: startedAt,
-          model: { name: model.manifest.name, version: model.manifest.version, sha256: model.hash },
+          model: await modelRunIdentity(model, tta === undefined ? {} : { tta }),
           ok: true,
           provider: res.provider,
           attempted: res.attempted,
@@ -262,7 +267,7 @@ export function InferencePanel({ onOpenData }: Props = {}) {
       if (profileId) {
         void logRun(profileId, backend, {
           at: startedAt,
-          model: { name: model.manifest.name, version: model.manifest.version, sha256: model.hash },
+          model: await modelRunIdentity(model, tta === undefined ? {} : { tta }),
           ok: false,
           error: msg,
           provider: model.manifest.preferredEP ?? 'auto',
@@ -278,7 +283,7 @@ export function InferencePanel({ onOpenData }: Props = {}) {
     } finally {
       worker.terminate();
     }
-  }, [volume, model, setProgress, setResult, setRunMeta, pushError, backend, profileId]);
+  }, [volume, model, tta, setProgress, setResult, setRunMeta, pushError, backend, profileId]);
 
   /**
    * Run, through the label mapping when it applies: with a mapping saved for
@@ -401,6 +406,21 @@ export function InferencePanel({ onOpenData }: Props = {}) {
             </>
           )}
         </Button>
+      )}
+      {model && ensemble && (
+        <p className="text-caption text-muted" data-testid="ensemble-note">
+          Ensemble of {ensemble.members.length} models, averaged on each patch
+          {ensemble.tta === 'mirror' && mirrorTta ? ', each also on 7 mirrored copies' : ''}.
+        </p>
+      )}
+      {model && ensemble?.tta === 'mirror' && (
+        <Checkbox
+          checked={mirrorTta}
+          disabled={progress.active}
+          onChange={(e) => setMirrorTta(e.target.checked)}
+          label="Mirror test-time augmentation (8 runs per model on each patch)"
+          data-testid="ensemble-tta"
+        />
       )}
       {volume && model && modelLabels && mappingList && draft && (
         <MappingOptions
