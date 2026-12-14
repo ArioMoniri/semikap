@@ -8,6 +8,7 @@
  * tests/native-ort-parity.test.ts.
  */
 import { readFileSync } from 'node:fs';
+import type { NativeOp } from '../src/lib/inference/native-backend';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   DESKTOP_PORT,
@@ -22,15 +23,19 @@ import {
 
 type Headers = { headers: Record<string, string> };
 
-function fakeInvoke(over: { available?: boolean; createError?: string } = {}) {
+function fakeInvoke(over: { available?: boolean; createError?: string; createGate?: Promise<void>; releaseAllGate?: Promise<void> } = {}) {
   return vi.fn(async (cmd: string, args?: unknown, opts?: Headers): Promise<unknown> => {
     switch (cmd) {
+      case 'ort_release_all':
+        await over.releaseAllGate;
+        return null;
       case 'ort_available':
         return over.available === false
           ? { available: false, threads: 0, info: null, error: 'libonnxruntime not found', run_ms: 0 }
           : { available: true, threads: 4, info: 'ORT Build Info: test', error: null, run_ms: 0 };
       case 'ort_create':
         if (over.createError) throw new Error(over.createError);
+        await over.createGate;
         return { id: 7, inputs: ['x'], outputs: ['y'] };
       case 'ort_run': {
         const bytes = args as Uint8Array;
@@ -205,5 +210,84 @@ describe('sessions are released when the worker is stopped mid-run', () => {
     expect(invoke.mock.calls.some((c) => c[0] === 'ort_release')).toBe(false);
     die();
     await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith('ort_release', { id: 7 }));
+  });
+});
+
+describe('review fixes (PR #200)', () => {
+  it('a model whose tensors point at other files is refused before the bridge is asked to load it, and the error names no path', async () => {
+    vi.stubGlobal('location', DESKTOP);
+    const ops: string[] = [];
+    const transport = {
+      call: vi.fn(async (op: NativeOp) => {
+        ops.push(op.op);
+        if (op.op === 'available') return { available: true, threads: 4, info: null, error: null };
+        return { id: 1, inputs: ['x'], outputs: ['y'] };
+      }),
+    };
+    for (const f of ['native_ext_abs.onnx', 'native_ext_rel.onnx', 'external_in_if.onnx', 'native_ext_sparse.onnx', 'native_ext_function.onnx']) {
+      const bytes = new Uint8Array(readFileSync(`tests/fixtures/onnx/${f}`));
+      const err = await createNativeSession(bytes, { transport }).then(
+        () => null,
+        (e: Error) => e
+      );
+      expect(err?.message, f).toMatch(/other files/);
+      expect(err?.message, f).not.toMatch(/etc|passwd|weights\.bin/);
+    }
+    expect(ops).not.toContain('create');
+  });
+
+  it('a worker stopped while its model was still loading: the session is released as soon as it exists', async () => {
+    vi.stubGlobal('window', { __TAURI_INTERNALS__: {} });
+    vi.stubGlobal('location', DESKTOP);
+    const locks = fakeLocks();
+    let finishCreate!: () => void;
+    const createGate = new Promise<void>((r) => (finishCreate = r));
+    const invoke = fakeInvoke({ createGate });
+    startNativeOrtBridge({ invoke, locks });
+    let die!: () => void;
+    const life = new Promise<void>((r) => (die = r));
+    void createNativeSession(new Uint8Array([1]), { locks, lifetime: life, availableTimeoutMs: 1000 }).catch(() => {});
+    await vi.waitFor(() => expect(invoke.mock.calls.some((c) => c[0] === 'ort_create')).toBe(true));
+    die(); // terminated while ort_create is still loading the model
+    await new Promise((r) => setTimeout(r, 10));
+    finishCreate();
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith('ort_release', { id: 7 }));
+  });
+
+  it('a new page frees every session an earlier page left (reload, crashed web process) before it answers anything', async () => {
+    vi.stubGlobal('window', { __TAURI_INTERNALS__: {} });
+    vi.stubGlobal('location', DESKTOP);
+    let freed!: () => void;
+    const releaseAllGate = new Promise<void>((r) => (freed = r));
+    const invoke = fakeInvoke({ releaseAllGate });
+    startNativeOrtBridge({ invoke });
+    const s = createNativeSession(new Uint8Array([1]));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(invoke.mock.calls.map((c) => c[0])).toEqual(['ort_release_all']);
+    freed();
+    expect(await s).not.toBeNull();
+    const order = invoke.mock.calls.map((c) => c[0]);
+    expect(order[0]).toBe('ort_release_all');
+    expect(order.indexOf('ort_create')).toBeGreaterThan(0);
+  });
+
+  it('without a bridge it waits 3 s by default for an answer, no longer', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.stubGlobal('location', DESKTOP);
+      let settled: unknown = 'pending';
+      void createNativeSession(new Uint8Array([1])).then((v) => (settled = v));
+      await vi.advanceTimersByTimeAsync(2_900);
+      expect(settled).toBe('pending');
+      await vi.advanceTimersByTimeAsync(200);
+      expect(settled).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('the app starts the bridge from main.tsx and reports its status to the store', () => {
+    const main = readFileSync('src/main.tsx', 'utf8');
+    expect(main).toMatch(/^startNativeOrtBridge\(\{ onStatus: \(s\) => useAppStore\.getState\(\)\.setNativeOrt\(s\) \}\);$/m);
   });
 });

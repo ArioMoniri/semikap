@@ -14,13 +14,14 @@
  *
  * Images: examples/real/chest_ct.nii.gz (a real chest CT, 256 × 196 × 41, IDC, CC BY 4.0)
  * and examples/CT_AVM.nii.gz (a real head and neck CT angiogram, 256 × 242 × 154). Models:
- * the three shipped examples with their own manifests, and tests/fixtures/onnx/box3_mean.onnx
- * (a 3 × 3 × 3 mean: a real convolution, where float kernels could differ).
+ * the three shipped examples with their own manifests, tests/fixtures/onnx/box3_mean.onnx (a
+ * 3 × 3 × 3 mean) and tests/fixtures/onnx/conv3_asym.onnx (a 3 × 3 × 3 convolution with
+ * non-symmetric weights and a bias): real float kernels, where native and WASM could differ.
  *
- * The test asks for the masks to be identical, voxel for voxel. Should a float kernel differ,
- * it reports the number of voxels that differ and the largest difference in the blended
- * class scores, and allows a voxel to differ only where its two best classes are within that
- * difference of each other (a borderline voxel).
+ * The test asks for the masks to be identical, voxel for voxel, and the blended class scores
+ * to agree within MAX_SCORE_DIFF (measured: exactly equal). It reports the number of voxels
+ * that differ and the largest score difference, and would allow a voxel to differ only where
+ * its two best classes are within that difference of each other (a borderline voxel).
  *
  * Needs the harness built: cargo build --release --example ort_stdio (in src-tauri, with the
  * release features: --no-default-features --features custom-protocol,ort-static). It is found
@@ -48,6 +49,9 @@ const note = have ? '' : ` [SKIPPED: build ${HARNESS} first, see the top of this
 const CHEST = 'examples/real/chest_ct.nii.gz';
 const HEAD_NECK = 'examples/CT_AVM.nii.gz';
 const BOX3 = 'tests/fixtures/onnx/box3_mean.onnx';
+const CONV3 = 'tests/fixtures/onnx/conv3_asym.onnx';
+/** Largest blended class-score difference allowed between native and WASM. Measured: exactly 0. */
+const MAX_SCORE_DIFF = 1e-6;
 
 type RawManifest = Record<string, unknown>;
 const readJson = (f: string) => JSON.parse(readFileSync(f, 'utf8')) as RawManifest;
@@ -248,6 +252,24 @@ describe.skipIf(!have)(`native ONNX Runtime and WASM give the same masks on real
     expect(r.marked).toBeGreaterThan(0);
     expect(r.notBorderline).toBe(0);
     expect(r.differ).toBe(0);
+    // The scores too, not only the masks: a clean run is bit-identical (0).
+    expect(r.maxScoreDiff).toBeLessThanOrEqual(MAX_SCORE_DIFF);
+  }, 600_000);
+
+  it('the chest CT with a 3 × 3 × 3 convolution of fixed, non-symmetric weights and a bias, on its own grid', async () => {
+    const vol = await readNifti(new Uint8Array(readFileSync(CHEST)));
+    const raw = readJson('examples/threshold_seg.json');
+    const r = await runBoth(vol, CONV3, {
+      ...raw,
+      name: 'Conv-Asym-Test',
+      spacing: modelInput(vol, 'native').spacing,
+      normalization: { type: 'window', level: 150, width: 100 },
+    });
+    results.push({ image: CHEST, model: 'conv3_asym', ...r });
+    expect(r.marked).toBeGreaterThan(0);
+    expect(r.notBorderline).toBe(0);
+    expect(r.differ).toBe(0);
+    expect(r.maxScoreDiff).toBeLessThanOrEqual(MAX_SCORE_DIFF);
   }, 600_000);
 
   it('the chest CT with a 3 × 3 × 3 mean model (a convolution), on its own grid', async () => {
@@ -263,5 +285,7 @@ describe.skipIf(!have)(`native ONNX Runtime and WASM give the same masks on real
     expect(r.marked).toBeGreaterThan(0);
     expect(r.notBorderline).toBe(0);
     expect(r.differ).toBe(0);
+    // The scores too, not only the masks: a clean run is bit-identical (0).
+    expect(r.maxScoreDiff).toBeLessThanOrEqual(MAX_SCORE_DIFF);
   }, 600_000);
 });

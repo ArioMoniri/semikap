@@ -40,7 +40,7 @@ fn the_onnx_runtime_licence_notices_are_bundled() {
 fn the_native_commands_are_allowed_for_the_app_page() {
     let perms = read("permissions/native-ort.toml");
     assert!(perms.contains("identifier = \"allow-native-ort\""));
-    for cmd in ["ort_available", "ort_create", "ort_run", "ort_release"] {
+    for cmd in ["ort_available", "ort_create", "ort_run", "ort_release", "ort_release_all"] {
         assert!(perms.contains(&format!("\"{cmd}\"")), "{cmd} missing from native-ort.toml");
     }
     let cap = json("capabilities/default.json");
