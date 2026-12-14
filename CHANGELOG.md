@@ -16,6 +16,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   runtime does not load, or cannot load a model, the model runs in the web view as before; the
   status bar says where segmentation models run and why. The browser and the PWA are unchanged.
   ONNX Runtime is built into the app (nothing is downloaded) and its licence notices ship with it.
+  Models whose weights point at other files (ONNX external data) are refused by the native runtime
+  before it loads them, so a model cannot make the app read a file from disk.
 - **Evaluate › Many models (#192).** A new Evaluate page ranks every model scored on the same
   cases, dataset by dataset: a one-line verdict (Friedman test, Nemenyi groups only when it
   rejects), a table and a rank diagram. Scores per case, how sure the ranking is, pairs of models

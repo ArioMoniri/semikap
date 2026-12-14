@@ -23,7 +23,14 @@
  * onnxruntime-web (src/lib/inference/ort.ts).
  *
  * Nothing here talks to the network: the bytes go from this page to the app's own process.
+ * A model whose tensors point at other files (external data) is refused here and again in
+ * Rust before ONNX Runtime loads it: ONNX Runtime would read those files.
  */
+import { validateOnnx } from '../registry/onnx-validate';
+
+/** Why a model with external data does not run natively (the same words as src-tauri/src/onnx_scan.rs). */
+const EXTERNAL_DATA_REFUSED =
+  "the model refers to data in other files (external data); the desktop app's native runtime only runs self-contained models";
 
 const CHANNEL = 'tamias-native-ort';
 
@@ -114,6 +121,16 @@ export function startNativeOrtBridge(opts: BridgeOptions = {}): boolean {
   /** Sessions each worker opened and has not released yet. */
   const owned = new Map<string, Set<number>>();
   const ownerOf = new Map<number, string>();
+  /** Workers that are gone: a session they were still loading is released as soon as it exists. */
+  const gone = new Set<string>();
+  // One main window: sessions in the app process now are left by an earlier page (a reload, a
+  // crashed web process). Free them before answering anything.
+  const ready = getInvoke()
+    .then((invoke) => invoke('ort_release_all'))
+    .then(
+      () => {},
+      () => {}
+    );
 
   const watchOwner = (owner: string) => {
     if (!locks || owned.has(owner)) return;
@@ -124,6 +141,7 @@ export function startNativeOrtBridge(opts: BridgeOptions = {}): boolean {
       .request(lockName(owner), async () => {
         const left = owned.get(owner) ?? new Set<number>();
         owned.delete(owner);
+        gone.add(owner);
         const invoke = await getInvoke();
         for (const id of left) {
           ownerOf.delete(id);
@@ -140,6 +158,11 @@ export function startNativeOrtBridge(opts: BridgeOptions = {}): boolean {
       case 'create': {
         if (m.owner) watchOwner(m.owner);
         const info = (await invoke('ort_create', m.model)) as SessionInfo;
+        if (m.owner && gone.has(m.owner)) {
+          // The worker was stopped while the model loaded: nobody will release this session.
+          await invoke('ort_release', { id: info.id }).catch(() => {});
+          throw new Error('the worker that asked for this session has stopped');
+        }
         if (m.owner && owned.has(m.owner)) {
           owned.get(m.owner)!.add(info.id);
           ownerOf.set(info.id, m.owner);
@@ -169,7 +192,8 @@ export function startNativeOrtBridge(opts: BridgeOptions = {}): boolean {
   bc.onmessage = (ev: MessageEvent<Req>) => {
     const m = ev.data;
     if (!m || m.kind !== 'req') return;
-    void getInvoke()
+    void ready
+      .then(getInvoke)
       .then((invoke) => handle(invoke, m))
       .then(
         (value) => bc.postMessage({ kind: 'res', rid: m.rid, ok: true, value } satisfies Res),
@@ -185,7 +209,8 @@ export function startNativeOrtBridge(opts: BridgeOptions = {}): boolean {
 
   if (opts.onStatus) {
     const report = opts.onStatus;
-    void getInvoke()
+    void ready
+      .then(getInvoke)
       .then((invoke) => invoke('ort_available') as Promise<NativeInfo>)
       .then(
         (i) => report({ available: !!i.available, threads: i.threads ?? 0, error: i.available ? null : (i.error ?? 'unavailable') }),
@@ -326,11 +351,14 @@ export interface NativeSessionOptions {
 /**
  * Create a native session in the desktop app, or resolve null: in a browser, when no
  * bridge answers, or when the runtime library cannot load. A model the runtime cannot
- * load throws; the caller falls back to onnxruntime-web and keeps the message.
+ * load (or refuses: external data, more than one input, not float32) throws; the caller
+ * falls back to onnxruntime-web and keeps the message.
  */
 export async function createNativeSession(model: Uint8Array, opts: NativeSessionOptions = {}): Promise<NativeSession | null> {
   if (!opts.force && !inDesktopOrigin()) return null;
   if (!opts.transport && typeof BroadcastChannel === 'undefined') return null;
+  // Before anything reaches the app process. The caller falls back to the web view.
+  if (validateOnnx(model).externalData) throw new Error(EXTERNAL_DATA_REFUSED);
   const transport = opts.transport ?? broadcastTransport();
   let info: NativeInfo;
   try {

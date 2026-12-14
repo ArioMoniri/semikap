@@ -9,7 +9,7 @@
 // Frames in:  [u32 LE header length][header JSON][u32 LE body length][body]
 //   {"op":"available"} | {"op":"create"} body = model
 //   {"op":"run","id":1,"input":"x","dims":[1,1,64,64,64]} body = f32 LE tile
-//   {"op":"release","id":1} | {"op":"sessions"}
+//   {"op":"release","id":1} | {"op":"release_all"} | {"op":"sessions"}
 // Frames out: [u8 0 = ok, 1 = error][u32 LE length][payload]
 //   JSON, or the ort_run wire format for "run", or the error text.
 //
@@ -18,7 +18,9 @@
 use std::io::{self, Read, Write};
 
 use serde_json::{json, Value};
-use tamias_lib::native_ort::{available, create_session, open_sessions, release_session, run_session};
+use tamias_lib::native_ort::{
+    available, create_session, open_sessions, release_all, release_session, run_session,
+};
 
 fn read_u32(r: &mut impl Read) -> io::Result<Option<u32>> {
     let mut b = [0u8; 4];
@@ -52,6 +54,10 @@ fn handle(header: &Value, body: &[u8]) -> Result<Vec<u8>, String> {
         }
         Some("release") => {
             release_session(id()?);
+            Ok(b"null".to_vec())
+        }
+        Some("release_all") => {
+            release_all();
             Ok(b"null".to_vec())
         }
         Some("sessions") => Ok(serde_json::to_vec(&json!({ "open": open_sessions().len() })).unwrap()),

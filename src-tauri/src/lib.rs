@@ -20,6 +20,7 @@
 
 mod localhost;
 pub mod native_ort;
+mod onnx_scan;
 
 use std::fs;
 use std::path::PathBuf;
@@ -155,6 +156,7 @@ pub fn run() {
             native_ort::ort_create,
             native_ort::ort_run,
             native_ort::ort_release,
+            native_ort::ort_release_all,
         ])
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())

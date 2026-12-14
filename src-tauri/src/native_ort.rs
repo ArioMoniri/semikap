@@ -17,8 +17,13 @@
 //               x-ort-dims ("1,1,96,96,96") → [u32 ndim][u32 dims…][f32 LE data]
 //   ort_release id                          → ()
 //
-// Nothing here opens a file or a connection: the commands take model bytes and
-// tiles from the page and give tiles back.
+// The commands take model bytes and tiles from the page and give tiles back;
+// they open no connection. ONNX Runtime itself would open a file in one case: a
+// model whose tensors say their data is in another file (external data). Such
+// models are refused before ONNX Runtime sees them (onnx_scan.rs), as are models
+// that carry ONNX Runtime session options. The session options set here name no
+// file: no optimized-model output, no profiling, no custom-operator libraries,
+// CPU only. Telemetry is off.
 //
 // Linking: release builds link ONNX Runtime 1.22 statically (`ort-static`,
 // pyke's prebuilt library, fetched by ort-sys when the app is BUILT; see
@@ -34,9 +39,18 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use ort::session::builder::GraphOptimizationLevel;
 use ort::session::Session;
-use ort::value::Tensor;
+use ort::tensor::TensorElementType;
+use ort::value::{Tensor, ValueType};
 use serde::Serialize;
 use tauri::ipc::{InvokeBody, Request, Response};
+
+use crate::onnx_scan;
+
+/// Largest model accepted: the protobuf limit, which is also what ONNX Runtime loads from memory.
+pub const MAX_MODEL_BYTES: usize = 2 * 1024 * 1024 * 1024 - 1;
+/// Sessions open at once. A run holds one; a page that was reloaded mid-run leaves
+/// one behind until the next page starts (ort_release_all).
+pub const MAX_SESSIONS: usize = 8;
 
 type Shared = Arc<Mutex<Session>>;
 
@@ -63,16 +77,19 @@ fn ensure_env() -> Result<&'static str, String> {
         let r = std::panic::catch_unwind(|| {
             ort::init()
                 .with_name("tamias")
+                // A dynamic build could load a system ONNX Runtime (Windows ships one) that
+                // would otherwise send usage events.
+                .with_telemetry(false)
                 .commit()
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| scrub_paths(&e.to_string()))?;
             Ok::<String, String>(ort::info().to_string())
         });
         match r {
             Ok(v) => v,
             Err(p) => Err(p
                 .downcast_ref::<String>()
-                .cloned()
-                .or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string()))
+                .map(|s| scrub_paths(s))
+                .or_else(|| p.downcast_ref::<&str>().map(|s| scrub_paths(s)))
                 .unwrap_or_else(|| "ONNX Runtime failed to load".into())),
         }
     })
@@ -112,6 +129,63 @@ pub fn available() -> NativeInfo {
     }
 }
 
+/// Replace every path in a message with "<path>": load errors name where the
+/// library was looked for, which can carry a user name into the status bar and
+/// the crash log.
+pub fn scrub_paths(message: &str) -> String {
+    let delimiter = |c: char| c.is_whitespace() || "`'\"()[]{},;".contains(c);
+    let mut out = String::with_capacity(message.len());
+    let mut token = String::new();
+    let flush = |token: &mut String, out: &mut String| {
+        if token.contains('/') || token.contains('\\') {
+            out.push_str("<path>");
+        } else {
+            out.push_str(token);
+        }
+        token.clear();
+    };
+    for c in message.chars() {
+        if delimiter(c) {
+            flush(&mut token, &mut out);
+            out.push(c);
+        } else {
+            token.push(c);
+        }
+    }
+    flush(&mut token, &mut out);
+    out
+}
+
+pub fn check_model_size(len: usize) -> Result<(), String> {
+    if len > MAX_MODEL_BYTES {
+        Err(format!("the model is too large for the native runtime ({len} bytes)"))
+    } else {
+        Ok(())
+    }
+}
+
+fn is_f32_tensor(t: &ValueType) -> bool {
+    matches!(t, ValueType::Tensor { ty: TensorElementType::Float32, .. })
+}
+
+/// The native path sends one float32 input and reads the first output as float32.
+fn check_signature(session: &Session) -> Result<(), String> {
+    if session.inputs.len() != 1 {
+        return Err(format!(
+            "the native runtime takes models with one input; this one has {}",
+            session.inputs.len()
+        ));
+    }
+    if !is_f32_tensor(&session.inputs[0].input_type) {
+        return Err("the native runtime needs a float32 input tensor".into());
+    }
+    match session.outputs.first() {
+        Some(o) if is_f32_tensor(&o.output_type) => Ok(()),
+        Some(_) => Err("the native runtime needs a float32 output tensor".into()),
+        None => Err("the model has no outputs".into()),
+    }
+}
+
 #[tauri::command]
 pub async fn ort_available() -> NativeInfo {
     tauri::async_runtime::spawn_blocking(available)
@@ -148,22 +222,32 @@ fn header<'a>(request: &'a Request<'_>, name: &str) -> Result<&'a str, String> {
 }
 
 pub fn create_session(model: &[u8]) -> Result<(u32, SessionInfo), String> {
+    check_model_size(model.len())?;
+    // Before ONNX Runtime sees the bytes: no external data, no session options in the model.
+    onnx_scan::check_model(model)?;
     ensure_env()?;
+    let full = || format!("{MAX_SESSIONS} native sessions are already open");
+    if sessions().lock().map_err(|e| e.to_string())?.len() >= MAX_SESSIONS {
+        return Err(full());
+    }
     let session = Session::builder()
         .and_then(|b| b.with_optimization_level(GraphOptimizationLevel::Level3))
         .and_then(|b| b.with_intra_threads(threads()))
         .and_then(|b| b.commit_from_memory(model))
-        .map_err(|e| format!("ONNX Runtime could not load the model: {e}"))?;
+        .map_err(|e| scrub_paths(&format!("ONNX Runtime could not load the model: {e}")))?;
+    // Refused here, so the page runs the model in the web view instead of failing mid-run.
+    check_signature(&session)?;
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     let info = SessionInfo {
         id,
         inputs: session.inputs.iter().map(|i| i.name.clone()).collect(),
         outputs: session.outputs.iter().map(|o| o.name.clone()).collect(),
     };
-    sessions()
-        .lock()
-        .map_err(|e| e.to_string())?
-        .insert(id, Arc::new(Mutex::new(session)));
+    let mut open = sessions().lock().map_err(|e| e.to_string())?;
+    if open.len() >= MAX_SESSIONS {
+        return Err(full());
+    }
+    open.insert(id, Arc::new(Mutex::new(session)));
     Ok((id, info))
 }
 
@@ -178,7 +262,7 @@ pub async fn ort_create(request: Request<'_>) -> Result<SessionInfo, String> {
 pub fn parse_dims(s: &str) -> Result<Vec<i64>, String> {
     s.split(',')
         .map(|d| match d.trim().parse::<i64>() {
-            Ok(n) if n >= 0 => Ok(n),
+            Ok(n) if n > 0 => Ok(n),
             _ => Err(format!("bad dims header: {s}")),
         })
         .collect()
@@ -186,14 +270,15 @@ pub fn parse_dims(s: &str) -> Result<Vec<i64>, String> {
 
 /// Run one tile. Returns the first output as [u32 ndim][u32 dims…][f32 LE data].
 pub fn run_session(id: u32, input: &str, dims: Vec<i64>, body: &[u8]) -> Result<Vec<u8>, String> {
-    let n: i64 = dims.iter().product();
-    if body.len() % 4 != 0 || n < 0 || body.len() / 4 != n as usize {
-        return Err(format!(
-            "tile has {} bytes, dims {:?} need {}",
-            body.len(),
-            dims,
-            n * 4
-        ));
+    if dims.is_empty() || dims.iter().any(|&d| d <= 0) {
+        return Err(format!("bad dims {dims:?}"));
+    }
+    let need = dims
+        .iter()
+        .try_fold(4usize, |acc, &d| acc.checked_mul(usize::try_from(d).ok()?))
+        .ok_or_else(|| format!("tile dims {dims:?} are too large"))?;
+    if body.len() != need {
+        return Err(format!("tile has {} bytes, dims {:?} need {need}", body.len(), dims));
     }
     let data: Vec<f32> = body
         .chunks_exact(4)
@@ -255,12 +340,27 @@ pub fn release_session(id: u32) {
     drop(removed);
 }
 
+/// Drop every session: called when the app page starts, so sessions a reloaded
+/// or crashed page left behind do not stay in memory.
+pub fn release_all() {
+    let removed: Vec<Shared> = sessions()
+        .lock()
+        .map(|mut s| s.drain().map(|(_, v)| v).collect())
+        .unwrap_or_default();
+    drop(removed);
+}
+
 /// Ids of the sessions still open.
 pub fn open_sessions() -> Vec<u32> {
     sessions()
         .lock()
         .map(|s| s.keys().copied().collect())
         .unwrap_or_default()
+}
+
+#[tauri::command]
+pub async fn ort_release_all() {
+    let _ = tauri::async_runtime::spawn_blocking(release_all).await;
 }
 
 #[tauri::command]
