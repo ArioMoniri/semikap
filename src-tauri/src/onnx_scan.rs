@@ -23,7 +23,7 @@
 //   SparseTensorProto: values=1, indices=2
 //   FunctionProto: node=7, attribute_proto=11
 //   TensorProto: external_data=13, data_location=14 (EXTERNAL = 1)
-//   StringStringEntryProto: key=1
+//   StringStringEntryProto: key=1 (an entry is refused if any of its keys is ort_config)
 //
 // A file that does not parse as a ModelProto with a graph is refused: what this
 // check cannot read, ONNX Runtime does not get (an ORT-format flatbuffer
@@ -58,36 +58,69 @@ fn varint(buf: &[u8], pos: &mut usize) -> Result<u64, String> {
     Err(NOT_ONNX.into())
 }
 
-fn fields(buf: &[u8]) -> Result<Vec<Field<'_>>, String> {
-    let mut out = Vec::new();
-    let mut pos = 0;
-    while pos < buf.len() {
-        let key = varint(buf, &mut pos)?;
+/// The fields of one message, read one at a time: nothing is collected, so a model of
+/// millions of tiny fields costs no more memory than one of a few large ones.
+struct Fields<'a> {
+    buf: &'a [u8],
+    pos: usize,
+    failed: bool,
+}
+
+fn fields(buf: &[u8]) -> Fields<'_> {
+    Fields {
+        buf,
+        pos: 0,
+        failed: false,
+    }
+}
+
+impl<'a> Fields<'a> {
+    fn read(&mut self) -> Result<Field<'a>, String> {
+        let (buf, pos) = (self.buf, &mut self.pos);
+        let key = varint(buf, pos)?;
         let number = key >> 3;
         let wire = (key & 7) as u8;
         if number == 0 {
             return Err(NOT_ONNX.into());
         }
-        let mut f = Field { number, wire, varint: 0, bytes: &[] };
+        let mut f = Field {
+            number,
+            wire,
+            varint: 0,
+            bytes: &[],
+        };
         match wire {
-            0 => f.varint = varint(buf, &mut pos)?,
+            0 => f.varint = varint(buf, pos)?,
             1 | 5 => {
                 let n = if wire == 1 { 8 } else { 4 };
-                f.bytes = buf.get(pos..pos + n).ok_or(NOT_ONNX)?;
-                pos += n;
+                let end = pos.checked_add(n).ok_or(NOT_ONNX)?;
+                f.bytes = buf.get(*pos..end).ok_or(NOT_ONNX)?;
+                *pos = end;
             }
             2 => {
-                let n = usize::try_from(varint(buf, &mut pos)?).map_err(|_| NOT_ONNX)?;
+                let n = usize::try_from(varint(buf, pos)?).map_err(|_| NOT_ONNX)?;
                 let end = pos.checked_add(n).ok_or(NOT_ONNX)?;
-                f.bytes = buf.get(pos..end).ok_or(NOT_ONNX)?;
-                pos = end;
+                f.bytes = buf.get(*pos..end).ok_or(NOT_ONNX)?;
+                *pos = end;
             }
             // Groups (3, 4) are not used by onnx.proto.
             _ => return Err(NOT_ONNX.into()),
         }
-        out.push(f);
+        Ok(f)
     }
-    Ok(out)
+}
+
+impl<'a> Iterator for Fields<'a> {
+    type Item = Result<Field<'a>, String>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.failed || self.pos >= self.buf.len() {
+            return None;
+        }
+        let f = self.read();
+        self.failed = f.is_err();
+        Some(f)
+    }
 }
 
 fn depth_ok(depth: usize) -> Result<(), String> {
@@ -99,7 +132,8 @@ fn depth_ok(depth: usize) -> Result<(), String> {
 }
 
 fn tensor(buf: &[u8]) -> Result<(), String> {
-    for f in fields(buf)? {
+    for f in fields(buf) {
+        let f = f?;
         match (f.number, f.wire) {
             (13, 2) => return Err(EXTERNAL_DATA.into()),
             (14, 0) if f.varint != 0 => return Err(EXTERNAL_DATA.into()),
@@ -110,7 +144,8 @@ fn tensor(buf: &[u8]) -> Result<(), String> {
 }
 
 fn sparse(buf: &[u8]) -> Result<(), String> {
-    for f in fields(buf)? {
+    for f in fields(buf) {
+        let f = f?;
         if (f.number == 1 || f.number == 2) && f.wire == 2 {
             tensor(f.bytes)?;
         }
@@ -119,7 +154,8 @@ fn sparse(buf: &[u8]) -> Result<(), String> {
 }
 
 fn attribute(buf: &[u8], depth: usize) -> Result<(), String> {
-    for f in fields(buf)? {
+    for f in fields(buf) {
+        let f = f?;
         if f.wire != 2 {
             continue;
         }
@@ -134,7 +170,8 @@ fn attribute(buf: &[u8], depth: usize) -> Result<(), String> {
 }
 
 fn node(buf: &[u8], depth: usize) -> Result<(), String> {
-    for f in fields(buf)? {
+    for f in fields(buf) {
+        let f = f?;
         if f.number == 5 && f.wire == 2 {
             attribute(f.bytes, depth)?;
         }
@@ -144,7 +181,8 @@ fn node(buf: &[u8], depth: usize) -> Result<(), String> {
 
 fn graph(buf: &[u8], depth: usize) -> Result<(), String> {
     depth_ok(depth)?;
-    for f in fields(buf)? {
+    for f in fields(buf) {
+        let f = f?;
         if f.wire != 2 {
             continue;
         }
@@ -159,7 +197,8 @@ fn graph(buf: &[u8], depth: usize) -> Result<(), String> {
 }
 
 fn function(buf: &[u8]) -> Result<(), String> {
-    for f in fields(buf)? {
+    for f in fields(buf) {
+        let f = f?;
         if f.wire != 2 {
             continue;
         }
@@ -173,7 +212,8 @@ fn function(buf: &[u8]) -> Result<(), String> {
 }
 
 fn training_info(buf: &[u8]) -> Result<(), String> {
-    for f in fields(buf)? {
+    for f in fields(buf) {
+        let f = f?;
         if (f.number == 1 || f.number == 2) && f.wire == 2 {
             graph(f.bytes, 1)?;
         }
@@ -181,11 +221,16 @@ fn training_info(buf: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-fn metadata_key(buf: &[u8]) -> Result<Option<&[u8]>, String> {
-    Ok(fields(buf)?
-        .into_iter()
-        .find(|f| f.number == 1 && f.wire == 2)
-        .map(|f| f.bytes))
+/// Whether any key of a metadata entry is `ort_config`. Protobuf keeps the last of
+/// repeated singular fields, so a first key of "x" must not hide a later one.
+fn names_ort_config(buf: &[u8]) -> Result<bool, String> {
+    for f in fields(buf) {
+        let f = f?;
+        if f.number == 1 && f.wire == 2 && f.bytes == b"ort_config" {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Ok when the model is a self-contained ONNX ModelProto the native runtime may load.
@@ -195,7 +240,8 @@ pub fn check_model(model: &[u8]) -> Result<(), String> {
         return Err(NOT_ONNX.into());
     }
     let mut has_graph = false;
-    for f in fields(model)? {
+    for f in fields(model) {
+        let f = f?;
         if f.wire != 2 {
             continue;
         }
@@ -205,7 +251,7 @@ pub fn check_model(model: &[u8]) -> Result<(), String> {
                 graph(f.bytes, 0)?;
             }
             14 => {
-                if metadata_key(f.bytes)? == Some(b"ort_config".as_slice()) {
+                if names_ort_config(f.bytes)? {
                     return Err(ORT_CONFIG.into());
                 }
             }
@@ -255,14 +301,21 @@ mod tests {
         let before = ALLOCATED.with(Cell::get);
         assert_eq!(check_model(&model), Ok(()));
         let used = ALLOCATED.with(Cell::get) - before;
-        assert!(used < 4096, "the scan allocated {used} bytes for a 2 MB model");
+        assert!(
+            used < 4096,
+            "the scan allocated {used} bytes for a 2 MB model"
+        );
     }
 
     #[test]
     fn refuses_ort_config_under_any_key_of_an_entry() {
         // StringStringEntryProto { key: "x", key: "ort_config", value: "{}" }: protobuf keeps the last key.
         let graph = wrap(0x3a, &wrap(0x0a, &[]));
-        for keys in [&[b"x".as_slice(), b"ort_config"][..], &[b"ort_config", b"x"], &[b"ort_config"]] {
+        for keys in [
+            &[b"x".as_slice(), b"ort_config"][..],
+            &[b"ort_config", b"x"],
+            &[b"ort_config"],
+        ] {
             let mut entry = Vec::new();
             for k in keys {
                 entry.extend_from_slice(&wrap(0x0a, k));
@@ -273,8 +326,15 @@ mod tests {
             assert_eq!(check_model(&model), Err(ORT_CONFIG.into()), "{keys:?}");
         }
         let mut model = graph.clone();
-        model.extend_from_slice(&wrap(0x72, &[wrap(0x0a, b"x"), wrap(0x12, b"ort_config")].concat()));
-        assert_eq!(check_model(&model), Ok(()), "a value of ort_config is only a value");
+        model.extend_from_slice(&wrap(
+            0x72,
+            &[wrap(0x0a, b"x"), wrap(0x12, b"ort_config")].concat(),
+        ));
+        assert_eq!(
+            check_model(&model),
+            Ok(()),
+            "a value of ort_config is only a value"
+        );
     }
 
     #[test]

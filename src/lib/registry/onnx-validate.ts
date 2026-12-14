@@ -248,7 +248,9 @@ function parseInitializer(buf: Uint8Array, start: number, end: number): Initiali
     } else if (f.field === 2 && f.wire === 0) init.elemType = f.varint;
     else if (f.field === 8 && f.wire === 2) init.name = readString(buf, f.start, f.end);
     else if (f.field === 13 && f.wire === 2) init.external = true;
-    else if (f.field === 14 && f.wire === 0 && f.varint === 1) init.external = true;
+    // Any value but DEFAULT (0), read as the whole varint like the Rust check (src-tauri/src/onnx_scan.rs):
+    // an int32 enum keeps the low 32 bits, so 2^32 + 1 is EXTERNAL.
+    else if (f.field === 14 && f.wire === 0 && f.varint !== 0) init.external = true;
   }
   return init;
 }
@@ -449,13 +451,17 @@ export function validateOnnx(bytes: Uint8Array): OnnxValidation {
   };
   try {
     let graph: ParsedGraph | null = null;
+    // Protobuf merges repeated `graph` fields; external data in any of them counts.
+    let anyGraphExternal = false;
     const functions: ParsedFunction[] = [];
     for (const f of scanFields(bytes, 0, bytes.length)) {
       if (f.field === 1 && f.wire === 0) result.irVersion = f.varint;
       else if (f.field === 8 && f.wire === 2) result.opsets.push(parseOpset(bytes, f.start, f.end));
       else if (f.field === 2 && f.wire === 2) result.producer = readString(bytes, f.start, f.end);
-      else if (f.field === 7 && f.wire === 2) graph = parseGraph(bytes, f.start, f.end);
-      else if (f.field === 25 && f.wire === 2) functions.push(parseFunction(bytes, f.start, f.end));
+      else if (f.field === 7 && f.wire === 2) {
+        graph = parseGraph(bytes, f.start, f.end);
+        if (graph.externalData) anyGraphExternal = true;
+      } else if (f.field === 25 && f.wire === 2) functions.push(parseFunction(bytes, f.start, f.end));
       else if (f.field === 14 && f.wire === 2) {
         const [k, v] = parseEntry(bytes, f.start, f.end);
         if (k) result.metadata[k] = v;
@@ -463,6 +469,7 @@ export function validateOnnx(bytes: Uint8Array): OnnxValidation {
     }
     // Functions can follow the graph in the file, so the graph is described after the scan.
     if (graph) describeGraph(result, graph, functions);
+    if (anyGraphExternal) result.externalData = true;
   } catch (e) {
     result.errors.push(`Not a parseable ONNX model: ${(e as Error).message}`);
     return result;

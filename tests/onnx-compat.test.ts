@@ -13,35 +13,20 @@ function fixture(name: string): Uint8Array {
 describe('WebGPU operator table', () => {
   it('matches the table shipped with the installed onnxruntime-web', () => {
     const md = readFileSync('node_modules/onnxruntime-web/docs/webgpu-operators.md', 'utf8');
-    const pkg = JSON.parse(readFileSync('node_modules/onnxruntime-web/package.json', 'utf8')) as {
-      version: string;
-    };
+    const pkg = JSON.parse(readFileSync('node_modules/onnxruntime-web/package.json', 'utf8')) as { version: string };
     expect(WEBGPU_OPS_VERSION).toBe(pkg.version);
     expect(parseOperatorTable(md)).toEqual(WEBGPU_OPS);
   });
 
   it('keeps the opset ranges of each kernel, closed and open', () => {
     const t = parseOperatorTable(
-      [
-        '| Operator | Opset | Comments |',
-        '|---|---|---|',
-        '| GridSample | ai.onnx(16-19); com.ms.internal.nhwc(16-19) |  |',
-        '| Resize | ai.onnx(10,11-12,13-17,18,19+) | note |',
-      ].join('\n')
+      ['| Operator | Opset | Comments |', '|---|---|---|', '| GridSample | ai.onnx(16-19); com.ms.internal.nhwc(16-19) |  |',
+        '| Resize | ai.onnx(10,11-12,13-17,18,19+) | note |'].join('\n')
     );
     expect(t).toEqual({
       'ai.onnx': {
         GridSample: { ranges: [[16, 19]] },
-        Resize: {
-          ranges: [
-            [10, 10],
-            [11, 12],
-            [13, 17],
-            [18, 18],
-            [19, null],
-          ],
-          comment: 'note',
-        },
+        Resize: { ranges: [[10, 10], [11, 12], [13, 17], [18, 18], [19, null]], comment: 'note' },
       },
     });
     expect(WEBGPU_OPS['ai.onnx']!.GridSample).toEqual({ ranges: [[16, 19]] });
@@ -59,11 +44,7 @@ describe('WebGPU operator table', () => {
   it('GridSample at opset 20 is not "WebGPU ok"', () => {
     const v = validateOnnx(fixture('cnn2d_norm.onnx'));
     const at = (opset: number) =>
-      assessCompatibility({
-        ...v,
-        opsets: [{ domain: '', version: opset }],
-        nodeOps: [...v.nodeOps, { domain: 'ai.onnx', opType: 'GridSample' }],
-      });
+      assessCompatibility({ ...v, opsets: [{ domain: '', version: opset }], nodeOps: [...v.nodeOps, { domain: 'ai.onnx', opType: 'GridSample' }] });
     expect(at(17).webgpu.status).toBe('ok');
     expect(at(20).webgpu.status).toBe('warn');
     expect(at(20).webgpu.cpuFallbackOps).toEqual(['GridSample']);
@@ -110,13 +91,7 @@ describe('assessCompatibility', () => {
     expect(c.webgpu.status).toBe('ok');
     expect(c.webgpu.cpuFallbackOps).toEqual([]);
     expect(c.inputs).toEqual([
-      {
-        name: 'image',
-        elemTypeName: 'float32',
-        shape: ['N', 3, 16, 16],
-        dynamicDims: ['N'],
-        layout: 'NCHW',
-      },
+      { name: 'image', elemTypeName: 'float32', shape: ['N', 3, 16, 16], dynamicDims: ['N'], layout: 'NCHW' },
     ]);
     expect(c.normalisation).toMatch(/Sub/);
     expect(c.normalisation).toMatch(/normalization: imagenet mean\/std/);
@@ -159,9 +134,7 @@ describe('assessCompatibility', () => {
   });
 
   it('the bundled threshold model fits the volume pipeline', () => {
-    const c = assessCompatibility(
-      validateOnnx(new Uint8Array(readFileSync('examples/threshold_seg.onnx')))
-    );
+    const c = assessCompatibility(validateOnnx(new Uint8Array(readFileSync('examples/threshold_seg.onnx'))));
     expect(c.volumePipeline.fits).toBe(true);
     expect(c.inputs[0]!.dynamicDims).toEqual(['z', 'y', 'x']);
     expect(c.wasm.status).toBe('ok');
@@ -222,10 +195,7 @@ describe('load blockers inside subgraphs, attribute tensors and local functions'
 
   it('a custom operator inside a local function body cannot load', () => {
     const v = validateOnnx(fixture('local_function.onnx'));
-    const c = assessCompatibility({
-      ...v,
-      nodeOps: [...v.nodeOps, { domain: 'com.example', opType: 'MyNorm' }],
-    });
+    const c = assessCompatibility({ ...v, nodeOps: [...v.nodeOps, { domain: 'com.example', opType: 'MyNorm' }] });
     expect(c.wasm.status).toBe('fail');
   });
 });
