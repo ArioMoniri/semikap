@@ -51,7 +51,7 @@ The example models only mark bright areas. They are for trying the app, not clin
 | **Review** | View CT and MR in the OHIF viewer and slides in OpenSeadragon. Run your models, segment with Segment Anything (SAM 2.1, MedSAM), correct by hand, and export NIfTI or DICOM-SEG with label volumes. Open public studies from the NCI Imaging Data Commons. |
 | **Evaluate** | Compare models on the same cases: Dice, HD95, AUC, FROC and more; paired t-tests, equivalence and non-inferiority, bootstrap; ranking many models at once; readers vs AI; frozen, reproducible reports. |
 | **Monitor** | Follow a deployed model over time against the radiologist's read: agreement, input drift, stop rules with an audit log, and subgroups. Records follow the ACR Assess-AI format. |
-| **Library** | Keep your models, datasets and label lists, plus embedding and small vision-language models (DINOv2, RAD-DINO, BiomedCLIP, JEPA, SmolVLM, Florence-2). |
+| **Library** | Keep your models, datasets and label lists. Download a ready-made nnU-Net liver model (one fold or a 5-fold ensemble) and two public liver CT datasets, and run your models over them in one batch. Embedding and small vision-language models (DINOv2, RAD-DINO, BiomedCLIP, JEPA, SmolVLM, Florence-2) run here too. |
 
 Press **Ctrl K** (**Cmd K** on a Mac) to find any page or task. The full tour, with
 screenshots, is in [docs/FEATURES.md](docs/FEATURES.md).

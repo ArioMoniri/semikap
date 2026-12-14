@@ -6,6 +6,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.18.0] — Model catalogue, public datasets and batch runs, native desktop runtime
+
+This release brings back the 0.16.x model catalogue, the public liver CT datasets with batch runs
+on them, and native ONNX Runtime in the desktop app. TAMIAS is a research tool, not a medical
+device.
+
+### Before you update
+
+- **From 0.17.0:** nothing to do. Your profiles, models and results stay.
+- **From 0.16.x:** the desktop app's storage starts empty when you leave 0.16.x. Before updating,
+  open 0.16.2, open **Benchmark** and under **Comparison** press **JSON**; after updating, add that
+  file in **Evaluate › Many models**. The 0.17.0 release notes have the details.
+- Installs from `.deb`, `.rpm` or `.msi` do not update themselves: download the new installer.
+
 ### Added
 
 - **Desktop app: segmentation models run with native ONNX Runtime (#192).** Ported from 0.16.2.
@@ -45,6 +59,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   1 = liver, 2 = tumour, and the grid says so). A stopped run keeps only the cases it finished, and
   a case whose reference has no liver is not scored. The app's network allow-list gains this one bucket
   (idc-open-data.s3.amazonaws.com). Nothing is uploaded and no patient id is kept.
+
+### Fixed
+
+- **Segment › Propagate to neighbours** fits the side panel: "Whole volume" no longer runs past
+  the panel's edge and covers the "±15 slices" button.
+- **Library, Evaluate and Monitor on a narrow window.** Below 1024 px wide (a tablet, or a phone
+  held upright) the section list is now a row on top, the page has the full width and Details
+  comes under it. Before, the two side columns left the page about 70 px on a phone and covered
+  its buttons.
+
+### Still not back from 0.16.x
+
+- The LightningMedSeg3D models in the catalogue (their code licence is being checked), and
+  pointing the catalogue at your own Hugging Face mirror.
+- The MSD Task03 Liver and BTCV datasets (one needs a host the app does not allow, the other a
+  data-use agreement).
+- Import from a Zenodo record, a local DICOM CT + DICOM-SEG folder or an IDC CT/SEG pair.
+- For developers: the headless benchmark runner and the model export workflows.
 
 ## [0.17.0] — New viewer, Evaluate and Monitor workspaces; desktop storage starts empty
 
