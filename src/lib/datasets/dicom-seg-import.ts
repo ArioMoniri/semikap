@@ -131,8 +131,18 @@ export interface OpenSeriesIds {
  * With `target` (the open series' grid) the mask is on that grid; without,
  * on the SEG's own grid. Throws with one plain sentence when it cannot.
  * `note` says what had to be worked out (slice step, overlaps, unchecked UIDs).
+ *
+ * `relabel` gives each segment, by number and SegmentLabel, the label it is
+ * read as instead of its number (0 leaves it out); where two segments claim
+ * a voxel the higher label is kept. The catalogue reads its datasets' SEGs
+ * this way (src/lib/catalogue/case-loader.ts).
  */
-export function readDicomSeg(bytes: Uint8Array, target?: VolumeGeometry, open?: OpenSeriesIds): DicomSegReference {
+export function readDicomSeg(
+  bytes: Uint8Array,
+  target?: VolumeGeometry,
+  open?: OpenSeriesIds,
+  relabel?: (segment: number, name: string) => number
+): DicomSegReference {
   if (isDeflated(bytes)) throw new Error(DEFLATED);
   let ds: Record<string, unknown>;
   let transferSyntax: string;
@@ -189,7 +199,9 @@ export function readDicomSeg(bytes: Uint8Array, target?: VolumeGeometry, open?: 
   });
   const { geometry, z } = stack;
 
-  const frames: SegFrame[] = segments.map((segment, f) => ({ segment, z: z[f]! }));
+  const segmentNames = namesOf(ds);
+  const as = (segment: number) => (relabel ? relabel(segment, segmentNames[segment] ?? '') : segment);
+  const frames: SegFrame[] = segments.map((segment, f) => ({ segment: kind === 'LABELMAP' ? segment : as(segment), z: z[f]! }));
   const own = reconstructSegVolume({
     rows,
     columns,
@@ -200,7 +212,11 @@ export function readDicomSeg(bytes: Uint8Array, target?: VolumeGeometry, open?: 
     pixelData,
     frames,
   });
-  const segmentNames = namesOf(ds);
+  if (relabel && kind === 'LABELMAP') {
+    const lut = new Uint8Array(256);
+    for (let v = 1; v < 256; v++) lut[v] = as(v);
+    for (let i = 0; i < own.mask.length; i++) own.mask[i] = lut[own.mask[i]!]!;
+  }
   const overlaps = overlapNote(own.mask, own.overlaps);
   let out = own.mask;
   let outside = '';

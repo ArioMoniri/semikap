@@ -35,18 +35,20 @@ import { AGE_CAP_YEARS, clearDicomDataset, dicomManifestToCsv, loadDicomDataset,
 import { computeDatasetLockV2 } from './lock';
 import { count } from '../ui/format';
 import { parseDatasetManifest, type CaseManifest, type DatasetManifest, type DeidentificationStatus } from './manifest';
+import { catalogueCaseId, REFERENCE_LABELS, type CatalogueDataset } from '../catalogue/datasets';
 
 const KEY = 'tamias.data.datasets.v1';
 
 /** Fired on `globalThis` after a profile's datasets change. */
 export const DATASETS_EVENT = 'tamias:datasets';
 
-export type DatasetSource = 'dicom-folder' | 'manifest' | 'example';
+export type DatasetSource = 'dicom-folder' | 'manifest' | 'example' | 'catalogue';
 
 export const SOURCE_LABELS: Record<DatasetSource, string> = {
   'dicom-folder': 'DICOM folder',
   manifest: 'Manifest file',
   example: 'Example',
+  catalogue: 'Public dataset',
 };
 
 /** One saved state of a dataset. Never changed once saved. */
@@ -81,6 +83,8 @@ export interface DatasetEntry {
   history: DatasetEvent[];
   /** The dataset moved from Evaluate › Analysis. */
   fromEvaluate?: true;
+  /** A public dataset of the catalogue (lib/catalogue/datasets.ts): its id there. */
+  catalogue?: string;
 }
 
 interface DatasetsRecord {
@@ -301,7 +305,8 @@ async function addEntry(
   name: string,
   source: DatasetSource,
   version: DatasetVersion,
-  deps: DatasetDeps
+  deps: DatasetDeps,
+  extra: Pick<DatasetEntry, 'catalogue'> = {}
 ): Promise<DatasetEntry> {
   let added: DatasetEntry | null = null;
   await change(profileId, deps, (list) => {
@@ -315,6 +320,7 @@ async function addEntry(
       updatedAt: at,
       versions: [named(version, n)],
       history: [{ at, what: 'added', version: version.id }],
+      ...extra,
     };
     return [...list, added];
   });
@@ -401,6 +407,45 @@ export async function addExampleDataset(profileId: string, deps: DatasetDeps = {
     ],
   };
   return addEntry(profileId, EXAMPLE_DATASET_NAME, 'example', await versionOf(manifest, nowOf(deps)), deps);
+}
+
+/**
+ * A public dataset of the catalogue (lib/catalogue/datasets.ts) as a Library
+ * dataset: its numbered cases, each with its reference (1 liver, 2 liver
+ * tumour). Nothing is downloaded until models run on it. Its case ids are the
+ * catalogue's, not pseudonyms: they name no patient, and a run's records
+ * carry the same ones. Adding it again keeps the one already there; a name
+ * taken by another dataset gets a number.
+ */
+export async function addCatalogueDataset(
+  profileId: string,
+  d: Pick<CatalogueDataset, 'id' | 'name' | 'modality' | 'cases'>,
+  deps: DatasetDeps = {}
+): Promise<DatasetEntry> {
+  const list = await listDatasets(profileId, deps);
+  const existing = list.find((e) => e.source === 'catalogue' && e.catalogue === d.id);
+  if (existing) return existing;
+  let name = d.name;
+  for (let i = 2; list.some((e) => e.name.toLowerCase() === name.toLowerCase()); i++) name = `${d.name} ${i}`;
+  const manifest: DatasetManifest = {
+    schema: 'tamias.dataset.v1',
+    name,
+    task: 'segmentation',
+    labels: { ...REFERENCE_LABELS },
+    cases: d.cases.map((c) => {
+      const caseId = catalogueCaseId(d, c.index);
+      return {
+        caseId,
+        imageName: caseId,
+        referenceLabelName: `${caseId} reference`,
+        groundTruthAvailable: true,
+        modality: d.modality,
+        bodyPart: 'ABDOMEN',
+        deidentification: { status: 'de-identified', method: 'TCIA', identifyingFields: [] },
+      };
+    }),
+  };
+  return addEntry(profileId, name, 'catalogue', await versionOf(manifest, nowOf(deps)), deps, { catalogue: d.id });
 }
 
 export async function renameDataset(profileId: string, id: string, name: string, deps: DatasetDeps = {}): Promise<void> {

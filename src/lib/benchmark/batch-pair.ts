@@ -63,7 +63,8 @@ import { watchWorker } from '../diagnostics/crash-log';
 import { useBenchmarkStore } from '../state/benchmarkStore';
 import { modelRunIdentity, modelRunInputs, type RunIdentity } from '../inference/run-inputs';
 
-interface LoadedModel {
+/** A Library model loaded for a batch run (here and the catalogue's, lib/catalogue/batch.ts). */
+export interface LoadedModel {
   hash: string;
   name: string;
   version: string;
@@ -119,13 +120,19 @@ const REFERENCE_OFF_GRID =
 /**
  * A reference mask file read as Score cases reads one (BenchmarkWorkspace
  * onImportReferenceFile: through its affine, values rounded to labels), on
- * the image's own grid.
+ * the image's own grid. Catalogue runs read imported prediction masks this
+ * way too, with their own off-grid message.
  */
-async function referenceOnImageGrid(name: string, bytes: Uint8Array, image: Pick<ScalarVolume, 'dims' | 'affineRas'>): Promise<Uint8Array> {
+export async function referenceOnImageGrid(
+  name: string,
+  bytes: Uint8Array,
+  image: Pick<ScalarVolume, 'dims' | 'affineRas'>,
+  offGrid = REFERENCE_OFF_GRID
+): Promise<Uint8Array> {
   const src = await readVolumeFile(name, bytes);
   const labels = new Uint8Array(src.voxels.length);
   for (let i = 0; i < labels.length; i++) labels[i] = Math.min(255, Math.max(0, Math.round(src.voxels[i] as number)));
-  return onImageGrid(labels, src, image, REFERENCE_OFF_GRID);
+  return onImageGrid(labels, src, image, offGrid);
 }
 
 /**
@@ -176,7 +183,7 @@ async function runOnImage(
 }
 
 /** Run one inference on an already-decoded image; returns the mask on the image's grid. Every run, failed or not, goes to the runtime log. */
-async function infer(
+export async function inferOnImage(
   api: InferenceApi,
   image: ScalarVolume,
   model: LoadedModel,
@@ -205,6 +212,19 @@ async function infer(
     });
     throw e;
   }
+}
+
+/** What a batch record keeps of a run's times. */
+export function recordRuntime(res: { provider: string; elapsedMs: number; timings: RuntimeTimings }): BenchmarkRecord['runtime'] {
+  return {
+    provider: res.provider,
+    inferMs: res.timings.inferMs ?? res.elapsedMs,
+    totalMs: res.timings.totalMs,
+    ...(res.timings.readMs !== undefined ? { readMs: res.timings.readMs } : {}),
+    ...(res.timings.loadMs !== undefined ? { loadMs: res.timings.loadMs } : {}),
+    ...(res.timings.preprocessMs !== undefined ? { preprocessMs: res.timings.preprocessMs } : {}),
+    ...(res.timings.postprocessMs !== undefined ? { postprocessMs: res.timings.postprocessMs } : {}),
+  };
 }
 
 /**
@@ -276,7 +296,7 @@ function profileManifest(profileId: string, hash: string, sidecar: ModelManifest
  * One model of the pair, ready to run: through the Library's loader when given
  * (loaded, missing or confirm), else from the cache with the profile's manifest.
  */
-async function pairModel(
+export async function loadBatchModel(
   profileId: string,
   hash: string,
   load: ModelPairRun['loadModel']
@@ -410,8 +430,8 @@ export async function runModelPair(opts: ModelPairRun): Promise<ModelPairResult>
   try {
     // Both models and their mappings are checked before any case runs.
     const list = opts.labelList ?? null;
-    const a = await withSavedMapping(profileId, await pairModel(profileId, modelAEntry.hash, opts.loadModel), list);
-    const b = await withSavedMapping(profileId, await pairModel(profileId, modelBEntry.hash, opts.loadModel), list);
+    const a = await withSavedMapping(profileId, await loadBatchModel(profileId, modelAEntry.hash, opts.loadModel), list);
+    const b = await withSavedMapping(profileId, await loadBatchModel(profileId, modelBEntry.hash, opts.loadModel), list);
     const mA = a.model;
     const mB = b.model;
     const notes = [a.note, b.note].filter((n): n is string => !!n);
@@ -431,8 +451,8 @@ export async function runModelPair(opts: ModelPairRun): Promise<ModelPairResult>
       }
       const log = { profileId, backend, readMs: performance.now() - tRead };
 
-      const rA = await infer(api, vol, mA, log);
-      const rB = await infer(api, vol, mB, log);
+      const rA = await inferOnImage(api, vol, mA, log);
+      const rB = await inferOnImage(api, vol, mB, log);
 
       // Model-vs-model difference on the shared source grid.
       const d = diffVolume(rA.mask, rB.mask);
@@ -469,15 +489,7 @@ export async function runModelPair(opts: ModelPairRun): Promise<ModelPairResult>
               // The same identity the runtime log gives (`infer`): an ensemble under its run identity.
               model: model.ref,
               case: { caseId: bc.caseId, imageName: bc.imageName, referenceName: bc.referenceName },
-              runtime: {
-                provider: res.provider,
-                inferMs: res.timings.inferMs ?? res.elapsedMs,
-                totalMs: res.timings.totalMs,
-                ...(res.timings.readMs !== undefined ? { readMs: res.timings.readMs } : {}),
-                ...(res.timings.loadMs !== undefined ? { loadMs: res.timings.loadMs } : {}),
-                ...(res.timings.preprocessMs !== undefined ? { preprocessMs: res.timings.preprocessMs } : {}),
-                ...(res.timings.postprocessMs !== undefined ? { postprocessMs: res.timings.postprocessMs } : {}),
-              },
+              runtime: recordRuntime(res),
               segmentation: m.perLabel,
               // Scored under the list, as Score cases stamps it; under a mapping the record says which.
               ...labelListStamp(list),
