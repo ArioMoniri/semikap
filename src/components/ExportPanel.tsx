@@ -39,6 +39,7 @@ import { InlineMessage, Section } from './ui/Panel';
 import { Term } from './ui/Term';
 import { Table, THead, Td, Th, Tr } from './ui/Table';
 import { Button } from './ui/Button';
+import { providerLabel } from '../lib/inference/where-models-run';
 
 const KNOWN_EXT = /\.(nii\.gz|nii|nrrd|dcm|dicom)$/i;
 
@@ -510,7 +511,7 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
         <Section title="Result">
           {isExampleStudy(volume) && <p className="text-body-sm font-medium text-fg">Example result. Not a clinical model.</p>}
           <p className="text-body-sm text-muted">
-            Finished in {(result.elapsedMs / 1000).toFixed(1)} s{runMeta ? ` on ${runMeta.provider.toUpperCase()}` : ''}.
+            Finished in {(result.elapsedMs / 1000).toFixed(1)} s{runMeta ? ` on ${providerLabel(runMeta.provider)}` : ''}.
           </p>
           {isExampleStudy(volume) && onOpenAnotherExample && (
             <Button size="sm" onClick={onOpenAnotherExample}>

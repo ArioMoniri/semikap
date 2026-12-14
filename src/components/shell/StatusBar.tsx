@@ -8,6 +8,7 @@ import { useOnline } from '../../lib/ui/useOnline';
 import { useNotices } from '../../lib/ui/notice-store';
 import type { BackendInfo } from '../../types';
 import { PRIVACY_NOTE } from '../../lib/ui/privacy';
+import { segmentationRuntime } from '../../lib/inference/where-models-run';
 import { TimeLeftTracker } from '../../lib/ui/time-left';
 import { StatusDot } from '../ui/Tag';
 import { cn } from '../../lib/ui/cn';
@@ -108,7 +109,8 @@ function useTimeLeft(): string | null {
 
 
 /**
- * 24px status bar (spec 3.2): where models run, the running job, then every
+ * 24px status bar (spec 3.2): where models run (and, in the desktop app, whether
+ * segmentation models run with native ONNX Runtime), the running job, then every
  * notice the app has (messages, problems, a waiting update, offline use; see
  * StatusNotices), the research-use notice, network state, active profile and
  * version. It replaces the GPU card, the No-upload badge, the header badges
@@ -116,6 +118,10 @@ function useTimeLeft(): string | null {
  */
 export function StatusBar() {
   const backend = useAppStore((s) => s.backend);
+  const nativeOrt = useAppStore((s) => s.nativeOrt);
+  const runMeta = useAppStore((s) => s.runMeta);
+  // Desktop app: where segmentation models run (native ONNX Runtime, or the web view and why).
+  const segmentation = segmentationRuntime(nativeOrt, runMeta);
   const progress = useAppStore((s) => s.progress);
   const profileId = useBenchmarkStore((s) => s.currentProfileId);
   const online = useOnline();
@@ -142,6 +148,13 @@ export function StatusBar() {
         <Where backend={backend} threads={threads} />
       ) : (
         <Item>Checking compute backend</Item>
+      )}
+      {segmentation && (
+        <Item title={segmentation.title}>
+          <StatusDot status={segmentation.status} className="min-w-0">
+            <span className="truncate">{segmentation.label}</span>
+          </StatusDot>
+        </Item>
       )}
       {progress.active && (
         // The percentage first, and never cut: only the stage gives way (N4).

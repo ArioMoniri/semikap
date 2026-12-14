@@ -35,7 +35,7 @@ export interface InferenceApi {
   run(
     inputs: InferenceInputs,
     onProgress: (e: InferenceProgressEvent) => void
-  ): Promise<RunResult & { provider: Provider; attempted: Provider[]; timings: WorkerTimings }>;
+  ): Promise<RunResult & { provider: Provider; attempted: Provider[]; nativeError?: string; timings: WorkerTimings }>;
 }
 
 const api: InferenceApi = {
@@ -52,9 +52,12 @@ const api: InferenceApi = {
 
     const tPre = performance.now();
     onProgress({ stage: 'inference', fraction: 0, message: 'Loading model…' });
-    const { session, provider, attempted } = await createSession(
+    // In the desktop app the model runs in the app's own process (native ONNX Runtime)
+    // when that loads; otherwise, and in a browser, in onnxruntime-web as before.
+    const { session, provider, attempted, nativeError } = await createSession(
       inputs.modelBytes,
-      inputs.manifest.preferredEP ?? 'auto'
+      inputs.manifest.preferredEP ?? 'auto',
+      { native: true }
     );
     const tLoad = performance.now();
 
@@ -149,6 +152,7 @@ const api: InferenceApi = {
       elapsedMs,
       provider,
       attempted,
+      ...(nativeError ? { nativeError } : {}),
       timings: { preprocessMs: tPre - t0, loadMs: tLoad - tPre, inferMs: tInfer - tLoad, postprocessMs: tEnd - tInfer },
     };
   },

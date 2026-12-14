@@ -6,6 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- **Desktop app: segmentation models run with native ONNX Runtime (#192).** Ported from 0.16.2.
+  In the desktop app, Review › Run and Library › Label a folder send each sliding-window tile to
+  ONNX Runtime 1.22 in the app's own process instead of onnxruntime-web in the web view, so 3-D
+  models no longer fill the Linux web view's memory. The sliding window is the same code, and the
+  masks are the same as the browser's, voxel for voxel, on the repo's real CT images. If the
+  runtime does not load, or cannot load a model, the model runs in the web view as before; the
+  status bar says where segmentation models run and why. The browser and the PWA are unchanged.
+  ONNX Runtime is built into the app (nothing is downloaded) and its licence notices ship with it.
+  Models whose weights point at other files (ONNX external data) are refused by the native runtime
+  before it loads them, so a model cannot make the app read a file from disk.
+
 ## [0.17.0] — New viewer, Evaluate and Monitor workspaces; desktop storage starts empty
 
 This release is built from the current line of TAMIAS. It replaces the viewer and most of the

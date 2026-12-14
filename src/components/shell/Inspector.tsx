@@ -4,6 +4,7 @@ import { useBenchmarkStore } from '../../lib/state/benchmarkStore';
 import { CollapsibleSection } from '../ui/Collapsible';
 import { KeyValue, PanelHeader } from '../ui/Panel';
 import { MeasurementsList } from '../review/MeasurementsList';
+import { providerLabel } from '../../lib/inference/where-models-run';
 
 /** Right-hand detail panel (spec 3.2), 320px. */
 export function InspectorFrame({ children, label = 'Details' }: { children: ReactNode; label?: string }) {
@@ -74,7 +75,7 @@ export function RadiologyInspector() {
         {result ? (
           <KeyValue
             rows={[
-              ['Backend', runMeta?.provider?.toUpperCase() ?? 'Unknown'],
+              ['Backend', runMeta ? providerLabel(runMeta.provider) : 'Unknown'],
               ['Time', `${(result.elapsedMs / 1000).toFixed(1)} s`],
               ...Object.entries(result.labelCounts)
                 .filter(([k]) => k !== '0')

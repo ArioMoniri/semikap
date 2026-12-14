@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type { RuntimeTimings } from '../benchmark/runtime-log';
+import type { NativeOrtStatus } from '../inference/native-backend';
 import type {
   BackendInfo,
   Bytes,
@@ -49,10 +50,12 @@ export interface ProgressState {
 }
 
 export interface RunMeta {
-  /** Resolved EP. */
-  provider: 'webgpu' | 'webnn' | 'wasm';
+  /** Resolved EP: `native` is ONNX Runtime in the desktop app's own process. */
+  provider: 'webgpu' | 'webnn' | 'wasm' | 'native';
   /** EPs attempted, in order. */
   attempted: string[];
+  /** Why the native runtime was tried and not used for this run. */
+  nativeError?: string;
   /** ISO timestamp the run started. */
   startedAt: string;
   /** Time per stage of the run (absent before the run finishes). */
@@ -62,6 +65,10 @@ export interface RunMeta {
 interface AppState {
   backend: BackendInfo | null;
   setBackend(b: BackendInfo): void;
+
+  /** Desktop app only: whether native ONNX Runtime loaded (null in a browser). */
+  nativeOrt: NativeOrtStatus | null;
+  setNativeOrt(s: NativeOrtStatus): void;
 
   volume: VolumeRecord | null;
   setVolume(v: VolumeRecord | null): void;
@@ -277,6 +284,9 @@ function rememberDropped(e: AppError): void {
 export const useAppStore = create<AppState>((set) => ({
   backend: null,
   setBackend: (b) => set({ backend: b }),
+
+  nativeOrt: null,
+  setNativeOrt: (s) => set({ nativeOrt: s }),
 
   volume: null,
   setVolume: (v) => {

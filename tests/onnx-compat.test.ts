@@ -69,6 +69,14 @@ describe('validateOnnx: graph details for the runtime check', () => {
     expect(validateOnnx(fixture('seg3d_fp16.onnx')).conv3d).toBe(true);
   });
 
+  it('flags data_location read as the whole varint, as protobuf and the Rust check do (2^32 + 1 is EXTERNAL)', () => {
+    expect(validateOnnx(fixture('native_dl_bigvarint.onnx')).externalData).toBe(true);
+  });
+
+  it('flags external data in any graph field, not only the last (protobuf merges repeated graph fields)', () => {
+    expect(validateOnnx(fixture('native_graph_twice.onnx')).externalData).toBe(true);
+  });
+
   it('does not count initializers listed as graph inputs (IR < 4 style) as real inputs', () => {
     // threshold_seg.onnx has one real input; its consumers are what the graph does first.
     const v = validateOnnx(new Uint8Array(readFileSync('examples/threshold_seg.onnx')));

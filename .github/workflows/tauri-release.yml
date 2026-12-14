@@ -284,9 +284,11 @@ jobs:
           # on: the .app.tar.gz / AppImage / setup.exe bundles get their
           # .sig files for latest.json (the build fails if the key is
           # missing, which is what a release wants).
-          # Issue #192: the native-runtime slice appends
-          # `--features custom-protocol,ort-static -- --no-default-features` here.
-          args: --target ${{ matrix.target }} --config src-tauri/tauri.updater.conf.json
+          # ort-static: link ONNX Runtime 1.22 into the app (pyke's prebuilt
+          # library, fetched by ort-sys at build time; the installed app never
+          # downloads it). The default ort-dynamic feature is for dev builds.
+          # desktop-build-check.yml builds with the same features.
+          args: --target ${{ matrix.target }} --config src-tauri/tauri.updater.conf.json --features custom-protocol,ort-static -- --no-default-features
 
   # Republish each platform-specific bundle under a stable, version-less alias
   # so the README download buttons always point at
