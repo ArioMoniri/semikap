@@ -1204,53 +1204,7 @@ function ReadyView(props: {
                   <XIcon className="h-3.5 w-3.5" /> Cancel
                 </Button>
               </div>
-              {/* Phase D — cross-slice propagation. SAM is 2D by
-                  design — encodes one slice at a time. To get a
-                  full-volume mask, commit a slice and propagate
-                  outward; each neighbour reuses the prior mask's
-                  bbox as its box prompt. v0.8.12 — added an
-                  explainer + a "Whole volume" button that
-                  propagates ±N where N covers the entire Z range
-                  (capped at 200 slices to keep the UI responsive). */}
-              <div className="space-y-1.5 border-t border-line pt-1.5">
-                <div className="text-caption font-medium text-success">
-                  Propagate to neighbours
-                </div>
-                <div className="text-caption text-success">
-                  SAM is 2D — encodes one slice. Propagate to grow the
-                  mask through neighbouring slices of the same plane; each
-                  new slice reuses the prior mask&apos;s bbox as a prompt.
-                </div>
-                <div className="grid grid-cols-3 gap-1.5">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => onPropagate(5)}
-                    className="gap-1.5"
-                    title="Encode ±5 neighbour slices (~10 total)"
-                  >
-                    <Sparkles className="h-3.5 w-3.5" /> ±5
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => onPropagate(15)}
-                    className="gap-1.5"
-                    title="Encode ±15 neighbour slices (~30 total)"
-                  >
-                    <Sparkles className="h-3.5 w-3.5" /> ±15
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ink"
-                    onClick={() => onPropagate(200)}
-                    className="gap-1.5"
-                    title="Encode every slice along the plane normal (capped at ±200; ~400 total). Stops automatically when the mask becomes empty."
-                  >
-                    <Sparkles className="h-3.5 w-3.5" /> Whole volume
-                  </Button>
-                </div>
-              </div>
+              <PropagateControls onPropagate={onPropagate} />
             </div>
           )}
         </>
@@ -1265,6 +1219,56 @@ function ReadyView(props: {
  * propagation loop to feed the prior-slice mask into the next slice's
  * decoder as a box prompt.
  */
+
+/**
+ * Cross-slice propagation. SAM is 2D: it encodes one slice at a time, so a
+ * full-volume mask comes from committing a slice and growing it outward;
+ * each neighbour reuses the prior mask's bounding box as its box prompt.
+ * "Whole volume" propagates far enough to cover the Z range (capped at ±200
+ * slices to keep the UI responsive). The two small steps share a row and
+ * "Whole volume" has its own, so nothing runs past the narrow sidebar.
+ */
+export function PropagateControls({ onPropagate }: { onPropagate: (radius: number) => void }) {
+  return (
+    <div className="space-y-1.5 border-t border-line pt-1.5">
+      <div className="text-caption font-medium">Propagate to neighbours</div>
+      <div className="text-caption text-muted">
+        SAM works on one slice at a time. Propagate grows the mask through the neighbouring
+        slices of this plane, using each new slice&apos;s mask outline as the next prompt.
+      </div>
+      <div className="grid grid-cols-2 gap-1.5">
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => onPropagate(5)}
+          className="min-w-0 gap-1.5"
+          title="Encode 5 slices on each side (about 10 in total)"
+        >
+          <Sparkles className="h-3.5 w-3.5 shrink-0" /> ±5 slices
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => onPropagate(15)}
+          className="min-w-0 gap-1.5"
+          title="Encode 15 slices on each side (about 30 in total)"
+        >
+          <Sparkles className="h-3.5 w-3.5 shrink-0" /> ±15 slices
+        </Button>
+        <Button
+          size="sm"
+          variant="ink"
+          onClick={() => onPropagate(200)}
+          className="col-span-2 min-w-0 gap-1.5"
+          title="Encode every slice of this plane (at most 200 on each side). Stops by itself when the mask becomes empty."
+        >
+          <Sparkles className="h-3.5 w-3.5 shrink-0" /> Whole volume
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 function bboxOfMask(
   mask: Uint8Array,
   width: number,
