@@ -43,6 +43,7 @@ import { recordModelKey } from '../eval/compare-records';
 import { friedmanOmnibus, nemenyiCriticalDifference, pairwiseWilcoxonHolm } from '../stats/multi-model';
 import { dotStripTable, heatGridTable, quantile, type AxisScale, type ChartTable, type DotStripRow, type DotStripTitles, type HeatGridData } from '../plots/kit';
 import { count } from '../ui/format';
+import { maxOf, minOf } from '../stats/extent';
 
 /* ------------------------------------------------------------------ */
 /* Figure specs                                                        */
@@ -510,7 +511,7 @@ function detailsOf(s: Scope, dataset: string, metric: SegMetricKey): FigureSpec[
   if (pa) {
     const maxN = Math.max(50, Math.min(1000, n * 4));
     const curve = pa.curve.filter((c) => c.n <= maxN && Number.isFinite(c.mdd));
-    const yMax = Math.max(...curve.map((c) => c.hi).filter(Number.isFinite), pa.mddAtN || 0) * 1.05 || 1;
+    const yMax = Math.max(maxOf(curve.map((c) => c.hi).filter(Number.isFinite)), pa.mddAtN || 0) * 1.05 || 1;
     const series = [
       { label: 'Median pair', points: curve.map((c) => ({ x: c.n, y: c.mdd })), color: 1 as const },
       { label: 'Quartiles of the pairs', points: curve.map((c) => ({ x: c.n, y: c.lo })), color: 'ref' as const, dash: true },
@@ -730,8 +731,8 @@ function manuscriptOf(s: Scope, all: readonly BenchmarkRecord[], metric: SegMetr
     const columns = ['raw', ...b.variants];
     const rows = b.rows.map((r) => [r.raw, ...b.variants.map((v) => r.variants.find((x) => x.variant === v)?.median ?? null)]);
     const flat = rows.flat().filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
-    const lo = Math.min(...flat);
-    const hi = Math.max(...flat);
+    const lo = minOf(flat);
+    const hi = maxOf(flat);
     const data: HeatGridData = {
       rows: b.rows.map((r) => label(r.model)),
       columns,

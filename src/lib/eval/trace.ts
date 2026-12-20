@@ -22,6 +22,7 @@
 
 import { thresholdScorer, type ThresholdWeight } from './decision';
 import type { AcceptableRegion, AcquisitionOption, StepOutput, Trace, TraceStep } from './trace-schema';
+import { maxOf, minOf } from '../stats/extent';
 
 // --- Step losses ------------------------------------------------------------
 
@@ -121,8 +122,8 @@ function gradeAcquisition(step: TraceStep): AcquisitionGrade | null {
     voi[o.id] = valueOfInformation(step.prior, o, { threshold: step.threshold, kappa: step.kappa ?? 0 });
   }
   const vals = Object.values(voi);
-  const max = Math.max(...vals);
-  const min = Math.min(...vals);
+  const max = maxOf(vals);
+  const min = minOf(vals);
   const bestOption = Object.keys(voi).find((k) => voi[k] === max)!;
   const chosen = voi[String(step.output)];
   if (chosen === undefined) {

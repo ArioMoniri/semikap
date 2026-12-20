@@ -31,6 +31,7 @@ import {
   type WorkspaceId,
 } from './workspace';
 import type { SettingsPlace } from './settings-pages';
+import { maxOf } from '../stats/extent';
 
 // ---------------------------------------------------------------- titles
 
@@ -1314,7 +1315,7 @@ export function searchCommands(
       .filter(inFilter)
       .map((command) => ({ command, score: scoreCommand(command, query) }))
       .filter((h) => h.score >= MIN_SCORE);
-    const top = Math.max(0, ...hits.map((h) => h.score));
+    const top = Math.max(0, maxOf(hits.map((h) => h.score)));
     hits = hits.filter((h) => h.score >= top * RELATIVE_CUT);
   }
   const groups: CommandResultGroup[] = [];

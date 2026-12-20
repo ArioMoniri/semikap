@@ -20,6 +20,7 @@ import { exportDeidentificationMethod, exportStudyDate, summarizeDicomManifest }
 import type { DatasetLockV2 } from '../datasets/lock';
 import type { ModelRecord } from '../registry/model-record';
 import { pushTo } from '../collections/group';
+import { maxOf, minOf } from '../stats/extent';
 
 export type ClaimStatus = 'filled' | 'partial' | 'authors';
 
@@ -51,7 +52,7 @@ const tally = (rec: Record<string, number>): string =>
     .map(([k, n]) => `${k} ${n}`)
     .join(', ');
 
-const range = (xs: number[]): string => (xs.length ? `${Math.min(...xs)} to ${Math.max(...xs)}` : '');
+const range = (xs: number[]): string => (xs.length ? `${minOf(xs)} to ${maxOf(xs)}` : '');
 
 function fmt(n: number, d = 3): string {
   return Number.isFinite(n) ? n.toFixed(d) : 'n/a';

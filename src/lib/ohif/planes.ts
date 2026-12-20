@@ -12,6 +12,7 @@ import type { SamPrompt, SamPromptAxis } from '../sam/types';
 import type { VoxelPrompt } from './bridge-core';
 import { worldToVoxel } from './bridge-core';
 import type { Vec3, VolumeGeometry } from './geometry';
+import { maxOf, minOf } from '../stats/extent';
 
 /** Voxel axis normal to the plane (0 = i / columns, 1 = j / rows, 2 = k / slices). */
 export type VoxelAxis = 0 | 1 | 2;
@@ -51,7 +52,7 @@ export function normalAxis(g: VolumeGeometry, viewPlaneNormal: readonly number[]
   if (best < ALIGNED) return null;
   // Patient-space name: LPS x → sagittal, y → coronal, z → axial.
   const ax = [Math.abs(n[0]!), Math.abs(n[1]!), Math.abs(n[2]!)];
-  const major = ax.indexOf(Math.max(...ax));
+  const major = ax.indexOf(maxOf(ax));
   return { axis, orientation: major === 0 ? 'sagittal' : major === 1 ? 'coronal' : 'axial' };
 }
 
@@ -366,7 +367,7 @@ export function samPromptsForPlane(prompts: VoxelPrompt[], plane: ViewPlane): Sa
       const vs = pts.map((q) => q[v]);
       out.push({
         kind: 'box',
-        xyxy: [Math.round(Math.min(...us)), Math.round(Math.min(...vs)), Math.round(Math.max(...us)), Math.round(Math.max(...vs))],
+        xyxy: [Math.round(minOf(us)), Math.round(minOf(vs)), Math.round(maxOf(us)), Math.round(maxOf(vs))],
         axis: plane.orientation,
       });
     }
