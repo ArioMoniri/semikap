@@ -2224,34 +2224,35 @@ export class OhifBridge {
    * mounted with its data, frame by frame for up to two seconds: as soon as
    * the pane's marker overlay is there without letters, the camera is set
    * to itself (the picture does not move), again every few frames until the
-   * letters show. Once per viewport and series. Stack viewports get their
-   * camera event as they open.
+   * letters show. On every mount (a second MPR mounts its panes again), one
+   * look at a time per viewport. Stack viewports get their camera event as
+   * they open. Followed per viewer document: keyed on its services, which a
+   * reload of the frame replaces while the frame's window stays.
    */
   private showMarkersOnMount(w: OhifWindowLike): void {
     const cvs = w.services?.cornerstoneViewportService;
     const event = cvs?.EVENTS?.VIEWPORT_DATA_CHANGED;
-    if (!cvs?.subscribe || !event || this.markersWatched.has(w)) return;
-    this.markersWatched.add(w);
-    const done = new Set<string>();
+    if (!cvs?.subscribe || !event || this.markersWatched.has(cvs)) return;
+    this.markersWatched.add(cvs);
+    /** The look under way for each viewport: a newer mount replaces it. */
+    const looking = new Map<string, object>();
     const frame = (f: () => void) => (w.requestAnimationFrame ? w.requestAnimationFrame(f) : setTimeout(f, 16));
     cvs.subscribe(event, (payload) => {
       const p = (payload ?? {}) as { viewportId?: unknown; viewportData?: { data?: unknown } };
       if (typeof p.viewportId !== 'string') return;
       const viewportId = p.viewportId;
-      const data = p.viewportData?.data;
-      const shown = (Array.isArray(data) ? data : data ? [data] : []) as Array<{ displaySetInstanceUID?: unknown }>;
-      const key = `${viewportId}|${shown.map((d) => String(d?.displaySetInstanceUID ?? '')).join(',')}`;
-      if (done.has(key)) return;
-      done.add(key);
+      const token = {};
+      looking.set(viewportId, token);
       let frames = 0;
       let wait = 0;
       const look = () => {
+        if (looking.get(viewportId) !== token) return;
         try {
           const vp = cvs.getCornerstoneViewport(viewportId);
-          if (!vp || vp.type === 'stack' || !vp.getCamera || !vp.setCamera || !vp.element?.isConnected) return;
-          const box = markerBox(vp.element);
+          if (vp?.type === 'stack') return;
+          const box = vp?.element?.isConnected ? markerBox(vp.element) : null;
           if (box?.querySelector('.orientation-marker')) return; // letters shown
-          if (box && wait-- <= 0) {
+          if (vp?.getCamera && vp.setCamera && box && wait-- <= 0) {
             vp.setCamera(vp.getCamera());
             vp.render?.();
             wait = 10;

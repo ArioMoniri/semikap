@@ -37,13 +37,16 @@ interface Win {
 const CROSSHAIRS = 'Crosshairs';
 const watched = new WeakSet<object>();
 
+/**
+ * Follow the viewer document in `w`. Keyed on its grid service: a reload of the
+ * viewer's frame keeps the frame's window but brings new services.
+ */
 export function resetToolsAfterMpr(w: object): void {
-  if (watched.has(w)) return;
   const win = w as Win;
   const grid = win.services?.viewportGridService;
   const event = grid?.EVENTS?.GRID_STATE_CHANGED;
-  if (!grid?.subscribe || !event) return;
-  watched.add(w);
+  if (!grid?.subscribe || !event || watched.has(grid)) return;
+  watched.add(grid);
   const groups = win.cornerstoneTools?.ToolGroupManager;
   let inMpr = false;
   /** The mouse tool before MPR. */

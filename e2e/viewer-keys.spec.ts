@@ -124,3 +124,22 @@ test('back from MPR to one viewport, the mouse tool is the one from before MPR a
   await run(frame, 'setToolActiveToolbar', { toolName: 'Crosshairs' });
   await expect.poll(async () => (await tools(frame)).crosshairs).toBe('Active');
 });
+
+test('after the viewer frame is reloaded, back from MPR still restores the mouse tool (#157 review)', async ({ page }) => {
+  test.setTimeout(240_000);
+  await page.goto('/#/radiology');
+  await waitForViewer(page);
+  const first = await openChestCt(page);
+  await first.evaluate(() => location.reload());
+  // The shell opens the study again in the new viewer document.
+  const frame = await ohifFrame(page);
+  await expect.poll(() => viewportInk(frame), { timeout: 90_000 }).toBeGreaterThan(2000);
+  await run(frame, 'setToolActiveToolbar', { toolName: 'Pan' });
+  await expect.poll(async () => (await tools(frame)).active).toBe('Pan');
+  await run(frame, 'setHangingProtocol', { protocolId: 'mpr' });
+  await expect.poll(async () => (await tools(frame)).viewports, { timeout: 60_000 }).toBe(3);
+  await run(frame, 'setToolActiveToolbar', { toolName: 'Crosshairs' });
+  await expect.poll(async () => (await tools(frame)).active).toBe('Crosshairs');
+  await run(frame, 'setViewportGridLayout', { numRows: 1, numCols: 1 });
+  await expect.poll(() => tools(frame), { timeout: 30_000 }).toEqual({ viewports: 1, active: 'Pan', crosshairs: 'Disabled' });
+});
