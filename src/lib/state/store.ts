@@ -93,6 +93,9 @@ interface AppState {
   /** /ohif/ could not load: offline before the viewer was ever downloaded. */
   viewerUnavailable: boolean;
   setViewerUnavailable(on: boolean): void;
+  /** The viewer did not start, after one automatic reload; "Try again" is offered (#190). */
+  viewerStartFailed: boolean;
+  setViewerStartFailed(on: boolean): void;
 
   /** OHIF segmentations (labelmaps) currently loaded, for panel pickers. */
   segmentations: SegmentationSummary[];
@@ -379,6 +382,8 @@ export const useAppStore = create<AppState>((set) => ({
   setViewerReady: (ready) => set({ viewerReady: ready }),
   viewerUnavailable: false,
   setViewerUnavailable: (on) => set({ viewerUnavailable: on }),
+  viewerStartFailed: false,
+  setViewerStartFailed: (on) => set({ viewerStartFailed: on }),
 
   segmentations: [],
   setSegmentations: (list) => set({ segmentations: list }),

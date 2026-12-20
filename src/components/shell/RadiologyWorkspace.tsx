@@ -190,6 +190,23 @@ export function RadiologyWorkspace({
     return () => document.removeEventListener('keydown', onKey);
   }, [over, closeDrawer]);
 
+  // The viewer did not start (#190): in a narrow window the drawer covers the viewer and its
+  // message, and nothing in the panel works without the viewer: close the drawer, once per
+  // failure (the first time it covers the message). Opened again by the reader, it stays open.
+  // Focus that was in it goes to Try again (below).
+  const startFailed = useAppStore((s) => s.viewerStartFailed);
+  const closedForFailure = useRef(false);
+  useEffect(() => {
+    if (!startFailed) {
+      closedForFailure.current = false;
+      return;
+    }
+    // Shown, with no drawer left over the viewer (Details, then the side panel): done for this failure.
+    if (hidden || closedForFailure.current) return;
+    if (over) closeDrawer();
+    else closedForFailure.current = true;
+  }, [startFailed, over, hidden, closeDrawer]);
+
   // A drawer opened (the rail, the Details button) takes focus, and gives it
   // back to what opened it when it closes; failing that, to the workspace.
   // Not when it is only the window or the view that changed.
@@ -213,10 +230,11 @@ export function RadiologyWorkspace({
     // Closed: focus that was in it (or on the scrim, or lost) goes back.
     const a = document.activeElement;
     if (a && a !== document.body && canFocus(a) && !main.contains(a)) return;
-    const back = canFocus(opener.current) ? opener.current : main;
+    const tryAgain = startFailed ? main.querySelector<HTMLElement>('[data-viewer-try-again]') : null;
+    const back = canFocus(tryAgain) ? tryAgain : canFocus(opener.current) ? opener.current : main;
     opener.current = null;
     back.focus({ preventScroll: true });
-  }, [over, drawers, hidden, detailsOver]);
+  }, [over, drawers, hidden, detailsOver, startFailed]);
 
   // Neither `visibility: hidden` nor `inert` on an ancestor reaches into a
   // frame's document: a script in the viewer could still take

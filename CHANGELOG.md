@@ -42,6 +42,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - A whole-volume model with more than 256 classes is refused before any mask is written, as the sliding window already did, instead of having its labels wrapped (#179).
 - Pathology: opening another slide while a whole-slide run is going stops the run, as soon as the
   new slide starts loading. Its mask, Export and Result JSON no longer appear on the new slide (#178).
+- **"Starting viewer…" no longer lasts for ever (#190).** When the viewer shows no progress for
+  45 s (time spent downloading it does not count) it is reloaded once on its own. If it still does
+  not start, the viewer says so and offers **Try again**; a study asked for meanwhile opens once the
+  viewer starts, and Run says the viewer did not start instead of waiting.
+- **A release that fails to load shows a message instead of a blank page (#185).** The page says
+  TAMIAS did not start and offers **Reload app**, which moves to a fixed version when one is
+  published. A fixed version that is already waiting takes over on its own, once. A slow but
+  working start is never replaced: if the message shows, it goes away once the app has started.
 - Settings › Storage: **Make available offline** keeps the keyboard focus when the demo list next to
   it finishes loading; Stop gets the focus once the download starts.
 

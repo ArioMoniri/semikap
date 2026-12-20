@@ -9,12 +9,26 @@ import { offlineExplanation, viewerMissingOffline, viewerReloadDelayMs, watchVie
 import { VIEWER_NOT_SAVED, VIEWER_OFFLINE_NOTE_ID } from '../lib/ui/example-copy';
 import { isTauri } from '../lib/desktop/updater';
 import { SHIPPED_EXAMPLE } from '../lib/fs/shipped-example';
+import { ViewerStart } from '../lib/ohif/viewer-start';
+import { recordCrash } from '../lib/diagnostics/crash-log';
 import { watchViewerPanels } from '../lib/ohif/viewer-panels';
 
 /** How long the viewer may take to start offline before the shell checks why. */
 const OFFLINE_START_CHECK_MS = 6_000;
 
 const VIEWER_LOAD_FAILED = 'The viewer could not load. Check the connection, then reload the page.';
+
+/**
+ * Browser tests (e2e/viewer-start.spec.ts) shorten the start's bound by setting
+ * `window.__tamiasViewerStartMs` before the page loads, so they do not have to
+ * wait 45 s or fake the page's clock (a fake clock in the viewer's document
+ * changes how it draws). Only 1–45 s is taken; nothing else reads it.
+ */
+function testStartBound(): { attemptMs?: number; tickMs?: number } {
+  const ms = typeof window === 'undefined' ? undefined : (window as { __tamiasViewerStartMs?: unknown }).__tamiasViewerStartMs;
+  if (typeof ms !== 'number' || !(ms >= 1_000 && ms <= 45_000)) return {};
+  return { attemptMs: ms, tickMs: 250 };
+}
 
 interface Props {
   /** Files dropped anywhere on the viewer, or chosen from the empty state. */
@@ -47,6 +61,11 @@ export function OhifViewer({ onFilesDropped, onOpenExample, onMoreExamples, exam
   const setViewerReady = useAppStore((s) => s.setViewerReady);
   const unavailable = useAppStore((s) => s.viewerUnavailable);
   const pushError = useAppStore((s) => s.pushError);
+  const startFailed = useAppStore((s) => s.viewerStartFailed);
+  // "Did not start" is shown instead of everything else but the offline message.
+  const showStartFailed = startFailed && !unavailable;
+  const tryAgainRef = useRef<HTMLButtonElement | null>(null);
+  const sectionRef = useRef<HTMLElement | null>(null);
   const [dragging, setDragging] = useState(false);
   const [loadKey, setLoadKey] = useState(0);
 
@@ -61,13 +80,18 @@ export function OhifViewer({ onFilesDropped, onOpenExample, onMoreExamples, exam
   const reloadTimer = useRef<number | undefined>(undefined);
   // A fresh viewer document: one whose lazily loaded parts failed offline stays broken.
   // The old document is going away: not ready until the new one is.
-  const reload = useCallback(() => {
-    window.clearTimeout(reloadTimer.current);
-    markUnavailable(false);
-    setViewerReady(false);
-    const frame = frameRef.current;
-    if (frame) frame.src = '/ohif/';
-  }, [markUnavailable, setViewerReady]);
+  const reload = useCallback(
+    (navigate = true) => {
+      window.clearTimeout(reloadTimer.current);
+      markUnavailable(false);
+      setViewerReady(false);
+      const frame = frameRef.current;
+      if (frame && navigate) frame.src = '/ohif/';
+    },
+    [markUnavailable, setViewerReady]
+  );
+  // Bumped for a new iframe element (the start's reload, #190).
+  const [frameKey, setFrameKey] = useState(0);
   const retry = useCallback(() => {
     reloadFailures.current = 0;
     reload();
@@ -84,43 +108,89 @@ export function OhifViewer({ onFilesDropped, onOpenExample, onMoreExamples, exam
     attachOhifFrame(el);
   }, []);
 
-  // Wait for OHIF's services after every (re)load of the iframe, then
-  // subscribe to the events the shell mirrors.
-  useEffect(() => {
-    let cancelled = false;
-    let off: (() => void) | undefined;
-    let stopPanels: (() => void) | undefined;
-    setViewerReady(false);
-    const started = ohifBridge.waitForReady(120_000);
-    started
-      .then(() => {
-        if (cancelled) return;
-        setViewerReady(true);
-        // The viewer's own panels keep their width, and the shell knows what they take (#158).
-        const win = frameRef.current?.contentWindow;
-        if (win) stopPanels = watchViewerPanels(win);
-        off = ohifBridge.subscribe((e) => {
-          if (e.type === 'segmentations-changed') syncSegmentations();
-          else if (e.type === 'active-display-set-changed' || e.type === 'display-sets-added') {
-            void syncActiveSeries();
-            syncSegmentations();
+  // The viewer's start has a bound (#190): a document that does not report
+  // ready in time is reloaded once on its own, and when that start fails too
+  // the viewer says it did not start and offers "Try again". Opens asked for
+  // meanwhile wait for the start (the bridge holds them) and go ahead after a
+  // successful retry.
+  const reloadRef = useRef(reload);
+  reloadRef.current = reload;
+  // Counts documents that reached ready; 0 while one is starting.
+  const [readyDoc, setReadyDoc] = useState(0);
+  const readyCount = useRef(0);
+  const [start] = useState(
+    () =>
+      new ViewerStart({
+        ...testStartBound(),
+        wait: (signal) => ohifBridge.waitForReady(Number.POSITIVE_INFINITY, { ownClock: true, signal }),
+        progress: () => ohifBridge.startProgress(),
+        // A new frame, not a new src: setting the same src again is ignored while the frame
+        // still waits for a document that never arrives.
+        reload: () => {
+          reloadRef.current(false);
+          setFrameKey((k) => k + 1);
+        },
+        offline: (e) => offlineExplanation(e as Error).then(Boolean),
+        diagnose: () => ohifBridge.startDiagnostics(),
+        onPhase: (phase, detail) => {
+          const store = useAppStore.getState();
+          if (phase === 'starting') {
+            ohifBridge.setStartState('starting');
+            store.setViewerReady(false);
+            store.setViewerStartFailed(false);
+            setReadyDoc(0);
+          } else if (phase === 'ready') {
+            ohifBridge.setStartState('none');
+            store.setViewerStartFailed(false);
+            store.setViewerReady(true);
+            setReadyDoc(++readyCount.current);
+          } else if (phase === 'unavailable') {
+            ohifBridge.setStartState('none');
+            ohifBridge.setUnavailable(true);
+          } else {
+            // A study asked for still opens once the viewer starts; Run says it did not start.
+            ohifBridge.setStartState('failed');
+            store.setViewerStartFailed(true);
+            const d = detail?.diagnostics;
+            const flat: Record<string, string | number | boolean> = d
+              ? {
+                  readyState: d.readyState,
+                  bootRan: d.bootRan,
+                  assetFailures: d.assetFailures,
+                  webglContextLost: d.webglContextLost,
+                  globals:
+                    Object.entries(d.globals)
+                      .filter(([, on]) => on)
+                      .map(([k]) => k)
+                      .join(',') || 'none',
+                }
+              : {};
+            console.warn('[TAMIAS] The viewer did not start after one automatic reload', flat);
+            recordCrash({
+              source: 'viewer',
+              message: 'The viewer did not start after one automatic reload.',
+              detail: flat,
+            });
           }
-        });
-        // After a reload OHIF rebuilds its display sets (new UIDs) and may
-        // have shown them before we subscribed: re-sync, or reopen the study.
-        return onViewerLoaded().then((msg) => {
-          if (msg && !cancelled) pushError(msg, { kind: 'study' });
-        });
+        },
       })
-      .catch(async (e: Error) => {
-        if (cancelled) return;
-        if (await offlineExplanation(e)) markUnavailable(true);
-        else pushError(`Viewer: ${e.message}`);
-      });
+  );
+  useEffect(
+    () => () => {
+      start.stop();
+      ohifBridge.setStartState('none');
+    },
+    [start]
+  );
+  const tryAgain = useCallback(() => void start.retry(), [start]);
+
+  // Every (re)load of the iframe is a start of a viewer document.
+  useEffect(() => {
+    const attempt = start.begin();
     // Only until this document has started: a restart for the next study is not a viewer that cannot start.
     const stopCheck = watchViewerStart({
       delayMs: OFFLINE_START_CHECK_MS,
-      started,
+      started: attempt.done,
       isReady: () => ohifBridge.isReady(),
       missing: viewerMissingOffline,
       document: () => {
@@ -133,12 +203,38 @@ export function OhifViewer({ onFilesDropped, onOpenExample, onMoreExamples, exam
       onCannotStart: () => markUnavailable(true),
     });
     return () => {
-      cancelled = true;
+      attempt.cancel();
       stopCheck();
-      off?.();
+    };
+  }, [loadKey, start, markUnavailable]);
+
+  // Once a document is ready: subscribe to the events the shell mirrors.
+  useEffect(() => {
+    if (!readyDoc) return;
+    let cancelled = false;
+    // The viewer's own panels keep their width, and the shell knows what they take (#158). Per
+    // ready document: a new start (reload, Try again, a new frame) stops it, the next ready
+    // document starts it on its own window.
+    const win = frameRef.current?.contentWindow;
+    const stopPanels = win ? watchViewerPanels(win) : undefined;
+    const off = ohifBridge.subscribe((e) => {
+      if (e.type === 'segmentations-changed') syncSegmentations();
+      else if (e.type === 'active-display-set-changed' || e.type === 'display-sets-added') {
+        void syncActiveSeries();
+        syncSegmentations();
+      }
+    });
+    // After a reload OHIF rebuilds its display sets (new UIDs) and may
+    // have shown them before we subscribed: re-sync, or reopen the study.
+    void onViewerLoaded().then((msg) => {
+      if (msg && !cancelled) pushError(msg, { kind: 'study' });
+    });
+    return () => {
+      cancelled = true;
+      off();
       stopPanels?.();
     };
-  }, [loadKey, setViewerReady, pushError, markUnavailable]);
+  }, [readyDoc, pushError]);
 
   // Drag-and-drop: drops over the iframe land in OHIF's document, so watch
   // it for dragenter and raise a drop target above the iframe.
@@ -179,6 +275,28 @@ export function OhifViewer({ onFilesDropped, onOpenExample, onMoreExamples, exam
     }
   }, [markUnavailable, pushError, reload, setViewerReady]);
 
+  // "Did not start": the one thing to do next gets the focus, but only from the viewer itself.
+  // The Radiology workspace stays mounted while another view is open: a start that fails there
+  // must not take the focus from what the person is doing (Settings, a dialog, a field).
+  // When a late start clears the message while Try again had the focus, the focus goes to the
+  // viewer, not to the page (a removed element fires no blur: tracked with onFocus/onBlur).
+  const tryAgainFocused = useRef(false);
+  useEffect(() => {
+    if (!showStartFailed) {
+      if (tryAgainFocused.current) {
+        tryAgainFocused.current = false;
+        const active = document.activeElement;
+        if (!active || active === document.body) sectionRef.current?.focus({ preventScroll: true });
+      }
+      return;
+    }
+    const button = tryAgainRef.current;
+    if (!button || button.getClientRects().length === 0) return;
+    const active = document.activeElement;
+    const free = !active || active === document.body || !!sectionRef.current?.contains(active);
+    if (free) button.focus();
+  }, [showStartFailed]);
+
   const chooseFiles = useCallback(async () => {
     const files = await pickFiles(IMAGE_ACCEPT, { anyFile: true });
     if (files.length) onFilesDropped(files);
@@ -186,8 +304,10 @@ export function OhifViewer({ onFilesDropped, onOpenExample, onMoreExamples, exam
 
   return (
     <section
+      ref={sectionRef}
+      tabIndex={-1}
       id="viewer"
-      className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-viewer"
+      className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-viewer outline-none"
       aria-label="Image viewer"
       onDragEnter={(e) => {
         if (e.dataTransfer.types.includes('Files')) setDragging(true);
@@ -195,6 +315,7 @@ export function OhifViewer({ onFilesDropped, onOpenExample, onMoreExamples, exam
     >
       <div className="relative min-h-0 flex-1">
         <iframe
+          key={frameKey}
           ref={setFrame}
           src="/ohif/"
           title="OHIF viewer"
@@ -202,7 +323,29 @@ export function OhifViewer({ onFilesDropped, onOpenExample, onMoreExamples, exam
           className="absolute inset-0 h-full w-full border-0"
           allow="fullscreen; clipboard-write"
         />
-        {!volume && (
+        {showStartFailed && (
+          // In a narrow window the side panel's drawer closes to show this (RadiologyWorkspace).
+          <div className="dark absolute inset-0 grid place-items-center overflow-auto bg-viewer p-4">
+            <EmptyState
+              title="The viewer did not start"
+              actions={
+                <Button
+                  ref={tryAgainRef}
+                  variant="primary"
+                  onClick={tryAgain}
+                  onFocus={() => (tryAgainFocused.current = true)}
+                  onBlur={() => (tryAgainFocused.current = false)}
+                  data-viewer-try-again=""
+                >
+                  Try again
+                </Button>
+              }
+            >
+              It was restarted once and still did not start. If Try again does not help, reload the page.
+            </EmptyState>
+          </div>
+        )}
+        {!volume && !showStartFailed && (
           // The viewer area stays dark in both themes, so this uses the dark tokens.
           <div className="dark absolute inset-0 grid place-items-center bg-viewer">
             {unavailable ? (
