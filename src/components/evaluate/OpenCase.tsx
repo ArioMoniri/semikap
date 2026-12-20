@@ -18,8 +18,8 @@ const SCORES_ONLY = {
   long: 'These scores were imported from a table: the app has no image or masks for this case.',
 };
 
-/** True for a record a run on this computer made ("Run on images"), not an imported score. */
-const ranHere = (r: BenchmarkRecord) => !!r.case.imageName && !!r.case.referenceName && !!r.runtime;
+/** True for a record a run on this computer made ("Run on images", lib/benchmark/batch-pair.ts), not an imported score. */
+const ranHere = (r: BenchmarkRecord) => r.datasetName.startsWith('batch (') && !!r.runtime && r.runtime.provider !== 'imported';
 
 /**
  * "Open in Review" for one case of a comparison: opens the case's image with
