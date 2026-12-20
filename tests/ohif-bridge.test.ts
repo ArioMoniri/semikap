@@ -629,15 +629,31 @@ describe('OhifBridge', () => {
     const { bridge } = bridgeWith(win);
     await bridge.openIdcStudy('ST', ['SE']);
     expect(listeners.has('unhandledrejection')).toBe(true);
-    // The frame reloads: the same window object, a new document with no listeners on it.
+    // The frame reloads: the same window object, a new document with no listeners on it
+    // (and a new inner window, which carries none of the old one's expandos).
     listeners = new Map();
     win.document = {};
+    delete win.__tamiasErrorsWatched;
     state.frozen = true;
     const open = bridge.openIdcStudy('ST2', ['SE2'], { timeoutMs: 400 });
     await new Promise((r) => setTimeout(r, 50));
     const reason = { name: 'TypeError', message: 'the new document failed' };
     listeners.get('unhandledrejection')?.(Object.assign(new Event('unhandledrejection'), { reason }));
     await expect(open).rejects.toThrow(/viewer failed while loading the study \(TypeError: the new document failed/);
+  });
+
+  it('hooks the errors of the first viewer document once, though it replaced about:blank in the same window (#228 review)', async () => {
+    const { win } = fakeOhif();
+    const added: string[] = [];
+    win.addEventListener = (type) => void added.push(type);
+    // The frame's first document, about:blank: the bridge may look at it before OHIF's arrives.
+    win.document = {};
+    const { bridge } = bridgeWith(win);
+    await bridge.openIdcStudy('ST', ['SE']);
+    // OHIF's document replaces about:blank; the browser keeps the window and its listeners.
+    win.document = {};
+    await bridge.openIdcStudy('ST2', ['SE2']);
+    expect(added.filter((t) => t === 'unhandledrejection')).toHaveLength(2); // the bridge's and the crash log's, once each
   });
 
   it('stops an IDC open at once when the image proxy refuses or cannot be reached, and says which', async () => {
@@ -2082,6 +2098,30 @@ describe('OhifBridge: slices, plane writes and removing a segmentation', () => {
     setActive('vp2');
     expect(await bridge.goToSlice(2)).toMatchObject({ index: 2, viewportId: 'vp2' });
     expect(index).toEqual({ vp1: 0, vp2: 2 });
+  });
+
+  it('does not wait on what the previous viewer document announced as active (#228 review)', async () => {
+    const { win, emit } = fakeOhif(GRID);
+    const { bridge } = bridgeWith(win);
+    win.addEventListener = () => undefined;
+    win.removeEventListener = () => undefined;
+    const elements: Record<string, HTMLElement> = { vp1: {} as HTMLElement, vp2: {} as HTMLElement };
+    const index: Record<string, number> = { vp1: 0, vp2: 0 };
+    win.services!.cornerstoneViewportService!.getCornerstoneViewport = (vid: string) =>
+      vid === 'vp1' || vid === 'vp2'
+        ? { element: elements[vid]!, getCurrentImageId: () => `img:${index[vid]}`, getCurrentImageIdIndex: () => index[vid]!, getImageIds: () => ['img:0', 'img:1', 'img:2'] }
+        : undefined;
+    (win.cornerstone as unknown as { utilities: unknown }).utilities = {
+      jumpToSlice: async (el: HTMLElement, o: { imageIndex: number }) => void (index[el === elements.vp1 ? 'vp1' : 'vp2'] = o.imageIndex),
+    };
+    await bridge.getSliceInfo(); // following the first document's grid
+    // The old document announces vp2, then the frame reloads before it is applied.
+    emit('ACTIVE_VIEWPORT_ID_CHANGED', { viewportId: 'vp2' });
+    const old = win.services!.viewportGridService;
+    win.services!.viewportGridService = { ...old, subscribe: () => ({ unsubscribe: () => undefined }), getActiveViewportId: () => 'vp1' };
+    const t0 = Date.now();
+    expect(await bridge.goToSlice(1)).toMatchObject({ index: 1, viewportId: 'vp1' });
+    expect(Date.now() - t0).toBeLessThan(500);
   });
 
   it('gives the number the reader sees: the overlay position and the Instance Number, also on a mirrored view', async () => {

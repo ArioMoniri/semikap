@@ -296,6 +296,8 @@ export interface OhifWindowLike {
   __tamiasRemovedSegments?: Map<string, Set<number>>;
   /** Above 0 while a bridge itself removes a segment (not a person's deletion). */
   __tamiasBridgeRemoving?: number;
+  /** Set on the viewer's window once the bridge listens to its errors; a reload of the frame starts without it. */
+  __tamiasErrorsWatched?: boolean;
   setTimeout?(callback: () => void, ms?: number): unknown;
 }
 

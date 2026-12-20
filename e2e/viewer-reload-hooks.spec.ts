@@ -68,7 +68,7 @@ async function viewerCrashes(page: Page): Promise<string[]> {
   await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible();
   await page.getByRole('link', { name: 'Crash reports' }).click();
   const entries = page.locator('#settings-privacy').getByRole('list', { name: 'Crash reports' }).getByTestId('crash-entry');
-  return entries.filter({ hasText: 'Viewer error' }).allInnerTexts();
+  return (await entries.filter({ hasText: 'Viewer error' }).allInnerTexts()).map((t) => t.replace(/\n+/g, ' '));
 }
 
 /** An uncaught error inside the viewer document. */
@@ -87,9 +87,13 @@ test('an error inside the viewer is still caught after the frame reloads', async
   frame = await reloadFrame(page, frame);
   await throwInViewer(frame, 'Viewer test failure after the reload');
   await page.waitForTimeout(500);
-  const crashes = (await viewerCrashes(page)).join('\n');
-  expect(crashes).toContain('Viewer test failure before the reload');
-  expect(crashes).toContain('Viewer test failure after the reload');
+  const crashes = await viewerCrashes(page);
+  // Each recorded once: in the first document as in a later one, not once per listener added twice.
+  for (const said of ['Viewer test failure before the reload', 'Viewer test failure after the reload']) {
+    const entries = crashes.filter((e) => e.includes(said));
+    expect(entries, said).toHaveLength(1);
+    expect(entries[0], `${said}: recorded once`).not.toMatch(/\d+ times/);
+  }
 });
 
 test('a mask drawn by hand after the frame reloads is still asked about on leave', async ({ page }) => {
