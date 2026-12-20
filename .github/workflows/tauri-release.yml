@@ -184,12 +184,10 @@ jobs:
       - name: Install npm dependencies
         run: npm ci --no-audit --no-fund
 
-      # The frontend is built once, by `tauri build` itself (beforeBuildCommand in
-      # src-tauri/tauri.conf.json runs `npm run build` with TAURI_ENV_* set, so the
-      # .br/.gz copies for the web server are skipped). A separate "npm run build"
-      # step here built it a second time and was thrown away (vite empties dist/).
-      # Issue #192: the catalogue slice adds VITE_HF_MIRROR_OWNER (repo variable
-      # HF_MIRROR_OWNER) to the Tauri build env below.
+      # Issue #192: the catalogue slice adds VITE_HF_MIRROR_OWNER (repo variable HF_MIRROR_OWNER)
+      # here and in the Tauri build env below.
+      - name: Build frontend
+        run: npm run build
 
       - name: Tauri build (signed + notarised)
         # v0 = v0.6.2 when pinned. Pinned so a change in its asset naming cannot reach a release unseen.
