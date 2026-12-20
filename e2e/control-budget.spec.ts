@@ -24,6 +24,10 @@ const CONTROL_ROLES = [
   'tab',
 ] as const;
 
+/** Home's load budget (#160), with room for a slow test machine. */
+const HOME_BYTES = 1_500_000;
+const HOME_BLOCKING_MS = 1_000;
+
 async function countControls(region: Locator): Promise<{ controls: number; disabled: number }> {
   let controls = 0;
   let disabled = 0;
@@ -79,4 +83,65 @@ test('every empty Library page stays within the control budget', async ({ page }
     await expect(region.getByText(empty)).toBeVisible();
     expect((await countControls(region)).disabled, `${title}: disabled controls`).toBe(0);
   }
+});
+
+/**
+ * Home's load budget (#160): the page a first run lands on renders without
+ * the viewer. The viewer document (/ohif/) is pre-warmed only once the page
+ * has loaded and the browser is idle, so the first study still opens quickly.
+ * Measured in the page: whether the viewer's frame is in the document when
+ * Home first renders, when its first request starts, the bytes the page
+ * fetched before that, and the main thread's blocking time before that (each
+ * long task's time past 50 ms).
+ */
+test('Home renders without the viewer, within its byte and blocking-time budget', async ({ page }) => {
+  await page.addInitScript(() => {
+    type Probe = { homeAt?: number; frameAtHome?: boolean; tasks: { start: number; duration: number }[] };
+    const probe: Probe = { tasks: [] };
+    (window as unknown as { __homeProbe: Probe }).__homeProbe = probe;
+    try {
+      new PerformanceObserver((list) => {
+        for (const e of list.getEntries()) probe.tasks.push({ start: e.startTime, duration: e.duration });
+      }).observe({ type: 'longtask', buffered: true });
+    } catch {
+      // No long-task timing in this browser: blocking time reads 0.
+    }
+    // Called in the task that rendered Home, before anything else runs.
+    const seen = new MutationObserver(() => {
+      if (probe.homeAt !== undefined || !document.querySelector('main[data-view="home"] h1')) return;
+      probe.homeAt = performance.now();
+      probe.frameAtHome = !!document.querySelector('iframe[title="OHIF viewer"]');
+      seen.disconnect();
+    });
+    seen.observe(document, { childList: true, subtree: true });
+  });
+  await page.goto('/');
+  await expect(page.getByRole('main', { name: 'Home' }).getByRole('heading', { level: 1 })).toBeVisible();
+  // The pre-warm: the viewer starts in the background while Home is on screen.
+  await page.waitForFunction(() =>
+    performance.getEntriesByType('resource').some((r) => new URL(r.name).pathname.startsWith('/ohif/'))
+  );
+  const m = await page.evaluate(() => {
+    const probe = (window as unknown as {
+      __homeProbe: { homeAt?: number; frameAtHome?: boolean; tasks: { start: number; duration: number }[] };
+    }).__homeProbe;
+    const res = performance.getEntriesByType('resource') as PerformanceResourceTiming[];
+    const viewer = res.filter((r) => new URL(r.name).pathname.startsWith('/ohif/'));
+    const viewerAt = Math.min(...viewer.map((r) => r.startTime));
+    const nav = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming;
+    return {
+      frameAtHome: probe.frameAtHome,
+      homeAt: probe.homeAt ?? NaN,
+      viewerAt,
+      loadEnd: nav.loadEventEnd,
+      bytes: res.filter((r) => r.startTime < viewerAt && !viewer.includes(r)).reduce((n, r) => n + r.encodedBodySize, 0),
+      blocking: probe.tasks.filter((t) => t.start < viewerAt).reduce((n, t) => n + Math.max(0, t.duration - 50), 0),
+    };
+  });
+  test.info().annotations.push({ type: 'home-budget', description: JSON.stringify(m) });
+  expect(m.frameAtHome, 'the viewer frame is in the page when Home first renders').toBe(false);
+  expect(m.viewerAt, 'the viewer starts after the page has loaded').toBeGreaterThan(m.loadEnd);
+  expect(m.viewerAt, 'the viewer starts after Home is on screen').toBeGreaterThan(m.homeAt);
+  expect(m.bytes, 'bytes fetched before the viewer starts').toBeLessThan(HOME_BYTES);
+  expect(m.blocking, 'blocking time before the viewer starts (ms)').toBeLessThan(HOME_BLOCKING_MS);
 });
