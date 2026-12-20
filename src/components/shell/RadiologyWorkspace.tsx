@@ -13,7 +13,7 @@ import { ExportPanel } from '../ExportPanel';
 import { OhifViewer } from '../OhifViewer';
 import { Segmented, Tabs, tabPanelProps } from '../ui/Tabs';
 import {
-  REOPEN_EVENT,
+  watchReopen,
   exampleOfPicker,
   examplePicker,
   panelNav,
@@ -124,17 +124,20 @@ export function RadiologyWorkspace({
   // archive (IDC)" and `#/radiology/idc` show the IDC source. On a first visit
   // the request came before this mounted, so it is taken here.
   // Otherwise the source used last comes back (kept for the profile).
-  const [source, setSource] = useOpenSource(() => sourceFor(takeReopen(SOURCE_PICKERS) ?? pendingReopenPicker()));
-  useEffect(() => {
-    const onReopen = (e: Event) => {
-      const s = sourceFor((e as CustomEvent<ReopenPicker>).detail);
-      if (!s) return;
-      takeReopen(SOURCE_PICKERS);
-      setSource(s);
-    };
-    window.addEventListener(REOPEN_EVENT, onReopen);
-    return () => window.removeEventListener(REOPEN_EVENT, onReopen);
-  }, [setSource]);
+  // The initializer only reads the request: a render can be thrown away and
+  // run again (this workspace mounts lazily, #160). It is taken after mount,
+  // with any request made between this render and its effects.
+  const [source, setSource] = useOpenSource(() => sourceFor(pendingReopenPicker()));
+  useEffect(
+    () =>
+      watchReopen((picker) => {
+        const s = sourceFor(picker);
+        if (!s) return;
+        takeReopen(SOURCE_PICKERS);
+        setSource(s);
+      }),
+    [setSource]
+  );
   const panel = nav.panel.radiology ?? 'open';
   /** Open › Examples, with focus on the list. */
   const showExamples = useCallback(() => {

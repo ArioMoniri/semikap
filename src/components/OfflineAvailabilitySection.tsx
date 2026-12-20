@@ -23,6 +23,7 @@ import { DemoPackSection } from './DemoPackSection';
 import { settingsSizeLine } from '../lib/offline/demo-pack';
 import { InlineMessage } from './ui/Panel';
 import { Progress } from './ui/Progress';
+import { DATA_SAVER_VIEWER, savesData } from '../lib/offline/data-saver';
 
 /** "Save everything for a demo" sits under the row's own control, set off by a line. */
 const DEMO_PLACE = 'border-t border-line pt-2';
@@ -140,6 +141,11 @@ export function OfflineAvailabilitySection() {
           </div>
         </div>
       ) : null}
+      {!status.viewer && !progress && savesData() && (
+        <p className="text-body-sm text-muted" data-testid="offline-data-saver">
+          {DATA_SAVER_VIEWER}
+        </p>
+      )}
       {warning && !error && (
         <InlineMessage tone="warning" role="status">
           {warning}

@@ -18,8 +18,7 @@ import {
   Users,
   type LucideIcon,
 } from 'lucide-react';
-import { listRecords } from '../lib/benchmark/store';
-import type { BenchmarkRecord } from '../lib/benchmark/types';
+import { listRecordModelNames } from '../lib/benchmark/store';
 import { useAppStore } from '../lib/state/store';
 import { useBenchmarkStore } from '../lib/state/benchmarkStore';
 import { loadMonitoring } from '../lib/state/profile-data';
@@ -154,11 +153,15 @@ function RecentRow({ entry, onRun }: { entry: RecentEntry; onRun(c: Command): vo
   );
 }
 
-/** Reads what the profile has stored that the checklist needs. */
-function useProfileFacts(profileId: string | null) {
+/**
+ * Reads what the profile has stored that the checklist needs. Of the results
+ * file only the model names, up to the two that "compare" needs, and none
+ * once that step is done (#160): Home never parses the whole history.
+ */
+function useProfileFacts(profileId: string | null, needModels: boolean) {
   const [facts, setFacts] = useState<{
     profileId: string | null;
-    records: BenchmarkRecord[];
+    records: Array<{ model: { name: string } }>;
     monitoring: number;
   }>({ profileId: null, records: [], monitoring: 0 });
   useEffect(() => {
@@ -167,17 +170,17 @@ function useProfileFacts(profileId: string | null) {
     // All local: the profile's results file and its saved monitoring
     // records. A read that fails counts as nothing stored.
     void Promise.all([
-      listRecords(profileId).catch(() => []),
+      needModels ? listRecordModelNames(profileId, 2).catch(() => []) : Promise.resolve([]),
       loadMonitoring(profileId)
         .then((m) => m?.records.length ?? 0)
         .catch(() => 0),
-    ]).then(([records, monitoring]) => {
-      if (!cancelled) setFacts({ profileId, records, monitoring });
+    ]).then(([names, monitoring]) => {
+      if (!cancelled) setFacts({ profileId, records: names.map((name) => ({ model: { name } })), monitoring });
     });
     return () => {
       cancelled = true;
     };
-  }, [profileId]);
+  }, [profileId, needModels]);
   return facts.profileId === profileId ? facts : null;
 }
 
@@ -403,8 +406,8 @@ export function Home({ onRun }: { onRun(c: Command): void }) {
   const recentFiles = useAppStore((s) => s.recentFiles);
   const recentFor = useAppStore((s) => s.recentFilesProfile);
   const modelStorageChosen = useAppStore((s) => s.prefs.modelStorageChosen || Boolean(s.prefs.modelDownloadDirName));
-  const facts = useProfileFacts(profileId);
   const [checklist, updateList] = useChecklist(profileId);
+  const facts = useProfileFacts(profileId, !checklist.done.includes('compare'));
   const [justHidden, setJustHidden] = useState(false);
   const mainRef = useRef<HTMLElement>(null);
 

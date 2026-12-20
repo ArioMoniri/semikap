@@ -18,7 +18,6 @@
 
 import { csvCell } from '../benchmark/export';
 import { hmacSha256Hex } from '../crypto/hmac';
-import { parseDicomPart10 } from '../ohif/dicom-json';
 import { profileScope, type KVStore } from '../workspace/profiles';
 import { extractCaseMeta } from './dicom-meta';
 import type { CaseDeidentification, CaseManifest, CaseMeta, DatasetManifest, DeidentificationStatus } from './manifest';
@@ -359,8 +358,11 @@ const HEAD_BYTES = 256 * 1024;
 
 /** Read a file's DICOM header locally; never throws, reports the reason instead. */
 export async function readDicomHeader(file: SliceableFile): Promise<DicomHeaderFile> {
-  const read = async (end: number): Promise<Record<string, unknown>> =>
-    parseDicomPart10(new Uint8Array(await file.slice(0, end).arrayBuffer())) as Record<string, unknown>;
+  const read = async (end: number): Promise<Record<string, unknown>> => {
+    // The DICOM reader (dcmjs) loads on first use, not with the shell (#160).
+    const { parseDicomPart10 } = await import('../ohif/dicom-json');
+    return parseDicomPart10(new Uint8Array(await file.slice(0, end).arrayBuffer())) as Record<string, unknown>;
+  };
   try {
     return { name: file.name, meta: await read(Math.min(file.size, HEAD_BYTES)) };
   } catch (e) {

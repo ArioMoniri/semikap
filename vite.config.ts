@@ -125,6 +125,8 @@ export default defineConfig({
         // (autoUpdate used to turn this on; an update still waits, see above.)
         clientsClaim: true,
         skipWaiting: false,
+        // The `.br` / `.gz` copies scripts/precompress.mjs writes are never listed:
+        // they are written after this worker, and no pattern here matches them.
         // Precache only the small, always-needed shell. WASM (25+ MB ORT
         // bundle) and large model files are deliberately fetched on demand
         // via runtimeCaching, so the first install pays only ~1 MB.
@@ -139,6 +141,8 @@ export default defineConfig({
         // fetches those (the list is offline-pack.json, written above).
         globPatterns: [
           '**/*.{js,css,html,ico,png,svg,json,webmanifest}',
+          // The Inter font files (about 220 KB), so text keeps its face offline (#163).
+          'assets/*.woff2',
           'assets/colon_he_cptac_coad-*.jpg', // the example tissue slide (about 490 KB)
           '**/openjpegwasm_decode-*.wasm',
           'assets/*.nii-*.gz',
