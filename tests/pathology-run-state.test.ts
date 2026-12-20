@@ -22,13 +22,14 @@ function deferred<T>() {
 
 const never = () => new Promise<string>(() => undefined);
 const settle = () => new Promise((r) => setTimeout(r, 0));
+const explain = async (e: unknown) => `Said plainly: ${(e as Error).message}`;
 
 describe('a pathology run belongs to the slide it started on (#178)', () => {
   it('a run on the open slide gives its result', async () => {
     const slide = { name: 'a' };
     m.slideOpened(slide);
     const work = deferred<string>();
-    const run = m.runOnSlide(slide, () => work.promise, vi.fn());
+    const run = m.runOnSlide(slide, () => work.promise, vi.fn(), explain);
     work.resolve('mask');
     expect(await run).toEqual({ kind: 'done', out: 'mask' });
   });
@@ -42,7 +43,7 @@ describe('a pathology run belongs to the slide it started on (#178)', () => {
       error: null,
     });
     const stopWorker = vi.fn();
-    const run = m.runOnSlide(first, never, stopWorker);
+    const run = m.runOnSlide(first, never, stopWorker, explain);
     m.slideOpened(first);
     expect(stopWorker).not.toHaveBeenCalled();
     m.slideOpened({ name: 'b' });
@@ -53,21 +54,48 @@ describe('a pathology run belongs to the slide it started on (#178)', () => {
     expect(stopWorker).toHaveBeenCalledTimes(1);
   });
 
-  it('a run is stopped as soon as another slide starts opening, before it has loaded', async () => {
+  it('a run keeps going while another slide loads, and stops when that slide is open', async () => {
     const first = { name: 'a' };
+    const second = { name: 'b' };
     m.slideOpened(first);
     const stopWorker = vi.fn();
-    const run = m.runOnSlide(first, never, stopWorker);
-    m.slideOpening({ name: 'b' });
+    const run = m.runOnSlide(first, never, stopWorker, explain);
+    m.slideOpening(second);
+    expect(stopWorker).not.toHaveBeenCalled();
+    m.slideOpened(second);
     expect(stopWorker).toHaveBeenCalledTimes(1);
     expect(await run).toEqual({ kind: 'stopped' });
+  });
+
+  it('a result that comes back while another slide loads is dropped', async () => {
+    const first = { name: 'a' };
+    m.slideOpened(first);
+    const work = deferred<string>();
+    const run = m.runOnSlide(first, () => work.promise, vi.fn(), explain);
+    m.slideOpening({ name: 'b' });
+    work.resolve('mask');
+    expect(await run).toEqual({ kind: 'stale' });
+  });
+
+  it('when the next slide fails to open, the run on the open slide goes on and gives its result', async () => {
+    const first = { name: 'a' };
+    const bad = { name: 'b' };
+    m.slideOpened(first);
+    const stopWorker = vi.fn();
+    const work = deferred<string>();
+    const run = m.runOnSlide(first, () => work.promise, stopWorker, explain);
+    m.slideOpening(bad);
+    m.slideOpenFailed(bad);
+    work.resolve('mask');
+    expect(await run).toEqual({ kind: 'done', out: 'mask' });
+    expect(stopWorker).not.toHaveBeenCalled();
   });
 
   it('a result already on its way when the run is stopped is dropped', async () => {
     const first = { name: 'a' };
     m.slideOpened(first);
     const work = deferred<string>();
-    const run = m.runOnSlide(first, () => work.promise, vi.fn());
+    const run = m.runOnSlide(first, () => work.promise, vi.fn(), explain);
     // The result arrives, and in the same moment another slide is opened.
     work.resolve('mask');
     m.slideOpened({ name: 'b' });
@@ -80,7 +108,7 @@ describe('a pathology run belongs to the slide it started on (#178)', () => {
     m.slideOpened(first);
     m.slideOpening(second);
     const work = deferred<string>();
-    const run = m.runOnSlide(first, () => work.promise, vi.fn());
+    const run = m.runOnSlide(first, () => work.promise, vi.fn(), explain);
     work.resolve('mask');
     expect(await run).toEqual({ kind: 'stale' });
   });
@@ -92,16 +120,16 @@ describe('a pathology run belongs to the slide it started on (#178)', () => {
     m.slideOpening(bad);
     m.slideOpenFailed(bad);
     const work = deferred<string>();
-    const run = m.runOnSlide(first, () => work.promise, vi.fn());
+    const run = m.runOnSlide(first, () => work.promise, vi.fn(), explain);
     work.resolve('mask');
     expect(await run).toEqual({ kind: 'done', out: 'mask' });
   });
 
-  it('the error of a stopped run is not passed on; the error of a live run is', async () => {
+  it('the error of a stopped run is not passed on; the error of a live run is, in plain words', async () => {
     const first = { name: 'a' };
     m.slideOpened(first);
     const work = deferred<string>();
-    const run = m.runOnSlide(first, () => work.promise, vi.fn());
+    const run = m.runOnSlide(first, () => work.promise, vi.fn(), explain);
     // The worker's error arrives in the same moment the run is stopped.
     work.reject(new Error('worker gone'));
     m.slideOpened({ name: 'b' });
@@ -110,9 +138,35 @@ describe('a pathology run belongs to the slide it started on (#178)', () => {
     const second = { name: 'c' };
     m.slideOpened(second);
     const failing = deferred<string>();
-    const live = m.runOnSlide(second, () => failing.promise, vi.fn());
+    const live = m.runOnSlide(second, () => failing.promise, vi.fn(), explain);
     failing.reject(new Error('bad model'));
-    await expect(live).rejects.toThrow('bad model');
+    expect(await live).toEqual({ kind: 'failed', message: 'Said plainly: bad model' });
+  });
+
+  it('an error whose wording is still being worked out when another slide opens is not shown on it', async () => {
+    const first = { name: 'a' };
+    m.slideOpened(first);
+    const wording = deferred<string>();
+    const failing = deferred<string>();
+    const run = m.runOnSlide(first, () => failing.promise, vi.fn(), () => wording.promise);
+    failing.reject(new Error('offline'));
+    await settle();
+    m.slideOpened({ name: 'b' });
+    wording.resolve('Connect once to download the model runtime.');
+    expect(await run).toEqual({ kind: 'stopped' });
+  });
+
+  it('an error worded while another slide is loading is not shown', async () => {
+    const first = { name: 'a' };
+    m.slideOpened(first);
+    const wording = deferred<string>();
+    const failing = deferred<string>();
+    const run = m.runOnSlide(first, () => failing.promise, vi.fn(), () => wording.promise);
+    failing.reject(new Error('offline'));
+    await settle();
+    m.slideOpening({ name: 'b' });
+    wording.resolve('Connect once.');
+    expect(await run).toEqual({ kind: 'stale' });
   });
 
   it('says whether the run is still live, for its progress reports', async () => {
@@ -125,7 +179,8 @@ describe('a pathology run belongs to the slide it started on (#178)', () => {
         live = isLive;
         return never();
       },
-      vi.fn()
+      vi.fn(),
+      explain
     );
     expect(live()).toBe(true);
     m.slideOpened({ name: 'b' });
@@ -138,9 +193,9 @@ describe('a pathology run belongs to the slide it started on (#178)', () => {
     m.slideOpened(slide);
     const stopOld = vi.fn();
     const old = deferred<string>();
-    const oldRun = m.runOnSlide(slide, () => old.promise, stopOld);
+    const oldRun = m.runOnSlide(slide, () => old.promise, stopOld, explain);
     const stopNew = vi.fn();
-    void m.runOnSlide(slide, never, stopNew);
+    void m.runOnSlide(slide, never, stopNew, explain);
     old.resolve('x');
     await oldRun;
     await settle();

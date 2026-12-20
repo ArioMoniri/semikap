@@ -217,3 +217,52 @@ test('a run that would end while the next slide is still loading gives nothing t
   await expect(panel(page).getByRole('progressbar')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
+
+test('a slide that cannot be opened leaves the run on the open slide going, and its result arrives', async ({
+  page,
+  context,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.addInitScript(() => {
+    const w = window as unknown as Record<string, unknown>;
+    delete w.showOpenFilePicker;
+    delete w.showSaveFilePicker;
+  });
+  let releaseRuntime!: () => void;
+  const runtimeHeld = new Promise<void>((r) => (releaseRuntime = r));
+  let asked = 0;
+  await context.route(/\.wasm(\?.*)?$/, async (route) => {
+    asked++;
+    await runtimeHeld;
+    await route.continue();
+  });
+
+  await page.goto('/#/review/pathology/open');
+  await expect(page.getByTestId('pathology-viewer')).toBeVisible();
+  await page
+    .getByRole('region', { name: 'Whole-slide viewer' })
+    .getByRole('button', { name: 'Open the example' })
+    .click();
+  await expect(slideMeta(page)).toContainText(SLIDE);
+  const run = panel(page)
+    .getByTestId('example-row')
+    .getByRole('button', { name: 'Run on whole slide' });
+  await expect(run).toBeFocused({ timeout: 10_000 });
+  await run.click();
+  await expect.poll(() => asked, { timeout: 30_000 }).toBeGreaterThan(0);
+
+  // A damaged file is chosen mid-run: it is refused, and the example stays open.
+  await panel(page).getByRole('radio', { name: 'Local' }).click();
+  const chooser = page.waitForEvent('filechooser');
+  await panel(page).getByRole('button', { name: 'Open slide' }).click();
+  await (await chooser).setFiles({ name: 'damaged.png', buffer: Buffer.from('not an image'), mimeType: 'image/png' });
+  await expect(panel(page).getByRole('alert').first()).toContainText('damaged.png');
+  await expect(slideMeta(page)).toContainText(SLIDE);
+
+  // The run was not stopped: once the runtime arrives, its result is drawn on the example.
+  releaseRuntime();
+  await expect.poll(() => greenPixels(page), { timeout: 60_000 }).toBeGreaterThan(100);
+  await expect(panel(page).getByRole('tab', { name: 'Export', selected: true })).toBeVisible();
+  expect(errors).toEqual([]);
+});
