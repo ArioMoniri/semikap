@@ -311,9 +311,25 @@ test('a result that closes the side panel says so on screen, and the panel comes
     return widest;
   };
   await expect.poll(shownWidth).toBeGreaterThan(100);
-  // Room again: the panel the shell closed comes back by itself.
+  // Room again: the panel the shell closed comes back by itself, and the note about it goes.
   await page.setViewportSize({ width: 1440, height: 900 });
   await expect(sidePanel(page)).toBeVisible();
+  // At once, not when the note's own 10 s run out.
+  await expect.poll(shownWidth, { timeout: 2_000 }).toBeLessThan(2);
+
+  // Closed by the shell, then the reader opens Details (over the viewer); more room again:
+  // the reader's Details stays, the panel is not forced back over it (#158 re-review).
+  await page.setViewportSize({ width: 1000, height: 700 });
+  await expect(sidePanel(page)).toBeHidden();
+  await detailsButton(page).click();
+  await expect(details(page)).toBeVisible();
+  await page.setViewportSize({ width: 1200, height: 800 });
+  await frames(page);
+  await page.waitForTimeout(500);
+  await expect(details(page)).toBeVisible();
+  await expect(page.getByTestId('layout-note')).not.toHaveText('Details closed to make room for the side panel. The Details button opens it again.');
+  await detailsButton(page).click();
+  await expect(details(page)).toBeHidden();
 
   // Closed by the shell, then opened and closed by the reader: it stays closed.
   await page.setViewportSize({ width: 1000, height: 700 });
@@ -326,5 +342,46 @@ test('a result that closes the side panel says so on screen, and the panel comes
   await frames(page);
   await page.waitForTimeout(500);
   await expect(sidePanel(page)).toBeHidden();
+  await context.close();
+});
+
+test('Details closed for a result comes back once there is room, unless the reader touched it (#158 re-review)', async ({ browser }) => {
+  test.setTimeout(300_000);
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, serviceWorkers: 'block' });
+  const page = await context.newPage();
+  await page.goto('/#/review/radiology/open');
+  await waitForViewer(page);
+  await openChestCtWithResult(page);
+  // Details docked beside the result, the side panel closed.
+  if (await sidePanel(page).isVisible()) await reviewButton(page).click();
+  await detailsButton(page).click();
+  await expect(details(page)).toBeVisible();
+  await expect(page.getByTestId('drawer-scrim')).toHaveCount(0);
+  // 1152 x 720 (1440 at 125 %): docked, Details would squeeze the image beside the segmentation panel.
+  await page.setViewportSize({ width: 1152, height: 720 });
+  await expect(details(page)).toBeHidden();
+  const said = 'Details closed to keep the image wide enough. The Details button opens it again.';
+  const shownWidth = async () => {
+    let widest = 0;
+    for (const el of await page.getByText(said, { exact: true }).all()) widest = Math.max(widest, (await el.boundingBox())?.width ?? 0);
+    return widest;
+  };
+  await expect.poll(shownWidth).toBeGreaterThan(100);
+  // Room again: Details comes back, the note goes.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(details(page)).toBeVisible();
+  // At once, not when the note's own 10 s run out.
+  await expect.poll(shownWidth, { timeout: 2_000 }).toBeLessThan(2);
+  // Closed by the shell again, then opened and closed by the reader: it stays closed.
+  await page.setViewportSize({ width: 1152, height: 720 });
+  await expect(details(page)).toBeHidden();
+  await detailsButton(page).click();
+  await expect(details(page)).toBeVisible();
+  await detailsButton(page).click();
+  await expect(details(page)).toBeHidden();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await frames(page);
+  await page.waitForTimeout(500);
+  await expect(details(page)).toBeHidden();
   await context.close();
 });
