@@ -386,11 +386,10 @@ export function AppShell() {
     };
     let frame = 0;
     const tryFocus = (left: number) => {
+      if (navRef.current.view !== view || !unmoved()) return;
       const el = document.querySelector<HTMLElement>(`main[data-view="${view}"]`);
       if (el) el.focus({ preventScroll: true });
-      else if (left > 0 && navRef.current.view === view && unmoved()) {
-        frame = requestAnimationFrame(() => tryFocus(left - 1));
-      }
+      else if (left > 0) frame = requestAnimationFrame(() => tryFocus(left - 1));
     };
     tryFocus(300);
     return () => cancelAnimationFrame(frame);
