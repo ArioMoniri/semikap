@@ -42,7 +42,7 @@ async function listLung1(page: Page): Promise<Locator> {
 /** The series row whose title is exactly `title` (and of `modality`). */
 function row(rows: Locator, modality: string, title?: string): Locator {
   let r = rows.filter({ hasText: new RegExp(`^${modality}`) });
-  if (title) r = r.filter({ has: rows.page().getByTitle(title, { exact: true }) });
+  if (title) r = r.filter({ has: rows.page().getByText(title, { exact: true }) });
   return r.first();
 }
 

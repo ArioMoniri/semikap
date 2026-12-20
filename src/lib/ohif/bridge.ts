@@ -18,6 +18,8 @@
 import {
   manifestUrlFor,
   annotationSeriesLabel,
+  studyTextOf,
+  type StudyText,
   annotationsToPrompts,
   assembleVolume,
   buildViewerPath,
@@ -1722,6 +1724,19 @@ export class OhifBridge {
     if (!ds) throw new Error('No image series is displayed in OHIF');
     if (!ds.imageIds?.length) throw new Error(`Series "${ds.SeriesDescription ?? ds.Modality ?? ''}" has no images`);
     return this.remember(ds);
+  }
+
+  /**
+   * Patient ID, study and series description of a display set, for the
+   * screen only: never log or store them. Null while the viewer has no such
+   * display set.
+   */
+  studyText(displaySetInstanceUID: string, converted: boolean): StudyText | null {
+    try {
+      return studyTextOf(this.getWindow()?.services?.displaySetService.getDisplaySetByUID(displaySetInstanceUID), converted);
+    } catch {
+      return null;
+    }
   }
 
   /** Index (in display-set order) of the slice shown in the active viewport. */

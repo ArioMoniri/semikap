@@ -1,7 +1,8 @@
-import type { ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { PanelRight, Search } from 'lucide-react';
 import { useAppStore } from '../../lib/state/store';
 import { convertLocalStudyAs } from '../../lib/ohif/session';
+import { ohifBridge } from '../../lib/ohif/instance';
 import { VIEW_TITLES, paletteShortcutLabel } from '../../lib/ui/commands';
 import { isReviewMode, type ReviewMode, type View } from '../../lib/ui/workspace';
 import { Button } from '../ui/Button';
@@ -22,11 +23,22 @@ export function StudyContext() {
   const pushError = useAppStore((s) => s.pushError);
   const meta = volume?.meta;
   // NIfTI / NRRD files carry no modality: the converter guesses CT or MR.
-  const converted = volume?.origin === 'local' && volume.sourceFormat !== 'dicom';
   const convertedAs = meta?.modality === 'CT' || meta?.modality === 'MR' ? meta.modality : null;
   // "CT · 256 × 242 × 154 · 0.80 × 0.80 × 1.00 mm"
   const details = meta
     ? `${meta.modality ? `${meta.modality} · ` : ''}${meta.dims.join(' × ')} · ${meta.spacing.map((s) => s.toFixed(2)).join(' × ')} mm`
+    : '';
+  // Patient ID, study and series description: on screen only (#154), read
+  // from the viewer each time, never kept in the store, logs or files.
+  const converted = volume?.origin === 'local' && volume.sourceFormat !== 'dicom';
+  const text = useMemo(
+    () => (volume ? ohifBridge.studyText(volume.displaySetInstanceUID, converted) : null),
+    [volume, converted]
+  );
+  const patient = text
+    ? converted
+      ? 'Patient ID, study and series: not in the file'
+      : `Patient ${text.patientId} · Study ${text.studyDescription} · Series ${text.seriesDescription}`
     : '';
   return (
     <div className="flex min-w-0 items-center gap-3">
@@ -61,6 +73,18 @@ export function StudyContext() {
           </span>
         )}
       </div>
+      {/* Gives way first when the bar is narrow; the whole text is in its title and read out. */}
+      {patient && (
+        <div
+          aria-label="Patient and study"
+          role="note"
+          title={patient}
+          data-study-patient=""
+          className="min-w-0 shrink-[10] truncate text-body-sm text-muted"
+        >
+          {patient}
+        </div>
+      )}
       {converted && convertedAs && (
         <label
           className="flex shrink-0 items-center gap-1.5 text-body-sm text-muted"

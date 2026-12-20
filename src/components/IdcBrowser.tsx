@@ -4,7 +4,6 @@ import {
   searchStudies,
   listSeries,
   listCollections,
-  descriptionParts,
   parseStudyDate,
   pingProxy,
   seriesLabel,
@@ -50,6 +49,36 @@ import { NEVER_TRIED, recordResult, retryDue, type RetryState } from '../lib/idc
  * the user picks/loads ever leaves the device, and IDC downloads are
  * one-way INTO the device.
  */
+/**
+ * The search form, its results and the series listed, for this page's
+ * lifetime only (memory, never stored): they survive switching the data
+ * source or the workspace, which unmount the panel.
+ */
+interface KeptSearch {
+  collection: string;
+  patientId: string;
+  modality: string;
+  studyDescription: string;
+  studyDate: string;
+  results: IdcStudy[];
+  error: string | null;
+  expanded: Set<string>;
+  seriesByStudy: Record<string, IdcSeries[]>;
+  collections: IdcCollection[] | null;
+}
+let kept: KeptSearch = {
+  collection: '',
+  patientId: '',
+  modality: '',
+  studyDescription: '',
+  studyDate: '',
+  results: [],
+  error: null,
+  expanded: new Set(),
+  seriesByStudy: {},
+  collections: null,
+};
+
 export function IdcBrowser() {
   const pushError = useAppStore((s) => s.pushError);
   const [proxyOk, setProxyOk] = useState<boolean | null>(null);
@@ -67,26 +96,30 @@ export function IdcBrowser() {
   });
 
   // Filter state — kept simple. Power users can use the IDC web portal.
-  const [collection, setCollection] = useState('');
+  const [collection, setCollection] = useState(kept.collection);
   // Stays null after a failed load, so the list can be asked for again.
-  const [collections, setCollections] = useState<IdcCollection[] | null>(null);
+  const [collections, setCollections] = useState<IdcCollection[] | null>(kept.collections);
   const [collectionsStatus, setCollectionsStatus] = useState<'idle' | 'loading' | 'error'>('idle');
   const collectionsRetry = useRef<RetryState>(NEVER_TRIED);
   const collectionsInFlight = useRef(false);
-  const [patientId, setPatientId] = useState('');
-  const [modality, setModality] = useState('');
-  const [studyDescription, setStudyDescription] = useState('');
-  const [studyDate, setStudyDate] = useState('');
+  const [patientId, setPatientId] = useState(kept.patientId);
+  const [modality, setModality] = useState(kept.modality);
+  const [studyDescription, setStudyDescription] = useState(kept.studyDescription);
+  const [studyDate, setStudyDate] = useState(kept.studyDate);
   const dateError = useMemo(() => parseStudyDate(studyDate).error, [studyDate]);
 
   const [searching, setSearching] = useState(false);
-  const [results, setResults] = useState<IdcStudy[]>([]);
-  const [error, setError] = useState<string | null>(null);
+  const [results, setResults] = useState<IdcStudy[]>(kept.results);
+  const [error, setError] = useState<string | null>(kept.error);
 
   // Per-study expansion + series load. `expanded` is a Set keyed by
   // StudyInstanceUID so expanding multiple studies in parallel works.
-  const [expanded, setExpanded] = useState<Set<string>>(new Set());
-  const [seriesByStudy, setSeriesByStudy] = useState<Record<string, IdcSeries[]>>({});
+  const [expanded, setExpanded] = useState<Set<string>>(kept.expanded);
+  const [seriesByStudy, setSeriesByStudy] = useState<Record<string, IdcSeries[]>>(kept.seriesByStudy);
+  // Kept for the session: switching the data source or the workspace unmounts this panel (#154).
+  useEffect(() => {
+    kept = { collection, patientId, modality, studyDescription, studyDate, results, error, expanded, seriesByStudy, collections };
+  }, [collection, patientId, modality, studyDescription, studyDate, results, error, expanded, seriesByStudy, collections]);
 
   const [downloading, setDownloading] = useState<string | null>(null); // SeriesUID being opened
   /** The open in progress: what, which stage, since when (shown with the elapsed time). */
@@ -163,8 +196,9 @@ export function IdcBrowser() {
   }, []);
   const goOnline = useCallback(() => {
     checkProxy(false);
-    loadCollections(false);
-  }, [checkProxy, loadCollections]);
+    // The list kept from earlier in the session is not asked for again.
+    if (collections === null) loadCollections(false);
+  }, [checkProxy, loadCollections, collections]);
 
   const handleSearch = useCallback(async () => {
     if (dateError) return;
@@ -370,10 +404,10 @@ export function IdcBrowser() {
               Could not load the collection list.
             </InlineMessage>
           )}
-          <Field label="Patient ID">
+          <Field label="Patient ID" className="col-span-2">
             <Input value={patientId} onChange={(e) => setPatientId(e.target.value)} placeholder="e.g. TCGA-CC-A8KK" />
           </Field>
-          <Field label="Modality">
+          <Field label="Modality" className="col-span-2">
             {/* DICOM (0008,0060) codes: "PT", not "PET". Empty omits the filter. */}
             <Select value={modality} onChange={(e) => setModality(e.target.value)}>
               <option value="">Any</option>
@@ -446,26 +480,28 @@ export function IdcBrowser() {
                     type="button"
                     aria-expanded={isOpen}
                     onClick={() => void toggleStudy(s)}
+                    title={[s.PatientID, collectionName(s.Collection), s.StudyDescription].filter(Boolean).join(' · ')}
                     className="flex w-full items-start gap-1.5 px-3 py-1.5 text-left hover:bg-hover"
                   >
                     <ChevronRight
                       aria-hidden
                       className={cn('mt-0.5 h-4 w-4 shrink-0 text-subtle transition-transform', isOpen && 'rotate-90')}
                     />
+                    {/* Nothing is cut: a long ID or description wraps (#154). */}
                     <span className="min-w-0 flex-1">
                       <span className="flex items-baseline gap-2">
-                        <span className="truncate text-body font-medium text-fg">{s.PatientID || 'No patient ID'}</span>
-                        <span className="shrink-0 text-caption text-muted">{s.Modalities.join(', ')}</span>
-                        <span className="ml-auto shrink-0 text-caption text-subtle tabular-nums">
-                          {formatDicomDate(s.StudyDate)}
+                        <span className="min-w-0 flex-1 text-body font-medium text-fg [overflow-wrap:anywhere]">
+                          {s.PatientID || 'No patient ID'}
                         </span>
+                        <span className="shrink-0 text-caption text-subtle tabular-nums">{formatDicomDate(s.StudyDate)}</span>
                       </span>
-                      {/* The counts stay visible; a long description is cut instead. */}
-                      <span className="flex min-w-0 gap-1 text-caption text-muted">
-                        <span className="min-w-0 truncate" title={s.StudyDescription || undefined}>
-                          {[collectionName(s.Collection), s.StudyDescription].filter(Boolean).join(' · ')}
-                        </span>
-                        <span className="shrink-0 tabular-nums">
+                      {s.Modalities.length > 0 && (
+                        <span className="block text-caption text-muted [overflow-wrap:anywhere]">{s.Modalities.join(', ')}</span>
+                      )}
+                      <span className="block text-caption text-muted [overflow-wrap:anywhere]">
+                        {[collectionName(s.Collection), s.StudyDescription].filter(Boolean).join(' · ')}
+                        <span className="whitespace-nowrap tabular-nums">
+                          {' '}
                           · {count(s.NumberOfSeries, 'series', 'series')} · {count(s.NumberOfInstances, 'image')}
                         </span>
                       </span>
@@ -482,11 +518,13 @@ export function IdcBrowser() {
                           .slice()
                           .sort((a, b) => a.SeriesNumber - b.SeriesNumber)
                           .map((sr) => (
-                            <li key={sr.SeriesInstanceUID} className="flex items-center gap-2 py-1 pl-8 pr-3">
-                              <span className="w-10 shrink-0 text-caption font-medium text-muted">{sr.Modality}</span>
+                            <li key={sr.SeriesInstanceUID} className="flex items-start gap-2 py-1 pl-8 pr-3">
+                              <span className="mt-0.5 min-w-10 shrink-0 text-caption font-medium text-muted">{sr.Modality}</span>
                               <span className="min-w-0 flex-1">
-                                <SeriesTitle text={sr.SeriesDescription || `Series ${sr.SeriesNumber}`} />
-                                <span className="block truncate text-caption text-subtle tabular-nums">
+                                <span className="block text-body-sm text-fg [overflow-wrap:anywhere]">
+                                  {sr.SeriesDescription || `Series ${sr.SeriesNumber}`}
+                                </span>
+                                <span className="block text-caption text-subtle tabular-nums [overflow-wrap:anywhere]">
                                   {sr.SeriesDescription && sr.SeriesNumber ? `Series ${sr.SeriesNumber} · ` : ''}
                                   {count(sr.NumberOfInstances, 'image')}
                                   {sr.BodyPart && ` · ${sr.BodyPart}`}
@@ -523,20 +561,6 @@ export function IdcBrowser() {
         </Section>
       )}
     </>
-  );
-}
-
-/**
- * A series description that keeps its end visible when cut: several series
- * of a study often differ only there ("… Annotation Nodule 001").
- */
-function SeriesTitle({ text }: { text: string }) {
-  const { head, tail } = descriptionParts(text);
-  return (
-    <span className="flex min-w-0 text-body-sm text-fg" title={text}>
-      <span className="min-w-0 truncate">{head}</span>
-      {tail && <span className="shrink-0 whitespace-pre">{tail}</span>}
-    </span>
   );
 }
 
