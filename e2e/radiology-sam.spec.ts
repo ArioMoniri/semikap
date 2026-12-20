@@ -30,14 +30,17 @@ interface Target {
   threshold: number;
   /** Pixel spacing (row, column) in mm. */
   spacing: [number, number];
+  /** Corners of a box 3 px around the component, in CSS px relative to the OHIF iframe. */
+  box: [[number, number], [number, number]];
 }
 
 /**
- * Pick the largest bright 8-connected component on the active viewport's slice
- * (threshold: 40 % of the slice maximum) and its most interior pixel.
+ * Pick a bright 8-connected component on the active viewport's slice
+ * (threshold: 40 % of the slice maximum), the largest (rank 0) or the one
+ * after it (rank 1), and its most interior pixel.
  */
-async function displayedSliceTarget(frame: Frame): Promise<Target> {
-  return frame.evaluate(async () => {
+async function displayedSliceTarget(frame: Frame, rank = 0): Promise<Target> {
+  return frame.evaluate(async (rank) => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const w = window as any;
     const cs = w.cornerstone;
@@ -52,7 +55,7 @@ async function displayedSliceTarget(frame: Frame): Promise<Target> {
     for (let i = 0; i < px.length; i++) max = Math.max(max, px[i]!);
     const threshold = 0.4 * max;
     const label = new Int32Array(cols * rows);
-    let best: number[] = [];
+    const comps: number[][] = [];
     for (let s = 0; s < px.length; s++) {
       if (label[s] || px[s]! <= threshold) continue;
       const comp: number[] = [s];
@@ -72,8 +75,10 @@ async function displayedSliceTarget(frame: Frame): Promise<Target> {
             }
           }
       }
-      if (comp.length > best.length) best = comp;
+      comps.push(comp);
     }
+    comps.sort((a, b) => b.length - a.length);
+    const best = comps[rank] ?? [];
     // Most interior pixel: largest distance to a pixel outside the component.
     const inComp = new Set(best);
     const outside: number[] = [];
@@ -100,6 +105,16 @@ async function displayedSliceTarget(frame: Frame): Promise<Target> {
     const canvas: [number, number] = vp.worldToCanvas(world);
     const rect = (vp.canvas as HTMLCanvasElement).getBoundingClientRect();
     const plane = cs.metaData.get('imagePlaneModule', imageId);
+    const toClient = (c: number, r: number): [number, number] => {
+      const xy: [number, number] = vp.worldToCanvas(cs.utilities.imageToWorldCoords(imageId, [c, r]));
+      return [rect.left + xy[0], rect.top + xy[1]];
+    };
+    const cs0 = best.map((p) => p % cols);
+    const rs0 = best.map((p) => Math.floor(p / cols));
+    const box: [[number, number], [number, number]] = [
+      toClient(Math.min(...cs0) - 3, Math.min(...rs0) - 3),
+      toClient(Math.max(...cs0) + 3, Math.max(...rs0) + 3),
+    ];
     return {
       imageId,
       cols,
@@ -109,8 +124,9 @@ async function displayedSliceTarget(frame: Frame): Promise<Target> {
       component: best,
       threshold,
       spacing: [plane.rowPixelSpacing ?? 1, plane.columnPixelSpacing ?? 1],
+      box,
     };
-  });
+  }, rank);
 }
 
 /**
@@ -121,21 +137,22 @@ async function displayedSliceTarget(frame: Frame): Promise<Target> {
  *    from 5 % to 60 % of the maximum. SAM separates a vessel from the branches it touches,
  *    which no single threshold does, so this one is reported with a looser bound.
  */
-async function samSegmentOnSlice(frame: Frame, target: Target) {
-  return frame.evaluate(async ({ imageId, cols, rows, pixel, component }) => {
+async function samSegmentOnSlice(frame: Frame, target: Target, value: number) {
+  return frame.evaluate(async ({ imageId, cols, rows, pixel, component, value }) => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const w = window as any;
     const cs = w.cornerstone;
     const seg = w.services.segmentationService
       .getSegmentations()
-      .find((s: { label?: string }) => /^SAM /.test(s.label ?? ''));
+      .find((s: { label?: string }) => s.label === 'SAM annotation');
     if (!seg) return null;
     const lm = seg.representationData.Labelmap;
     const idx = lm.referencedImageIds.indexOf(imageId);
     if (idx < 0) return null;
     const scalars = (im: { voxelManager?: { getScalarData(): ArrayLike<number> }; getPixelData(): ArrayLike<number> }) =>
       im.voxelManager ? im.voxelManager.getScalarData() : im.getPixelData();
-    const lab = scalars(cs.cache.getImage(lm.imageIds[idx]));
+    const all = scalars(cs.cache.getImage(lm.imageIds[idx]));
+    const lab = Array.from(all, (v) => (v === value ? 1 : 0));
     const px = scalars(cs.cache.getImage(imageId) ?? (await cs.imageLoader.loadAndCacheImage(imageId)));
     let max = 0;
     for (let i = 0; i < px.length; i++) max = Math.max(max, px[i]!);
@@ -189,16 +206,16 @@ async function samSegmentOnSlice(frame: Frame, target: Target) {
       const other = k === idx ? null : cs.cache.getImage(lm.imageIds[k]);
       if (!other) continue;
       const d = scalars(other);
-      for (let i = 0; i < d.length; i++) if (d[i]) elsewhere++;
+      for (let i = 0; i < d.length; i++) if (d[i] === value) elsewhere++;
     }
     const vpId = w.services.viewportGridService.getActiveViewportId();
     const color =
       typeof w.services.segmentationService.getSegmentColor === 'function'
-        ? (w.services.segmentationService.getSegmentColor(vpId, seg.segmentationId, 1) as number[] | undefined)
+        ? (w.services.segmentationService.getSegmentColor(vpId, seg.segmentationId, value) as number[] | undefined)
         : undefined;
     return {
       label: seg.label as string,
-      segmentLabel: (seg.segments?.[1]?.label ?? null) as string | null,
+      segmentLabel: (seg.segments?.[value]?.label ?? null) as string | null,
       segmentColor: color ? color.slice(0, 3) : null,
       area,
       containsProbe: !!lab[seed],
@@ -209,7 +226,7 @@ async function samSegmentOnSlice(frame: Frame, target: Target) {
       region,
       elsewhere,
     };
-  }, target);
+  }, { ...target, value });
 }
 
 async function probeCount(frame: Frame): Promise<number> {
@@ -279,55 +296,184 @@ test.describe('Annotate: the label list in Review › Segment (#94)', () => {
   });
 });
 
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+/** The segmentations OHIF holds, with their segments (scratch ones included: the preview is "Preview (not saved)"). */
+async function segmentations(frame: Frame): Promise<Array<{ id: string; label: string; segments: Record<string, string> }>> {
+  return frame.evaluate(() =>
+    ((window as any).services.segmentationService.getSegmentations() as any[]).map((s) => ({
+      id: s.segmentationId,
+      label: s.label ?? '',
+      segments: Object.fromEntries(Object.entries(s.segments ?? {}).filter(([, v]) => !!v).map(([k, v]) => [k, (v as any).label ?? ''])),
+    }))
+  );
+}
+
+/** Voxels of each label value of a segmentation, by slice index (only slices that hold any). */
+async function voxelsBySlice(frame: Frame, label: string): Promise<Record<number, Record<number, number>>> {
+  return frame.evaluate((label) => {
+    const w = window as any;
+    const seg = w.services.segmentationService.getSegmentations().find((s: any) => s.label === label);
+    const out: Record<number, Record<number, number>> = {};
+    if (!seg) return out;
+    const lm = seg.representationData.Labelmap;
+    lm.imageIds.forEach((id: string, k: number) => {
+      const img = w.cornerstone.cache.getImage(id);
+      if (!img) return;
+      const d: ArrayLike<number> = img.voxelManager ? img.voxelManager.getScalarData() : img.getPixelData();
+      for (let i = 0; i < d.length; i++) {
+        const v = d[i]!;
+        if (!v) continue;
+        out[k] ??= {};
+        out[k]![v] = (out[k]![v] ?? 0) + 1;
+      }
+    });
+    return out;
+  }, label);
+}
+
+const total = (m: Record<number, Record<number, number>>, value?: number) =>
+  Object.values(m).reduce((sum, per) => sum + Object.entries(per).reduce((t, [v, n]) => t + (value === undefined || Number(v) === value ? n : 0), 0), 0);
+
+async function annotationsOf(frame: Frame, tool: string): Promise<string[]> {
+  return frame.evaluate((tool) => {
+    const all = (window as any).cornerstoneTools.annotation.state.getAllAnnotations() as Array<{ annotationUID: string; metadata: { toolName: string } }>;
+    return all.filter((a) => a.metadata.toolName === tool).map((a) => a.annotationUID);
+  }, tool);
+}
+
+/** Drag a Rectangle ROI over `target`'s box. */
+async function drawBox(page: Page, frame: Frame, target: Target): Promise<void> {
+  await frame.evaluate(() => (window as any).commandsManager.runCommand('setToolActiveToolbar', { toolName: 'RectangleROI' }));
+  const iframe = (await page.locator('iframe[title="OHIF viewer"]').boundingBox())!;
+  const [[x0, y0], [x1, y1]] = target.box;
+  await page.mouse.move(iframe.x + x0, iframe.y + y0);
+  await page.mouse.down();
+  await page.mouse.move(iframe.x + (x0 + x1) / 2, iframe.y + (y0 + y1) / 2, { steps: 4 });
+  await page.mouse.move(iframe.x + x1, iframe.y + y1, { steps: 4 });
+  await page.mouse.up();
+}
+
+/** Move the active viewport by `by` slices. */
+async function moveSlices(frame: Frame, by: number): Promise<void> {
+  await frame.evaluate(async (by) => {
+    const w = window as any;
+    const id = w.services.viewportGridService.getActiveViewportId();
+    const vp = w.cornerstone.getEnabledElementByViewportId(id).viewport;
+    await w.cornerstoneTools.utilities.jumpToSlice(vp.element, { imageIndex: vp.getCurrentImageIdIndex() + by });
+  }, by);
+}
+
+/**
+ * Elements of the Segment step that stick out of it when it is `width` px
+ * wide (screen-reader-only text and select options left out).
+ */
+async function overflowAt(page: Page, width: number): Promise<string[]> {
+  return page.locator('#rad-panel-segment').evaluate((panel: HTMLElement, width) => {
+    const old = panel.style.cssText;
+    panel.style.width = `${width}px`;
+    panel.style.maxWidth = `${width}px`;
+    const box = panel.getBoundingClientRect();
+    const out: string[] = [];
+    for (const el of Array.from(panel.querySelectorAll<HTMLElement>('*'))) {
+      if (el.closest('.sr-only, option, select > *')) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width === 0 || r.height === 0) continue;
+      if (r.right > box.right + 0.5 || r.left < box.left - 0.5) out.push(`${el.tagName.toLowerCase()} "${(el.textContent ?? '').trim().slice(0, 40)}" ${Math.round(r.right - box.right)} px`);
+    }
+    if (panel.scrollWidth > panel.clientWidth + 1) out.push(`panel scrolls ${panel.scrollWidth - panel.clientWidth} px`);
+    panel.style.cssText = old;
+    return out;
+  }, width);
+}
+
+async function expectNoOverflow(page: Page): Promise<void> {
+  for (const width of [280, 300, 360]) expect(await overflowAt(page, width), `Segment step at ${width} px`).toEqual([]);
+}
+
+/** Load SAM 2.1 Tiny (downloaded from Hugging Face into this browser's storage) and start on the slice shown. */
+async function loadAndStart(page: Page): Promise<void> {
+  await page.getByRole('tab', { name: 'Segment' }).click();
+  await page.getByRole('button', { name: /SAM 2\.1 Tiny/ }).click();
+  const start = page.getByRole('button', { name: 'Start on this slice' });
+  await expect(start).toBeEnabled({ timeout: 480_000 });
+  await start.click();
+  await expect(page.getByText(/^Axial slice \d+\./)).toBeVisible({ timeout: 180_000 });
+}
+
+const PREVIEW = 'Preview (not saved)';
+
 test.describe('radiology SAM with the real SAM 2.1 Tiny checkpoint', () => {
   test.skip(!process.env.E2E_SAM, 'set E2E_SAM=1 (network access to huggingface.co) to run');
   const proxy = process.env.HTTPS_PROXY ?? process.env.https_proxy;
   if (proxy) test.use({ proxy: { server: proxy, bypass: '127.0.0.1,localhost' } });
 
-  test('a Probe on the displayed CT_AVM slice becomes a SAM segment in OHIF', async ({ page }) => {
+  test('a Probe on the displayed CT_AVM slice shows a live preview, and Keep makes it a segment in OHIF (#127)', async ({ page }) => {
     test.setTimeout(600_000);
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
     const requests: string[] = [];
     page.on('request', (r) => requests.push(r.url()));
-    // New segments take the first label's name and colour from the list chosen in Segment.
+    // New segments take the chosen label's name and colour from the list chosen in Segment.
     await addExampleList(page, 'Brain AVM (CT angiography)');
     await page.goto('/#/radiology');
     await waitForViewer(page);
     const frame = await openCtAvm(page);
+    await loadAndStart(page);
 
-    // SAM 2.1 Tiny, downloaded from Hugging Face into OPFS.
-    await page.getByRole('tab', { name: 'Segment' }).click();
-    await page.getByRole('button', { name: /SAM 2\.1 Tiny/ }).click();
-    const encode = page.getByRole('button', { name: /Encode current slice/ });
-    await expect(encode).toBeEnabled({ timeout: 480_000 });
-
-    // Encode the slice the viewer shows.
+    // Point prompt: a Probe from OHIF's Measurement tools on the structure. No button: the preview follows.
     const target = await displayedSliceTarget(frame);
     expect(target.component.length).toBeGreaterThan(30);
-    await encode.click();
-    await expect(page.getByText(/Encoded axial slice/)).toBeVisible({ timeout: 180_000 });
-
-    // Point prompt: a Probe from OHIF's Measurement tools on the structure.
     await placeProbe(page, frame, target);
-    await page.getByRole('button', { name: /Generate mask/ }).click();
-    await expect(page.getByText('Preview ready')).toBeVisible({ timeout: 120_000 });
+    await expect(page.getByText('Prompts (1)')).toBeVisible({ timeout: 10_000 });
+    await expect.poll(async () => (await segmentations(frame)).filter((s) => s.label === PREVIEW).length, { timeout: 30_000 }).toBe(1);
+    const previewId = (await segmentations(frame)).find((s) => s.label === PREVIEW)!.id;
+    // The preview is drawn before Keep, on the started slice only, in a colour not in use (F-05).
+    const previewVoxels = await voxelsBySlice(frame, PREVIEW);
+    const sliceIndex = Number(Object.keys(previewVoxels)[0]);
+    expect(Object.keys(previewVoxels)).toHaveLength(1);
+    expect(total(previewVoxels)).toBeGreaterThan(target.component.length / 2);
+    const previewColour = await frame.evaluate((id) => {
+      const w = window as any;
+      return (w.services.segmentationService.getSegmentColor(w.services.viewportGridService.getActiveViewportId(), id, 1) as number[]).slice(0, 3);
+    }, previewId);
+    expect(previewColour).not.toEqual(VESSELS_RGB);
+    await expect(page.getByRole('button', { name: 'Keep', exact: true })).toBeVisible();
     const predicted = Number((await page.getByText(/^IoU \d+%$/).textContent())!.match(/\d+/)![0]);
-    await page.getByRole('button', { name: 'Accept', exact: true }).click();
-    await expect(frame.getByText(/SAM axial slice \d+/).first()).toBeVisible({ timeout: 60_000 });
 
-    const seg = await samSegmentOnSlice(frame, target);
+    // A box over the same structure updates the same preview (same id), without a button.
+    await drawBox(page, frame, target);
+    await expect(page.getByText('Prompts (2)')).toBeVisible({ timeout: 10_000 });
+    // The box is a prompt: its ROI statistics are not drawn over the image (F-36).
+    const [boxUid] = await annotationsOf(frame, 'RectangleROI');
+    await expect
+      .poll(() => frame.evaluate((uid) => (window as any).cornerstoneTools.annotation.config.style.getAnnotationToolStyles(uid)?.textBoxVisibility, boxUid))
+      .toBe(false);
+    await page.waitForTimeout(1500);
+    expect((await segmentations(frame)).filter((s) => s.label === PREVIEW).map((s) => s.id)).toEqual([previewId]);
+    await page.getByRole('button', { name: 'Remove prompt 2 from the viewer' }).click();
+    await expect(page.getByText('Prompts (1)')).toBeVisible({ timeout: 10_000 });
+    expect(await annotationsOf(frame, 'RectangleROI')).toEqual([]);
+
+    await page.getByRole('button', { name: 'Keep', exact: true }).click();
+    await expect.poll(async () => (await segmentations(frame)).map((s) => s.label)).toEqual(['SAM annotation']);
+    // The prompt is used up: it leaves the viewer, and the list.
+    expect(await probeCount(frame)).toBe(0);
+    await expect(page.getByText('Prompts (0)')).toBeVisible();
+    await expect(page.getByText(/^Kept in Vessels on axial slice \d+\./)).toBeVisible();
+
+    const seg = await samSegmentOnSlice(frame, target, 1);
     expect(seg).not.toBeNull();
     const areaMm2 = seg!.area * target.spacing[0] * target.spacing[1];
     console.log(
-      `SAM 2.1 Tiny on CT_AVM ${seg!.label}: probe at pixel (${target.pixel.join(', ')}), ` +
+      `SAM 2.1 Tiny on CT_AVM slice ${sliceIndex + 1}: probe at pixel (${target.pixel.join(', ')}), ` +
         `mask ${seg!.area} px (${areaMm2.toFixed(1)} mm²), probed component ${target.component.length} px ` +
         `(${(seg!.coreRecall * 100).toFixed(1)} % inside the mask), mask on bright pixels ${(seg!.brightShare * 100).toFixed(1)} %, ` +
         `best IoU ${(seg!.iou * 100).toFixed(1)} % (region of ${seg!.region} px at ${Math.round(seg!.iouThreshold * 100)} % of max), ` +
         `predicted IoU ${predicted} %`
     );
     // The segment covers the probed structure, stays on it, is about its size, and sits
-    // on the encoded slice only. (Measured: 100 %, 92 %, 1.6×, best IoU 74 %.)
+    // on the started slice only. (Measured before #153: 100 %, 92 %, 1.6×, best IoU 74 %.)
     expect(seg!.segmentLabel).toBe('Vessels');
     if (seg!.segmentColor) expect(seg!.segmentColor).toEqual(VESSELS_RGB);
     expect(seg!.containsProbe).toBe(true);
@@ -348,6 +494,148 @@ test.describe('radiology SAM with the real SAM 2.1 Tiny checkpoint', () => {
       expect(u.pathname).toMatch(/^\/assets\/ort-wasm-simd-threaded\.asyncify-[\w-]+\.wasm$/);
     }
     expect(requests.filter((u) => /jsdelivr|unpkg|cdnjs/.test(u))).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+
+  test('Clear, Discard, one segmentation with a named segment per structure, keys 1 to 9, overwrite rule, undo and redo (#153, #127)', async ({ page }) => {
+    test.setTimeout(600_000);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto('/#/radiology');
+    await waitForViewer(page);
+    const frame = await openCtAvm(page);
+    await loadAndStart(page);
+    const panel = page.locator('#rad-panel-segment');
+    const first = await displayedSliceTarget(frame, 0);
+    const second = await displayedSliceTarget(frame, 1);
+    expect(second.component.length).toBeGreaterThan(10);
+
+    // F-09: Clear takes the prompts out of the viewer, so nothing is read again.
+    await placeProbe(page, frame, first);
+    await expect(page.getByText('Prompts (1)')).toBeVisible({ timeout: 10_000 });
+    await expect.poll(async () => (await segmentations(frame)).some((s) => s.label === PREVIEW), { timeout: 30_000 }).toBe(true);
+    await panel.getByRole('button', { name: 'Clear' }).click();
+    await expect(page.getByText('Prompts (0)')).toBeVisible();
+    expect(await probeCount(frame)).toBe(0);
+    await expect.poll(async () => (await segmentations(frame)).some((s) => s.label === PREVIEW)).toBe(false);
+
+    // #127 item 6: Discard removes the preview and changes no label voxel.
+    await placeProbe(page, frame, first);
+    await expect.poll(async () => (await segmentations(frame)).some((s) => s.label === PREVIEW), { timeout: 30_000 }).toBe(true);
+    await panel.getByRole('button', { name: 'Discard' }).click();
+    await expect.poll(async () => (await segmentations(frame)).some((s) => s.label === PREVIEW)).toBe(false);
+    expect((await segmentations(frame)).length).toBe(0);
+    await panel.getByRole('button', { name: 'Clear' }).click();
+
+    // Structure 1, then a new structure on the same slice: one segmentation, two named segments (F-11).
+    await placeProbe(page, frame, first);
+    await expect(page.getByRole('button', { name: 'Keep', exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(panel.getByLabel('Label')).toHaveValue('new');
+    await page.getByRole('button', { name: 'Keep', exact: true }).click();
+    await expect(page.getByText(/^Kept in Structure 1 on axial slice/)).toBeVisible();
+    await expect(panel.getByLabel('Label')).toHaveValue('1');
+    await panel.getByLabel('Label').selectOption('new');
+    await placeProbe(page, frame, second);
+    await expect(page.getByRole('button', { name: 'Keep', exact: true })).toBeVisible({ timeout: 30_000 });
+    await page.getByRole('button', { name: 'Keep', exact: true }).click();
+    await expect(page.getByText(/^Kept in Structure 2 on axial slice/)).toBeVisible();
+    let segs = (await segmentations(frame)).filter((s) => s.label !== PREVIEW);
+    expect(segs.map((s) => s.label)).toEqual(['SAM annotation']);
+    expect(segs[0]!.segments).toEqual({ 1: 'Structure 1', 2: 'Structure 2' });
+    // Renamed in place, without leaving the page.
+    await panel.getByLabel('Name').fill('Left branch');
+    await panel.getByLabel('Name').press('Enter');
+    await expect.poll(async () => (await segmentations(frame)).find((s) => s.label === 'SAM annotation')!.segments).toEqual({ 1: 'Structure 1', 2: 'Left branch' });
+
+    // #127 item 7: keys 1 to 9 choose the label while the Segment step has focus, and say which.
+    await panel.getByText('Keys 1 to 9 choose a label.').click();
+    await page.keyboard.press('1');
+    await expect(panel.getByLabel('Label')).toHaveValue('1');
+    await expect(panel.locator('[aria-live="polite"]')).toHaveText('Label: Structure 1');
+
+    // #127 item 5: Keep into Structure 1 over Structure 2's voxels leaves them as they are.
+    const before = await voxelsBySlice(frame, 'SAM annotation');
+    await placeProbe(page, frame, second);
+    await expect(page.getByRole('button', { name: 'Keep', exact: true })).toBeVisible({ timeout: 30_000 });
+    await page.getByRole('button', { name: 'Keep', exact: true }).click();
+    await expect(page.getByText(/^Kept in Structure 1 on axial slice \d+\. \d+ voxels of another label were left as they are\./)).toBeVisible();
+    const after = await voxelsBySlice(frame, 'SAM annotation');
+    expect(total(after, 2)).toBe(total(before, 2));
+    expect(total(after, 1)).toBeGreaterThanOrEqual(total(before, 1));
+
+    // F-10: Ctrl+Z in the Segment step and Undo take back the last Keep; Redo makes it again.
+    await panel.getByText('Keys 1 to 9 choose a label.').click();
+    await page.keyboard.press('Control+z');
+    await expect.poll(async () => total(await voxelsBySlice(frame, 'SAM annotation'), 1)).toBe(total(before, 1));
+    await panel.getByRole('button', { name: 'Redo' }).click();
+    await expect.poll(async () => total(await voxelsBySlice(frame, 'SAM annotation'), 1)).toBe(total(after, 1));
+    await panel.getByRole('button', { name: 'Undo' }).click();
+    await expect.poll(async () => total(await voxelsBySlice(frame, 'SAM annotation'), 1)).toBe(total(before, 1));
+
+    // #127 item 4: Keep on another slice goes into the same segmentation; the preview is removed.
+    await moveSlices(frame, 3);
+    await page.getByRole('button', { name: 'Start on the slice shown' }).click();
+    await expect(page.getByText(/^Axial slice \d+\./)).toBeVisible({ timeout: 180_000 });
+    const other = await displayedSliceTarget(frame, 0);
+    await placeProbe(page, frame, other);
+    await expect(page.getByRole('button', { name: 'Keep', exact: true })).toBeVisible({ timeout: 30_000 });
+    const countBefore = (await segmentations(frame)).filter((s) => s.label !== PREVIEW).length;
+    await page.getByRole('button', { name: 'Keep', exact: true }).click();
+    await expect(page.getByText(/^Kept in Structure 1 on axial slice/)).toBeVisible();
+    segs = await segmentations(frame);
+    expect(segs.filter((s) => s.label !== PREVIEW).length).toBe(countBefore);
+    expect(segs.some((s) => s.label === PREVIEW)).toBe(false);
+    expect(Object.keys(await voxelsBySlice(frame, 'SAM annotation')).length).toBe(2);
+    await expectNoOverflow(page);
+    expect(errors).toEqual([]);
+  });
+
+  test('Propagate shows slices done and Cancel, stops within a slice and keeps what is done (F-12, F-25)', async ({ page }) => {
+    test.setTimeout(600_000);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto('/#/radiology');
+    await waitForViewer(page);
+    const frame = await openCtAvm(page);
+    await page.getByRole('tab', { name: 'Segment' }).click();
+    // F-25: no storage paths, and no "0.0 MB" while the model downloads.
+    await page.getByRole('button', { name: /SAM 2\.1 Tiny/ }).click();
+    const sizes: string[] = [];
+    const watch = setInterval(() => {
+      void page
+        .locator('#rad-panel-segment')
+        .innerText()
+        .then((t) => sizes.push(t))
+        .catch(() => undefined);
+    }, 200);
+    await expect(page.getByRole('button', { name: 'Start on this slice' })).toBeEnabled({ timeout: 480_000 });
+    clearInterval(watch);
+    expect(sizes.join('\n')).not.toMatch(/0\.0 MB|OPFS|sam-cache|\.bin\b/);
+    await page.getByRole('button', { name: 'Start on this slice' }).click();
+    await expect(page.getByText(/^Axial slice \d+\./)).toBeVisible({ timeout: 180_000 });
+    const target = await displayedSliceTarget(frame);
+    await placeProbe(page, frame, target);
+    await expect(page.getByRole('button', { name: 'Keep', exact: true })).toBeVisible({ timeout: 30_000 });
+    await expectNoOverflow(page);
+    await page.getByRole('button', { name: 'Keep', exact: true }).click();
+    await expect(page.getByText(/^Kept in Structure 1/)).toBeVisible();
+    // Propagate is offered after Keep, not only while a preview is pending.
+    await page.getByRole('button', { name: '±5 slices' }).click();
+    const progress = page.getByText(/^\d+ of 10 slices done/);
+    await expect(progress).toBeVisible();
+    await expect(page.getByRole('progressbar', { name: 'Carrying the mask to the next slices' })).toHaveAttribute('aria-valuenow', '0');
+    await expect(page.getByText(/^[1-9] of 10 slices done/)).toBeVisible({ timeout: 120_000 });
+    await expectNoOverflow(page);
+    const t0 = Date.now();
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    const stopped = page.getByText(/^Stopped after (\d+) of 10 slices\. (\d+) slices? kept in Structure 1\./);
+    await expect(stopped).toBeVisible({ timeout: 60_000 });
+    const stopMs = Date.now() - t0;
+    const [, done, keptSlices] = (await stopped.textContent())!.match(/Stopped after (\d+) of 10 slices\. (\d+)/)!;
+    console.log(`Propagation cancelled after ${done} of 10 slices in ${stopMs} ms; ${keptSlices} slices kept`);
+    expect(Number(done)).toBeLessThan(10);
+    // What was done is kept: the started slice and the slices carried to.
+    expect(Object.keys(await voxelsBySlice(frame, 'SAM annotation')).length).toBe(1 + Number(keptSlices));
     expect(errors).toEqual([]);
   });
 });
