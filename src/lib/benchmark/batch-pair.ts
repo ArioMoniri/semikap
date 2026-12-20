@@ -63,7 +63,9 @@ import { count } from '../ui/format';
 import { watchWorker } from '../diagnostics/crash-log';
 import { useBenchmarkStore } from '../state/benchmarkStore';
 import { modelRunIdentity, modelRunInputs, type RunIdentity } from '../inference/run-inputs';
+import { reusingRuns } from '../inference/worker-runs';
 import { maxOf } from '../stats/extent';
+import { keepCaseMasks } from './case-masks';
 
 /** A Library model loaded for a batch run (here and the catalogue's, lib/catalogue/batch.ts). */
 export interface LoadedModel {
@@ -172,7 +174,7 @@ export interface BatchMapping {
 async function runOnImage(
   run: (inputs: Parameters<InferenceApi['run']>[0]) => ReturnType<InferenceApi['run']>,
   image: ScalarVolume,
-  model: Pick<LoadedModel, 'bytes' | 'manifest' | 'members'>,
+  model: Pick<LoadedModel, 'bytes' | 'manifest' | 'members' | 'hash'>,
   mapping: BatchMapping | null
 ): Promise<{ mask: Uint8Array; dims: Vec3; spacing: Vec3; result: Awaited<ReturnType<InferenceApi['run']>> }> {
   const asked = model.manifest.orientation ?? 'native';
@@ -189,7 +191,7 @@ async function runOnImage(
  * goes to the runtime log, except one stopped by `log.signal` (a cancelled run is not a failed one, and is not logged).
  */
 export async function inferOnImage(
-  api: InferenceApi,
+  api: Pick<InferenceApi, 'run'>,
   image: ScalarVolume,
   model: LoadedModel,
   log: { profileId: string; backend: BackendInfo | null; readMs: number; signal?: AbortSignal },
@@ -429,7 +431,8 @@ export async function runModelPair(opts: ModelPairRun): Promise<ModelPairResult>
   const newPreviews: Record<string, DiffSlice> = {};
 
   const worker = watchWorker(new Worker(new URL('../../workers/inference.worker.ts', import.meta.url), { type: 'module' }), 'inference');
-  const api = Comlink.wrap<InferenceApi>(worker);
+  // The two models take turns on every case: each keeps its session for the next case (#162).
+  const api = reusingRuns(Comlink.wrap<InferenceApi>(worker), 2);
   const collected: BenchmarkRecord[] = [];
   // This run, in every record id: two runs of the same pair never share one.
   const runId = newImportId();
@@ -512,6 +515,24 @@ export async function runModelPair(opts: ModelPairRun): Promise<ModelPairResult>
         }
       }
       collected.push(...recs);
+      // Kept for this session, so the comparison can open the case in Review with both masks (#155).
+      if (recs.length > 0) {
+        await keepCaseMasks(
+          recs.map((r) => r.id),
+          {
+            caseId: bc.caseId,
+            image: imgFile,
+            dims: rA.dims,
+            affineRas: vol.affineRas,
+            models: ([[rA, mA], [rB, mB]] as const).map(([res, model]) => ({
+              id: `${model.ref.name}@${model.ref.version}`,
+              name: model.name,
+              mask: res.mask,
+              names: model.mapping ? listNames(model.mapping.list) : model.manifest.output.labels,
+            })),
+          }
+        );
+      }
       // The image is the same for both models: the same count (#218).
       const noValue = rA.noValueVoxels ?? rB.noValueVoxels;
       return {

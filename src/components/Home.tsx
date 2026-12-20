@@ -475,6 +475,21 @@ export function Home({ onRun }: { onRun(c: Command): void }) {
               ))}
             </ul>
             <MoreTasks onRun={onRun} />
+            <p className="mt-3 text-body-sm text-muted">
+              New to comparing models?{' '}
+              <button
+                type="button"
+                data-testid="home-example-compare"
+                className="rounded-sm text-accent underline-offset-2 hover:underline"
+                aria-describedby="home-example-compare-what"
+                onClick={() => onRun(commandById('task:compare-examples')!)}
+              >
+                Try the example comparison
+              </button>
+              <span id="home-example-compare-what" className="sr-only">
+                {commandById('task:compare-examples')!.description}
+              </span>
+            </p>
           </section>
 
           <section aria-labelledby="home-recent" className="mt-10">

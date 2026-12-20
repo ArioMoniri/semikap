@@ -8,6 +8,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- Export › DICOM-SEG type: classic binary (the default, read by most PACS and tools; segments may
+  overlap) or label map (smaller, newer readers only), with a line on when to use each. After
+  every save the step says "Saved <file name> (<size>)". A label map SEG now carries the frame
+  positions readers such as highdicom need (#156).
+- An example comparison from real images, one click from Home and from step 1 of New comparison:
+  two test models run on the chest CT that comes with the app, both chosen, so the answer is one
+  more click (Run comparison). The reference is made by the app from the CT and says so (#155).
 - Masks not yet exported on an example or a public archive study are kept on this computer as they
   change. After a reload or a crash the app offers "Restore your work on <study>": Restore opens the
   study again with its masks (a model's segments still export as the model's), Discard removes the
@@ -18,6 +25,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- New TAMIAS logo (Split T): app icons on every platform, favicon, home-screen icons and the mark in the top bar and on Settings > About.
 - macOS installer: the DMG window now opens at 660 x 400 with a Tamias background, one arrow from
   the app to Applications and a "Research use only" line, sharp on retina screens. Before, the
   release build skipped this step on CI and the DMG opened as a plain folder.
@@ -29,8 +37,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Masks that earlier versions saved from such a file use the old orientation (RAS, origin at the first voxel) and may be mirrored against the image as it opens now; Evaluate says so and does not use one as the reference (#176).
 - Files tilted more than 40 degrees from the patient axes are stored in the same slice layout nibabel picks (`io_orientation`); positions were already exact (#176).
 - Opening a NIfTI or NRRD file converts it in the background: the page stays responsive, the top bar shows the slice being converted, and opening another study stops the conversion (#164).
+- Evaluate: "Open in Review" on a case of a comparison run on images opens that case with both
+  models' masks (two colours, named by model) and a "Back to comparison" link. Cases of imported
+  scores, or after a reload, say why they cannot be opened instead of opening an empty Review (#155).
+  Opening the case again never adds its masks twice, and keeping the open study adds nothing to it
+  (the status bar says the case was not opened). "Back to comparison" is the arrow alone in a narrow
+  window, and goes away when another study is opened. The example's result pages and its row in
+  Comparisons say its reference was made by the app, not drawn by a person (#155).
+- Export › DICOM-SEG: a segmentation whose segments overlap, saved as a label map, is written as
+  classic binary uncompressed (it was binary with RLE frames). The type is chosen above the
+  DICOM-SEG button, and the "Saved" line clears when another segmentation is chosen (#156).
+- A narrow window (390 px) fits the top bar: Search, the viewer switch and the profile show their
+  icons only.
 - After a reload the page no longer comes back on an empty Export step: Review opens on Open (#152).
 - Images with no value (NaN) outside the brain or body, as SPM, AFNI and skull-stripping tools write them, run again: each NaN is filled with the image's lowest value (background), so the result is that of the image filled that way, and it says how many voxels had no value (Review, Batch rows, Evaluate's summary, pre-labelling, the run details). An image with infinite values, or more than 90 % NaN, is still refused (#218).
+- A repeat run of the same model no longer loads the model again: Review keeps its model worker, and Batch, the catalogue batch and Pre-label keep the model loaded from case to case. At most two models stay loaded; one is let go when another model runs, after two minutes without a run, when a run fails, before an ensemble runs, and when the model or profile changes. Review's worker, and its memory, ends two minutes after the last run and when you leave Review; if it stops during a run, the run says so instead of waiting. Each result is checked to belong to the run that asked for it (#162).
 - After the viewer reloads (offline recovery, a restart), errors inside it are still recorded and
   explained, and the slice tools still follow the viewport made active (#220).
 - The test for the "Details closed" note prints what the layout did when the note stays too long,

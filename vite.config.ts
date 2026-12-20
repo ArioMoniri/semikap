@@ -98,7 +98,10 @@ export default defineConfig({
       // The app registers the worker itself (src/components/UpdatePrompt.tsx).
       injectRegister: false,
       strategies: 'generateSW',
-      includeAssets: ['favicon.svg', 'coi-serviceworker.min.js'],
+      // The icons and coi-serviceworker.min.js in public/ are precached by
+      // workbox.globPatterns below; listing them here too (or the manifest
+      // icons) put each in the precache twice.
+      includeManifestIcons: false,
       manifest: {
         name: 'TAMIAS — Transparent locAl Medical Image AnalysiS',
         short_name: 'TAMIAS',
@@ -109,14 +112,13 @@ export default defineConfig({
         display: 'standalone',
         start_url: '/',
         scope: '/',
-        // The vector favicon scales to every launcher size.
+        // The vector favicon scales to every size; the PNGs are for launchers
+        // that need bitmaps, and the maskable one keeps the mark in the safe zone.
         icons: [
-          {
-            src: 'favicon.svg',
-            sizes: 'any',
-            type: 'image/svg+xml',
-            purpose: 'any',
-          },
+          { src: 'favicon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
+          { src: 'pwa-192x192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+          { src: 'pwa-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+          { src: 'pwa-maskable-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
         ],
       },
       workbox: {

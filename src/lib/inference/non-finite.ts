@@ -79,6 +79,29 @@ export function imageForModel<T extends Float32Array | Float64Array>(values: T):
   return { voxels: values, noValueVoxels: nan };
 }
 
+/**
+ * Where an image has no value (NaN), one bit per voxel, or null when it has none: kept before
+ * {@link imageForModel} fills them, so the inference worker can hand an image back as it came
+ * (a run sent without the model, whose kept session failed: see runKept).
+ */
+export function noValuePositions(values: Float32Array | Float64Array): Uint8Array | null {
+  if (countNonFinite(values) === 0) return null;
+  const at = new Uint8Array(Math.ceil(values.length / 8));
+  let nan = 0;
+  for (let i = 0; i < values.length; i++) {
+    const v = values[i]!;
+    if (v === v) continue;
+    at[i >> 3] = at[i >> 3]! | (1 << (i & 7));
+    nan++;
+  }
+  return nan > 0 ? at : null;
+}
+
+/** NaN back where {@link noValuePositions} found it: the image as it was before the fill. */
+export function restoreNoValue(values: Float32Array | Float64Array, at: Uint8Array): void {
+  for (let i = 0; i < values.length; i++) if (at[i >> 3]! & (1 << (i & 7))) values[i] = Number.NaN;
+}
+
 /** The image has +-Infinity: said before the model runs. */
 export function infiniteImageMessage(n: number): string {
   return `The image has infinite values in ${voxels(n)}, so the model did not run. Check the image file.`;

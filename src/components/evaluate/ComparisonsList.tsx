@@ -8,6 +8,7 @@
 import { useEffect, useId, useMemo, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { COMPARISON_TYPE_LABELS, type Comparison } from '../../lib/benchmark/comparisons';
+import { IMAGE_EXAMPLE, IMAGE_EXAMPLE_NOTE } from '../../lib/benchmark/image-example';
 import { boundResults, pairedAtDefaults } from '../../lib/benchmark/comparison-verdict';
 import { frozenCheck, frozenNote } from '../../lib/benchmark/freeze';
 import { recordModelKey } from '../../lib/eval/compare-records';
@@ -152,6 +153,11 @@ export function ComparisonsList({
                     >
                       {c.name}
                     </a>
+                    {c.example === IMAGE_EXAMPLE && (
+                      <span className="block truncate text-caption text-muted" data-testid="list-example" title={IMAGE_EXAMPLE_NOTE}>
+                        Example: reference made by the app, not drawn by a person
+                      </span>
+                    )}
                     {c.frozen && (
                       <span className="text-caption text-muted" data-testid="list-frozen">
                         Frozen

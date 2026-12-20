@@ -168,7 +168,7 @@ export function WorkspacePicker() {
         >
           {initial}
         </span>
-        <span className="max-w-[12ch] truncate">{current ? current.name : 'No profile'}</span>
+        <span className="hidden max-w-[12ch] truncate sm:inline">{current ? current.name : 'No profile'}</span>
       </button>
 
       {open && (

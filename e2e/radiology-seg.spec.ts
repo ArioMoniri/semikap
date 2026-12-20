@@ -1,7 +1,8 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { expect, test, type Frame, type Page } from '@playwright/test';
 import { addModelInReview, captureSaves, dropFiles, example, ohifFrame, openCtAvm, savedFile, viewportInk, waitForViewer, type DropFile } from './fixtures/ohif';
 import { shownError } from './fixtures/notices';
+import { checkDicomSeg } from '../scripts/check-dicom-seg.mjs';
 
 /**
  * DICOM-SEG round trip in OHIF: a model result on CT_AVM is exported as a
@@ -10,6 +11,10 @@ import { shownError } from './fixtures/notices';
  * forbids eval; the SEG loader used to die on ndarray's `new Function`) and
  * show the segment with the voxel count it was exported with.
  */
+
+/** A file size as the app's "Saved" line writes it (src/lib/ui/format.ts formatBytes). */
+const formatBytes = (n: number): string =>
+  n >= 1024 * 1024 ? `${(n / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`;
 
 /** Entries of a ZIP written with stored (uncompressed) entries, as TAMIAS writes them. */
 function unzipStored(zip: Buffer): DropFile[] {
@@ -49,6 +54,45 @@ async function segmentationVoxels(frame: Frame): Promise<Record<string, number> 
   }).catch(() => null); // the frame is navigating (the viewer restarts)
 }
 
+/**
+ * Where the labelled voxels are, per segmentation label: a sum over every
+ * labelled voxel of its position in the stack (slice by slice as the viewer
+ * orders the labelmap) times its value, so the same count in other places,
+ * or under another value, differs.
+ */
+async function segmentationPlaces(frame: Frame): Promise<Record<string, string> | null> {
+  return frame.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const w = window as any;
+    if (!w.services || !w.cornerstone) return null;
+    const out: Record<string, string> = {};
+    for (const seg of w.services.segmentationService.getSegmentations()) {
+      const lm = seg.representationData.Labelmap;
+      let sum = 0n;
+      let k = 0;
+      for (const id of lm?.imageIds ?? []) {
+        const img = w.cornerstone.cache.getImage(id);
+        const px: ArrayLike<number> = img ? (img.voxelManager ? img.voxelManager.getScalarData() : img.getPixelData()) : [];
+        const base = BigInt(k++) * BigInt(px.length);
+        for (let i = 0; i < px.length; i++) if (px[i]) sum += (base + BigInt(i)) * BigInt(px[i]!);
+      }
+      out[seg.label] = sum.toString();
+    }
+    return out;
+  }).catch(() => null);
+}
+
+/** The bytes of the file last saved under `name` (captureSaves), cleared first so a second save is not read as the first. */
+async function saveAndRead(page: Page, click: () => Promise<void>, pattern: RegExp): Promise<{ name: string; bytes: Buffer }> {
+  await page.evaluate(() => {
+    (window as unknown as { __tamiasSaved: object }).__tamiasSaved = {};
+  });
+  await click();
+  const bytes = await savedFile(page, pattern);
+  const name = await page.evaluate(() => (window as unknown as { __tamiasLastSaved?: string }).__tamiasLastSaved ?? '');
+  return { name, bytes };
+}
+
 async function runThresholdModel(page: Page, frame: Frame): Promise<void> {
   const manifest = JSON.parse(readFileSync('examples/threshold_seg.json', 'utf8'));
   manifest.spacing = [0.72, 0.721, 1];
@@ -66,7 +110,7 @@ async function runThresholdModel(page: Page, frame: Frame): Promise<void> {
 test.describe('DICOM-SEG in OHIF', () => {
   test.setTimeout(300_000);
 
-  test('a DICOM-SEG exported for CT_AVM loads back with its series', async ({ page }) => {
+  test('a DICOM-SEG exported for CT_AVM loads back with its series', async ({ page }, testInfo) => {
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
     page.on('console', (m) => {
@@ -81,16 +125,26 @@ test.describe('DICOM-SEG in OHIF', () => {
     await runThresholdModel(page, frame);
     const exported = (await segmentationVoxels(frame))?.['Intensity-Threshold-Test output'];
     expect(exported).toBeGreaterThan(1000);
+    const places = (await segmentationPlaces(frame))?.['Intensity-Threshold-Test output'];
 
-    // Export: the SEG and the converted series it references.
+    // Export: the SEG and the converted series it references. The classic binary type is the default (#156).
     const exportHeader = page.getByRole('tab', { name: 'Export' });
     const segButton = page.getByRole('button', { name: /DICOM-SEG/ });
     if (!(await segButton.isVisible())) await exportHeader.click();
-    await segButton.click();
-    const seg = await savedFile(page, /_seg\.dcm$/);
-    const segName = await page.evaluate(() => (window as unknown as { __tamiasLastSaved?: string }).__tamiasLastSaved ?? '');
+    await expect(page.getByRole('radio', { name: /Classic binary/ })).toBeChecked();
+    const { bytes: seg, name: segName } = await saveAndRead(page, () => segButton.click(), /_seg\.dcm$/);
     expect(segName).toBe('CT_AVM_Intensity-Threshold-Test_seg.dcm');
     expect(seg.subarray(128, 132).toString('latin1')).toBe('DICM');
+    // Kept with the test's output, for a second reader (scripts/check_dicom_seg.py, highdicom).
+    writeFileSync(testInfo.outputPath('binary_seg.dcm'), seg);
+    // The file is a valid classic binary SEG, read by a checker that does not share the app's reader or the viewer's writer.
+    const check = checkDicomSeg(new Uint8Array(seg));
+    expect(check.problems).toEqual([]);
+    expect(check.type).toBe('binary');
+    expect(Object.values(check.segments).map((x) => x.voxels)).toEqual([exported]);
+    await expect(page.getByRole('status', { name: 'Last saved file' })).toHaveText(
+      `Saved CT_AVM_Intensity-Threshold-Test_seg.dcm (${formatBytes(seg.length)}). Classic binary DICOM-SEG.`
+    );
     await page.getByRole('button', { name: /Converted DICOM series/ }).click();
     const series = unzipStored(await savedFile(page, /__dicom_series\.zip$/));
     expect(series).toHaveLength(154);
@@ -115,9 +169,53 @@ test.describe('DICOM-SEG in OHIF', () => {
     await expect
       .poll(async () => (await segmentationVoxels(frame)) ?? {}, { timeout: 60_000 })
       .toEqual({ 'Intensity-Threshold-Test output': exported });
+    // The same voxels, not only as many.
+    expect(await segmentationPlaces(frame)).toEqual({ 'Intensity-Threshold-Test output': places });
     await expect(frame.getByText('Research Derived series')).toHaveCount(0);
     await expect(page.getByText(/segmentation could not be shown/)).toHaveCount(0);
     expect(errors).toEqual([]);
+  });
+
+  test('the label map type is offered too: a valid SEG, said in the Saved line, and it loads back (#156)', async ({ page }, testInfo) => {
+    page.on('dialog', (d) => void d.accept());
+    await captureSaves(page);
+    await page.goto('/#/radiology');
+    await waitForViewer(page);
+    const frame = await openCtAvm(page);
+    await runThresholdModel(page, frame);
+    const exported = (await segmentationVoxels(frame))?.['Intensity-Threshold-Test output'];
+    const exportHeader = page.getByRole('tab', { name: 'Export' });
+    const segButton = page.getByRole('button', { name: /DICOM-SEG/ });
+    if (!(await segButton.isVisible())) await exportHeader.click();
+    // One line on when to use each.
+    await expect(page.getByText('Read by most PACS and DICOM tools.', { exact: false })).toBeVisible();
+    await expect(page.getByText('only recent viewers and tools read it', { exact: false })).toBeVisible();
+    // The type is chosen before the button that saves it: the field sits above it.
+    const typeBox = (await page.getByRole('group', { name: 'DICOM-SEG type' }).boundingBox())!;
+    expect(typeBox.y + typeBox.height).toBeLessThanOrEqual((await segButton.boundingBox())!.y);
+    await page.getByRole('radio', { name: /Label map/ }).check();
+    const { bytes, name } = await saveAndRead(page, () => segButton.click(), /_seg\.dcm$/);
+    writeFileSync(testInfo.outputPath('labelmap_seg.dcm'), bytes);
+    const check = checkDicomSeg(new Uint8Array(bytes));
+    expect(check.problems).toEqual([]);
+    expect(check.type).toBe('labelmap');
+    await expect(page.getByRole('status', { name: 'Last saved file' })).toHaveText(`Saved ${name} (${formatBytes(bytes.length)}). Label map DICOM-SEG.`);
+    // A NIfTI save says so too, with its own name.
+    const nifti = await saveAndRead(page, () => page.getByRole('button', { name: /Save NIfTI/ }).click(), /\.nii\.gz$/);
+    await expect(page.getByRole('status', { name: 'Last saved file' })).toHaveText(`Saved CT_AVM_Intensity-Threshold-Test_seg.nii.gz (${formatBytes(nifti.bytes.length)}).`);
+
+    // It loads back on the open CT with the same voxel count.
+    await page.getByRole('tab', { name: 'Open' }).click();
+    await dropFiles(page.getByTestId('image-dropzone'), [{ name: 'labelmap_seg.dcm', base64: bytes.toString('base64') }]);
+    await expect
+      .poll(async () => Object.values((await segmentationVoxels(frame)) ?? {}).includes(exported!), { timeout: 120_000 })
+      .toBe(true);
+
+    // The Saved line is about the segmentation it was saved from: the one loaded from the file is
+    // another segmentation, so the line is cleared rather than naming a file saved from the old one.
+    await page.getByRole('tab', { name: 'Export' }).click();
+    await expect(page.getByRole('button', { name: /DICOM-SEG/ })).toBeEnabled();
+    await expect(page.getByRole('status', { name: 'Last saved file' })).toHaveText('');
   });
 
   test('a DICOM-SEG opened on its own joins the study it labels, or says what is missing', async ({ page }) => {

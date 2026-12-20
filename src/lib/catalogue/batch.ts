@@ -27,7 +27,7 @@
  */
 
 import * as Comlink from 'comlink';
-import type { InferenceApi } from '../../workers/inference.worker';
+import type { InferenceApi, InferenceInputs } from '../../workers/inference.worker';
 import type { BackendInfo } from '../../types';
 import { inferOnImage, loadBatchModel, recordRuntime, batchRecordId, type LoadedModel } from '../benchmark/batch-pair';
 import { newImportId } from '../benchmark/import-records';
@@ -37,13 +37,14 @@ import { groupsForModelLabels, scoreLiverTumourCase } from '../metrics/label-gro
 import type { ModelLoad } from '../registry/library-actions';
 import type { ModelRecord } from '../state/store';
 import type { RunIdentity } from '../inference/run-inputs';
+import { reusingRuns, type RunApi } from '../inference/worker-runs';
 import { loadCatalogueCase, type LoadCaseOptions, type LoadedCase } from './case-loader';
 import { catalogueCaseId, REFERENCE_LABELS, type CatalogueCase, type CatalogueDataset } from './datasets';
 import { buildCaseSlices, encodeRle, predictionTile, type CaseSlices, type PredictionTile } from './mask-grid';
 
 /** The inference worker, as the run uses it. */
 export interface BatchWorker {
-  api: Pick<InferenceApi, 'run'>;
+  api: RunApi;
   terminate(): void;
 }
 
@@ -156,9 +157,17 @@ export async function runCatalogueBatch(opts: CatalogueBatchOptions): Promise<Ca
     rejectRun(cancelled());
   };
   signal?.addEventListener('abort', onAbort);
-  const api = {
-    run: (inputs: Parameters<InferenceApi['run']>[0], p: Parameters<InferenceApi['run']>[1]) => Promise.race([worker.api.run(inputs, p), stopped]),
-  } as InferenceApi;
+  // Each model keeps its session from case to case (#162) when there are at most two (the
+  // worker's limit); with more, each would release another's before every case: none is kept.
+  const { hasSession, runKept } = worker.api;
+  const api = reusingRuns(
+    {
+      run: (inputs, p) => Promise.race([worker.api.run(inputs, p), stopped]),
+      ...(hasSession ? { hasSession: (key: string, ep: string) => Promise.race([hasSession.call(worker.api, key, ep), stopped]) } : {}),
+      ...(runKept ? { runKept: (inputs: InferenceInputs, p: Parameters<InferenceApi['run']>[1]) => Promise.race([runKept.call(worker.api, inputs, p), stopped]) } : {}),
+    },
+    opts.models.length <= 2 ? opts.models.length : 0
+  );
 
   const loadCase = opts.loadCase ?? loadCatalogueCase;
   const loadFailed = new Map<string, { name: string; error: string }>();

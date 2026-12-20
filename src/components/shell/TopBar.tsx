@@ -1,5 +1,5 @@
 import { useMemo, type ReactNode } from 'react';
-import { PanelRight, Search } from 'lucide-react';
+import { ArrowLeft, PanelRight, Search } from 'lucide-react';
 import { useAppStore } from '../../lib/state/store';
 import { convertLocalStudyAs } from '../../lib/ohif/session';
 import { ohifBridge } from '../../lib/ohif/instance';
@@ -12,6 +12,7 @@ import { IS_MAC } from './useNav';
 import { ThemeToggle } from '../ThemeToggle';
 import { WorkspacePicker } from '../WorkspacePicker';
 import { ReviewSwitch } from './ReviewSwitch';
+import { BrandMark } from './BrandMark';
 import { cn } from '../../lib/ui/cn';
 
 
@@ -23,6 +24,7 @@ export function StudyContext() {
   const startFailed = useAppStore((s) => s.viewerStartFailed);
   const pushError = useAppStore((s) => s.pushError);
   const studyProgress = useAppStore((s) => s.studyProgress);
+  const returnTo = useAppStore((s) => s.returnTo);
   const meta = volume?.meta;
   // NIfTI / NRRD files carry no modality: the converter guesses CT or MR.
   const convertedAs = meta?.modality === 'CT' || meta?.modality === 'MR' ? meta.modality : null;
@@ -46,6 +48,18 @@ export function StudyContext() {
   const patient = patientPart ? `${patientPart} · ${studyPart}` : '';
   return (
     <div className="flex min-w-0 items-center gap-3">
+      {returnTo && volume?.name === returnTo.study && (
+        // In a narrow window only the arrow is shown; it keeps its name for screen readers and on hover.
+        <a
+          href={returnTo.href}
+          aria-label={returnTo.label}
+          title={returnTo.label}
+          className="-mx-1 flex h-7 min-w-7 shrink-0 items-center justify-center gap-1 rounded-sm px-1 text-body-sm text-accent underline-offset-2 hover:underline"
+        >
+          <ArrowLeft aria-hidden="true" className="h-3.5 w-3.5" />
+          <span className="hidden sm:inline">{returnTo.label}</span>
+        </a>
+      )}
       {/*
         The file name comes first and is the last thing to be cut. The
         details sit on the same line while they fit whole; when they do not
@@ -187,15 +201,17 @@ export function TopBar({
   inspector?: { open: boolean; toggle(): void } | undefined;
 }) {
   return (
-    <header className="flex h-10 shrink-0 items-center gap-3 border-b border-line bg-panel pl-4 pr-2">
-      <div className="flex shrink-0 items-center gap-3">
+    <header className="flex h-10 shrink-0 items-center gap-2 border-b border-line bg-panel pl-3 pr-2 sm:gap-3 sm:pl-4">
+      <div className="flex shrink-0 items-center gap-2 sm:gap-3">
         <button
           type="button"
           onClick={onHome}
           aria-label="TAMIAS Home"
           title="Home"
-          className="-mx-1 rounded-sm px-1 text-body font-semibold tracking-[0.02em] text-fg transition-colors hover:text-accent motion-reduce:transition-none"
+          className="-mx-1 flex items-center rounded-sm px-1 text-body font-semibold tracking-[0.02em] text-fg transition-colors hover:text-accent motion-reduce:transition-none sm:gap-2"
         >
+          {/* From 640 px up: on a phone the 24 px it takes pushed the profile chip off screen. */}
+          <BrandMark className="hidden h-4 w-4 shrink-0 text-accent sm:block" />
           TAMIAS
         </button>
         <span aria-hidden="true" className="h-4 w-px bg-line" />
@@ -214,11 +230,12 @@ export function TopBar({
           aria-keyshortcuts={IS_MAC ? 'Meta+K' : 'Control+K'}
           aria-haspopup="dialog"
           title="Search or run a command"
-          className="mr-1 inline-flex h-7 items-center gap-2 rounded-sm border border-line-control bg-raised pl-2 pr-1 text-body-sm text-muted transition-colors hover:bg-hover hover:text-fg"
+          className="mr-1 inline-flex h-7 items-center gap-2 rounded-sm border border-line-control bg-raised px-1.5 text-body-sm text-muted transition-colors hover:bg-hover hover:text-fg sm:pl-2 sm:pr-1"
         >
           <Search aria-hidden="true" className="h-3.5 w-3.5" />
-          Search
-          <kbd className="rounded-sm border border-line px-1 font-sans text-caption text-subtle">
+          {/* A narrow window shows the magnifier only: the way back and the study name need the room. */}
+          <span className="hidden sm:inline">Search</span>
+          <kbd className="hidden rounded-sm border border-line px-1 font-sans text-caption text-subtle sm:inline">
             {paletteShortcutLabel(IS_MAC)}
           </kbd>
         </button>

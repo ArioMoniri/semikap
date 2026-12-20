@@ -1,5 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="12" fill="#0b1d3a"/>
-  <text x="50%" y="56%" text-anchor="middle" font-family="-apple-system, system-ui, sans-serif"
-        font-weight="700" font-size="28" fill="#ffffff">T</text>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><title>TAMIAS</title><style>path{fill:#2F6FD6}@media (prefers-color-scheme:dark){path{fill:#4B9BFF}}</style><path d="M80 32H176A48 48 0 0 1 224 80V86A10 10 0 0 1 214 96H42A10 10 0 0 1 32 86V80A48 48 0 0 1 80 32Z"/><path d="M42 128H112V162A16 16 0 0 0 144 162V128H214A10 10 0 0 1 224 138V176A48 48 0 0 1 176 224H80A48 48 0 0 1 32 176V138A10 10 0 0 1 42 128Z"/></svg>
