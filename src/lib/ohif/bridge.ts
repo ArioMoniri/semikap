@@ -2181,27 +2181,39 @@ export class OhifBridge {
 
   /**
    * Keep the viewport on `target` against a reset to `start` (see
-   * jumpToMiddleSlice), until 2.5 s pass without one. Under load OHIF's reset
-   * can come later than 2.5 s after the jump: a fixed window then left the
-   * study on its first slice (seen when a study asked for during the
-   * viewer's start opened right after it, #190).
+   * jumpToMiddleSlice): until 2.5 s pass without a reset, and never longer
+   * than 6 s after the jump, with at most 5 corrections. Under load OHIF's
+   * reset can come later than 2.5 s after the jump: a window fixed at the
+   * jump then left the study on its first slice (#190). It stops at once
+   * when the reader acts on the viewport (a key such as Home, the wheel, a
+   * click or touch): a slice they went to is never taken back.
    */
   private async holdSlice(target: number, start: number, seq: number): Promise<void> {
     let retries = 0;
     const moves = this.sliceMoves;
-    for (let t0 = Date.now(); Date.now() - t0 < 2_500 && retries < 5; ) {
-      await sleep(100);
-      if (seq !== this.openSeq || moves !== this.sliceMoves) return;
-      const k = this.activeViewport()?.getCurrentImageIdIndex?.();
-      if (typeof k !== 'number' || k === target) continue;
-      if (k !== start) return; // the user scrolled
-      retries++;
-      try {
-        await this.scrollActiveViewport(target);
-      } catch {
-        return;
+    const jumpedAt = Date.now();
+    const el = this.activeViewport()?.element as EventTarget | undefined;
+    let touched = false;
+    const onInput = () => (touched = true);
+    const kinds = ['keydown', 'wheel', 'pointerdown', 'touchstart'];
+    for (const k of kinds) el?.addEventListener?.(k, onInput, { capture: true, passive: true } as AddEventListenerOptions);
+    try {
+      for (let t0 = jumpedAt; Date.now() - t0 < 2_500 && Date.now() - jumpedAt < 6_000 && retries < 5; ) {
+        await sleep(100);
+        if (touched || seq !== this.openSeq || moves !== this.sliceMoves) return;
+        const k = this.activeViewport()?.getCurrentImageIdIndex?.();
+        if (typeof k !== 'number' || k === target) continue;
+        if (k !== start) return; // the reader scrolled
+        retries++;
+        try {
+          await this.scrollActiveViewport(target);
+        } catch {
+          return;
+        }
+        t0 = Date.now();
       }
-      t0 = Date.now();
+    } finally {
+      for (const k of kinds) el?.removeEventListener?.(k, onInput, { capture: true } as EventListenerOptions);
     }
   }
 

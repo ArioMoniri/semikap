@@ -184,11 +184,17 @@ export function RadiologyWorkspace({
   }, [over, closeDrawer]);
 
   // The viewer did not start (#190): in a narrow window the drawer covers the viewer and its
-  // message, and nothing in the panel works without the viewer: close the drawer. Focus that was
-  // in it goes to Try again (below).
+  // message, and nothing in the panel works without the viewer: close the drawer, once per
+  // failure (the first time it covers the message). Opened again by the reader, it stays open.
+  // Focus that was in it goes to Try again (below).
   const startFailed = useAppStore((s) => s.viewerStartFailed);
+  const closedForFailure = useRef(false);
   useEffect(() => {
-    if (startFailed && over) closeDrawer();
+    if (!startFailed) closedForFailure.current = false;
+    else if (over && !closedForFailure.current) {
+      closedForFailure.current = true;
+      closeDrawer();
+    }
   }, [startFailed, over, closeDrawer]);
 
   // A drawer opened (the rail, the Details button) takes focus, and gives it

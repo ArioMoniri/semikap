@@ -271,8 +271,18 @@ export function OhifViewer({ onFilesDropped, onOpenExample, onMoreExamples, exam
   // "Did not start": the one thing to do next gets the focus, but only from the viewer itself.
   // The Radiology workspace stays mounted while another view is open: a start that fails there
   // must not take the focus from what the person is doing (Settings, a dialog, a field).
+  // When a late start clears the message while Try again had the focus, the focus goes to the
+  // viewer, not to the page (a removed element fires no blur: tracked with onFocus/onBlur).
+  const tryAgainFocused = useRef(false);
   useEffect(() => {
-    if (!showStartFailed) return;
+    if (!showStartFailed) {
+      if (tryAgainFocused.current) {
+        tryAgainFocused.current = false;
+        const active = document.activeElement;
+        if (!active || active === document.body) sectionRef.current?.focus({ preventScroll: true });
+      }
+      return;
+    }
     const button = tryAgainRef.current;
     if (!button || button.getClientRects().length === 0) return;
     const active = document.activeElement;
@@ -288,8 +298,9 @@ export function OhifViewer({ onFilesDropped, onOpenExample, onMoreExamples, exam
   return (
     <section
       ref={sectionRef}
+      tabIndex={-1}
       id="viewer"
-      className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-viewer"
+      className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-viewer outline-none"
       aria-label="Image viewer"
       onDragEnter={(e) => {
         if (e.dataTransfer.types.includes('Files')) setDragging(true);
@@ -311,7 +322,14 @@ export function OhifViewer({ onFilesDropped, onOpenExample, onMoreExamples, exam
             <EmptyState
               title="The viewer did not start"
               actions={
-                <Button ref={tryAgainRef} variant="primary" onClick={tryAgain} data-viewer-try-again="">
+                <Button
+                  ref={tryAgainRef}
+                  variant="primary"
+                  onClick={tryAgain}
+                  onFocus={() => (tryAgainFocused.current = true)}
+                  onBlur={() => (tryAgainFocused.current = false)}
+                  data-viewer-try-again=""
+                >
                   Try again
                 </Button>
               }
