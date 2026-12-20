@@ -25,6 +25,8 @@ let release = 0;
 let broken: 'throws' | 'missing' = 'throws';
 /** The releases whose entry chunk is broken. */
 let brokenReleases = new Set([1]);
+/** Every request for sw.js publishes a newer release (a deploy loop, all broken). */
+let churn = false;
 let entry = ''; // /assets/index-<hash>.js of the build
 
 const brokenEntry = (r = release) => entry.replace(/\.js$/, `-r${r}.js`);
@@ -38,6 +40,10 @@ test.beforeAll(async ({ baseURL }) => {
       try {
         const url = req.url ?? '/';
         const path = url.split('?')[0];
+        if (churn && path === '/sw.js') {
+          release++;
+          brokenReleases.add(release);
+        }
         if (brokenReleases.has(release) && path === brokenEntry()) {
           if (broken === 'missing') {
             res.writeHead(404);
@@ -77,6 +83,7 @@ test.beforeAll(async ({ baseURL }) => {
 });
 
 test.beforeEach(() => {
+  churn = false;
   brokenReleases = new Set([1]);
   broken = 'throws';
 });
@@ -243,10 +250,10 @@ test('a slow but healthy start is never replaced: the message does not come, or 
   await context.close();
 });
 
-test('when the newer release is broken too, the page reloads on its own exactly once', async ({ browser }) => {
+test('when every newer release is broken too, the page reloads on its own exactly once', async ({ browser }) => {
   test.setTimeout(180_000);
   release = 0;
-  brokenReleases = new Set([1, 2]);
+  brokenReleases = new Set([1]);
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'allow' });
   const page = await context.newPage();
   await page.goto(`${origin}/#/home`);
@@ -266,17 +273,18 @@ test('when the newer release is broken too, the page reloads on its own exactly 
         void navigator.serviceWorker.getRegistration().then((r) => r?.waiting?.postMessage({ type: 'SKIP_WAITING' }));
       })
   );
-  // Release 2 is out, and broken as well.
-  release = 2;
+  // From now on every update check finds a newer release, and every one is broken.
+  churn = true;
   let documents = 0;
   page.on('request', (r) => {
     if (r.isNavigationRequest() && r.frame() === page.mainFrame()) documents++;
   });
   await page.reload();
-  // Release 1 fails, release 2 takes over (one automatic reload), fails too: the message, no more reloads.
+  // Release 1 fails, a newer one takes over (one automatic reload), fails too: the message, no more reloads.
   await expect(fallback(page)).toBeVisible({ timeout: 60_000 });
-  await page.waitForTimeout(5_000);
+  await page.waitForTimeout(8_000);
   expect(documents).toBe(2);
-  expect(await page.evaluate(() => fetch('/sw.js').then((r) => r.text()))).toContain('// release 2');
+  await expect(fallback(page)).toBeVisible();
+  churn = false;
   await context.close();
 });
