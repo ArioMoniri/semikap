@@ -21,6 +21,7 @@ import { PathologyError } from './PathologyError';
 import { slideProblem, type SlideProblem } from './slide-problem';
 import { PathologyTools } from './PathologyTools';
 import { PathologyInferencePanel, type PathologyInferenceHandle } from './PathologyInferencePanel';
+import { stopPathologyRunUnlessOn } from './run-state';
 import { PathologyExportPanel, type SamMaskRecord } from './PathologyExportPanel';
 import { PathologySamPanel, type SamMode } from './PathologySamPanel';
 import { PathologySamOverlay } from './PathologySamOverlay';
@@ -134,6 +135,9 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
   const resultFocus = useRef(false);
   const panelRef = useRef<HTMLDivElement | null>(null);
 
+  /** The slide open now, read by a run's result when it comes back (#178). */
+  const openSlide = useRef<PickedSlide | null>(null);
+
   /** Open a slide; false when it could not be opened (the reason is shown). */
   const handleSlide = useCallback(
     async (s: PickedSlide): Promise<boolean> => {
@@ -147,7 +151,10 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
         setError(slideProblem(s.name, (e as Error).message));
         return false;
       }
+      openSlide.current = s;
       setSlide(s);
+      // A run started on the slide that was open is stopped: its result is not for this one (#178).
+      stopPathologyRunUnlessOn(s);
       setMeta({ ...v.meta });
       setDisplay(v.display ? { auto: v.display.auto, current: v.display.current() } : null);
       // Slide checksum for export provenance, hashed in the background.
@@ -250,11 +257,13 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
   );
 
   const handleResult = useCallback(
-    (output: PathologyRunOutput, record: PathologyModelRecord) => {
+    (output: PathologyRunOutput, record: PathologyModelRecord, ranOn: PickedSlide) => {
+      // A result of a run on a slide that is no longer open is dropped.
+      if (ranOn !== openSlide.current) return;
       setResult({ output, model: record });
       readyStep('export');
       // "Run a model on it": on the example, the slide step 1 opened.
-      if (isBundledSlide(slide)) markStep('run-model');
+      if (isBundledSlide(ranOn)) markStep('run-model');
       resultFocus.current = true;
       const colors = resolveLabelColors(record.manifest.output);
       viewer()?.setOverlay('model', {
@@ -271,7 +280,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
         opacity: 0.55,
       });
     },
-    [viewer, readyStep, slide]
+    [viewer, readyStep]
   );
 
   const handleModelLoaded = useCallback((m: PathologyModelRecord) => {

@@ -1,4 +1,4 @@
-import { forwardRef, useCallback, useImperativeHandle, useState } from 'react';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useState } from 'react';
 import * as Comlink from 'comlink';
 import { Play, Loader2, ScanSearch } from 'lucide-react';
 import type { PathologyInferenceApi } from '../../workers/pathology-inference.worker';
@@ -18,7 +18,14 @@ import { appendAudit } from '../../lib/fs/audit';
 import { watchWorker } from '../../lib/diagnostics/crash-log';
 import { offlineExplanation } from '../../lib/offline/assets';
 import { InlineMessage } from '../ui/Panel';
-import { pathologyRun, pathologyRunError, setPathologyRun, usePathologyRun } from './run-state';
+import {
+  claimPathologyRun,
+  pathologyRun,
+  pathologyRunError,
+  releasePathologyRun,
+  setPathologyRun,
+  usePathologyRun,
+} from './run-state';
 
 interface Props {
   slide: PickedSlide | null;
@@ -30,7 +37,8 @@ interface Props {
   getVisibleRegion(): PathologyROI | null;
   /** Display window on screen, for slides with more than 8 bits per sample. */
   getDisplayRange(): DisplayRange | null;
-  onResult(out: PathologyRunOutput, model: PathologyModelRecord): void;
+  /** `slide` is the slide the run started on: the shell drops a result for a slide no longer open. */
+  onResult(out: PathologyRunOutput, model: PathologyModelRecord, slide: PickedSlide): void;
 }
 
 const STAGE_LABEL: Record<string, string> = {
@@ -52,6 +60,8 @@ export const PathologyInferencePanel = forwardRef<PathologyInferenceHandle, Prop
   // One run at a time, shared with the example's "Next step" (run-state.ts).
   const { active, error } = usePathologyRun();
   const [summary, setSummary] = useState<PathologySummary | null>(null);
+  // A summary is of the slide it was made on.
+  useEffect(() => setSummary(null), [slide]);
 
   const ready = !!slide && !!model && !!meta && !!mpp && !active;
   const reason = !slide
@@ -72,22 +82,38 @@ export const PathologyInferencePanel = forwardRef<PathologyInferenceHandle, Prop
       setPathologyRun({ active: true, progress: null, error: null });
       const worker = watchWorker(new Worker(new URL('../../workers/pathology-inference.worker.ts', import.meta.url), { type: 'module' }), 'pathology-inference');
       const api = Comlink.wrap<PathologyInferenceApi>(worker);
+      // Stopped when another slide is opened (run-state.ts): the worker ends and the wait below with it.
+      let stopped = false;
+      let wake: () => void = () => undefined;
+      const stoppedSignal = new Promise<null>((resolve) => (wake = () => resolve(null)));
+      const stop = () => {
+        stopped = true;
+        worker.terminate();
+        wake();
+      };
+      claimPathologyRun(slide, stop);
       const startedAt = performance.now();
       try {
-        const out = await api.run(
-          {
-            slideBytes: slide.bytes,
-            slideName: slide.name,
-            ...(slide.files ? { slideFiles: slide.files } : {}),
-            modelBytes: model.bytes,
-            manifest: model.manifest,
-            roi,
-            ...(calibration.source !== 'file' ? { mppOverride: calibration.x } : {}),
-            ...(displayRange ? { displayRange } : {}),
-          },
-          Comlink.proxy((progress) => setPathologyRun({ progress }))
-        );
-        onResult({ ...out, calibration }, model);
+        const out = await Promise.race([
+          api.run(
+            {
+              slideBytes: slide.bytes,
+              slideName: slide.name,
+              ...(slide.files ? { slideFiles: slide.files } : {}),
+              modelBytes: model.bytes,
+              manifest: model.manifest,
+              roi,
+              ...(calibration.source !== 'file' ? { mppOverride: calibration.x } : {}),
+              ...(displayRange ? { displayRange } : {}),
+            },
+            Comlink.proxy((progress) => {
+              if (!stopped) setPathologyRun({ progress });
+            })
+          ),
+          stoppedSignal,
+        ]);
+        if (stopped || !out) return;
+        onResult({ ...out, calibration }, model, slide);
         const o = model.manifest.output;
         setSummary(summarizePathologyRun(out, o.type === 'heatmap' ? o.label : o.labels));
         void appendAudit({
@@ -106,9 +132,11 @@ export const PathologyInferencePanel = forwardRef<PathologyInferenceHandle, Prop
         });
       } catch (e) {
         // Offline before the model runtime was downloaded: one plain sentence.
-        setPathologyRun({ error: pathologyRunError(await offlineExplanation(e), e) });
+        if (!stopped) setPathologyRun({ error: pathologyRunError(await offlineExplanation(e), e) });
       } finally {
-        setPathologyRun({ active: false });
+        releasePathologyRun(stop);
+        // A stopped run has already said it is over; a newer run may be going by now.
+        if (!stopped) setPathologyRun({ active: false });
         worker.terminate();
       }
     },

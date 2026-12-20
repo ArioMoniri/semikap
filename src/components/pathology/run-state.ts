@@ -44,3 +44,32 @@ function subscribe(l: () => void) {
 export function usePathologyRun(): PathologyRunState {
   return useSyncExternalStore(subscribe, pathologyRun);
 }
+
+/**
+ * The run under way: the slide it started on and how to stop it. A run
+ * belongs to that slide (#178): when another slide is opened it is stopped,
+ * and a result that still comes back is for a slide no longer open.
+ */
+let owner: { slide: object; stop(): void } | null = null;
+
+/** Called by the run as it starts; `stop` ends its worker. */
+export function claimPathologyRun(slide: object, stop: () => void): void {
+  owner = { slide, stop };
+}
+
+/** Called by the run as it ends, however it ends. */
+export function releasePathologyRun(stop: () => void): void {
+  if (owner?.stop === stop) owner = null;
+}
+
+/**
+ * The open slide changed: a run started on another slide is stopped and
+ * nothing of it is kept, not even its error.
+ */
+export function stopPathologyRunUnlessOn(slide: object | null): void {
+  if (!owner || owner.slide === slide) return;
+  const { stop } = owner;
+  owner = null;
+  stop();
+  setPathologyRun({ active: false, progress: null, error: null });
+}
