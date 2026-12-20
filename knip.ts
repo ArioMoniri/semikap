@@ -24,6 +24,8 @@ const config: KnipConfig = {
     'scripts/static-encoding.d.mts',
     // Type declarations for scripts/pin-idc-series.mjs (imported by a test).
     'scripts/pin-idc-series.d.mts',
+    // Type declarations for scripts/check-dicom-seg.mjs (imported by an e2e spec).
+    'scripts/check-dicom-seg.d.mts',
     // Copied into public/ohif/ by scripts/vendor-ohif.mjs and loaded by the
     // OHIF page, never imported.
     'ohif/app-config.js',
