@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Changed
+
+- macOS installer: the DMG window now opens at 660 x 400 with a Tamias background, one arrow from
+  the app to Applications and a "Research use only" line, sharp on retina screens. Before, the
+  release build skipped this step on CI and the DMG opened as a plain folder.
+
 ### Fixed
 
 - After the viewer reloads (offline recovery, a restart), errors inside it are still recorded and
