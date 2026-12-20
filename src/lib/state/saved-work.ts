@@ -9,14 +9,20 @@
  *
  * Where: the origin private file system, folder `tamias-unsaved-work`, one
  * folder per profile named by a hash of the profile id. One study per
- * profile is kept: new work on another study replaces the older copy.
+ * profile is kept. A copy this visit did not write (one an earlier visit
+ * left, offered as "Restore your work") is never replaced or removed by new
+ * work: `keepWork` answers `pending` and writes nothing until the reader
+ * restores or discards it.
  * File names are hashes only (`<study key>.json` and its mask files), never
  * a file name, a study's text or its identifiers. Nothing leaves the device;
- * the files hold the masks and the reference the app already keeps to open
- * the study again (lib/state/profile-data.ts).
+ * the files hold the masks, their segment names as the reader typed them,
+ * where each segment came from (a model's name and version, edited or not),
+ * and the reference the app already keeps to open the study again
+ * (lib/state/profile-data.ts).
  */
 
 import type { Vec3 } from '../ohif/geometry';
+import type { SegmentOrigin } from '../ohif/seg-provenance';
 import { opfsDir } from '../fs/storage-probe';
 
 /** What opens the study again. Only studies the app can open by itself are kept. */
@@ -37,6 +43,16 @@ export interface SavedSegmentation {
   stored: number;
   /** SHA-256 of the voxels, checked when they are read back. */
   sha256: string;
+  /** Where each segment came from when it was kept (absent: drawn by hand, or kept by an older version). */
+  origins?: { index: number; origin: SegmentOrigin }[];
+}
+
+/** The image grid the masks were drawn on, checked before they are put back. */
+export interface SavedGrid {
+  /** mm per voxel along i, j, k. */
+  spacing: Vec3;
+  /** Row-major 3×3 direction cosines. */
+  direction: number[];
 }
 
 export interface SavedWork {
@@ -47,19 +63,49 @@ export interface SavedWork {
   /** The study's name as the top bar showed it (shown on screen only). */
   name: string;
   savedAt: string;
+  /** Absent in copies kept by an older version. */
+  grid?: SavedGrid;
   segmentations: SavedSegmentation[];
 }
+
+interface SegmentationToKeepBase {
+  name: string;
+  dims: Vec3;
+  segments: { index: number; label: string }[];
+  origins?: { index: number; origin: SegmentOrigin }[];
+}
+
+/** A segmentation to keep: its voxels, or (unchanged since the last keep) the file kept then. */
+export type SegmentationToKeep =
+  | (SegmentationToKeepBase & { labels: Uint8Array | Uint16Array; reuse?: undefined })
+  | (SegmentationToKeepBase & { reuse: SavedSegmentation; labels?: undefined });
 
 export interface WorkToKeep {
   target: RestoreTarget;
   name: string;
-  segmentations: { name: string; dims: Vec3; segments: { index: number; label: string }[]; labels: Uint8Array | Uint16Array }[];
+  grid?: SavedGrid;
+  segmentations: SegmentationToKeep[];
 }
 
 export interface SavedWorkOptions {
   /** The `tamias-unsaved-work` folder (tests); null as where OPFS is missing. Defaults to OPFS. */
   root?: FileSystemDirectoryHandle | null;
 }
+
+/**
+ * What `keepWork` did:
+ * - `kept`: written (`saved` is the description as written);
+ * - `pending`: another copy is on the device that this visit did not write
+ *   (an earlier visit's, still offered): nothing was written or removed;
+ * - `too-large`: the masks are past the size limit; nothing was written;
+ * - `stale`: a file to reuse is gone: read the masks again;
+ * - `failed`: the device refused a write (full, for one); what this attempt
+ *   wrote was removed, the copy before it stays;
+ * - `no-storage`: no profile, or no private storage.
+ */
+export type KeepResult =
+  | { status: 'kept'; saved: SavedWork }
+  | { status: 'pending' | 'too-large' | 'stale' | 'failed' | 'no-storage' };
 
 const DIR = 'tamias-unsaved-work';
 /** Masks larger than this together (as voxels) are not kept. */
@@ -86,6 +132,17 @@ async function rootOf(opts: SavedWorkOptions): Promise<FileSystemDirectoryHandle
 
 async function profileFolderName(profileId: string): Promise<string> {
   return `p-${(await sha256(`profile\u0000${profileId}`)).slice(0, 24)}`;
+}
+
+/**
+ * Run `fn` holding the profile's lock, where the browser has Web Locks, so
+ * two windows of the app never write or remove the profile's copy at once.
+ */
+async function withProfileLock<T>(profileId: string, fn: () => Promise<T>): Promise<T> {
+  const locks = (globalThis.navigator as (Navigator & { locks?: LockManager }) | undefined)?.locks;
+  if (!locks?.request) return fn();
+  const name = `tamias-unsaved-work:${await profileFolderName(profileId)}`;
+  return locks.request(name, () => fn()) as Promise<T>;
 }
 
 async function profileDir(profileId: string, opts: SavedWorkOptions, create: boolean): Promise<FileSystemDirectoryHandle | null> {
@@ -137,50 +194,106 @@ function bytesOf(labels: Uint8Array | Uint16Array): Uint8Array {
   return new Uint8Array(labels.buffer, labels.byteOffset, labels.byteLength);
 }
 
+const voxelBytes = (s: SegmentationToKeep) =>
+  s.labels ? s.labels.byteLength : s.reuse.dims[0] * s.reuse.dims[1] * s.reuse.dims[2] * (s.reuse.bits / 8);
+
+/** Study keys of the descriptions in the folder. */
+function keysOf(names: readonly string[]): string[] {
+  return names.filter((n) => /^[0-9a-f]{64}\.json$/.test(n)).map((n) => n.slice(0, -'.json'.length));
+}
+
 /**
- * Keep the masks of a study, replacing what the profile kept before. The
- * description is written last, so a write cut short leaves the older copy
- * (or none), never a copy that points at missing masks.
+ * Keep the masks of a study. `replaces` names the study whose copy this
+ * visit wrote before (the same study, or the one it closed): that copy is
+ * replaced. Any other copy on the device blocks the write (`pending`), so
+ * an earlier visit's work is never lost to new work. The description is
+ * written last, so a write cut short leaves the older copy (or none), never
+ * a copy that points at missing masks. Segmentations given with `reuse`
+ * keep the file kept for them before, without writing it again.
  */
 export async function keepWork(
   profileId: string | null,
   work: WorkToKeep,
-  opts: SavedWorkOptions & { maxBytes?: number } = {}
-): Promise<'kept' | 'too-large' | 'no-storage'> {
-  if (!profileId) return 'no-storage';
-  const total = work.segmentations.reduce((n, s) => n + s.labels.byteLength, 0);
-  if (total > (opts.maxBytes ?? MAX_KEPT_BYTES)) {
-    await dropSavedWork(profileId, opts);
-    return 'too-large';
-  }
+  opts: SavedWorkOptions & { maxBytes?: number; replaces?: string | null } = {}
+): Promise<KeepResult> {
+  if (!profileId) return { status: 'no-storage' };
   const dir = await profileDir(profileId, opts, true);
-  if (!dir) return 'no-storage';
-  const key = await studyKey(work.target);
-  const gen = `${Date.now().toString(36)}${Math.floor(Math.random() * 36 ** 4).toString(36)}`;
-  const gzip = canGzip();
-  const segmentations: SavedSegmentation[] = [];
-  for (const [i, s] of work.segmentations.entries()) {
-    const raw = bytesOf(s.labels);
-    const data = gzip ? await piped(raw, new CompressionStream('gzip')) : raw;
-    const file = `${key}-${gen}-${i}.bin`;
-    await writeFile(dir, file, data);
-    segmentations.push({
-      name: s.name,
-      dims: [...s.dims] as Vec3,
-      segments: s.segments.map((x) => ({ index: x.index, label: x.label })),
-      bits: s.labels instanceof Uint16Array ? 16 : 8,
-      file,
-      encoding: gzip ? 'gzip' : 'raw',
-      stored: data.byteLength,
-      sha256: await sha256(raw),
-    });
-  }
-  const saved: SavedWork = { version: 1, studyKey: key, target: work.target, name: work.name, savedAt: new Date().toISOString(), segmentations };
-  await writeFile(dir, `${key}.json`, JSON.stringify(saved));
-  // The older copy, and this study's earlier masks.
-  const keep = new Set([`${key}.json`, ...segmentations.map((s) => s.file)]);
-  for (const name of await namesIn(dir)) if (!keep.has(name)) await dir.removeEntry(name).catch(() => undefined);
-  return 'kept';
+  if (!dir) return { status: 'no-storage' };
+  return withProfileLock(profileId, async () => {
+    const before = await namesIn(dir);
+    // Another visit's copy that can still be restored: it stays, and nothing is written.
+    for (const k of keysOf(before)) {
+      if (k !== opts.replaces && (await completeCopy(dir, `${k}.json`))) return { status: 'pending' } as const;
+    }
+    const total = work.segmentations.reduce((n, s) => n + voxelBytes(s), 0);
+    if (total > (opts.maxBytes ?? MAX_KEPT_BYTES)) {
+      // This visit's older copy no longer matches the masks: it goes. No other copy is here (see above).
+      if (opts.replaces) await removeStudy(dir, before, opts.replaces);
+      return { status: 'too-large' } as const;
+    }
+    for (const s of work.segmentations) {
+      if (!s.reuse) continue;
+      const f = before.includes(s.reuse.file) ? await readFile(dir, s.reuse.file) : null;
+      if (!f || f.size !== s.reuse.stored) return { status: 'stale' } as const;
+    }
+    const key = await studyKey(work.target);
+    const gen = `${Date.now().toString(36)}${Math.floor(Math.random() * 36 ** 4).toString(36)}`;
+    const gzip = canGzip();
+    const segmentations: SavedSegmentation[] = [];
+    const written: string[] = [];
+    try {
+      for (const [i, s] of work.segmentations.entries()) {
+        const common = {
+          name: s.name,
+          dims: [...s.dims] as Vec3,
+          segments: s.segments.map((x) => ({ index: x.index, label: x.label })),
+          ...(s.origins?.length ? { origins: s.origins.map((o) => ({ index: o.index, origin: o.origin })) } : {}),
+        };
+        if (s.reuse) {
+          const { file, encoding, stored, sha256: hash, bits } = s.reuse;
+          segmentations.push({ ...common, bits, file, encoding, stored, sha256: hash });
+          continue;
+        }
+        const raw = bytesOf(s.labels);
+        const data = gzip ? await piped(raw, new CompressionStream('gzip')) : raw;
+        const file = `${key}-${gen}-${i}.bin`;
+        written.push(file);
+        await writeFile(dir, file, data);
+        segmentations.push({
+          ...common,
+          bits: s.labels instanceof Uint16Array ? 16 : 8,
+          file,
+          encoding: gzip ? 'gzip' : 'raw',
+          stored: data.byteLength,
+          sha256: await sha256(raw),
+        });
+      }
+      const saved: SavedWork = {
+        version: 1,
+        studyKey: key,
+        target: work.target,
+        name: work.name,
+        savedAt: new Date().toISOString(),
+        ...(work.grid ? { grid: { spacing: [...work.grid.spacing] as Vec3, direction: [...work.grid.direction] } } : {}),
+        segmentations,
+      };
+      // The description replaces the older one in one write: written last.
+      await writeFile(dir, `${key}.json`, JSON.stringify(saved));
+      // The older copy, and this study's earlier masks.
+      const keep = new Set([`${key}.json`, ...segmentations.map((s) => s.file)]);
+      for (const name of await namesIn(dir)) if (!keep.has(name)) await dir.removeEntry(name).catch(() => undefined);
+      return { status: 'kept', saved } as const;
+    } catch {
+      // Full, or refused: what this attempt wrote goes; the copy before it stays as it was.
+      for (const name of written) await dir.removeEntry(name).catch(() => undefined);
+      return { status: 'failed' } as const;
+    }
+  });
+}
+
+/** Remove one study's description and mask files from `names` (the folder's files). */
+async function removeStudy(dir: FileSystemDirectoryHandle, names: readonly string[], key: string): Promise<void> {
+  for (const name of names) if (name === `${key}.json` || name.startsWith(`${key}-`)) await dir.removeEntry(name).catch(() => undefined);
 }
 
 function validTarget(t: unknown): t is RestoreTarget {
@@ -191,6 +304,22 @@ function validTarget(t: unknown): t is RestoreTarget {
   return false;
 }
 
+/** The description in `name`, when it is one of ours and all its mask files are there. */
+async function completeCopy(dir: FileSystemDirectoryHandle, name: string): Promise<SavedWork | null> {
+  let w: SavedWork;
+  try {
+    w = JSON.parse(await (await readFile(dir, name))!.text()) as SavedWork;
+  } catch {
+    return null; // not one of ours, or cut short
+  }
+  if (w?.version !== 1 || !validTarget(w.target) || !Array.isArray(w.segmentations) || w.segmentations.length === 0) return null;
+  for (const s of w.segmentations) {
+    const f = typeof s?.file === 'string' ? await readFile(dir, s.file) : null;
+    if (!f || f.size !== s.stored) return null;
+  }
+  return w;
+}
+
 /** The profile's kept work, or null when there is none or its files are not all there. */
 export async function savedWork(profileId: string | null, opts: SavedWorkOptions = {}): Promise<SavedWork | null> {
   if (!profileId) return null;
@@ -199,18 +328,8 @@ export async function savedWork(profileId: string | null, opts: SavedWorkOptions
   let best: SavedWork | null = null;
   for (const name of await namesIn(dir)) {
     if (!name.endsWith('.json')) continue;
-    try {
-      const w = JSON.parse(await (await readFile(dir, name))!.text()) as SavedWork;
-      if (w?.version !== 1 || !validTarget(w.target) || !Array.isArray(w.segmentations) || w.segmentations.length === 0) continue;
-      if (!best || w.savedAt > best.savedAt) best = w;
-    } catch {
-      /* not one of ours, or cut short */
-    }
-  }
-  if (!best) return null;
-  for (const s of best.segmentations) {
-    const f = await readFile(dir, s.file);
-    if (!f || f.size !== s.stored) return null;
+    const w = await completeCopy(dir, name);
+    if (w && (!best || w.savedAt > best.savedAt)) best = w;
   }
   return best;
 }
@@ -238,14 +357,24 @@ export async function savedLabels(
 /**
  * Remove the profile's kept work: all of it, or only when it is of the study
  * `studyKey` names (that study's work was exported, or closed on purpose).
+ * The profile's folder goes too once it is empty.
  */
 export async function dropSavedWork(profileId: string | null, opts: SavedWorkOptions & { studyKey?: string } = {}): Promise<void> {
   if (!profileId) return;
+  const root = await rootOf(opts);
   const dir = await profileDir(profileId, opts, false);
-  if (!dir) return;
-  const names = await namesIn(dir);
-  if (opts.studyKey !== undefined && !names.includes(`${opts.studyKey}.json`)) return;
-  for (const name of names) await dir.removeEntry(name).catch(() => undefined);
+  if (!root || !dir) return;
+  await withProfileLock(profileId, async () => {
+    const names = await namesIn(dir);
+    if (opts.studyKey !== undefined) {
+      if (!names.includes(`${opts.studyKey}.json`)) return;
+      await removeStudy(dir, names, opts.studyKey);
+    } else {
+      for (const name of names) await dir.removeEntry(name).catch(() => undefined);
+    }
+    // Not recursive: a file written meanwhile keeps the folder.
+    await root.removeEntry(await profileFolderName(profileId)).catch(() => undefined);
+  });
 }
 
 /** Bytes the profile's kept work takes on disk (Settings › Storage). */
