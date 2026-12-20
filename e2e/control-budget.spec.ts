@@ -25,8 +25,8 @@ const CONTROL_ROLES = [
 ] as const;
 
 /** Home's load budget (#160), with room for a slow test machine. */
-const HOME_BYTES = 1_500_000;
-const HOME_BLOCKING_MS = 1_000;
+const HOME_BYTES = 600_000;
+const HOME_BLOCKING_MS = 750;
 
 async function countControls(region: Locator): Promise<{ controls: number; disabled: number }> {
   let controls = 0;
