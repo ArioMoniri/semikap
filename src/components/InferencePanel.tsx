@@ -38,6 +38,7 @@ import {
 import { LabelMappingSheet } from './library/LabelMappingSheet';
 import { OptionsSummary } from './ui/OptionsSummary';
 import { logRun } from '../lib/benchmark/runtime-log';
+import { noValueWarning } from '../lib/inference/non-finite';
 import { useBenchmarkStore } from '../lib/state/benchmarkStore';
 import { ensureBundledModel, bundledStudy } from '../lib/fs/bundled-examples';
 import { openLocalFiles } from '../lib/ohif/session';
@@ -132,6 +133,8 @@ export function InferencePanel({ onOpenData }: Props = {}) {
   const [sheet, setSheet] = useState<{ action: 'run' | 'save'; draft: MappingDraft; list: LabelList } | null>(null);
   /** What the last run's mapping left out, in one line. */
   const [leftOut, setLeftOut] = useState('');
+  // The image had voxels with no value (NaN), filled as background (#218).
+  const [noValue, setNoValue] = useState('');
   const asking = useRef(false);
 
   /** Read the saved mapping for the loaded model and the active list (kept for the session when there is no profile). */
@@ -164,6 +167,7 @@ export function InferencePanel({ onOpenData }: Props = {}) {
   const handleRun = useCallback(async (mapping: RunMapping | null = null) => {
     if (!volume || !model) return;
     setLeftOut('');
+    setNoValue('');
     const startedAt = new Date().toISOString();
     const t0 = performance.now();
     let readMs: number | undefined;
@@ -245,7 +249,9 @@ export function InferencePanel({ onOpenData }: Props = {}) {
         labelCounts: res.labelCounts,
         elapsedMs: res.elapsedMs,
         segmentationId,
+        ...(res.noValueVoxels ? { noValueVoxels: res.noValueVoxels } : {}),
       });
+      if (res.noValueVoxels) setNoValue(noValueWarning(res.noValueVoxels));
       if (mapped) setLeftOut(leftOutText(mapped.leftOut));
       setProgress({
         active: false,
@@ -468,6 +474,11 @@ export function InferencePanel({ onOpenData }: Props = {}) {
       {finished && (
         <InlineMessage tone="success" role="status">
           Finished {progress.message}
+        </InlineMessage>
+      )}
+      {finished && noValue && (
+        <InlineMessage tone="warning" role="note">
+          {noValue}
         </InlineMessage>
       )}
       {finished && leftOut && (

@@ -10,7 +10,8 @@ import { Input } from './ui/Input';
 import { InlineMessage } from './ui/Panel';
 import { cn } from '../lib/ui/cn';
 import { StatusDot } from './ui/Tag';
-import { count, fieldLabel, formatDateTime } from '../lib/ui/format';
+import { count, fieldLabel, formatBytes, formatDateTime } from '../lib/ui/format';
+import { useKeptWork } from './useKeptWork';
 import { CRASH_LOG_EVENT, clearCrashLog, readCrashLog, type CrashEntry, type CrashSource } from '../lib/diagnostics/crash-log';
 import { crashReportText, saveCrashReport } from '../lib/diagnostics/save-report';
 import { auditNetwork } from '../lib/benchmark/network-log';
@@ -653,6 +654,7 @@ export function FilesBrowserSection() {
   const [files, setFiles] = useState<{ sha256: string; bytes: number; backend: 'user-folder' | 'opfs' }[]>([]);
   const [loading, setLoading] = useState(false);
   const [notes, setNotes] = useState<Record<string, RevealNote>>({});
+  const { kept, remove: removeKept } = useKeptWork();
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -690,10 +692,11 @@ export function FilesBrowserSection() {
     openCount > 0 ? `${openCount} open now` : null,
     loading ? 'Loading cached weights' : count(files.length, 'cached weight'),
     count(recentFiles.length, 'recent file'),
+    kept ? `${count(kept.work.segmentations.length, 'unsaved mask')} kept` : null,
   ]
     .filter(Boolean)
     .join(' · ');
-  const empty = !loading && openCount === 0 && files.length === 0 && recentFiles.length === 0;
+  const empty = !loading && openCount === 0 && files.length === 0 && recentFiles.length === 0 && !kept;
 
   if (empty) {
     return (
@@ -769,6 +772,22 @@ export function FilesBrowserSection() {
                   />
                 );
               })}
+            </FileGroup>
+          )}
+
+          {kept && (
+            <FileGroup
+              title="Unsaved masks, kept for Restore your work"
+              action={
+                <Button size="xs" variant="ghost" onClick={() => void removeKept()}>
+                  Remove
+                </Button>
+              }
+            >
+              <li className="px-2 py-1.5 text-body-sm text-fg" data-testid="kept-work">
+                {count(kept.work.segmentations.length, 'mask')} on {kept.work.name}, not exported ·{' '}
+                <span className="text-muted">{formatBytes(kept.bytes)}</span>
+              </li>
             </FileGroup>
           )}
 

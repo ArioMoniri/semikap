@@ -50,6 +50,8 @@ export interface PrelabelCaseRecord {
   labels?: PrelabelLabel[];
   /** Model labels the mapping left out of the mask, with their voxels (done cases under a mapping). */
   leftOut?: Array<{ value: number; name: string; voxels: number }>;
+  /** Voxels of the image that had no value (NaN) and were filled as background (done cases; absent when none). */
+  noValueVoxels?: number;
 }
 
 export interface PrelabelMappingRecord {
@@ -87,6 +89,8 @@ export interface CaseEntry {
   ms?: number;
   stats?: readonly LabelStat[];
   leftOut?: readonly LeftOut[];
+  /** Voxels of the image that had no value (NaN) and were filled as background (#218). */
+  noValueVoxels?: number;
   /** The size and SHA-256 of the two files written (done cases). */
   written?: { mask: FileDigest; labels: FileDigest };
 }
@@ -129,6 +133,7 @@ export function buildPrelabelRecord(input: PrelabelRecordInput): PrelabelRecord 
     if (e.status === 'done' && e.stats) {
       rec.labels = e.stats.map((s) => ({ value: s.index, name: s.label, voxels: s.voxels, volumeMl: s.ml }));
     }
+    if (e.status === 'done' && e.noValueVoxels) rec.noValueVoxels = e.noValueVoxels;
     if (e.status === 'done' && input.mapping) rec.leftOut = (e.leftOut ?? []).map((l) => ({ value: l.value, name: l.name, voxels: l.voxels }));
     return rec;
   });

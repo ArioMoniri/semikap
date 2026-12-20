@@ -172,6 +172,11 @@ export interface BenchmarkRecord {
    * applied. Names only.
    */
   labelMapping?: BenchmarkLabelMapping;
+  /**
+   * Voxels of the case's image that had no value (NaN) and were filled as
+   * background before the model ran (#218). Absent when there were none.
+   */
+  noValueVoxels?: number;
   /** Reproducibility environment (Phase 3). */
   env?: ReproEnv;
   /**

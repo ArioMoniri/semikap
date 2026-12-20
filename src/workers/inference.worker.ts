@@ -11,7 +11,7 @@ import {
   slidingWindowInference,
   type EnsembleMemberSource,
 } from '../lib/inference/sliding-window';
-import { countNonFinite, nonFiniteImageMessage, nonFiniteOutputMessage } from '../lib/inference/non-finite';
+import { imageForModel, noValuePositions, nonFiniteOutputMessage, restoreNoValue } from '../lib/inference/non-finite';
 import { createSession, type CreatedSession, type Provider } from '../lib/inference/ort';
 import { SESSION_GONE } from '../lib/inference/session-gone';
 import type { ort as Ort } from '../lib/inference/ort-runtime';
@@ -305,14 +305,25 @@ async function runModel(inputs: InferenceInputs, onProgress: (e: InferenceProgre
 
   onProgress({ stage: 'preprocessing', fraction: -1 });
   // A NaN or infinite voxel would poison the model's output around it, and the
-  // normalisation of the whole image (#172): say so before anything runs. Only a
-  // float image can hold one.
+  // normalisation of the whole image (#172). Only a float image can hold one.
+  // NaN is "no value" (#218): filled in place (this worker's own copy of the
+  // voxels) with the image's lowest value, and the result says how many.
+  // +-Infinity, or an image almost all NaN, stops the run here, before anything runs.
+  let noValueVoxels = 0;
+  // A run sent without the model bytes (runKept) may still need them after the image is
+  // prepared (its kept session failed): the image is then handed back as it came, NaN and all,
+  // so the run sent again fills it and counts it once, as any run does.
+  let handBack: { voxels: InferenceInputs['voxels']; noValueAt: Uint8Array | null } | null = null;
   const v: unknown = inputs.voxels;
   if (v instanceof Float32Array || v instanceof Float64Array) {
-    const badInput = countNonFinite(v);
-    if (badInput > 0) throw new Error(nonFiniteImageMessage(badInput));
-  }
+    const noValueAt = noBytes ? noValuePositions(v) : null;
+    noValueVoxels = imageForModel(v).noValueVoxels;
+    if (noBytes) handBack = { voxels: inputs.voxels, noValueAt };
+  } else if (noBytes) handBack = { voxels: inputs.voxels, noValueAt: null };
   const pre = preparePreprocessing(inputs.voxels, inputs.dims, inputs.spacing, inputs.manifest);
+  // The model runs on `pre` from here: let the image go. `inputs` is this worker's own
+  // copy (a structured clone), and Comlink keeps the message, so the field is emptied.
+  inputs.voxels = new Float32Array(0);
 
   const tPre = performance.now();
   if (inputs.manifest.ensemble) {
@@ -323,6 +334,7 @@ async function runModel(inputs: InferenceInputs, onProgress: (e: InferenceProgre
     if (ens.nonFiniteVoxels > 0) throw new Error(nonFiniteOutputMessage(ens.nonFiniteVoxels));
     return finish(inputs, ens.mask, ens.dims, onProgress, ens.session, {
       t0,
+      noValueVoxels,
       preprocessMs: tPre - t0,
       loadMs: ens.loadMs,
       inferStart: tPre + ens.loadMs,
@@ -331,7 +343,15 @@ async function runModel(inputs: InferenceInputs, onProgress: (e: InferenceProgre
   onProgress({ stage: 'inference', fraction: 0, message: 'Loading model…' });
 
   const fresh = async (): Promise<KeptSession> => {
-    if (noBytes) throw new Error(SESSION_GONE);
+    if (noBytes) {
+      // The image as it was sent, for runKept to hand back (see `handBack`).
+      if (handBack) {
+        if (handBack.noValueAt) restoreNoValue(handBack.voxels as Float32Array | Float64Array, handBack.noValueAt);
+        inputs.voxels = handBack.voxels;
+        handBack = null;
+      }
+      throw new Error(SESSION_GONE);
+    }
     // Another model, or the first run: the oldest kept model goes first, so memory holds no more than asked.
     if (key) await cache.makeRoom(inputs.modelBytes.byteLength, sessions);
     // In the desktop app the model runs in the app's own process (native ONNX Runtime)
@@ -374,6 +394,7 @@ async function runModel(inputs: InferenceInputs, onProgress: (e: InferenceProgre
   const { provider, attempted, nativeError } = got.created;
   const result = finish(inputs, out.mask, out.dims, onProgress, { provider, attempted, ...(nativeError ? { nativeError } : {}) }, {
     t0,
+    noValueVoxels,
     preprocessMs: tPre - t0,
     loadMs: tLoad - tPre,
     inferStart: tLoad,
@@ -420,7 +441,7 @@ function finish(
   modelDims: [number, number, number],
   onProgress: (e: InferenceProgressEvent) => void,
   session: Pick<CreatedSession, 'provider' | 'attempted' | 'nativeError'>,
-  t: { t0: number; preprocessMs: number; loadMs: number; inferStart: number }
+  t: { t0: number; noValueVoxels: number; preprocessMs: number; loadMs: number; inferStart: number }
 ): RunOutput {
   const tInfer = performance.now();
   onProgress({ stage: 'postprocessing', fraction: 0.5 });
@@ -442,6 +463,7 @@ function finish(
     provider: session.provider,
     attempted: session.attempted,
     ...(session.nativeError ? { nativeError: session.nativeError } : {}),
+    ...(t.noValueVoxels > 0 ? { noValueVoxels: t.noValueVoxels } : {}),
     timings: { preprocessMs: t.preprocessMs, loadMs: t.loadMs, inferMs: tInfer - t.inferStart, postprocessMs: tEnd - tInfer },
   };
 }

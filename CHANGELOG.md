@@ -6,8 +6,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- Masks not yet exported on an example or a public archive study are kept on this computer as they
+  change. After a reload or a crash the app offers "Restore your work on <study>": Restore opens the
+  study again with its masks (a model's segments still export as the model's), Discard removes the
+  copy. Exported work is not offered. The copy keeps the segment names as typed. While it waits,
+  new masks are not kept (the strip says so); it is never replaced. Settings › Files › Unsaved masks
+  shows the copy and can remove it; deleting a profile removes its copy. In the desktop app, closing
+  the window with work not exported asks first, in a dialog of the app (#152).
+
+### Changed
+
+- macOS installer: the DMG window now opens at 660 x 400 with a Tamias background, one arrow from
+  the app to Applications and a "Research use only" line, sharp on retina screens. Before, the
+  release build skipped this step on CI and the DMG opened as a plain folder.
+
 ### Fixed
 
+- After a reload the page no longer comes back on an empty Export step: Review opens on Open (#152).
+- Images with no value (NaN) outside the brain or body, as SPM, AFNI and skull-stripping tools write them, run again: each NaN is filled with the image's lowest value (background), so the result is that of the image filled that way, and it says how many voxels had no value (Review, Batch rows, Evaluate's summary, pre-labelling, the run details). An image with infinite values, or more than 90 % NaN, is still refused (#218).
+- A repeat run of the same model no longer loads the model again: Review keeps its model worker, and Batch, the catalogue batch and Pre-label keep the model loaded from case to case. At most two models stay loaded; one is let go when another model runs, after two minutes without a run, when a run fails, before an ensemble runs, and when the model or profile changes. Review's worker, and its memory, ends two minutes after the last run and when you leave Review; if it stops during a run, the run says so instead of waiting. Each result is checked to belong to the run that asked for it (#162).
 - After the viewer reloads (offline recovery, a restart), errors inside it are still recorded and
   explained, and the slice tools still follow the viewport made active (#220).
 - The test for the "Details closed" note prints what the layout did when the note stays too long,
@@ -46,7 +65,6 @@ device.
 
 ### Fixed
 
-- A repeat run of the same model no longer loads the model again: Review keeps its model worker, and Batch, the catalogue batch and Pre-label keep the model loaded from case to case. At most two models stay loaded; one is let go when another model runs, after two minutes without a run, when a run fails, before an ensemble runs, and when the model or profile changes. Review's worker, and its memory, ends two minutes after the last run and when you leave Review; if it stops during a run, the run says so instead of waiting. Each result is checked to belong to the run that asked for it (#162).
 - Home opens without starting the image viewer: each workspace loads when first opened, and the viewer starts once Home has loaded and the browser is idle. The first script is about a quarter of its old size (#160).
 - The app's files are sent compressed by the bundled server (`npm start`, Docker), and the interface font is kept for offline use (#163).
 - A workspace whose code cannot be loaded (an out-of-date tab) says so in its own area, with Reload; the other workspaces and an open study stay. A workspace that takes a moment to load says "Loading …" (#160).

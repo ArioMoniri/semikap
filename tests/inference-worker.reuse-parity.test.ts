@@ -61,9 +61,10 @@ describe('inference worker: kept session, real example CT', () => {
     await run(reuse, { modelBytes: other, manifest: otherManifest });
     await check();
     await check();
-    // A run that fails in the worker (a NaN in the image), then a repeat run.
+    // A run that fails in the worker (an infinite value in the image), then a repeat run.
+    // (NaN no longer fails a run: it is filled as background, #218.)
     const bad = Float32Array.from(input.voxels as ArrayLike<number>);
-    bad[0] = Number.NaN;
+    bad[0] = Number.POSITIVE_INFINITY;
     await expect(run({ ...reuse, voxels: bad })).rejects.toThrow();
     await check();
     // A model that cannot be loaded, then this one again.
