@@ -1,0 +1,438 @@
+import { readFileSync } from 'node:fs';
+import { expect, test, type Frame, type Page } from '@playwright/test';
+import { openCtAvm, waitForViewer } from './fixtures/ohif';
+
+/**
+ * Radiology SAM end to end with the real SAM 2.1 Tiny checkpoint (downloaded from
+ * huggingface.co, so it only runs with E2E_SAM=1): CT_AVM in OHIF, encode the displayed
+ * slice, a Probe from OHIF's Measurement tools as the point prompt, accept the mask, and
+ * check the segment OHIF shows against the bright structure under the Probe.
+ */
+
+/** The colour of "Vessels", the first label of the Brain AVM example list, as RGB. */
+const VESSELS_RGB = (() => {
+  const json = JSON.parse(readFileSync('examples/label-schemas/brain-avm-ct-angiography.json', 'utf8')) as { labels: Array<{ name: string; color: string }> };
+  const hex = json.labels.find((l) => l.name === 'Vessels')!.color;
+  return [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+})();
+
+/** A bright structure on the displayed slice and where to click it. */
+interface Target {
+  imageId: string;
+  cols: number;
+  rows: number;
+  /** Pixel (col, row) the Probe goes on: the component pixel farthest from its edge. */
+  pixel: [number, number];
+  /** That pixel in CSS px, relative to the OHIF iframe. */
+  client: [number, number];
+  /** Pixel indices (row * cols + col) of the component, 8-connected, above `threshold`. */
+  component: number[];
+  threshold: number;
+  /** Pixel spacing (row, column) in mm. */
+  spacing: [number, number];
+  /** Corners of a box 3 px around the component, in CSS px relative to the OHIF iframe. */
+  box: [[number, number], [number, number]];
+}
+
+/**
+ * Pick a bright 8-connected component on the active viewport's slice
+ * (threshold: 40 % of the slice maximum), the largest (rank 0) or the one
+ * after it (rank 1), and its most interior pixel.
+ */
+async function displayedSliceTarget(frame: Frame, rank = 0): Promise<Target> {
+  return frame.evaluate(async (rank) => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const w = window as any;
+    const cs = w.cornerstone;
+    const viewportId = w.services.viewportGridService.getActiveViewportId();
+    const vp = cs.getEnabledElementByViewportId(viewportId).viewport;
+    const imageId: string = vp.getCurrentImageId();
+    const img = cs.cache.getImage(imageId) ?? (await cs.imageLoader.loadAndCacheImage(imageId));
+    const px: ArrayLike<number> = img.voxelManager ? img.voxelManager.getScalarData() : img.getPixelData();
+    const cols: number = img.columns;
+    const rows: number = img.rows;
+    let max = 0;
+    for (let i = 0; i < px.length; i++) max = Math.max(max, px[i]!);
+    const threshold = 0.4 * max;
+    const label = new Int32Array(cols * rows);
+    const comps: number[][] = [];
+    for (let s = 0; s < px.length; s++) {
+      if (label[s] || px[s]! <= threshold) continue;
+      const comp: number[] = [s];
+      label[s] = 1;
+      for (let q = 0; q < comp.length; q++) {
+        const c = comp[q]! % cols;
+        const r = Math.floor(comp[q]! / cols);
+        for (let dr = -1; dr <= 1; dr++)
+          for (let dc = -1; dc <= 1; dc++) {
+            const cc = c + dc;
+            const rr = r + dr;
+            if (cc < 0 || rr < 0 || cc >= cols || rr >= rows) continue;
+            const n = rr * cols + cc;
+            if (!label[n] && px[n]! > threshold) {
+              label[n] = 1;
+              comp.push(n);
+            }
+          }
+      }
+      comps.push(comp);
+    }
+    comps.sort((a, b) => b.length - a.length);
+    const best = comps[rank] ?? [];
+    // Most interior pixel: largest distance to a pixel outside the component.
+    const inComp = new Set(best);
+    const outside: number[] = [];
+    for (const p of best) {
+      const c = p % cols;
+      const r = Math.floor(p / cols);
+      for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+        const n = (r + dr) * cols + (c + dc);
+        if (!inComp.has(n)) outside.push(n);
+      }
+    }
+    let pick = best[0]!;
+    let pickDist = -1;
+    for (const p of best) {
+      let d = Infinity;
+      for (const o of outside) d = Math.min(d, (p % cols - (o % cols)) ** 2 + (Math.floor(p / cols) - Math.floor(o / cols)) ** 2);
+      if (d > pickDist) {
+        pickDist = d;
+        pick = p;
+      }
+    }
+    const pixel: [number, number] = [pick % cols, Math.floor(pick / cols)];
+    const world = cs.utilities.imageToWorldCoords(imageId, pixel);
+    const canvas: [number, number] = vp.worldToCanvas(world);
+    const rect = (vp.canvas as HTMLCanvasElement).getBoundingClientRect();
+    const plane = cs.metaData.get('imagePlaneModule', imageId);
+    const toClient = (c: number, r: number): [number, number] => {
+      const xy: [number, number] = vp.worldToCanvas(cs.utilities.imageToWorldCoords(imageId, [c, r]));
+      return [rect.left + xy[0], rect.top + xy[1]];
+    };
+    const cs0 = best.map((p) => p % cols);
+    const rs0 = best.map((p) => Math.floor(p / cols));
+    const box: [[number, number], [number, number]] = [
+      toClient(Math.min(...cs0) - 3, Math.min(...rs0) - 3),
+      toClient(Math.max(...cs0) + 3, Math.max(...rs0) + 3),
+    ];
+    return {
+      imageId,
+      cols,
+      rows,
+      pixel,
+      client: [rect.left + canvas[0], rect.top + canvas[1]],
+      component: best,
+      threshold,
+      spacing: [plane.rowPixelSpacing ?? 1, plane.columnPixelSpacing ?? 1],
+      box,
+    };
+  }, rank);
+}
+
+/**
+ * The SAM segment's labelmap on the target's slice, compared with the image under it:
+ *  - `coreRecall`: share of the probed component (40 % of the slice maximum) inside the mask;
+ *  - `brightShare`: share of the mask above 10 % of the maximum (on the vessel, not air);
+ *  - `iou`: best IoU with the 8-connected region around the probed pixel over thresholds
+ *    from 5 % to 60 % of the maximum. SAM separates a vessel from the branches it touches,
+ *    which no single threshold does, so this one is reported with a looser bound.
+ */
+async function samSegmentOnSlice(frame: Frame, target: Target, value: number) {
+  return frame.evaluate(async ({ imageId, cols, rows, pixel, component, value }) => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const w = window as any;
+    const cs = w.cornerstone;
+    const seg = w.services.segmentationService
+      .getSegmentations()
+      .find((s: { label?: string }) => s.label === 'SAM annotation');
+    if (!seg) return null;
+    const lm = seg.representationData.Labelmap;
+    const idx = lm.referencedImageIds.indexOf(imageId);
+    if (idx < 0) return null;
+    const scalars = (im: { voxelManager?: { getScalarData(): ArrayLike<number> }; getPixelData(): ArrayLike<number> }) =>
+      im.voxelManager ? im.voxelManager.getScalarData() : im.getPixelData();
+    const all = scalars(cs.cache.getImage(lm.imageIds[idx]));
+    const lab = Array.from(all, (v) => (v === value ? 1 : 0));
+    const px = scalars(cs.cache.getImage(imageId) ?? (await cs.imageLoader.loadAndCacheImage(imageId)));
+    let max = 0;
+    for (let i = 0; i < px.length; i++) max = Math.max(max, px[i]!);
+    let area = 0;
+    let bright = 0;
+    for (let i = 0; i < lab.length; i++) {
+      if (!lab[i]) continue;
+      area++;
+      if (px[i]! > 0.1 * max) bright++;
+    }
+    let core = 0;
+    for (const p of component) if (lab[p]) core++;
+    const seed = pixel[1] * cols + pixel[0];
+    let iou = 0;
+    let iouThreshold = 0;
+    let region = 0;
+    for (let f = 0.05; f < 0.601; f += 0.05) {
+      const t = f * max;
+      if (px[seed]! <= t) break;
+      const seen = new Uint8Array(px.length);
+      const comp = [seed];
+      seen[seed] = 1;
+      let inter = 0;
+      for (let q = 0; q < comp.length; q++) {
+        const p = comp[q]!;
+        if (lab[p]) inter++;
+        const c = p % cols;
+        const r = Math.floor(p / cols);
+        for (let dr = -1; dr <= 1; dr++)
+          for (let dc = -1; dc <= 1; dc++) {
+            const cc = c + dc;
+            const rr = r + dr;
+            if (cc < 0 || rr < 0 || cc >= cols || rr >= rows) continue;
+            const n = rr * cols + cc;
+            if (!seen[n] && px[n]! > t) {
+              seen[n] = 1;
+              comp.push(n);
+            }
+          }
+      }
+      const v = inter / (area + comp.length - inter);
+      if (v > iou) {
+        iou = v;
+        iouThreshold = f;
+        region = comp.length;
+      }
+    }
+    // Labelled pixels on other slices (the mask belongs to one slice).
+    let elsewhere = 0;
+    for (let k = 0; k < lm.imageIds.length; k++) {
+      const other = k === idx ? null : cs.cache.getImage(lm.imageIds[k]);
+      if (!other) continue;
+      const d = scalars(other);
+      for (let i = 0; i < d.length; i++) if (d[i] === value) elsewhere++;
+    }
+    const vpId = w.services.viewportGridService.getActiveViewportId();
+    const color =
+      typeof w.services.segmentationService.getSegmentColor === 'function'
+        ? (w.services.segmentationService.getSegmentColor(vpId, seg.segmentationId, value) as number[] | undefined)
+        : undefined;
+    return {
+      label: seg.label as string,
+      segmentLabel: (seg.segments?.[value]?.label ?? null) as string | null,
+      segmentColor: color ? color.slice(0, 3) : null,
+      area,
+      containsProbe: !!lab[seed],
+      coreRecall: core / component.length,
+      brightShare: bright / area,
+      iou,
+      iouThreshold,
+      region,
+      elsewhere,
+    };
+  }, { ...target, value });
+}
+
+async function probeCount(frame: Frame): Promise<number> {
+  return frame.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const all = (window as any).cornerstoneTools.annotation.state.getAllAnnotations() as Array<{ metadata: { toolName: string } }>;
+    return all.filter((a) => a.metadata.toolName === 'Probe').length;
+  });
+}
+
+async function placeProbe(page: Page, frame: Frame, target: Target): Promise<void> {
+  await frame.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (window as any).commandsManager.runCommand('setToolActiveToolbar', { toolName: 'Probe' });
+  });
+  const iframe = await page.locator('iframe[title="OHIF viewer"]').boundingBox();
+  await page.mouse.click(iframe!.x + target.client[0], iframe!.y + target.client[1]);
+  await expect.poll(() => probeCount(frame)).toBe(1);
+}
+
+/** Add a bundled example label list in Library › Label lists; the first one added is used for scoring and for new segments. */
+async function addExampleList(page: Page, name: string): Promise<void> {
+  await page.goto('/#/library/labels');
+  const region = page.getByRole('region', { name: 'Label lists' });
+  const table = page.getByRole('table', { name: 'Label lists' });
+  await expect(region.getByText('No label lists yet').or(table)).toBeVisible();
+  if (await table.isVisible()) {
+    await region.getByRole('button', { name: 'Add label list' }).click();
+    await page.getByRole('dialog', { name: 'Add a label list' }).getByRole('button', { name, exact: true }).click();
+  } else {
+    await region.getByRole('button', { name, exact: true }).click();
+  }
+  await expect(table.getByRole('button', { name, exact: true })).toBeVisible();
+}
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+/** The segmentations OHIF holds, with their segments (scratch ones included: the preview is "Preview (not saved)"). */
+async function segmentations(frame: Frame): Promise<Array<{ id: string; label: string; segments: Record<string, string> }>> {
+  return frame.evaluate(() =>
+    ((window as any).services.segmentationService.getSegmentations() as any[]).map((s) => ({
+      id: s.segmentationId,
+      label: s.label ?? '',
+      segments: Object.fromEntries(Object.entries(s.segments ?? {}).filter(([, v]) => !!v).map(([k, v]) => [k, (v as any).label ?? ''])),
+    }))
+  );
+}
+
+/** Voxels of each label value of a segmentation, by slice index (only slices that hold any). */
+async function voxelsBySlice(frame: Frame, label: string): Promise<Record<number, Record<number, number>>> {
+  return frame.evaluate((label) => {
+    const w = window as any;
+    const seg = w.services.segmentationService.getSegmentations().find((s: any) => s.label === label);
+    const out: Record<number, Record<number, number>> = {};
+    if (!seg) return out;
+    const lm = seg.representationData.Labelmap;
+    lm.imageIds.forEach((id: string, k: number) => {
+      const img = w.cornerstone.cache.getImage(id);
+      if (!img) return;
+      const d: ArrayLike<number> = img.voxelManager ? img.voxelManager.getScalarData() : img.getPixelData();
+      for (let i = 0; i < d.length; i++) {
+        const v = d[i]!;
+        if (!v) continue;
+        out[k] ??= {};
+        out[k]![v] = (out[k]![v] ?? 0) + 1;
+      }
+    });
+    return out;
+  }, label);
+}
+
+const total = (m: Record<number, Record<number, number>>, value?: number) =>
+  Object.values(m).reduce((sum, per) => sum + Object.entries(per).reduce((t, [v, n]) => t + (value === undefined || Number(v) === value ? n : 0), 0), 0);
+
+async function annotationsOf(frame: Frame, tool: string): Promise<string[]> {
+  return frame.evaluate((tool) => {
+    const all = (window as any).cornerstoneTools.annotation.state.getAllAnnotations() as Array<{ annotationUID: string; metadata: { toolName: string } }>;
+    return all.filter((a) => a.metadata.toolName === tool).map((a) => a.annotationUID);
+  }, tool);
+}
+
+/** Drag a Rectangle ROI over `target`'s box. */
+async function drawBox(page: Page, frame: Frame, target: Target): Promise<void> {
+  await frame.evaluate(() => (window as any).commandsManager.runCommand('setToolActiveToolbar', { toolName: 'RectangleROI' }));
+  const iframe = (await page.locator('iframe[title="OHIF viewer"]').boundingBox())!;
+  const [[x0, y0], [x1, y1]] = target.box;
+  await page.mouse.move(iframe.x + x0, iframe.y + y0);
+  await page.mouse.down();
+  await page.mouse.move(iframe.x + (x0 + x1) / 2, iframe.y + (y0 + y1) / 2, { steps: 4 });
+  await page.mouse.move(iframe.x + x1, iframe.y + y1, { steps: 4 });
+  await page.mouse.up();
+}
+
+/** Move the active viewport by `by` slices. */
+async function moveSlices(frame: Frame, by: number): Promise<void> {
+  await frame.evaluate(async (by) => {
+    const w = window as any;
+    const id = w.services.viewportGridService.getActiveViewportId();
+    const vp = w.cornerstone.getEnabledElementByViewportId(id).viewport;
+    await w.cornerstone.utilities.jumpToSlice(vp.element, { imageIndex: vp.getCurrentImageIdIndex() + by });
+  }, by);
+}
+
+/**
+ * Elements of the Segment step that stick out of it when it is `width` px
+ * wide (screen-reader-only text and select options left out).
+ */
+async function overflowAt(page: Page, width: number): Promise<string[]> {
+  return page.locator('#rad-panel-segment').evaluate((panel: HTMLElement, width) => {
+    const old = panel.style.cssText;
+    panel.style.width = `${width}px`;
+    panel.style.maxWidth = `${width}px`;
+    const box = panel.getBoundingClientRect();
+    const out: string[] = [];
+    for (const el of Array.from(panel.querySelectorAll<HTMLElement>('*'))) {
+      if (el.closest('.sr-only, option, select > *')) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width === 0 || r.height === 0) continue;
+      if (r.right > box.right + 0.5) out.push(`${el.tagName.toLowerCase()} "${(el.textContent ?? '').trim().slice(0, 40)}" ${Math.round(r.right - box.right)} px`);
+    }
+    if (panel.scrollWidth > panel.clientWidth + 1) out.push(`panel scrolls ${panel.scrollWidth - panel.clientWidth} px`);
+    panel.style.cssText = old;
+    return out;
+  }, width);
+}
+
+async function expectNoOverflow(page: Page): Promise<void> {
+  for (const width of [280, 300, 360]) expect(await overflowAt(page, width), `Segment step at ${width} px`).toEqual([]);
+}
+
+/** Load SAM 2.1 Tiny (downloaded from Hugging Face into this browser's storage) and start on the slice shown. */
+async function loadAndStart(page: Page): Promise<void> {
+  await page.getByRole('tab', { name: 'Segment' }).click();
+  await page.getByRole('button', { name: /SAM 2\.1 Tiny/ }).click();
+  const start = page.getByRole('button', { name: 'Start on this slice' });
+  await expect(start).toBeEnabled({ timeout: 480_000 });
+  await start.click();
+  await expect(page.getByText(/^Axial slice \d+\./)).toBeVisible({ timeout: 180_000 });
+}
+
+const PREVIEW = 'Preview (not saved)';
+
+/** Keep, once the preview matches the prompts (Keep waits while it is being worked out). */
+async function keep(page: Page): Promise<void> {
+  const button = page.getByRole('button', { name: 'Keep', exact: true });
+  await expect(button).toBeEnabled({ timeout: 60_000 });
+  await button.click();
+}
+
+/** True when the preview holds the target's probe pixel. */
+async function previewHolds(frame: Frame, target: Target): Promise<boolean> {
+  return frame.evaluate(({ imageId, pixel, cols }) => {
+    const w = window as any;
+    const seg = w.services.segmentationService.getSegmentations().find((s: any) => s.label === 'Preview (not saved)');
+    if (!seg) return false;
+    const lm = seg.representationData.Labelmap;
+    const img = w.cornerstone.cache.getImage(lm.imageIds[lm.referencedImageIds.indexOf(imageId)]);
+    const d: ArrayLike<number> = img.voxelManager ? img.voxelManager.getScalarData() : img.getPixelData();
+    return !!d[pixel[1] * cols + pixel[0]];
+  }, target);
+}
+
+
+const OUT = '/tmp/claude-0/s/555561789824/scratchpad/sam153/shots';
+/** A screenshot at 1280 × 800, then the same state at 390 × 844 with the Segment step open over the viewer. */
+async function shoot(page: Page, name: string) {
+  await page.waitForTimeout(800);
+  await page.screenshot({ path: `${OUT}/${name}-1280x800.png` });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.evaluate(() => (location.hash = '#/review/radiology/run'));
+  await page.evaluate(() => (location.hash = '#/review/radiology/segment'));
+  await expect(page.locator('#rad-panel-segment')).toBeVisible();
+  await page.waitForTimeout(800);
+  await page.screenshot({ path: `${OUT}/${name}-390x844.png` });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.evaluate(() => (location.hash = '#/review/radiology/run'));
+  await page.evaluate(() => (location.hash = '#/review/radiology/segment'));
+  await expect(page.locator('#rad-panel-segment')).toBeVisible();
+  await page.waitForTimeout(800);
+}
+test.describe('screenshots', () => {
+  test.skip(!process.env.E2E_SAM, 'E2E_SAM');
+  const proxy = process.env.HTTPS_PROXY ?? process.env.https_proxy;
+  if (proxy) test.use({ proxy: { server: proxy, bypass: '127.0.0.1,localhost' } });
+  test('segment', async ({ page }) => {
+    test.setTimeout(600_000);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await addExampleList(page, 'Brain AVM (CT angiography)');
+    await page.goto('/#/radiology');
+    await waitForViewer(page);
+    const frame = await openCtAvm(page);
+    await loadAndStart(page);
+    await placeProbe(page, frame, await displayedSliceTarget(frame, 0));
+    await expect(page.getByRole('button', { name: 'Keep', exact: true })).toBeEnabled({ timeout: 60_000 });
+    await shoot(page, 'preview');
+    await keep(page);
+    await page.locator('#sam-label').selectOption({ label: '2. AVM nidus' });
+    await placeProbe(page, frame, await displayedSliceTarget(frame, 1));
+    await keep(page);
+    await shoot(page, 'kept');
+    await page.getByRole('button', { name: '±5 slices' }).click();
+    await expect(page.getByText(/^[2-9] of 10 slices done/)).toBeVisible({ timeout: 120_000 });
+    await page.waitForTimeout(1500);
+    await page.screenshot({ path: `${OUT}/propagate-1280x800.png` });
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    await expect(page.getByText(/^Stopped after/)).toBeVisible({ timeout: 60_000 });
+    await shoot(page, 'stopped');
+  });
+});
