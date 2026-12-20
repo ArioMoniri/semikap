@@ -74,8 +74,12 @@ test('a workspace that fails while drawing goes to the app\'s own error screen, 
   await expect(screen.getByRole('button', { name: 'Save crash report' })).toBeVisible();
   await expect(page.getByText('Library could not be opened')).toHaveCount(0);
   // Recorded once in the crash log, and in the audit log.
-  const crashes = await page.evaluate(() => JSON.parse(localStorage.getItem('tamias-crash-log') ?? '{"entries":[]}'));
-  expect(JSON.stringify(crashes).match(/Test: Library failed to draw/g)?.length).toBe(1);
+  const crashes = (await page.evaluate(() => JSON.parse(localStorage.getItem('tamias-crash-log') ?? '{"entries":[]}'))) as {
+    entries: { source: string; message: string; count: number }[];
+  };
+  const drawn = crashes.entries.filter((e) => e.message === 'Test: Library failed to draw');
+  expect(drawn).toHaveLength(1);
+  expect(drawn[0]).toMatchObject({ source: 'render', count: 1 });
   await expect
     .poll(() =>
       page.evaluate(async () => {
