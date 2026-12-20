@@ -190,6 +190,9 @@ test.describe('DICOM-SEG in OHIF', () => {
     // One line on when to use each.
     await expect(page.getByText('Read by most PACS and DICOM tools.', { exact: false })).toBeVisible();
     await expect(page.getByText('only recent viewers and tools read it', { exact: false })).toBeVisible();
+    // The type is chosen before the button that saves it: the field sits above it.
+    const typeBox = (await page.getByRole('group', { name: 'DICOM-SEG type' }).boundingBox())!;
+    expect(typeBox.y + typeBox.height).toBeLessThanOrEqual((await segButton.boundingBox())!.y);
     await page.getByRole('radio', { name: /Label map/ }).check();
     const { bytes, name } = await saveAndRead(page, () => segButton.click(), /_seg\.dcm$/);
     writeFileSync(testInfo.outputPath('labelmap_seg.dcm'), bytes);
@@ -207,6 +210,16 @@ test.describe('DICOM-SEG in OHIF', () => {
     await expect
       .poll(async () => Object.values((await segmentationVoxels(frame)) ?? {}).includes(exported!), { timeout: 120_000 })
       .toBe(true);
+
+    // The Saved line is about the segmentation it was saved from: choosing the other one clears it.
+    await page.getByRole('tab', { name: 'Export' }).click();
+    const picker = page.getByRole('combobox', { name: 'Segmentation to export' });
+    await expect(picker.locator('option')).toHaveCount(2, { timeout: 60_000 });
+    const lastSaved = page.getByRole('status', { name: 'Last saved file' });
+    await expect(lastSaved).toHaveText(/^Saved CT_AVM_Intensity-Threshold-Test_seg\.nii\.gz/);
+    const other = await picker.evaluate((el: HTMLSelectElement) => [...el.options].find((o) => !o.selected)!.value);
+    await picker.selectOption(other);
+    await expect(lastSaved).toHaveText('');
   });
 
   test('a DICOM-SEG opened on its own joins the study it labels, or says what is missing', async ({ page }) => {

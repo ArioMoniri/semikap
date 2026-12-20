@@ -5,6 +5,7 @@ import { casePairing } from '../../lib/eval/compare-records';
 import type { BenchmarkRecord } from '../../lib/benchmark/types';
 import { useAppStore } from '../../lib/state/store';
 import { cn } from '../../lib/ui/cn';
+import { toast } from '../ui/Toast';
 
 const LINK = 'text-accent underline-offset-2 hover:underline';
 
@@ -48,7 +49,8 @@ export function OpenCase({ records, caseId, variant = 'table' }: { records: read
   const open = async () => {
     setOpening(true);
     try {
-      await openCaseInReview(kept, { href: location.hash, label: 'Back to comparison' });
+      const opened = await openCaseInReview(kept, { href: location.hash, label: 'Back to comparison' });
+      if (!opened) toast('The case was not opened. The study that was open is kept.');
     } catch (e) {
       pushError(`The case could not be opened: ${(e as Error).message}`);
     } finally {

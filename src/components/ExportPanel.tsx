@@ -150,8 +150,8 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
   const [picked, setPicked] = useState<string>('');
   const [copied, setCopied] = useState(false);
   const [segType, setSegType] = useState<DicomSegType>('binary');
-  /** The last file saved from this step, for the "Saved …" line (screen only). */
-  const [saved, setSaved] = useState<{ file: SavedFile; note?: string } | null>(null);
+  /** The last file saved from this step, for the "Saved …" line (screen only), and the segmentation selected then. */
+  const [savedAs, setSavedAs] = useState<{ file: SavedFile; note?: string; of: string } | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const shown = useShown(rootRef);
 
@@ -164,6 +164,9 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
     return segmentations[0]?.segmentationId ?? '';
   }, [picked, segmentations, result]);
   const segLabel = segmentations.find((s) => s.segmentationId === segmentationId)?.label ?? 'segmentation';
+  // The line is about the segmentation it was saved from: another one selected clears it.
+  const saved = savedAs?.of === segmentationId ? savedAs : null;
+  const setSaved = useCallback((x: { file: SavedFile; note?: string }) => setSavedAs({ ...x, of: segmentationId }), [segmentationId]);
 
   // The labels of the selected segmentation, re-read from the viewer when
   // OHIF reports a change (brush / eraser edits), so they never go stale.
@@ -266,7 +269,7 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
     } finally {
       setBusy(null);
     }
-  }, [segmentationId, segLabel, seriesNameOf, modelOf, ran, pushError]);
+  }, [segmentationId, segLabel, seriesNameOf, modelOf, ran, pushError, setSaved]);
 
   // Colours and codes of the labels: from the label list a segment was made
   // from, else by name in the active list, else the colours the model declares.
@@ -318,7 +321,7 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
     } finally {
       setBusy(null);
     }
-  }, [segmentationId, segLabel, seriesNameOf, modelOf, ran, detailsOf, pushError]);
+  }, [segmentationId, segLabel, seriesNameOf, modelOf, ran, detailsOf, pushError, setSaved]);
 
   // A NIfTI / NRRD source is shown as a DICOM series TAMIAS converted (UIDs
   // derived from the file). DICOM-SEG references that series, so offer it
@@ -353,7 +356,7 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
     } finally {
       setBusy(null);
     }
-  }, [volume, baseName, pushError]);
+  }, [volume, baseName, pushError, setSaved]);
 
   const handleExportDicomSeg = useCallback(async () => {
     if (!segmentationId) return;
@@ -377,7 +380,7 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
     } catch (e) {
       pushError(`DICOM-SEG export failed: ${(e as Error).message}`);
     }
-  }, [segmentationId, segLabel, seriesNameOf, table, modelOf, ran, pushError, segType]);
+  }, [segmentationId, segLabel, seriesNameOf, table, modelOf, ran, pushError, segType, setSaved]);
 
   const handleExportRepro = useCallback(async () => {
     if (!result || !volume || !model) return;
@@ -415,7 +418,7 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
     } finally {
       setBusy(null);
     }
-  }, [result, volume, model, runMeta, ran, baseName, modelTag, pushError]);
+  }, [result, volume, model, runMeta, ran, baseName, modelTag, pushError, setSaved]);
 
   useEffect(() => {
     if (result) {
@@ -528,8 +531,8 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
     <div ref={rootRef}>
       <Section title="Export">
         {segmentPicker}
-        {segButtons}
         {segTypeField}
+        {segButtons}
         <p role="status" aria-label="Last saved file" className="text-body-sm text-muted [overflow-wrap:anywhere]">
           {saved ? `${savedLine(saved.file)}.${saved.note ? ` ${saved.note}` : ''}` : ''}
         </p>

@@ -3645,9 +3645,16 @@ export class OhifBridge {
     if (!cm) throw new Error('OHIF commands are not available');
     if (!this.services().segmentationService.getSegmentation(segmentationId)) throw new Error('Segmentation not found');
     if (this.isScratch(segmentationId)) throw new Error(SCRATCH_REFUSED);
-    const out = (await cm.runCommand('generateSegmentation', { segmentationId, options: dicomSegSaveOptions(opts.type ?? 'binary') })) as
-      | { dataset?: Record<string, unknown> }
-      | undefined;
+    const asked = opts.type ?? 'binary';
+    const generate = async (type: DicomSegType) =>
+      (await cm.runCommand('generateSegmentation', { segmentationId, options: dicomSegSaveOptions(type) })) as
+        | { dataset?: Record<string, unknown> }
+        | undefined;
+    let out = await generate(asked);
+    // Overlapping segments: the viewer falls back to a binary SEG but keeps
+    // the label map's RLE transfer syntax, so its 1-bit frames would be RLE.
+    // Write it again as classic binary, uncompressed, as readers expect.
+    if (asked === 'labelmap' && out?.dataset && dicomSegTypeOf(out.dataset.SOPClassUID) === 'binary') out = await generate('binary');
     if (!out?.dataset) throw new Error('The viewer did not produce a DICOM-SEG for this segmentation');
     // Copy into this window's realm: dcmjs tests ArrayBuffer / typed arrays
     // with instanceof, which fails for objects made in the viewer iframe.
