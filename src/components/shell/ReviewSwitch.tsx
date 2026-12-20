@@ -81,8 +81,8 @@ export function ReviewSwitch({ mode, onSwitch }: { mode: ReviewMode; onSwitch(mo
 
   return (
     <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1 text-body">
-      <span className="text-muted">{REVIEW_TITLE}</span>
-      <span aria-hidden="true" className="text-subtle">
+      <span className="hidden text-muted sm:inline">{REVIEW_TITLE}</span>
+      <span aria-hidden="true" className="hidden text-subtle sm:inline">
         ›
       </span>
       <div className="relative">

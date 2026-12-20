@@ -56,6 +56,15 @@ device.
 - Evaluate: "Open in Review" on a case of a comparison run on images opens that case with both
   models' masks (two colours, named by model) and a "Back to comparison" link. Cases of imported
   scores, or after a reload, say why they cannot be opened instead of opening an empty Review (#155).
+  Opening the case again never adds its masks twice, and keeping the open study adds nothing to it
+  (the status bar says the case was not opened). "Back to comparison" is the arrow alone in a narrow
+  window, and goes away when another study is opened. The example's result pages and its row in
+  Comparisons say its reference was made by the app, not drawn by a person (#155).
+- Export › DICOM-SEG: a segmentation whose segments overlap, saved as a label map, is written as
+  classic binary uncompressed (it was binary with RLE frames). The type is chosen above the
+  DICOM-SEG button, and the "Saved" line clears when another segmentation is chosen (#156).
+- A narrow window (390 px) fits the top bar: Search, the viewer switch and the profile show their
+  icons only.
 - Home opens without starting the image viewer: each workspace loads when first opened, and the viewer starts once Home has loaded and the browser is idle. The first script is about a quarter of its old size (#160).
 - The app's files are sent compressed by the bundled server (`npm start`, Docker), and the interface font is kept for offline use (#163).
 - A workspace whose code cannot be loaded (an out-of-date tab) says so in its own area, with Reload; the other workspaces and an open study stay. A workspace that takes a moment to load says "Loading …" (#160).

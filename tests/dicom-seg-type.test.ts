@@ -106,6 +106,20 @@ describe('DICOM-SEG type (#156)', () => {
     expect(dims).toHaveLength(1);
   });
 
+  it('tells slices less than 1 mm apart apart, and the same slice written with rounding noise as one', async () => {
+    const dcmjs = (await import('dcmjs')).default as unknown as {
+      data: { DicomMessage: { readFile(b: ArrayBuffer): { dict: object } }; DicomMetaDictionary: { naturalizeDataset(d: object): Record<string, unknown> } };
+    };
+    const at = (z: number) => ({ PlanePositionSequence: [{ ImagePositionPatient: [-10, -10, z] }], DerivationImageSequence: [] });
+    // 0.4 mm and 0.6 mm steps (thin reconstructions), and the middle slice once more, 1e-7 mm off.
+    const ds = { ...viewerLabelmap(), PerFrameFunctionalGroupsSequence: [at(1.0), at(0.4 + 1e-7), at(0), at(0.4)], NumberOfFrames: 4 };
+    ds.PixelData = new Uint8Array(16).buffer;
+    const bytes = segDatasetToPart10(ds);
+    const read = dcmjs.data.DicomMetaDictionary.naturalizeDataset(dcmjs.data.DicomMessage.readFile(bytes.buffer).dict);
+    const frames = read.PerFrameFunctionalGroupsSequence as Array<{ FrameContentSequence: { DimensionIndexValues: number } | Array<{ DimensionIndexValues: number }> }>;
+    expect(frames.map((f) => [f.FrameContentSequence].flat()[0]!.DimensionIndexValues)).toEqual([3, 2, 1, 2]);
+  });
+
   it('leaves a binary SEG as the viewer wrote it', () => {
     const ds = { ...viewerLabelmap(), SOPClassUID: '1.2.840.10008.5.1.4.1.1.66.4', SegmentationType: 'BINARY' };
     const pointers = (x: typeof ds) => (x.DimensionIndexSequence as Array<{ DimensionIndexPointer: number }>).map((d) => d.DimensionIndexPointer);

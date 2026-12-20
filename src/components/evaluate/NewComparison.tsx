@@ -555,7 +555,9 @@ export function NewComparison({
         await saveRecords(startedIn, out.records);
         records = out.records;
       }
-      const input = comparisonFromDraft(draft, ctx, records);
+      // The example's own files (#155): its result pages say the reference was made by the app.
+      const example = exampleFiles && draft.type === 'segmentation' && draft.source === 'images';
+      const input = { ...comparisonFromDraft(draft, ctx, records), ...(example ? { example: IMAGE_EXAMPLE } : {}) };
       const problem = comparisonProblem(input);
       if (problem) throw new Error(problem);
       if (switched()) {

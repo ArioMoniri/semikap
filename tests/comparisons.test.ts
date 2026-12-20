@@ -71,6 +71,17 @@ describe('comparison store', () => {
     expect(kv.size).toBe(0);
   });
 
+  it('keeps the mark of the example comparison from real images through a rename (#155)', async () => {
+    const kv = memoryKV();
+    const c = await createComparison('p1', input({ source: 'images', example: 'chest-ct' }), { store: kv, id: 'cmp-eeeeeeeeeeeeeeee' });
+    expect(c.example).toBe('chest-ct');
+    await renameComparison('p1', c.id, 'Renamed', { store: kv });
+    expect((await getComparison('p1', c.id, kv))?.example).toBe('chest-ct');
+    // Only that value: anything else is not a comparison this version wrote.
+    expect(isComparison({ ...c, example: 'other' })).toBe(false);
+    expect(isComparison({ ...c, example: undefined })).toBe(true);
+  });
+
   it('two changes at once both land (one read-and-write each)', async () => {
     const kv = memoryKV();
     const a = await createComparison('p1', input({ name: 'A' }), { store: kv, id: 'cmp-aaaaaaaaaaaaaaaa' });

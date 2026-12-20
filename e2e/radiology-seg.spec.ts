@@ -217,7 +217,7 @@ test.describe('DICOM-SEG in OHIF', () => {
     await expect(picker.locator('option')).toHaveCount(2, { timeout: 60_000 });
     const lastSaved = page.getByRole('status', { name: 'Last saved file' });
     await expect(lastSaved).toHaveText(/^Saved CT_AVM_Intensity-Threshold-Test_seg\.nii\.gz/);
-    const other = await picker.evaluate((el: HTMLSelectElement) => [...el.options].find((o) => !o.selected)!.value);
+    const other = await picker.evaluate((el: HTMLSelectElement) => Array.from(el.options).find((o) => !o.selected)!.value);
     await picker.selectOption(other);
     await expect(lastSaved).toHaveText('');
   });

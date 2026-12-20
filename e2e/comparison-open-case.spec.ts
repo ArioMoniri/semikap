@@ -1,6 +1,6 @@
-import { expect, test, type Frame, type Page } from '@playwright/test';
+import { expect, test, type Dialog, type Frame, type Page } from '@playwright/test';
 import { EXAMPLE_CT } from './fixtures/example-ct';
-import { ohifFrame } from './fixtures/ohif';
+import { ohifFrame, openShippedExample } from './fixtures/ohif';
 
 /**
  * #155: the example comparison is one click from Home and from step 1 of
@@ -54,6 +54,11 @@ async function runExample(page: Page): Promise<void> {
   await setup(page).getByRole('button', { name: /^Run comparison/ }).click();
   await expect(page).toHaveURL(/#\/evaluate\/cmp-[a-z0-9]+\/summary$/, { timeout: 180_000 });
   await expect(page.getByTestId('verdict-sentence').first()).toBeVisible();
+  // The result says what the reference is, on every tab.
+  for (const tab of ['Summary', 'Cases', 'Report', 'Summary']) {
+    await page.getByRole('tab', { name: new RegExp(`^${tab}`) }).click();
+    await expect(page.getByTestId('image-example-note')).toContainText('made by the app, not drawn by a person');
+  }
 }
 
 test.describe('example comparison from real images (#155)', () => {
@@ -84,9 +89,50 @@ test.describe('example comparison from real images (#155)', () => {
     expect(segs[THRESHOLD]!.colors).toEqual(['37,99,235']);
     expect(segs[BAND]!.colors).toEqual(['249,115,22']);
 
-    await page.getByRole('link', { name: 'Back to comparison' }).click();
+    // On a phone-sized screen the way back is still there and takes the click, and the top bar does not spill over.
+    const desktop = page.viewportSize()!;
+    await page.setViewportSize({ width: 390, height: 844 });
+    const backLink = page.getByRole('link', { name: 'Back to comparison' });
+    await expect(backLink).toBeVisible();
+    await backLink.click({ trial: true });
+    const header = page.locator('header').first();
+    expect(await header.evaluate((h) => h.scrollWidth - h.clientWidth)).toBeLessThanOrEqual(0);
+    await backLink.click();
     await expect(page).toHaveURL(result);
+    await page.setViewportSize(desktop);
     await expect(page.getByTestId('verdict-sentence').first()).toBeVisible();
+
+    // Opening the case again, whatever the answer to "Open the new study?", never gives its masks twice.
+    const names = async () => Object.keys(await segmentations(frame)).sort();
+    for (const answer of ['dismiss', 'accept'] as const) {
+      const asked: string[] = [];
+      const onDialog = (d: Dialog) => {
+        asked.push(d.message());
+        void (answer === 'accept' ? d.accept() : d.dismiss());
+      };
+      page.on('dialog', onDialog);
+      await disagree.getByRole('button', { name: 'Open chest_ct in Review with both masks' }).click();
+      await expect(page.getByRole('link', { name: 'Back to comparison' })).toBeVisible({ timeout: 60_000 });
+      await expect.poll(names, { timeout: 60_000 }).toEqual([THRESHOLD, BAND]);
+      // Still exactly two: nothing is added once the viewer settles.
+      await page.waitForTimeout(1500);
+      const segs2 = await segmentations(frame);
+      expect(Object.keys(segs2)).toHaveLength(2);
+      expect(segs2[THRESHOLD]!.voxels).toBe(EXAMPLE_CT.model.voxels);
+      page.off('dialog', onDialog);
+      await page.getByRole('link', { name: 'Back to comparison' }).click();
+      await expect(page).toHaveURL(result);
+    }
+
+    // The same file opened from Examples is not the comparison's case: no way back is offered.
+    page.on('dialog', (d) => void d.accept());
+    await page.goto('/#/review/radiology');
+    const openTab = page.getByRole('tab', { name: 'Open' });
+    if (await openTab.isVisible()) await openTab.click();
+    await openShippedExample(page);
+    await expect.poll(names, { timeout: 60_000 }).toEqual([]);
+    await expect(page.getByRole('status', { name: 'Study' })).toContainText(EXAMPLE_CT.fileName);
+    await expect(page.getByRole('link', { name: 'Back to comparison' })).toHaveCount(0);
     expect(errors).toEqual([]);
   });
 
@@ -94,6 +140,20 @@ test.describe('example comparison from real images (#155)', () => {
     await page.goto('/#/evaluate/new/type');
     await setup(page).getByRole('link', { name: 'Try the example comparison' }).click();
     await runExample(page);
+    const result = page.url();
+
+    // The Comparisons list marks it as the example, with a reference made by the app.
+    await page.goto('/#/evaluate');
+    const list = page.getByRole('table', { name: 'Saved comparisons' });
+    await expect(list.getByTestId('list-example')).toHaveText('Example: reference made by the app, not drawn by a person');
+
+    // After a reload the images and masks are gone: the case says so, rather than "Scores only".
+    await page.goto(result);
+    await page.reload();
+    const disagree = page.getByRole('table', { name: 'Cases where the models disagree most' });
+    await expect(disagree.getByText('Not kept').first()).toBeVisible({ timeout: 60_000 });
+    await expect(disagree.getByRole('button', { name: /in Review/ })).toHaveCount(0);
+    await expect(page.getByTestId('image-example-note')).toBeVisible();
   });
 
   test('imported scores say there is no image to open, and offer no link', async ({ page }) => {

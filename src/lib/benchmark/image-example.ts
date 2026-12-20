@@ -22,7 +22,7 @@ import { validateOnnx } from '../registry/onnx-validate';
 import { useBenchmarkStore } from '../state/benchmarkStore';
 
 /** The address that opens it: `#/evaluate/new/review?example=chest-ct`. */
-export const IMAGE_EXAMPLE = 'chest-ct';
+export const IMAGE_EXAMPLE = 'chest-ct' as const;
 
 /** The reference of the example: the voxels at or over this many HU. */
 export const REFERENCE_HU = 200;

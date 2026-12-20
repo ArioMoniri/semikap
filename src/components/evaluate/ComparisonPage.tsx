@@ -51,6 +51,7 @@ import { CollapsibleSection } from '../ui/Collapsible';
 import { EmptyState } from '../ui/EmptyState';
 import { Input } from '../ui/Input';
 import { InlineMessage, KeyValue, PageHeader, PanelHeader } from '../ui/Panel';
+import { IMAGE_EXAMPLE, IMAGE_EXAMPLE_NOTE } from '../../lib/benchmark/image-example';
 import { LabelListNote } from '../LabelListNote';
 import { OpenCase } from './OpenCase';
 import { ConfirmDialog } from '../ui/Dialog';
@@ -302,6 +303,12 @@ function Loaded({
       )}
       {error && <InlineMessage tone="danger">{error}</InlineMessage>}
       <ComparisonDetails comparison={c} />
+      {c.example === IMAGE_EXAMPLE && (
+        // Above the tabs: Summary, Cases and Report all say the reference is the app's, not a person's (#155).
+        <div data-testid="image-example-note">
+          <InlineMessage role="note">{IMAGE_EXAMPLE_NOTE}</InlineMessage>
+        </div>
+      )}
       {confirming && (
         <ConfirmDialog
           title="Delete this comparison?"
