@@ -126,9 +126,13 @@ test.describe('example comparison from real images (#155)', () => {
 
     // The same file opened from Examples is not the comparison's case: no way back is offered.
     page.on('dialog', (d) => void d.accept());
-    await page.goto('/#/review/radiology');
+    const rail = page.getByRole('navigation', { name: 'Workspaces' }).getByRole('button', { name: 'Review' });
+    await rail.click();
+    await expect(page.getByRole('main', { name: 'Radiology' })).toBeVisible();
+    // The side panel was closed by the narrow window above: the rail opens it again.
     const openTab = page.getByRole('tab', { name: 'Open' });
-    if (await openTab.isVisible()) await openTab.click();
+    if (!(await openTab.isVisible())) await rail.click();
+    await openTab.click();
     await openShippedExample(page);
     await expect.poll(names, { timeout: 60_000 }).toEqual([]);
     await expect(page.getByRole('status', { name: 'Study' })).toContainText(EXAMPLE_CT.fileName);

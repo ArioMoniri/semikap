@@ -211,15 +211,11 @@ test.describe('DICOM-SEG in OHIF', () => {
       .poll(async () => Object.values((await segmentationVoxels(frame)) ?? {}).includes(exported!), { timeout: 120_000 })
       .toBe(true);
 
-    // The Saved line is about the segmentation it was saved from: choosing the other one clears it.
+    // The Saved line is about the segmentation it was saved from: the one loaded from the file is
+    // another segmentation, so the line is cleared rather than naming a file saved from the old one.
     await page.getByRole('tab', { name: 'Export' }).click();
-    const picker = page.getByRole('combobox', { name: 'Segmentation to export' });
-    await expect(picker.locator('option')).toHaveCount(2, { timeout: 60_000 });
-    const lastSaved = page.getByRole('status', { name: 'Last saved file' });
-    await expect(lastSaved).toHaveText(/^Saved CT_AVM_Intensity-Threshold-Test_seg\.nii\.gz/);
-    const other = await picker.evaluate((el: HTMLSelectElement) => Array.from(el.options).find((o) => !o.selected)!.value);
-    await picker.selectOption(other);
-    await expect(lastSaved).toHaveText('');
+    await expect(page.getByRole('button', { name: /DICOM-SEG/ })).toBeEnabled();
+    await expect(page.getByRole('status', { name: 'Last saved file' })).toHaveText('');
   });
 
   test('a DICOM-SEG opened on its own joins the study it labels, or says what is missing', async ({ page }) => {
