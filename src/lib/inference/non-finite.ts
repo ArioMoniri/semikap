@@ -8,7 +8,7 @@
  */
 
 /** How many values are NaN or infinite. */
-export function countNonFinite(values: Float32Array): number {
+export function countNonFinite(values: Float32Array | Float64Array): number {
   // v - v is 0 for every finite v and NaN for NaN and for +-Infinity, so the
   // sum stays 0 unless one is there: one quick pass without a branch, and a
   // second, counting pass only then.
@@ -30,10 +30,14 @@ const voxels = (n: number) => `${n.toLocaleString('en-US')} ${n === 1 ? 'voxel' 
 
 /** The image has values that are not numbers: said before the model runs. */
 export function nonFiniteImageMessage(n: number): string {
-  return `The image has values that are not numbers (NaN or infinite) in ${voxels(n)}, so the model did not run. Check the image file.`;
+  return `The image has values that are not finite numbers (NaN or infinite) in ${voxels(n)}, so the model did not run. Check the image file.`;
 }
 
-/** The model returned values that are not numbers: no mask is made. */
+/**
+ * The model's output, blended over the tiles, is not finite somewhere: no mask
+ * is made. The model may have returned NaN or Infinity, or finite values whose
+ * blended sum overflowed, so the sentence names the output, not the model.
+ */
 export function nonFiniteOutputMessage(n: number): string {
-  return `The model returned values that are not numbers (NaN or infinite) for ${voxels(n)}, so no mask was made: it would not be reliable there.`;
+  return `The model's output gave values that are not finite numbers (NaN or infinite) for ${voxels(n)}, so no mask was made: it would not be reliable there.`;
 }

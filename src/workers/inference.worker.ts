@@ -64,8 +64,9 @@ const api: InferenceApi = {
     // A NaN or infinite voxel would poison the model's output around it, and the
     // normalisation of the whole image (#172): say so before anything runs. Only a
     // float image can hold one.
-    if (inputs.voxels instanceof Float32Array) {
-      const badInput = countNonFinite(inputs.voxels);
+    const v: unknown = inputs.voxels;
+    if (v instanceof Float32Array || v instanceof Float64Array) {
+      const badInput = countNonFinite(v);
       if (badInput > 0) throw new Error(nonFiniteImageMessage(badInput));
     }
     const pre = preparePreprocessing(

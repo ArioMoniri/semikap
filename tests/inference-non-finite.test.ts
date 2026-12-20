@@ -112,11 +112,12 @@ describe('whole-volume argmax', () => {
 describe('countNonFinite and the sentences', () => {
   it('counts NaN, +Infinity and -Infinity', () => {
     expect(countNonFinite(Float32Array.from([0, NaN, 1, Infinity, -Infinity, -0, 3e38]))).toBe(3);
+    expect(countNonFinite(Float64Array.from([1e308, NaN, -Infinity]))).toBe(2);
   });
   it('reads plainly', () => {
-    expect(nonFiniteImageMessage(1)).toBe('The image has values that are not numbers (NaN or infinite) in 1 voxel, so the model did not run. Check the image file.');
+    expect(nonFiniteImageMessage(1)).toBe('The image has values that are not finite numbers (NaN or infinite) in 1 voxel, so the model did not run. Check the image file.');
     expect(nonFiniteOutputMessage(12345)).toBe(
-      'The model returned values that are not numbers (NaN or infinite) for 12,345 voxels, so no mask was made: it would not be reliable there.'
+      "The model's output gave values that are not finite numbers (NaN or infinite) for 12,345 voxels, so no mask was made: it would not be reliable there."
     );
   });
 });
@@ -177,18 +178,33 @@ const manifest = (inference: ModelManifest['inference']): ModelManifest =>
     output: { type: 'segmentation', labels: { 0: 'background', 1: 'bright' } },
   }) as ModelManifest;
 
-const run = (voxels: Float32Array, inference: ModelManifest['inference']) =>
+const run = (voxels: Float32Array | Float64Array, inference: ModelManifest['inference'], over: Partial<InferenceInputs> = {}) =>
   exposed.api!.run(
     {
-      voxels,
+      voxels: voxels as InferenceInputs['voxels'],
       dims: [1, 1, voxels.length] as [number, number, number],
       spacing: [1, 1, 1],
       origin: [0, 0, 0],
       modelBytes: new Uint8Array(4) as InferenceInputs['modelBytes'],
       manifest: manifest(inference),
+      ...over,
     },
     () => {}
   );
+
+/** Two ensemble members (tiny made-up bytes) and a manifest that lists their SHA-256. */
+const members = [Uint8Array.from([1, 2, 3]), Uint8Array.from([4, 5, 6])] as InferenceInputs['modelBytes'][];
+const ensembleInputs = async (tta: 'mirror' | 'none', aggregation: 'logit-mean' | 'softmax-mean'): Promise<Partial<InferenceInputs>> => {
+  const hex = async (b: Uint8Array) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', b)), (x) => x.toString(16).padStart(2, '0')).join('');
+  return {
+    modelBytes: members[0]!,
+    memberBytes: members,
+    manifest: {
+      ...manifest({ type: 'sliding_window', patch: [1, 1, 2], overlap: 0.5 } as ModelManifest['inference']),
+      ensemble: { members: await Promise.all(members.map(async (b, i) => ({ id: `fold${i}`, sha256: await hex(b) }))), aggregation, tta },
+    } as ModelManifest,
+  };
+};
 
 /** C classes on the patch's grid; class `win` is 1 everywhere, the rest 0, and `bad` at class 1, voxel 0 when given. */
 const classes = (C: number, win: number, bad?: number) => (n: number, d: readonly number[]) => {
@@ -222,6 +238,30 @@ describe('the inference worker', () => {
     expect([...r.mask]).toEqual([1, 1, 1]);
   });
 
+  it.each([
+    ['logit-mean', 'mirror'],
+    ['logit-mean', 'none'],
+    ['softmax-mean', 'mirror'],
+  ] as const)('stops when an ensemble member returns NaN (%s, TTA %s)', async (aggregation, tta) => {
+    state.output = classes(2, 1, NaN);
+    await expect(run(Float32Array.from([0.1, 0.2, 0.3]), { type: 'sliding_window', patch: [1, 1, 2], overlap: 0.5 } as ModelManifest['inference'], await ensembleInputs(tta, aggregation))).rejects.toThrow(
+      /^The model's output gave values that are not finite numbers \(NaN or infinite\) for \d+ voxels?, so no mask was made/
+    );
+    expect(state.created).toBe(2);
+  });
+
+  it('runs the same ensemble when every member is finite', async () => {
+    state.output = classes(2, 1);
+    const r = await run(Float32Array.from([0.1, 0.2, 0.3]), { type: 'sliding_window', patch: [1, 1, 2], overlap: 0.5 } as ModelManifest['inference'], await ensembleInputs('mirror', 'logit-mean'));
+    expect([...r.mask]).toEqual([1, 1, 1]);
+  });
+
+  it('stops before the model runs when a float64 image has NaN', async () => {
+    state.output = classes(2, 1);
+    await expect(run(Float64Array.from([0.1, NaN, 0.3]), window)).rejects.toThrow(nonFiniteImageMessage(1));
+    expect(state.created).toBe(0);
+  });
+
   it.each([NaN, Infinity, -Infinity])('stops before the model runs when the image has %s', async (bad) => {
     state.output = classes(2, 1);
     await expect(run(Float32Array.from([0.1, bad, 0.3]), window)).rejects.toThrow(nonFiniteImageMessage(1));
@@ -233,6 +273,6 @@ describe('the inference worker', () => {
     ['sliding window', window],
   ] as const)('stops with a plain sentence when a %s model returns NaN', async (_name, inference) => {
     state.output = classes(2, 1, NaN);
-    await expect(run(Float32Array.from([0.1, 0.2, 0.3]), inference)).rejects.toThrow(/^The model returned values that are not numbers \(NaN or infinite\) for \d+ voxels?, so no mask was made/);
+    await expect(run(Float32Array.from([0.1, 0.2, 0.3]), inference)).rejects.toThrow(/^The model's output gave values that are not finite numbers \(NaN or infinite\) for \d+ voxels?, so no mask was made/);
   });
 });
