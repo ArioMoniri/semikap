@@ -303,7 +303,17 @@ export type CommandAction =
    * is loaded from there; anything else has to be chosen again, since the
    * browser keeps no handle to it: its page opens with the file picker focused.
    */
-  | { kind: 'reopen'; to: NavTarget; picker: ReopenPicker; modelHash?: string };
+  | {
+      kind: 'reopen';
+      to: NavTarget;
+      picker: ReopenPicker;
+      modelHash?: string;
+      /**
+       * Why the file is not opened at once (#152): a file of one's own the
+       * app keeps no access to, or a catalogue model no longer stored here.
+       */
+      chooseAgain?: ChooseAgain;
+    };
 
 /**
  * Dispatched on window (detail: the ReopenPicker) before a picker is focused,
@@ -1109,7 +1119,13 @@ export function recentEntries(files: readonly RecentFile[], opts: RecentOptions 
       group: 'recent',
       keywords: [f.kind],
       where: '',
-      action: { kind: 'reopen', ...target, ...(reload ? { modelHash: reload } : {}) },
+      action: {
+        kind: 'reopen',
+        ...target,
+        ...(reload ? { modelHash: reload } : {}),
+        // Also for a model in storage: what to say should it have gone.
+        ...(f.path.startsWith('example:') ? {} : { chooseAgain: chooseAgainOf(f) }),
+      },
     };
     command.where = commandPath(command);
     return {
@@ -1122,6 +1138,31 @@ export function recentEntries(files: readonly RecentFile[], opts: RecentOptions 
       iso: f.loadedAt,
     };
   });
+}
+
+/** A recent file that is not opened at once, and why. */
+export interface ChooseAgain {
+  name: string;
+  /** A file of one's own, or a model downloaded from the catalogue. */
+  from: 'file' | 'catalogue';
+}
+
+/** Catalogue models are recorded as "<name> (catalogue)" from "huggingface.co · <repo>" (AddModelSheet). */
+const CATALOGUE_SUFFIX = ' (catalogue)';
+
+function chooseAgainOf(f: RecentFile): ChooseAgain {
+  if (f.kind === 'model' && f.name.endsWith(CATALOGUE_SUFFIX)) {
+    return { name: f.name.slice(0, -CATALOGUE_SUFFIX.length), from: 'catalogue' };
+  }
+  return { name: f.name, from: 'file' };
+}
+
+/** Why a recent file opens its picker instead of the file (#152). The desktop app is not a browser. */
+export function chooseAgainText(c: ChooseAgain, opts: { desktop: boolean }): string {
+  if (c.from === 'catalogue') return `${c.name} is no longer on this device. Download it again from Library › Add a model.`;
+  return opts.desktop
+    ? `Choose ${c.name} again to open it.`
+    : `The browser no longer has access to ${c.name}. Choose it again to open it.`;
 }
 
 /** The profile's recent files as palette commands (see `recentEntries`). */
