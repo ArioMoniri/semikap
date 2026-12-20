@@ -151,7 +151,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
       setError(null);
       const handle = viewerRef.current;
       if (!handle) return false;
-      // A run on the slide that is open now stops at once: its result is not for this one (#178).
+      // While the next slide loads, a run on the open slide goes on; it stops once the next one is open (#178).
       slideOpening(s);
       let v;
       try {

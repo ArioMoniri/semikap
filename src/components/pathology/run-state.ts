@@ -48,16 +48,17 @@ export function usePathologyRun(): PathologyRunState {
 
 /**
  * The run under way: the slide it started on and how to stop it. A run
- * belongs to that slide (#178): as soon as another slide starts opening the
- * run is stopped, and a result that still comes back is dropped unless its
- * slide is the one open, with no other slide loading.
+ * belongs to that slide (#178): it is stopped when another slide has opened,
+ * and whatever it gives back (a result or an error) is dropped unless its
+ * slide is the one open, with no other slide loading. While another slide
+ * loads the run goes on, so a slide that then fails to open keeps its run.
  */
 let owner: { slide: object; stop(): void } | null = null;
 /** The slide open now, and the one being opened (its file is still loading). */
 let openSlide: object | null = null;
 let openingSlide: object | null = null;
 
-/** A slide of the open slide's own: anything else stops the run. */
+/** A run on any slide but this one is stopped. */
 function stopRunUnlessOn(slide: object): void {
   if (!owner || owner.slide === slide) return;
   const { stop } = owner;
@@ -66,20 +67,19 @@ function stopRunUnlessOn(slide: object): void {
   setPathologyRun({ active: false, progress: null, error: null });
 }
 
-/** A slide starts loading: a run on another slide is stopped now, not when the load ends. */
+/** A slide starts loading. A run on the open slide goes on; what it gives back meanwhile is dropped. */
 export function slideOpening(slide: object): void {
   openingSlide = slide;
-  stopRunUnlessOn(slide);
 }
 
-/** A slide is open. */
+/** A slide is open: a run on another slide is stopped. */
 export function slideOpened(slide: object): void {
   openSlide = slide;
   if (openingSlide === slide) openingSlide = null;
   stopRunUnlessOn(slide);
 }
 
-/** A slide could not be opened: the slide that was open stays. */
+/** A slide could not be opened: the slide that was open stays, with its run. */
 export function slideOpenFailed(slide: object): void {
   if (openingSlide === slide) openingSlide = null;
 }
@@ -87,6 +87,8 @@ export function slideOpenFailed(slide: object): void {
 /** How a run on a slide ended. */
 export type SlideRunEnd<T> =
   | { kind: 'done'; out: T }
+  /** It failed; `message` says why in plain words. */
+  | { kind: 'failed'; message: string }
   /** Stopped because another slide was opened. */
   | { kind: 'stopped' }
   /** It ended, but its slide is no longer open, or another slide is loading. */
@@ -94,14 +96,16 @@ export type SlideRunEnd<T> =
 
 /**
  * Run `start` as the pathology run on `slide`. `stopWorker` ends its worker
- * when another slide is opened; `isLive` (passed to `start`) is false from
- * then on, for its progress reports. A stopped run gives nothing, not even
- * its error.
+ * when another slide has opened; `isLive` (passed to `start`) is false from
+ * then on, for its progress reports. An error is worded by `explain` (which
+ * may take a moment), and the slide is checked again once it is, so neither a
+ * result nor an error lands on a slide the run was not on.
  */
 export async function runOnSlide<T>(
   slide: object,
   start: (isLive: () => boolean) => Promise<T>,
-  stopWorker: () => void
+  stopWorker: () => void,
+  explain: (e: unknown) => Promise<string>
 ): Promise<SlideRunEnd<T>> {
   let stopped = false;
   let wake: () => void = () => undefined;
@@ -112,15 +116,23 @@ export async function runOnSlide<T>(
     wake();
   };
   owner = { slide, stop };
-  try {
-    const out = await Promise.race([start(() => !stopped), stoppedSignal]);
-    // Checked again here: a result can arrive in the same moment the run is stopped.
-    if (stopped || out === STOPPED) return { kind: 'stopped' };
-    if (openingSlide !== null || openSlide !== slide) return { kind: 'stale' };
-    return { kind: 'done', out };
-  } catch (e) {
+  // Checked after every wait: the slide may have changed meanwhile.
+  const settled = <E extends SlideRunEnd<T>>(end: E): SlideRunEnd<T> => {
     if (stopped) return { kind: 'stopped' };
-    throw e;
+    if (openingSlide !== null || openSlide !== slide) return { kind: 'stale' };
+    return end;
+  };
+  try {
+    let out: T | typeof STOPPED;
+    try {
+      out = await Promise.race([start(() => !stopped), stoppedSignal]);
+    } catch (e) {
+      const message = await explain(e);
+      return settled({ kind: 'failed', message });
+    }
+    // A result can arrive in the same moment the run is stopped.
+    if (out === STOPPED) return { kind: 'stopped' };
+    return settled({ kind: 'done', out });
   } finally {
     if (owner?.stop === stop) owner = null;
   }

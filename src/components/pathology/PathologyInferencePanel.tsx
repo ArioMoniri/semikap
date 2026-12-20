@@ -101,9 +101,12 @@ export const PathologyInferencePanel = forwardRef<PathologyInferenceHandle, Prop
               Comlink.transfer(progress.port2, [progress.port2])
             );
           },
-          () => worker.terminate()
+          () => worker.terminate(),
+          // Offline before the model runtime was downloaded: one plain sentence.
+          async (e) => pathologyRunError(await offlineExplanation(e), e)
         );
         stopped = end.kind === 'stopped';
+        if (end.kind === 'failed') setPathologyRun({ error: end.message });
         if (end.kind !== 'done') return;
         const out = end.out;
         onResult({ ...out, calibration }, model);
@@ -124,8 +127,8 @@ export const PathologyInferencePanel = forwardRef<PathologyInferenceHandle, Prop
           },
         });
       } catch (e) {
-        // Offline before the model runtime was downloaded: one plain sentence.
-        setPathologyRun({ error: pathologyRunError(await offlineExplanation(e), e) });
+        // Drawing or recording the result went wrong (the run itself is answered above).
+        setPathologyRun({ error: pathologyRunError(null, e) });
       } finally {
         progress.port1.onmessage = null;
         progress.port1.close();
