@@ -198,3 +198,59 @@ for (const theme of ['dark', 'light'] as const) {
     await context.close();
   });
 }
+
+/** Toolbar buttons with no name a screen reader can read. */
+async function unnamedButtons(frame: Frame): Promise<string[]> {
+  return frame.evaluate(() => {
+    const bar = document.querySelector('[data-cy="return-to-work-list"]')?.closest('.relative') ?? null;
+    return Array.from(bar?.querySelectorAll('button') ?? [])
+      .filter((b) => b.getClientRects().length > 0)
+      .filter((b) => {
+        const by = b.getAttribute('aria-labelledby');
+        const labelled = by ? by.split(/\s+/).some((id) => document.getElementById(id)?.textContent?.trim()) : false;
+        return !(b.getAttribute('aria-label')?.trim() || b.title?.trim() || b.textContent?.trim() || labelled);
+      })
+      .map((b) => {
+        // The nearest named place: the button's own data-cy, else its group's.
+        const own = b.getAttribute('data-cy');
+        const group = b.parentElement?.closest('[data-cy]')?.getAttribute('data-cy');
+        return [own, group].filter(Boolean).join(' in ') || b.outerHTML.slice(0, 80);
+      });
+  });
+}
+
+test('with no result and the side panel docked, the toolbar buttons stay apart and all have names', async ({ browser }) => {
+  test.setTimeout(300_000);
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, serviceWorkers: 'block' });
+  const page = await context.newPage();
+  await page.goto('/#/review/radiology/open');
+  await waitForViewer(page);
+  const file = { name: 'chest_ct.nii.gz', base64: readFileSync('examples/real/chest_ct.nii.gz').toString('base64') };
+  await dropFiles(page.getByTestId('image-dropzone'), [file]);
+  await expect(page.getByRole('status', { name: 'Study' })).toContainText('chest_ct.nii.gz', { timeout: 120_000 });
+  const frame = await ohifFrame(page);
+  await expect.poll(() => viewportInk(frame), { timeout: 60_000 }).toBeGreaterThan(2000);
+  // The narrowest docked window (944 px: a 560 px viewer beside the side panel) up to where OHIF centres its bar.
+  for (const size of [
+    { width: 944, height: 600 },
+    { width: 960, height: 600 },
+    { width: 980, height: 640 },
+    { width: 1000, height: 700 },
+    { width: 1100, height: 750 },
+    { width: 1200, height: 800 },
+  ]) {
+    await page.setViewportSize(size);
+    await frames(page);
+    if (!(await sidePanel(page).isVisible())) await reviewButton(page).click();
+    await expect(sidePanel(page)).toBeVisible();
+    await expect(page.locator('main[data-view="radiology"]')).toHaveAttribute('data-layout', 'docked');
+    const cols = await settledPanels(frame);
+    const where = `${size.width}x${size.height}, viewer ${cols.frame} px`;
+    const { buttons, frameWidth } = await toolbarButtons(frame);
+    expect(overlaps(buttons), `${where}: toolbar buttons on top of each other`).toEqual([]);
+    for (const b of buttons) expect(b.x + b.width, `${where}: ${b.name} inside the viewer`).toBeLessThanOrEqual(frameWidth + 0.5);
+    expect(await unnamedButtons(frame), `${where}: toolbar buttons without a name`).toEqual([]);
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/noresult-${size.width}x${size.height}.png` });
+  }
+  await context.close();
+});

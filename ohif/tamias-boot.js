@@ -40,6 +40,8 @@
  *    the letters show.
  * 8. Says, once per series, that the window keys 1 to 5 are for CT when the
  *    series on screen has no window presets (an MR).
+ * 9. Names the toolbar buttons OHIF leaves without one (split-button arrows,
+ *    Undo, Redo, the settings menu).
  */
 (function () {
   // 6. This script ran; viewer files that fail to load.
@@ -273,6 +275,42 @@
     },
     true
   );
+
+  // 9. Names for the toolbar buttons OHIF leaves unnamed (#158): a split
+  //    button's arrow, Undo, Redo and the settings menu. A screen reader
+  //    read them as "button".
+  var SPLIT_NAMES = { MeasurementTools: 'More measurement tools', MoreTools: 'More tools' };
+  var OWN_NAMES = { 'undo-btn': 'Undo', 'redo-btn': 'Redo' };
+  function nameToolbarButtons() {
+    var bar = document.querySelector('[data-cy="return-to-work-list"]');
+    bar = bar && bar.closest('.relative');
+    if (!bar) return;
+    var buttons = bar.querySelectorAll('button');
+    for (var i = 0; i < buttons.length; i++) {
+      var b = buttons[i];
+      if (b.getAttribute('aria-label') || b.title || (b.textContent || '').trim()) continue;
+      var name = OWN_NAMES[b.getAttribute('data-cy')];
+      var split = b.closest('[data-cy$="-split-button-secondary"]');
+      if (!name && split) name = SPLIT_NAMES[split.getAttribute('data-cy').replace(/-split-button-secondary$/, '')] || 'More tools';
+      if (!name && b.closest('.absolute.right-0')) name = 'Viewer settings';
+      if (name) b.setAttribute('aria-label', name);
+    }
+  }
+  if (typeof MutationObserver === 'function' && typeof document !== 'undefined' && document.documentElement) {
+    var naming = false;
+    new MutationObserver(function () {
+      if (naming) return;
+      naming = true;
+      setTimeout(function () {
+        naming = false;
+        try {
+          nameToolbarButtons();
+        } catch (err) {
+          /* never let this break the viewer */
+        }
+      }, 100);
+    }).observe(document.documentElement, { childList: true, subtree: true });
+  }
 
   var originalFetch = window.fetch;
   if (typeof originalFetch !== 'function') return;

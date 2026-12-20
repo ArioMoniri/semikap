@@ -31,19 +31,32 @@ html .focus\:bg-primary-light:focus {
 }
 
 /*
- * A narrow viewer (a docked side panel at 125-150 % display scaling, #158):
- * OHIF centres its toolbar over the whole bar, so below about 690 px it ran
- * under the undo / redo and settings buttons on the right. Under 700 px the
- * toolbar starts at the left edge, with 2 px between its buttons instead of
- * 8: it fits beside the right-hand buttons down to the narrowest viewer the
- * shell leaves (lib/ui/review-layout.ts, 560 px).
+ * A narrow viewer (a docked side panel, a result's segmentation panel, 125-150 %
+ * display scaling; #158). OHIF centres its toolbar over the whole bar: below
+ * about 750 px it ran under the undo / redo and settings buttons on the right.
+ * - Under 800 px the toolbar starts at the left edge.
+ * - Under 640 px its buttons are 34 px wide (split-button arrows 16 px) with
+ *   1 px between them: it then fits beside the right-hand buttons down to the
+ *   narrowest viewer the shell leaves (lib/ui/review-layout.ts, 560 px).
+ * Checked by e2e/review-scaling.spec.ts. The selectors are OHIF 3.13's
+ * Tailwind classes and data-cy names: check them again on an OHIF upgrade.
  */
-@media (max-width: 699px) {
+@media (max-width: 799px) {
   html .h-\[48px\] > .absolute.left-1\/2 {
     left: 8px;
     --tw-translate-x: 0;
   }
-  html .h-\[48px\] > .absolute.left-1\/2 > .space-x-2 > :not([hidden]) ~ :not([hidden]) {
-    margin-left: 2px;
+}
+@media (max-width: 639px) {
+  html .h-\[48px\] > .absolute.left-1\/2 .gap-\[4px\] {
+    gap: 1px;
+  }
+  html .h-\[48px\] > .absolute.left-1\/2 [data-cy$='-btn'] {
+    width: 34px;
+    min-width: 34px;
+  }
+  html .h-\[48px\] > .absolute.left-1\/2 [data-cy$='-split-button-secondary'] [data-cy$='-btn'] {
+    width: 16px;
+    min-width: 16px;
   }
 }
