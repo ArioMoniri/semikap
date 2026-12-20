@@ -3,14 +3,12 @@ import {
   captureSaves,
   drawByHand,
   dropFiles,
-  drawByHand,
   ohifFrame,
   openCtAvm,
   savedFile,
   type Box,
   viewportInk,
   waitForViewer,
-  type Box,
 } from './fixtures/ohif';
 
 /**
