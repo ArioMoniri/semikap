@@ -14,7 +14,7 @@ function savesData(): boolean {
  * mounts when Review is shown.
  */
 /** Marked on the page's performance timeline when the pre-warm starts (e2e/control-budget.spec.ts reads it). */
-export const PREWARM_MARK = 'tamias:viewer-prewarm';
+const PREWARM_MARK = 'tamias:viewer-prewarm';
 
 export function useViewerPrewarm(): boolean {
   const [on, setOn] = useState(false);
