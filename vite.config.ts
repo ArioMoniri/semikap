@@ -98,7 +98,10 @@ export default defineConfig({
       // The app registers the worker itself (src/components/UpdatePrompt.tsx).
       injectRegister: false,
       strategies: 'generateSW',
-      includeAssets: ['favicon.svg', 'favicon.ico', 'apple-touch-icon.png', 'coi-serviceworker.min.js'],
+      // The icons and coi-serviceworker.min.js in public/ are precached by
+      // workbox.globPatterns below; listing them here too (or the manifest
+      // icons) put each in the precache twice.
+      includeManifestIcons: false,
       manifest: {
         name: 'TAMIAS — Transparent locAl Medical Image AnalysiS',
         short_name: 'TAMIAS',

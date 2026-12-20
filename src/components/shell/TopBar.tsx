@@ -170,9 +170,10 @@ export function TopBar({
           onClick={onHome}
           aria-label="TAMIAS Home"
           title="Home"
-          className="-mx-1 flex items-center gap-2 rounded-sm px-1 text-body font-semibold tracking-[0.02em] text-fg transition-colors hover:text-accent motion-reduce:transition-none"
+          className="-mx-1 flex items-center rounded-sm px-1 text-body font-semibold tracking-[0.02em] text-fg transition-colors hover:text-accent motion-reduce:transition-none sm:gap-2"
         >
-          <BrandMark className="h-4 w-4 shrink-0 text-accent" />
+          {/* From 640 px up: on a phone the 24 px it takes pushed the profile chip off screen. */}
+          <BrandMark className="hidden h-4 w-4 shrink-0 text-accent sm:block" />
           TAMIAS
         </button>
         <span aria-hidden="true" className="h-4 w-px bg-line" />
