@@ -23,6 +23,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - The bundled server answers a malformed address with 400 instead of stopping (#163).
 - The Labels in this set end-to-end tests no longer lose a click now and then on a busy machine: they
   wait for More analysis (and the section itself) to finish opening before clicking inside it.
+- After the viewer reloads (offline recovery, a restart), errors inside it are still recorded and
+  explained, and the slice tools still follow the viewport made active (#220).
+- The test for the "Details closed" note prints what the layout did when the note stays too long,
+  to find the cause of a rare failure in CI (#222).
 
 - **Review at 125-150 % display scaling (#158).** With a model result on screen the image no longer
   shrinks to a strip: Details, and in the narrowest windows the side panel, open over the viewer
