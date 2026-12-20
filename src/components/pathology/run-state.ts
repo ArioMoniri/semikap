@@ -47,29 +47,82 @@ export function usePathologyRun(): PathologyRunState {
 
 /**
  * The run under way: the slide it started on and how to stop it. A run
- * belongs to that slide (#178): when another slide is opened it is stopped,
- * and a result that still comes back is for a slide no longer open.
+ * belongs to that slide (#178): as soon as another slide starts opening the
+ * run is stopped, and a result that still comes back is dropped unless its
+ * slide is the one open, with no other slide loading.
  */
 let owner: { slide: object; stop(): void } | null = null;
+/** The slide open now, and the one being opened (its file is still loading). */
+let openSlide: object | null = null;
+let openingSlide: object | null = null;
 
-/** Called by the run as it starts; `stop` ends its worker. */
-export function claimPathologyRun(slide: object, stop: () => void): void {
-  owner = { slide, stop };
-}
-
-/** Called by the run as it ends, however it ends. */
-export function releasePathologyRun(stop: () => void): void {
-  if (owner?.stop === stop) owner = null;
-}
-
-/**
- * The open slide changed: a run started on another slide is stopped and
- * nothing of it is kept, not even its error.
- */
-export function stopPathologyRunUnlessOn(slide: object | null): void {
+/** A slide of the open slide's own: anything else stops the run. */
+function stopRunUnlessOn(slide: object): void {
   if (!owner || owner.slide === slide) return;
   const { stop } = owner;
   owner = null;
   stop();
   setPathologyRun({ active: false, progress: null, error: null });
 }
+
+/** A slide starts loading: a run on another slide is stopped now, not when the load ends. */
+export function slideOpening(slide: object): void {
+  openingSlide = slide;
+  stopRunUnlessOn(slide);
+}
+
+/** A slide is open. */
+export function slideOpened(slide: object): void {
+  openSlide = slide;
+  if (openingSlide === slide) openingSlide = null;
+  stopRunUnlessOn(slide);
+}
+
+/** A slide could not be opened: the slide that was open stays. */
+export function slideOpenFailed(slide: object): void {
+  if (openingSlide === slide) openingSlide = null;
+}
+
+/** How a run on a slide ended. */
+export type SlideRunEnd<T> =
+  | { kind: 'done'; out: T }
+  /** Stopped because another slide was opened. */
+  | { kind: 'stopped' }
+  /** It ended, but its slide is no longer open, or another slide is loading. */
+  | { kind: 'stale' };
+
+/**
+ * Run `start` as the pathology run on `slide`. `stopWorker` ends its worker
+ * when another slide is opened; `isLive` (passed to `start`) is false from
+ * then on, for its progress reports. A stopped run gives nothing, not even
+ * its error.
+ */
+export async function runOnSlide<T>(
+  slide: object,
+  start: (isLive: () => boolean) => Promise<T>,
+  stopWorker: () => void
+): Promise<SlideRunEnd<T>> {
+  let stopped = false;
+  let wake: () => void = () => undefined;
+  const stoppedSignal = new Promise<typeof STOPPED>((resolve) => (wake = () => resolve(STOPPED)));
+  const stop = () => {
+    stopped = true;
+    stopWorker();
+    wake();
+  };
+  owner = { slide, stop };
+  try {
+    const out = await Promise.race([start(() => !stopped), stoppedSignal]);
+    // Checked again here: a result can arrive in the same moment the run is stopped.
+    if (stopped || out === STOPPED) return { kind: 'stopped' };
+    if (openingSlide !== null || openSlide !== slide) return { kind: 'stale' };
+    return { kind: 'done', out };
+  } catch (e) {
+    if (stopped) return { kind: 'stopped' };
+    throw e;
+  } finally {
+    if (owner?.stop === stop) owner = null;
+  }
+}
+
+const STOPPED = Symbol('stopped');

@@ -98,8 +98,9 @@ describe('a pathology run belongs to the slide it started on (#178)', () => {
     m.slideOpened(first);
     const work = deferred<string>();
     const run = m.runOnSlide(first, () => work.promise, vi.fn());
-    m.slideOpened({ name: 'b' });
+    // The worker's error arrives in the same moment the run is stopped.
     work.reject(new Error('worker gone'));
+    m.slideOpened({ name: 'b' });
     expect(await run).toEqual({ kind: 'stopped' });
 
     const second = { name: 'c' };
