@@ -29,3 +29,21 @@ html .hover\:bg-primary-light:hover,
 html .focus\:bg-primary-light:focus {
   background-color: rgb(47 111 214);
 }
+
+/*
+ * A narrow viewer (a docked side panel at 125-150 % display scaling, #158):
+ * OHIF centres its toolbar over the whole bar, so below about 690 px it ran
+ * under the undo / redo and settings buttons on the right. Under 700 px the
+ * toolbar starts at the left edge, with 2 px between its buttons instead of
+ * 8: it fits beside the right-hand buttons down to the narrowest viewer the
+ * shell leaves (lib/ui/review-layout.ts, 560 px).
+ */
+@media (max-width: 699px) {
+  html .h-\[48px\] > .absolute.left-1\/2 {
+    left: 24px;
+    --tw-translate-x: 0;
+  }
+  html .h-\[48px\] > .absolute.left-1\/2 > .space-x-2 > :not([hidden]) ~ :not([hidden]) {
+    margin-left: 2px;
+  }
+}

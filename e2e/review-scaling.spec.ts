@@ -1,0 +1,199 @@
+import { readFileSync } from 'node:fs';
+import { expect, test, type Frame, type Page } from '@playwright/test';
+import {
+  addModelInReview,
+  dropFiles,
+  example,
+  ohifFrame,
+  viewportInk,
+  waitForViewer,
+} from './fixtures/ohif';
+import { settledPanels } from './fixtures/layout';
+
+/**
+ * Issue #158: Review at 125 and 150 % display scaling, with a model result
+ * on screen. A 1440 px laptop at 125 % is a 1152 x 720 window, at 150 % a
+ * 960 x 600 one. Whatever is open, the image keeps at least 55 % of the
+ * Review width (the window less the rail) and never less than 480 px: the
+ * side panel and Details give way or open over the viewer instead of
+ * squeezing it. The viewer's toolbar buttons never lie on top of each other
+ * and its layout button can be clicked.
+ *
+ * Real study: examples/real/chest_ct.nii.gz (examples/real/SOURCES.json);
+ * model result: examples/threshold_seg.onnx, which labels its bright voxels.
+ */
+
+test.use({ serviceWorkers: 'block' });
+
+const RAIL = 64;
+const SIZES = [
+  { width: 911, height: 512 },
+  { width: 960, height: 600 },
+  { width: 1152, height: 720 },
+  { width: 1280, height: 720 },
+  { width: 1366, height: 768 },
+  { width: 1440, height: 900 },
+  { width: 1536, height: 864 },
+  { width: 1920, height: 1080 },
+];
+const SHOTS = process.env.REVIEW_SCALING_SHOTS;
+
+const sidePanel = (page: Page) => page.getByRole('complementary', { name: 'Radiology panel' });
+const details = (page: Page) => page.getByRole('complementary', { name: 'Details' });
+const detailsButton = (page: Page) => page.getByRole('button', { name: /^(Show|Hide) details$/ });
+const reviewButton = (page: Page) =>
+  page
+    .getByRole('navigation', { name: 'Workspaces' })
+    .getByRole('button', { name: 'Review', exact: true });
+
+const frames = (page: Page) =>
+  page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+
+interface Box {
+  name: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** The viewer's toolbar buttons (innermost ones: a split button's halves, not the pair), in frame px. */
+async function toolbarButtons(frame: Frame): Promise<{ buttons: Box[]; frameWidth: number }> {
+  return frame.evaluate(() => {
+    const bar =
+      document.querySelector('[data-cy="return-to-work-list"]')?.closest('.relative') ?? null;
+    const all = Array.from(
+      bar?.querySelectorAll('button, [role="button"], [data-cy$="-btn"]') ?? []
+    );
+    const buttons = all
+      .filter((el) => !all.some((o) => o !== el && el.contains(o)))
+      .map((el) => {
+        const r = el.getBoundingClientRect();
+        return {
+          name: el.getAttribute('data-cy') ?? el.getAttribute('aria-label') ?? el.textContent ?? '',
+          x: r.x,
+          y: r.y,
+          width: r.width,
+          height: r.height,
+        };
+      })
+      .filter((b) => b.width > 0 && b.height > 0);
+    return { buttons, frameWidth: window.innerWidth };
+  });
+}
+
+/** Pairs of buttons that lie on top of each other (more than one px of overlap each way). */
+function overlaps(buttons: Box[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < buttons.length; i++)
+    for (let j = i + 1; j < buttons.length; j++) {
+      const a = buttons[i]!;
+      const b = buttons[j]!;
+      const w = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
+      const h = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
+      if (w > 1 && h > 1) out.push(`${a.name} / ${b.name}`);
+    }
+  return out;
+}
+
+async function openChestCtWithResult(page: Page): Promise<Frame> {
+  const file = {
+    name: 'chest_ct.nii.gz',
+    base64: readFileSync('examples/real/chest_ct.nii.gz').toString('base64'),
+  };
+  await dropFiles(page.getByTestId('image-dropzone'), [file]);
+  await expect(page.getByRole('status', { name: 'Study' })).toContainText('chest_ct.nii.gz', {
+    timeout: 120_000,
+  });
+  const frame = await ohifFrame(page);
+  await expect.poll(() => viewportInk(frame), { timeout: 60_000 }).toBeGreaterThan(2000);
+  const manifest = JSON.parse(readFileSync('examples/threshold_seg.json', 'utf8'));
+  await page.getByRole('tab', { name: 'Run' }).click();
+  await addModelInReview(page, [
+    example('threshold_seg.onnx'),
+    {
+      name: 'threshold_seg.json',
+      base64: Buffer.from(JSON.stringify(manifest)).toString('base64'),
+    },
+  ]);
+  const run = page.getByRole('button', { name: 'Run model on this series' });
+  await expect(run).toBeEnabled({ timeout: 30_000 });
+  await run.click();
+  // The result is listed in the viewer's own segmentation panel, which opens for it.
+  await expect(frame.getByText('bright_voxels').first()).toBeVisible({ timeout: 120_000 });
+  return frame;
+}
+
+for (const theme of ['dark', 'light'] as const) {
+  test(`Review at 125-150 % scaling with a model result keeps the image wide and the toolbar apart (${theme})`, async ({
+    browser,
+  }) => {
+    test.setTimeout(600_000);
+    const context = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+      deviceScaleFactor: 1,
+      serviceWorkers: 'block',
+    });
+    await context.addInitScript((t) => localStorage.setItem('tamias-theme', t), theme);
+    const page = await context.newPage();
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto('/#/review/radiology/open');
+    await waitForViewer(page);
+    const frame = await openChestCtWithResult(page);
+
+    for (const size of SIZES) {
+      await page.setViewportSize(size);
+      await frames(page);
+      const review = size.width - RAIL;
+      const least = Math.max(480, Math.ceil(0.55 * review));
+      // Every combination the reader can ask for: side panel and Details each on and off.
+      for (const [panel, info] of [
+        [true, true],
+        [true, false],
+        [false, true],
+        [false, false],
+      ] as const) {
+        const where = `${size.width}x${size.height}, ${panel ? 'side panel' : 'no side panel'}, ${info ? 'Details' : 'no Details'} (${theme})`;
+        if ((await sidePanel(page).isVisible()) !== panel) await reviewButton(page).click();
+        // What the shell closes to make room is closed by the second frame.
+        await frames(page);
+        if ((await details(page).isVisible()) !== info) await detailsButton(page).click();
+        await frames(page);
+        // Asked for last, Details is open; the side panel may have given way to it.
+        if (info) await expect(details(page), where).toBeVisible();
+        else await expect(details(page), where).toBeHidden();
+        const cols = await settledPanels(frame);
+        expect(cols.image, `${where}: image width`).toBeGreaterThanOrEqual(least);
+
+        const { buttons, frameWidth } = await toolbarButtons(frame);
+        expect(buttons.length, where).toBeGreaterThan(8);
+        expect(overlaps(buttons), `${where}: toolbar buttons on top of each other`).toEqual([]);
+        for (const b of buttons) {
+          expect(b.x, `${where}: ${b.name} inside the viewer`).toBeGreaterThanOrEqual(0);
+          expect(b.x + b.width, `${where}: ${b.name} inside the viewer`).toBeLessThanOrEqual(
+            frameWidth + 0.5
+          );
+        }
+        // The layout button takes a click whenever no drawer lies over the viewer.
+        if ((await page.getByTestId('drawer-scrim').count()) === 0) {
+          await frame.locator('[data-cy="Layout"]').click({ trial: true, timeout: 5_000 });
+          const hit = await frame.evaluate(() => {
+            const b = document.querySelector('[data-cy="Layout"]')!.getBoundingClientRect();
+            const at = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2);
+            return !!at?.closest('[data-cy="Layout"]');
+          });
+          expect(hit, `${where}: layout button hit`).toBe(true);
+        }
+        if (SHOTS)
+          await page.screenshot({
+            path: `${SHOTS}/${theme}-${size.width}x${size.height}-${panel ? 'panel' : 'nopanel'}-${info ? 'details' : 'nodetails'}.png`,
+          });
+      }
+    }
+    // The picture is still there.
+    await expect.poll(() => viewportInk(frame)).toBeGreaterThan(2000);
+    expect(errors).toEqual([]);
+    await context.close();
+  });
+}

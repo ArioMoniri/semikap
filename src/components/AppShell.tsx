@@ -178,7 +178,7 @@ export function AppShell() {
   navRef.current = nav;
   const [width, setWidth] = usePanelWidth();
   const [inspectorOpen, setInspectorOpen] = useState(false);
-  const layout = useReviewLayout(width, inspectorOpen);
+  const layout = useReviewLayout(width, inspectorOpen, nav.view === 'radiology');
   const layoutRef = useRef(layout);
   layoutRef.current = layout;
   // What the shell closed to keep the image wide enough (a polite live region).
@@ -259,19 +259,24 @@ export function AppShell() {
     setInspectorOpen(false);
     setLayoutNote(LAYOUT_NOTES.detailsClosedForPanel);
   }, [reviewPanelOpen, inspectorOpen, layout.fitsBoth]);
-  // The window got narrow enough for drawers with a study on screen: what was
-  // docked beside it closes rather than lie over it under a scrim.
-  const wasDrawer = useRef(layout.drawer);
+  // The window got narrow enough for drawers with a study on screen, or the
+  // viewer needs more room beside the image (its segmentation panel opened
+  // for a result): what was docked beside it closes rather than lie over it
+  // under a scrim, or squeeze the image (#158).
+  const wasOver = useRef({ drawer: layout.drawer, panel: layout.panelDrawer, details: layout.detailsDrawer });
   useEffect(() => {
-    const entered = layout.drawer && !wasDrawer.current;
-    wasDrawer.current = layout.drawer;
+    const prev = wasOver.current;
+    wasOver.current = { drawer: layout.drawer, panel: layout.panelDrawer, details: layout.detailsDrawer };
     const n = navRef.current;
-    const panel = !n.collapsed.radiology;
-    if (!entered || n.view !== 'radiology' || !useAppStore.getState().volume || (!panel && !inspectorOpen)) return;
+    if (n.view !== 'radiology' || !useAppStore.getState().volume) return;
+    const panel = layout.panelDrawer && !prev.panel && !n.collapsed.radiology;
+    const details = layout.detailsDrawer && !prev.details && inspectorOpen;
+    if (!panel && !details) return;
     if (panel) collapseReviewPanel();
-    if (inspectorOpen) setInspectorOpen(false);
-    setLayoutNote(LAYOUT_NOTES[panel && inspectorOpen ? 'bothClosedForWindow' : panel ? 'panelClosedForWindow' : 'detailsClosedForWindow']);
-  }, [layout.drawer, inspectorOpen, collapseReviewPanel]);
+    if (details) setInspectorOpen(false);
+    const why = layout.drawer && !prev.drawer ? 'Window' : 'Image';
+    setLayoutNote(LAYOUT_NOTES[`${panel && details ? 'both' : panel ? 'panel' : 'details'}ClosedFor${why}`]);
+  }, [layout.drawer, layout.panelDrawer, layout.detailsDrawer, inspectorOpen, collapseReviewPanel]);
   // The note is for the change just made: clear it so the same one can be said again.
   useEffect(() => {
     if (!layoutNote) return;
@@ -339,7 +344,7 @@ export function AppShell() {
         // opened is shown by closing it.
         const opened = s.volume && s.volume.name !== prev.volume?.name;
         const n = navRef.current;
-        if (opened && layoutRef.current.drawer && n.view === 'radiology' && !n.collapsed.radiology) {
+        if (opened && layoutRef.current.panelDrawer && n.view === 'radiology' && !n.collapsed.radiology) {
           collapseReviewPanel();
           setLayoutNote(LAYOUT_NOTES.panelClosedForStudy);
           requestAnimationFrame(() => focusWhenReady('main[data-view="radiology"]'));
@@ -393,10 +398,12 @@ export function AppShell() {
           <RadiologyWorkspace
             nav={nav}
             hidden={view !== 'radiology'}
-            width={layout.drawer ? layout.drawerWidth : layout.panelWidth}
+            width={layout.panelDrawer ? layout.drawerWidth : layout.panelWidth}
             maxWidth={layout.maxPanelWidth}
             onWidth={setPanelWidth}
             drawer={layout.drawer}
+            panelDrawer={layout.panelDrawer}
+            detailsDrawer={layout.detailsDrawer}
             onClosePanel={collapseReviewPanel}
             inspectorOpen={inspectorOpen}
             onCloseDetails={closeDetails}

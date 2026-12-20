@@ -33,17 +33,28 @@ async function panes(frame: Frame): Promise<Pane[]> {
         if (!vp) continue;
         let el: Element | null = vp.element;
         while (el && !el.querySelector('.ViewportOrientationMarkers')) el = el.parentElement;
-        const text = (sel: string) => (el?.querySelector(`${sel}.orientation-marker .orientation-marker-value`)?.textContent ?? '').trim();
+        const text = (sel: string) =>
+          (
+            el?.querySelector(`${sel}.orientation-marker .orientation-marker-value`)?.textContent ??
+            ''
+          ).trim();
         const drawn = w.__firstDrawn.get(vp.element) as number | undefined;
         const lettered = w.__firstLetters.get(vp.element) as number | undefined;
-        out.push({ id, top: text('.top-mid'), left: text('.left-mid'), delay: drawn && lettered ? lettered - drawn : -1 });
+        out.push({
+          id,
+          top: text('.top-mid'),
+          left: text('.left-mid'),
+          delay: drawn && lettered ? lettered - drawn : -1,
+        });
       }
       return out;
     })
     .catch(() => []);
 }
 
-test('MPR panes show their orientation letters as soon as they are drawn, without a camera change', async ({ page }) => {
+test('MPR panes show their orientation letters as soon as they are drawn, without a camera change', async ({
+  page,
+}) => {
   test.setTimeout(240_000);
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -68,7 +79,12 @@ test('MPR panes show their orientation letters as soon as they are drawn, withou
         if (w.__firstLetters.has(el)) continue;
         let box: Element | null = el;
         while (box && !box.querySelector('.ViewportOrientationMarkers')) box = box.parentElement;
-        if (box?.querySelector('.top-mid.orientation-marker .orientation-marker-value')?.textContent?.trim()) w.__firstLetters.set(el, performance.now());
+        if (
+          box
+            ?.querySelector('.top-mid.orientation-marker .orientation-marker-value')
+            ?.textContent?.trim()
+        )
+          w.__firstLetters.set(el, performance.now());
       }
     }
     // Often: the letters are text the viewer's React overlay writes.
@@ -82,20 +98,32 @@ test('MPR panes show their orientation letters as soon as they are drawn, withou
   });
   await page.goto('/#/radiology');
   await waitForViewer(page);
-  await dropFiles(page.getByTestId('image-dropzone'), [{ name: 'chest_ct.nii.gz', base64: readFileSync('examples/real/chest_ct.nii.gz').toString('base64') }]);
-  await expect(page.getByRole('status', { name: 'Study' })).toContainText('chest_ct.nii.gz', { timeout: 120_000 });
+  await dropFiles(page.getByTestId('image-dropzone'), [
+    {
+      name: 'chest_ct.nii.gz',
+      base64: readFileSync('examples/real/chest_ct.nii.gz').toString('base64'),
+    },
+  ]);
+  await expect(page.getByRole('status', { name: 'Study' })).toContainText('chest_ct.nii.gz', {
+    timeout: 120_000,
+  });
   const frame = await ohifFrame(page);
   await expect.poll(() => viewportInk(frame), { timeout: 60_000 }).toBeGreaterThan(2000);
 
   // MPR, then nothing: no scroll, zoom, pan or camera call from here.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  await frame.evaluate(() => (window as any).commandsManager.runCommand('setHangingProtocol', { protocolId: 'mpr' }));
+  await frame.evaluate(() =>
+    (window as any).commandsManager.runCommand('setHangingProtocol', { protocolId: 'mpr' })
+  );
   let last: Pane[] = [];
   await expect
-    .poll(async () => {
-      last = await panes(frame);
-      return last.length === 3 && last.every((p) => p.top && p.left);
-    }, { timeout: 60_000 })
+    .poll(
+      async () => {
+        last = await panes(frame);
+        return last.length === 3 && last.every((p) => p.top && p.left);
+      },
+      { timeout: 60_000 }
+    )
     .toBe(true);
   const by = (re: RegExp) => last.find((p) => re.test(p.id))!;
   expect(by(/axial/)).toMatchObject({ top: 'A', left: 'R' });
