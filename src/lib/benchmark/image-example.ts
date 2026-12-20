@@ -15,16 +15,11 @@
  *    from the CT's own values. It is not drawn by a person, and every place
  *    that shows the example says so ({@link IMAGE_EXAMPLE_NOTE}).
  */
-import { asBytes } from '../../types';
-import { parseManifest } from '../inference/manifest';
-import { sha256Hex } from '../fs/opfs';
-import { bundledModel, bundledStudy } from '../fs/bundled-examples';
+import { bundledBandModel, bundledModel, bundledStudy } from '../fs/bundled-examples';
 import { getEntry } from '../registry/registry';
 import { addTaskModel } from '../registry/library-actions';
 import { validateOnnx } from '../registry/onnx-validate';
 import { useBenchmarkStore } from '../state/benchmarkStore';
-import bandUrl from '../../../examples/liver_vessel_band.onnx?url&inline';
-import bandManifest from '../../../examples/offline/vessel_band_demo_chest.json';
 
 /** The address that opens it: `#/evaluate/new/review?example=chest-ct`. */
 export const IMAGE_EXAMPLE = 'chest-ct';
@@ -84,24 +79,13 @@ export async function thresholdMask(nifti: Uint8Array, hu: number): Promise<Uint
   return gzip(out);
 }
 
-/** The band-pass model of the kit, set for the chest CT. */
-async function bandModel() {
-  const resp = await fetch(bandUrl);
-  if (!resp.ok) throw new Error('The example model that comes with the app could not be read.');
-  const bytes = asBytes(new Uint8Array(await resp.arrayBuffer()));
-  const manifest = parseManifest(bandManifest);
-  const hash = await sha256Hex(bytes);
-  if (manifest.sha256 && manifest.sha256.toLowerCase() !== hash) throw new Error('The example model does not match its manifest.');
-  return { bytes, manifest, hash };
-}
-
 /**
  * The example's files and models: the two models are added to the profile's
  * Library (once; nothing is downloaded), the CT and its reference are files
  * for "Run on images".
  */
 export async function prepareImageExample(profileId: string): Promise<ImageExample> {
-  const [a, b, study] = await Promise.all([bundledModel(), bandModel(), bundledStudy()]);
+  const [a, b, study] = await Promise.all([bundledModel(), bundledBandModel(), bundledStudy()]);
   let added = false;
   for (const m of [a, b]) {
     if (getEntry(profileId, m.hash)) continue;

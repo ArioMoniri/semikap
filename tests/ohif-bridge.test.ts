@@ -1120,7 +1120,9 @@ describe('OhifBridge', () => {
       },
     };
     const bytes = await bridge.dicomSegBytes(segId);
-    expect(calls).toContain(`generateSegmentation:{"segmentationId":"${segId}"}`);
+    // Classic binary, uncompressed, unless asked for a label map (#156).
+    const binary = { sopClassUID: '1.2.840.10008.5.1.4.1.1.66.4', transferSyntaxUID: '1.2.840.10008.1.2.1', transferSyntaxUid: '1.2.840.10008.1.2.1' };
+    expect(calls).toContain(`generateSegmentation:${JSON.stringify({ segmentationId: segId, options: binary })}`);
     expect(new TextDecoder().decode(bytes.subarray(128, 132))).toBe('DICM');
     const { parseDicomPart10 } = await import('../src/lib/ohif/dicom-json');
     const md = parseDicomPart10(bytes);
