@@ -1,8 +1,9 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { expect, test, type Frame, type Page } from '@playwright/test';
 import { addModelInReview, captureSaves, dropFiles, example, ohifFrame, openCtAvm, savedFile, viewportInk, waitForViewer, type DropFile } from './fixtures/ohif';
 import { shownError } from './fixtures/notices';
 import { checkDicomSeg } from '../scripts/check-dicom-seg.mjs';
+import { formatBytes } from '../src/lib/ui/format';
 
 /**
  * DICOM-SEG round trip in OHIF: a model result on CT_AVM is exported as a
@@ -106,7 +107,7 @@ async function runThresholdModel(page: Page, frame: Frame): Promise<void> {
 test.describe('DICOM-SEG in OHIF', () => {
   test.setTimeout(300_000);
 
-  test('a DICOM-SEG exported for CT_AVM loads back with its series', async ({ page }) => {
+  test('a DICOM-SEG exported for CT_AVM loads back with its series', async ({ page }, testInfo) => {
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
     page.on('console', (m) => {
@@ -131,13 +132,15 @@ test.describe('DICOM-SEG in OHIF', () => {
     const { bytes: seg, name: segName } = await saveAndRead(page, () => segButton.click(), /_seg\.dcm$/);
     expect(segName).toBe('CT_AVM_Intensity-Threshold-Test_seg.dcm');
     expect(seg.subarray(128, 132).toString('latin1')).toBe('DICM');
+    // Kept with the test's output, for a second reader (scripts/check_dicom_seg.py, highdicom).
+    writeFileSync(testInfo.outputPath('binary_seg.dcm'), seg);
     // The file is a valid classic binary SEG, read by a checker that does not share the app's reader or the viewer's writer.
     const check = checkDicomSeg(new Uint8Array(seg));
     expect(check.problems).toEqual([]);
     expect(check.type).toBe('binary');
     expect(Object.values(check.segments).map((x) => x.voxels)).toEqual([exported]);
     await expect(page.getByRole('status', { name: 'Last saved file' })).toHaveText(
-      new RegExp(`^Saved CT_AVM_Intensity-Threshold-Test_seg\\.dcm \\(${Math.max(1, Math.round(seg.length / 1024))} KB\\)\\. Classic binary DICOM-SEG\\.$`)
+      `Saved CT_AVM_Intensity-Threshold-Test_seg.dcm (${formatBytes(seg.length)}). Classic binary DICOM-SEG.`
     );
     await page.getByRole('button', { name: /Converted DICOM series/ }).click();
     const series = unzipStored(await savedFile(page, /__dicom_series\.zip$/));
@@ -170,7 +173,7 @@ test.describe('DICOM-SEG in OHIF', () => {
     expect(errors).toEqual([]);
   });
 
-  test('the label map type is offered too: a valid SEG, said in the Saved line, and it loads back (#156)', async ({ page }) => {
+  test('the label map type is offered too: a valid SEG, said in the Saved line, and it loads back (#156)', async ({ page }, testInfo) => {
     page.on('dialog', (d) => void d.accept());
     await captureSaves(page);
     await page.goto('/#/radiology');
@@ -186,13 +189,14 @@ test.describe('DICOM-SEG in OHIF', () => {
     await expect(page.getByText('only recent viewers and tools read it', { exact: false })).toBeVisible();
     await page.getByRole('radio', { name: /Label map/ }).check();
     const { bytes, name } = await saveAndRead(page, () => segButton.click(), /_seg\.dcm$/);
+    writeFileSync(testInfo.outputPath('labelmap_seg.dcm'), bytes);
     const check = checkDicomSeg(new Uint8Array(bytes));
     expect(check.problems).toEqual([]);
     expect(check.type).toBe('labelmap');
-    await expect(page.getByRole('status', { name: 'Last saved file' })).toHaveText(new RegExp(`^Saved ${name.replace(/\./g, '\\.')} \\(\\d+ KB\\)\\. Label map DICOM-SEG\\.$`));
+    await expect(page.getByRole('status', { name: 'Last saved file' })).toHaveText(`Saved ${name} (${formatBytes(bytes.length)}). Label map DICOM-SEG.`);
     // A NIfTI save says so too, with its own name.
-    await saveAndRead(page, () => page.getByRole('button', { name: /Save NIfTI/ }).click(), /\.nii\.gz$/);
-    await expect(page.getByRole('status', { name: 'Last saved file' })).toHaveText(/^Saved CT_AVM_Intensity-Threshold-Test_seg\.nii\.gz \(\d+ KB\)\.$/);
+    const nifti = await saveAndRead(page, () => page.getByRole('button', { name: /Save NIfTI/ }).click(), /\.nii\.gz$/);
+    await expect(page.getByRole('status', { name: 'Last saved file' })).toHaveText(`Saved CT_AVM_Intensity-Threshold-Test_seg.nii.gz (${formatBytes(nifti.bytes.length)}).`);
 
     // It loads back on the open CT with the same voxel count.
     await page.getByRole('tab', { name: 'Open' }).click();

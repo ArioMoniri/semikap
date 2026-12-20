@@ -50,6 +50,23 @@ mL, the slices it covers as the viewer numbers them, and how it was made (tool, 
 assisted, hand, or not recorded). **Copy** puts the table on the clipboard. **Save labels
 file (JSON)** writes `<mask>_seg.labels.json` to keep next to the mask, with no patient
 fields (format `tamias.labels.v1`, described in [EVALUATION.md](EVALUATION.md)).
+After each save the step shows "Saved <file name> (<size>)".
+
+**Which DICOM-SEG type.** Export asks for the DICOM-SEG type:
+
+- **Classic binary** (the default; Segmentation Storage, 1.2.840.10008.5.1.4.1.1.66.4): one
+  1-bit frame per segment and slice, uncompressed. Most PACS and DICOM tools read it, and
+  segments may overlap. Pick this unless you know the reader takes label maps.
+- **Label map** (Label Map Segmentation Storage, 1.2.840.10008.5.1.4.1.1.66.7): one value
+  per voxel, RLE compressed, so the file is smaller, but only recent viewers and tools read
+  it and a voxel holds one segment. A segmentation whose segments overlap is saved as
+  classic binary even when label map is chosen, and the step says so.
+
+Both are checked on the example CT by `node scripts/check-dicom-seg.mjs <file>` (the
+attributes PS3.3 requires, and the voxels of each segment) in the end-to-end tests, and can
+be read back with highdicom by `python3 scripts/check_dicom_seg.py <file>`. The binary file
+loads back into the viewer with the same voxels. Not claimed: tested against any particular
+PACS.
 
 **Pathology.** Whole-slide images (OME-TIFF, Aperio SVS including JPEG 2000, Hamamatsu NDPI,
 Leica SCN, 3DHISTECH MRXS, Zeiss CZI, TIFF, JPEG 2000, PNG, JPEG) open in OpenSeadragon,

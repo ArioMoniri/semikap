@@ -8,6 +8,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- Export › DICOM-SEG type: classic binary (the default, read by most PACS and tools; segments may
+  overlap) or label map (smaller, newer readers only), with a line on when to use each. After
+  every save the step says "Saved <file name> (<size>)". A label map SEG now carries the frame
+  positions readers such as highdicom need (#156).
 - Reloading or closing the tab with masks (drawn by hand or by a model), measurements, or a slide's
   strokes or result not yet exported asks first. Nothing unsaved, everything exported, or only what
   came with the study (a DICOM-SEG, RTSTRUCT or report): no question (#152).
