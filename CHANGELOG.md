@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- Reloading or closing the tab with masks (drawn by hand or by a model), measurements, or a slide's
+  strokes or result not yet exported asks first. Nothing unsaved, everything exported, or only what
+  came with the study (a DICOM-SEG, RTSTRUCT or report): no question (#152).
+- Home › Continue where you left off: a file of your own says it has to be chosen again and opens
+  the picker; a catalogue model no longer on the device says to download it again (#152).
+
 ### Fixed
 
 - Public archive: a segmentation of the study already open (CT, then its SEG, or a second SEG) is
@@ -18,6 +26,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Evaluate › Analysis no longer crashes with a large result set ("Maximum call stack size exceeded"). Smallest and largest values are found in a loop everywhere, and a scatter with more than 2,000 points draws all of them in a few hundred shapes instead of one element each, so 50,000 records stay quick (#184).
 - A model whose output has values that are not finite numbers (NaN or infinite) no longer gives a mask that is partly background with no message: the run stops and says for how many voxels. An image with such values is refused before the model runs. This applies to every run: Review, Batch, Evaluate and pre-labelling (#172).
 - A whole-volume model with more than 256 classes is refused before any mask is written, as the sliding window already did, instead of having its labels wrapped (#179).
+- Pathology: opening another slide while a whole-slide run is going stops the run, as soon as the
+  new slide starts loading. Its mask, Export and Result JSON no longer appear on the new slide (#178).
+- Settings › Storage: **Make available offline** keeps the keyboard focus when the demo list next to
+  it finishes loading; Stop gets the focus once the download starts.
 
 ## [0.18.0] — Model catalogue, public datasets and batch runs, native desktop runtime
 

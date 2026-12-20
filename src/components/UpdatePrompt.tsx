@@ -3,6 +3,7 @@ import { Button } from './ui/Button';
 import { StatusItem } from './ui/StatusItem';
 import { useAppStore } from '../lib/state/store';
 import { useNotices } from '../lib/ui/notice-store';
+import { leaveWithoutAsking } from '../lib/state/unsaved-work';
 import { ohifBridge } from '../lib/ohif/instance';
 import { OUT_OF_DATE, displayVersion, plainReleaseNotes, reloadLoss, updateReadyText, type AtRisk } from '../lib/ui/notices';
 
@@ -116,7 +117,11 @@ export function UpdateItem() {
             <p className="text-fg">{OUT_OF_DATE}</p>
             <ReloadLoss />
             <div className="mt-3 flex gap-2">
-              <Button variant="primary" size="xs" onClick={() => window.location.reload()}>
+              <Button variant="primary" size="xs" onClick={() => {
+                  // The dialog has said what a reload loses: the browser does not ask again.
+                  leaveWithoutAsking();
+                  window.location.reload();
+                }}>
                 Reload now
               </Button>
               <Button size="xs" variant="ghost" onClick={close}>
