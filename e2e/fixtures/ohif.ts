@@ -217,3 +217,26 @@ export async function drawByHand(frame: Frame, name: string, boxes: Box[]): Prom
     { name, boxes }
   );
 }
+
+/**
+ * Reload the viewer's frame and wait for the new viewer document (its
+ * services), so nothing is read from the old one while it unloads (an
+ * evaluate there fails with "Execution context was destroyed").
+ */
+export async function reloadViewerFrame(page: Page, frame: Frame): Promise<Frame> {
+  await frame.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (window as any).__oldDocument = true;
+    // After this evaluate has answered: the reload destroys the context it runs in.
+    setTimeout(() => location.reload(), 0);
+  });
+  const again = await ohifFrame(page);
+  await expect
+    .poll(
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      () => again.evaluate(() => !(window as any).__oldDocument && !!(window as any).services).catch(() => false),
+      { timeout: 90_000, message: 'a new viewer document' }
+    )
+    .toBe(true);
+  return again;
+}

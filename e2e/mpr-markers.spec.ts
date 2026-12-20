@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Frame, type Page } from '@playwright/test';
-import { dropFiles, ohifFrame, viewportInk, waitForViewer } from './fixtures/ohif';
+import { dropFiles, ohifFrame, reloadViewerFrame, viewportInk, waitForViewer } from './fixtures/ohif';
 
 /**
  * Issue #175: after a switch to MPR, each of the three panes shows its
@@ -100,9 +100,8 @@ test('MPR panes show their orientation letters without a camera change, also on 
 test('MPR letters also after the viewer frame is reloaded', async ({ page }) => {
   test.setTimeout(240_000);
   const frame = await openChestCt(page);
-  await frame.evaluate(() => location.reload());
   // The shell opens the study again in the new viewer document.
-  const again = await ohifFrame(page);
+  const again = await reloadViewerFrame(page, frame);
   await expect.poll(() => viewportInk(again), { timeout: 90_000 }).toBeGreaterThan(2000);
   await mprLetters(again, 'MPR after a reload');
 });
