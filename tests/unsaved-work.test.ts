@@ -72,10 +72,53 @@ describe('asking before leaving with unsaved work (#152)', () => {
     expect(m.unsavedWork()).toEqual([]);
     m.noteSegmentationEdited('s1');
     expect(m.unsavedWork()).toEqual(['segmentation:s1']);
-    // A change with no id may be any segmentation.
-    m.markWorkSaved(m.segmentationKey('s1'));
-    m.noteSegmentationEdited();
+  });
+
+  it('a change that names no segmentation touches only the segmentations open then, and their export saves them', () => {
+    const probe = (ids: string[]) => () => ids.map((id) => m.segmentationPart(id)).filter((p) => p !== null);
+    const ids = ['s1', 's2'];
+    m.registerWorkProbe(probe(ids));
+    m.noteSegmentationsEdited(['s1', 's2']);
     expect(m.unsavedWork()).toEqual(['segmentation:s1', 'segmentation:s2']);
+    m.markWorkSaved(m.segmentationKey('s1'), m.segmentationKey('s2'));
+    expect(m.unsavedWork()).toEqual([]);
+    // A segmentation added later, with nothing drawn in it, is not work.
+    ids.push('s3');
+    expect(m.unsavedWork()).toEqual([]);
+  });
+
+  it('a segmentation loaded from the study (DICOM-SEG, RTSTRUCT) counts as saved until it is edited', () => {
+    m.registerWorkProbe(() => [m.segmentationPart('seg-from-study')].filter((p) => p !== null));
+    // Filling it while it loads is not an edit.
+    m.noteSegmentationEdited('seg-from-study');
+    m.noteSegmentationLoaded('seg-from-study');
+    expect(m.unsavedWork()).toEqual([]);
+    m.noteSegmentationEdited('seg-from-study');
+    expect(m.unsavedWork()).toEqual(['segmentation:seg-from-study']);
+  });
+
+  it('measurements: drawn ones count until downloaded; a label changed afterwards counts again', () => {
+    const marks = [{ uid: 'a', label: '', text: '12 mm' }];
+    m.registerWorkProbe(() => [m.measurementsPart(marks)].filter((p) => p !== null));
+    expect(m.unsavedWork()).toEqual(['measurements']);
+    m.markWorkSaved('measurements');
+    expect(m.unsavedWork()).toEqual([]);
+    marks[0]!.label = 'Lesion 1';
+    expect(m.unsavedWork()).toEqual(['measurements']);
+  });
+
+  it('measurements loaded from the study (SR) count as saved until they are changed', () => {
+    const marks: { uid: string; label: string; text: string; loaded?: boolean }[] = [
+      { uid: 'sr1', label: 'Lesion', text: '10 mm', loaded: true },
+    ];
+    m.registerWorkProbe(() => [m.measurementsPart(marks)].filter((p) => p !== null));
+    expect(m.unsavedWork()).toEqual([]);
+    marks[0]!.text = '14 mm';
+    expect(m.unsavedWork()).toEqual(['measurements']);
+    marks[0]!.text = '10 mm';
+    expect(m.unsavedWork()).toEqual([]);
+    marks.push({ uid: 'new', label: '', text: '3 mm' });
+    expect(m.unsavedWork()).toEqual(['measurements']);
   });
 
   it('a brush buffer has a signature only when something is painted, and it follows the strokes', () => {
