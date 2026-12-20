@@ -1537,8 +1537,9 @@ export class OhifBridge {
       this.forgetIdcMetadata(studyInstanceUID);
       try {
         await metadata.call(source.retrieve!.series, { StudyInstanceUID: studyInstanceUID, filters: { seriesInstanceUID: missing } });
-      } catch (e) {
-        throw this.proxyFailureSince(t0) ?? new Error(`The viewer could not load the series: ${(e as Error).message}`);
+      } catch {
+        // Not the viewer's message: it can name the study's URL.
+        throw this.proxyFailureSince(t0) ?? new Error('The viewer could not load the series from the archive.');
       } finally {
         // A later open of the study must ask for all of its series again.
         this.forgetIdcMetadata(studyInstanceUID);
