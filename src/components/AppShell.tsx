@@ -274,12 +274,40 @@ export function AppShell() {
     if (!useAppStore.getState().volume) return;
     const panel = layout.panelDrawer && !prev.panel && !n.collapsed.radiology;
     const details = layout.detailsDrawer && !prev.details && inspectorOpen;
+    // Room again (a wider window, the segmentation panel closed): what the shell
+    // closed for the image comes back, unless the reader has opened or closed it since.
+    const back = shellClosed.current;
+    if (back.panel && !layout.panelDrawer && prev.panel && n.collapsed.radiology) select('radiology');
+    if (back.details && !layout.detailsDrawer && prev.details && !inspectorOpen) setInspectorOpen(true);
+    if (!layout.panelDrawer) back.panel = false;
+    if (!layout.detailsDrawer) back.details = false;
     if (!panel && !details) return;
     if (panel) collapseReviewPanel();
     if (details) setInspectorOpen(false);
-    const why = layout.drawer && !prev.drawer ? 'Window' : 'Image';
-    setLayoutNote(LAYOUT_NOTES[`${panel && details ? 'both' : panel ? 'panel' : 'details'}ClosedFor${why}`]);
-  }, [layout.drawer, layout.panelDrawer, layout.detailsDrawer, inspectorOpen, collapseReviewPanel]);
+    const which = panel && details ? 'both' : panel ? 'panel' : 'details';
+    if (layout.drawer && !prev.drawer) {
+      setLayoutNote(LAYOUT_NOTES[`${which}ClosedForWindow`]);
+      return;
+    }
+    // Not something the reader did: said on screen (the status bar), which also reaches a screen reader.
+    shellClosed.current = { panel: back.panel || panel, details: back.details || details };
+    justClosed.current = { panel, details };
+    toast(LAYOUT_NOTES[`${which}ClosedForImage`], 'neutral', { durationMs: 10_000 });
+  }, [layout.drawer, layout.panelDrawer, layout.detailsDrawer, inspectorOpen, collapseReviewPanel, select]);
+  // What the shell closed to keep the image wide, to open again once there is room.
+  const shellClosed = useRef({ panel: false, details: false });
+  // The change the shell has just made, not to be taken for the reader's.
+  const justClosed = useRef({ panel: false, details: false });
+  // The reader opened or closed one of them: theirs now, the shell leaves it alone.
+  const radiologyCollapsed = nav.collapsed.radiology;
+  useEffect(() => {
+    if (justClosed.current.panel) justClosed.current.panel = false;
+    else shellClosed.current.panel = false;
+  }, [radiologyCollapsed]);
+  useEffect(() => {
+    if (justClosed.current.details) justClosed.current.details = false;
+    else shellClosed.current.details = false;
+  }, [inspectorOpen]);
   // The note is for the change just made: clear it so the same one can be said again.
   useEffect(() => {
     if (!layoutNote) return;

@@ -292,3 +292,39 @@ test('leaving Review and coming back keeps what was open beside a result (#158 r
   await expect(page.getByTestId('layout-note')).toHaveText('');
   await context.close();
 });
+
+test('a result that closes the side panel says so on screen, and the panel comes back once there is room (#158 review)', async ({ browser }) => {
+  test.setTimeout(300_000);
+  const context = await browser.newContext({ viewport: { width: 1000, height: 700 }, deviceScaleFactor: 1, serviceWorkers: 'block' });
+  const page = await context.newPage();
+  await page.goto('/#/review/radiology/open');
+  await waitForViewer(page);
+  await expect(page.locator('main[data-view="radiology"]')).toHaveAttribute('data-layout', 'docked');
+  // The run happens in the docked side panel; the result's segmentation panel leaves no room for it.
+  await openChestCtWithResult(page);
+  await expect(sidePanel(page)).toBeHidden();
+  const said = 'Side panel closed to keep the image wide enough. Review in the rail opens it again.';
+  // On screen, not only in the screen reader's live region (which is one pixel wide).
+  const shownWidth = async () => {
+    let widest = 0;
+    for (const el of await page.getByText(said, { exact: true }).all()) widest = Math.max(widest, (await el.boundingBox())?.width ?? 0);
+    return widest;
+  };
+  await expect.poll(shownWidth).toBeGreaterThan(100);
+  // Room again: the panel the shell closed comes back by itself.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(sidePanel(page)).toBeVisible();
+
+  // Closed by the shell, then opened and closed by the reader: it stays closed.
+  await page.setViewportSize({ width: 1000, height: 700 });
+  await expect(sidePanel(page)).toBeHidden();
+  await reviewButton(page).click();
+  await expect(sidePanel(page)).toBeVisible();
+  await reviewButton(page).click();
+  await expect(sidePanel(page)).toBeHidden();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await frames(page);
+  await page.waitForTimeout(500);
+  await expect(sidePanel(page)).toBeHidden();
+  await context.close();
+});
