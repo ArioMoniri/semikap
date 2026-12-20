@@ -538,7 +538,7 @@ export class SamAnnotateSession {
    */
   async keep(): Promise<SegmentSpec | null> {
     const p = sam().preview;
-    if (!p || this.pending()) return null;
+    if (!p) return null;
     let vol: OhifVolume;
     let on: PlanePrompt[];
     const plane = planeOf({ axis: p.orientation ?? 'axial', voxelAxis: p.voxelAxis ?? 2 }, p.sliceIndex);
@@ -602,7 +602,6 @@ export class SamAnnotateSession {
 
   /** Clear: the prompts leave the viewer too, not only this list (F-09), as the viewer has them now. */
   async clear(): Promise<void> {
-    this.generation++;
     const uids = new Set(this.state.planePrompts.map((p) => p.uid));
     const emb = sam().embedding;
     if (emb) {
@@ -613,6 +612,7 @@ export class SamAnnotateSession {
         /* the viewer is restarting: the marks heard of go */
       }
     }
+    // Thrown away: a decode of these prompts that is still running shows nothing (one shown meanwhile goes below).
     this.generation++;
     this.deps.bridge.removeAnnotations([...uids]);
     this.set({ planePrompts: [] });

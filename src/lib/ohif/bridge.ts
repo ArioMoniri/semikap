@@ -2533,7 +2533,6 @@ export class OhifBridge {
       segments,
       ...(scratchId ? { segmentationId: scratchId } : {}),
     });
-    if (input.empty) for (const x of made) this.removeSegmentQuietly(segmentationId, x.index);
     if (input.scratch) {
       this.scratchIds().add(segmentationId);
       // Locked: a person's brush or eraser in another segment leaves the preview's voxels alone.
@@ -2583,6 +2582,8 @@ export class OhifBridge {
         }
       });
     }
+    // Made empty: OHIF's own segment goes once the segmentation is shown (before, OHIF would set it up again).
+    if (input.empty) for (const x of made) this.removeSegmentQuietly(segmentationId, x.index);
     // OHIF's statistics of the new segments arrive seconds later: an echo of this call, not news (see isEcho).
     this.recentWrites.set(segmentationId, { until: Date.now() + ECHO_WINDOW_MS, meta: this.segmentationMeta(segmentationId) });
     return segmentationId;

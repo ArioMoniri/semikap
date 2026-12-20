@@ -399,7 +399,8 @@ describe('a decode that ends after Discard, Clear, Keep or Start shows nothing (
     t.worker.decodes[0]!.resolve();
     await settle();
     expect(preview()).toBeNull();
-    expect(t.viewer.preview()).toBeUndefined();
+    // Not drawn and taken away again: never drawn.
+    expect(t.viewer.calls.filter((c) => c.startsWith('writeLabelmap:preview'))).toEqual([]);
     await pastDebounce();
     expect(preview()).toBeNull();
   });
@@ -412,7 +413,7 @@ describe('a decode that ends after Discard, Clear, Keep or Start shows nothing (
     t.worker.decodes[0]!.resolve();
     await settle();
     expect(preview()).toBeNull();
-    expect(t.viewer.preview()).toBeUndefined();
+    expect(t.viewer.calls.filter((c) => c.startsWith('writeLabelmap:preview'))).toEqual([]);
   });
 });
 
@@ -456,9 +457,13 @@ describe('carrying the mask to the next slices', () => {
     await settle();
     expect(t.worker.encodes).toHaveLength(1);
     // The worker is stopped: the encode under way never answers.
+    const decodes = t.worker.decodes.length;
     t.session.forget();
     await settle();
     expect(ended).toBe(true);
+    // Nothing more is asked of the stopped worker.
+    expect(t.worker.decodes).toHaveLength(decodes);
+    expect(t.worker.encodes).toHaveLength(1);
     await run;
     expect(useAppStore.getState().sam.busy).toBeNull();
   });
@@ -515,12 +520,15 @@ describe('the working segmentation', () => {
     await settle();
     // A value no segment has (as an unaccepted preview of the viewer's own tools leaves), under the next mask.
     const w = t.viewer.working()!;
-    for (let x = 120; x < 125; x++) w.slices[Z]![x + 256 * 100] = 9;
-    t.viewer.probe('p2', 120, 100);
+    for (let x = 160; x < 165; x++) w.slices[Z]![x + 256 * 100] = 9;
+    // Into a second structure, away from the first.
+    t.setSpec({ index: 2, label: 'Structure 2', color: '#3cb44b' });
+    t.viewer.probe('p2', 160, 100);
     await pastDebounce();
-    await t.session.keep();
+    expect(await t.session.keep()).toMatchObject({ index: 2 });
     const note = t.session.getState().note!;
-    expect(note).toMatch(/5 voxels of another label were left as they are/);
-    expect(w.slices[Z]![121 + 256 * 100]).toBe(9);
+    expect(note).toMatch(/Kept in Structure 2 .* 5 voxels of another label were left as they are/);
+    expect(w.slices[Z]![161 + 256 * 100]).toBe(9);
+    expect(countOn(w, Z, 2)).toBe(21 * 21 - 5);
   });
 });

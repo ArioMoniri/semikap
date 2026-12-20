@@ -495,19 +495,27 @@ test.describe('radiology SAM with the real SAM 2.1 Tiny checkpoint', () => {
     expect((await segmentations(frame)).filter((s) => s.label === PREVIEW).map((s) => s.id)).toEqual([previewId]);
     expect(await previewHolds(frame, target)).toBe(true);
     // With the box the mask is another one: keeping it after the box is gone would keep the wrong mask.
-    const withBox = await pixelsOnSlice(frame, PREVIEW, sliceIndex);
-    expect(withBox).not.toEqual(probeOnly);
+    await expect.poll(() => pixelsOnSlice(frame, PREVIEW, sliceIndex), { timeout: 60_000 }).not.toEqual(probeOnly);
     await page.getByRole('button', { name: 'Remove prompt 2 from the viewer' }).click();
-    await expect(page.getByText('Prompts (1)')).toBeVisible({ timeout: 10_000 });
-    expect(await annotationsOf(frame, 'RectangleROI')).toEqual([]);
-
+    // Keep at once: the preview with the box is still on show, so Keep waits for the one of the probe alone.
     await keep(page);
+    expect(await annotationsOf(frame, 'RectangleROI')).toEqual([]);
     await expect.poll(async () => (await segmentations(frame)).map((s) => s.label)).toEqual(['SAM annotation']);
     // The prompt is used up: it leaves the viewer, and the list.
     expect(await probeCount(frame)).toBe(0);
     await expect(page.getByText('Prompts (0)')).toBeVisible();
     await expect(page.getByText(/^Kept in Vessels on axial slice \d+\./)).toBeVisible();
     // Kept: the preview of the prompts in the viewer then (the probe alone), voxel for voxel, not the one with the box.
+    expect(await pixelsOnSlice(frame, 'SAM annotation', sliceIndex)).toEqual(probeOnly);
+    // Undo of this first Keep takes its segment too (no empty "Vessels" left behind); Redo brings both back.
+    const panel = page.locator('#rad-panel-segment');
+    const annotation = async () => (await segmentations(frame)).find((s) => s.label === 'SAM annotation')?.segments;
+    expect(await annotation()).toEqual({ 1: 'Vessels' });
+    await panel.getByRole('button', { name: 'Undo', exact: true }).click();
+    await expect.poll(annotation).toEqual({});
+    expect(await pixelsOnSlice(frame, 'SAM annotation', sliceIndex)).toEqual([]);
+    await panel.getByRole('button', { name: 'Redo', exact: true }).click();
+    await expect.poll(annotation).toEqual({ 1: 'Vessels' });
     expect(await pixelsOnSlice(frame, 'SAM annotation', sliceIndex)).toEqual(probeOnly);
 
     const seg = await samSegmentOnSlice(frame, target, 1);
