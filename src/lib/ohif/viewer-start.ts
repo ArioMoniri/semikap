@@ -11,7 +11,7 @@
  */
 
 /** How long one start of the viewer document may take before it is reloaded, or given up. */
-export const VIEWER_START_ATTEMPT_MS = 45_000;
+const VIEWER_START_ATTEMPT_MS = 45_000;
 
 /**
  * What is cheap to know about a viewer document that did not start: no file
