@@ -15,6 +15,7 @@ vi.mock('../src/lib/ohif/instance', () => ({
 const { useAppStore } = await import('../src/lib/state/store');
 const { useBenchmarkStore } = await import('../src/lib/state/benchmarkStore');
 const { startProfileSwitchReset, resetForProfileSwitch } = await import('../src/lib/state/profile-switch');
+const { caseMasksFor, keepCaseMasks } = await import('../src/lib/benchmark/case-masks');
 
 const volume = {
   name: 'CT_AVM.nii.gz',
@@ -43,9 +44,20 @@ describe('profile switch', () => {
     fake.cleared = 0;
   });
 
-  it('closes the study, empties the viewer and unloads the model', () => {
+  it('closes the study, empties the viewer and unloads the model', async () => {
     loadEverything();
+    useAppStore.getState().setReturnTo({ href: '#/evaluate/cmp-a/summary', label: 'Back to comparison', study: 'CT_AVM.nii.gz' });
+    const I4 = [
+      [1, 0, 0, 0],
+      [0, 1, 0, 0],
+      [0, 0, 1, 0],
+      [0, 0, 0, 1],
+    ];
+    await keepCaseMasks(['rec-1'], { caseId: 'c', image: new File([new Uint8Array(1)], 'c.nii'), dims: [1, 1, 1], affineRas: I4, models: [] });
     resetForProfileSwitch();
+    // The images and masks kept for Open in Review, and the way back, were the previous profile's.
+    expect(caseMasksFor(['rec-1'])).toBeNull();
+    expect(useAppStore.getState().returnTo).toBeNull();
     const s = useAppStore.getState();
     expect(s.volume).toBeNull();
     expect(s.model).toBeNull();

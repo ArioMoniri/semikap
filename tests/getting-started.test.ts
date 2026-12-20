@@ -51,7 +51,7 @@ describe('getting started checklist', () => {
     // New comparison, with the two example models filled in, at Review and run.
     expect(stepCommand('compare').action).toEqual({
       kind: 'go',
-      to: { view: 'evaluate', panel: 'new', sub: 'review?example=segmentation' },
+      to: { view: 'evaluate', panel: 'new', sub: 'review?example=chest-ct' },
     });
     expect(stepCommand('monitor').action).toEqual({
       kind: 'go',

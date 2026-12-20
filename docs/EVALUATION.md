@@ -135,6 +135,19 @@ and label files (`caseId, label` and optional `score`) are read by one importer
   `examples/results/classification-results.csv` (80 cases from 64 patients) are bundled
   and open with "Load example" in Import and in Paired model comparison. Their reference
   values are listed under Verification.
+  These scores are made up, and the app says so where it offers them.
+- **Example comparison from real images.** Home's "Try the example comparison" and step 1
+  of New comparison open a comparison set up to run two test models of the example kit
+  (the threshold demo and the vessel band-pass graph, `examples/offline/*_chest.json`) on
+  the chest CT that comes with the app (`examples/real/chest_ct.nii.gz`), both models
+  chosen; Run comparison gives the answer. The reference is the voxels at or over 200 HU,
+  made by the app from the CT, not drawn by a person. One case is too few for a verdict;
+  it shows the steps end to end.
+- **Opening a case.** On a comparison run on images in this session, "Open in Review" on
+  a case opens its image with each model's mask as its own segmentation, named by the
+  model, in two colours, and "Back to comparison" beside the study name returns to the
+  result. The image and masks are kept in memory until the page is reloaded; after that,
+  and for imported scores, the case says why it cannot be opened.
 
 ### Equivalence and non-inferiority
 

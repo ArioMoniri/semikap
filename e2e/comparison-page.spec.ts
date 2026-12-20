@@ -35,9 +35,9 @@ test('the Summary gives the verdict, the measures, where the models disagree mos
 
   const worst = result.getByRole('table', { name: 'Cases where the models disagree most' });
   await expect(worst.getByRole('row')).toHaveCount(4);
-  const open = worst.getByRole('link', { name: /^Open Review for case\d+$/ });
-  await expect(open).toHaveCount(3);
-  await expect(open.first()).toHaveAttribute('href', '#/review/radiology/open');
+  // Imported scores: no image to open, said plainly, and no link that opens an empty Review (#155).
+  await expect(worst.getByRole('link')).toHaveCount(0);
+  await expect(worst.getByText('Scores only')).toHaveCount(3);
 
   // Two models: no ranking.
   await expect(result.getByRole('table', { name: 'Ranking' })).toHaveCount(0);
@@ -250,7 +250,7 @@ test('keyboard: tabs open on Enter, and Details takes focus and gives it back', 
   await button.click();
   const details = result.getByRole('complementary', { name: 'Details' });
   await expect(details).toBeFocused();
-  await expect(details.getByRole('link', { name: 'Open Review' })).toHaveAttribute('href', '#/review/radiology/open');
+  await expect(details).toContainText('These scores were imported from a table: the app has no image or masks for this case.');
   await page.keyboard.press('Escape');
   await expect(details).toBeHidden();
   await expect(button).toBeFocused();

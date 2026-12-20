@@ -1155,7 +1155,9 @@ describe('OhifBridge', () => {
       },
     };
     const bytes = await bridge.dicomSegBytes(segId);
-    expect(calls).toContain(`generateSegmentation:{"segmentationId":"${segId}"}`);
+    // Classic binary, uncompressed, unless asked for a label map (#156).
+    const binary = { sopClassUID: '1.2.840.10008.5.1.4.1.1.66.4', transferSyntaxUID: '1.2.840.10008.1.2.1', transferSyntaxUid: '1.2.840.10008.1.2.1' };
+    expect(calls).toContain(`generateSegmentation:${JSON.stringify({ segmentationId: segId, options: binary })}`);
     expect(new TextDecoder().decode(bytes.subarray(128, 132))).toBe('DICM');
     const { parseDicomPart10 } = await import('../src/lib/ohif/dicom-json');
     const md = parseDicomPart10(bytes);
@@ -1182,6 +1184,92 @@ describe('OhifBridge', () => {
     await expect(bridge.dicomSegBytes('nope')).rejects.toThrow(/not found/);
     win.commandsManager = { runCommand: () => ({ dataset: { ...dataset, Modality: 'CT' } }) };
     await expect(bridge.dicomSegBytes(segId)).rejects.toThrow(/DICOM-SEG/);
+  });
+
+  it('writes a segmentation whose segments overlap as uncompressed classic binary when a label map was asked (#156)', async () => {
+    const { win, calls } = fakeOhif();
+    const { bridge } = bridgeWith(win);
+    // Two layers on one 3 × 2 slice: Liver on voxels 0-2, Vessel on 2-3; voxel 2 is in both.
+    const segId = await bridge.writeLabelmap({
+      labels: new Uint8Array(12).fill(1),
+      dims: [3, 2, 2],
+      segments: [
+        { index: 1, label: 'Liver' },
+        { index: 2, label: 'Vessel' },
+      ],
+      name: 'Two layers',
+    });
+    const LABELMAP_SOP = '1.2.840.10008.5.1.4.1.1.66.7';
+    const BINARY_SOP = '1.2.840.10008.5.1.4.1.1.66.4';
+    const dim = '2.25.77';
+    // One 1-bit frame per segment, as the viewer writes a binary SEG.
+    const frame = (segment: number) => ({
+      PlanePositionSequence: [{ ImagePositionPatient: [0, 0, 0] }],
+      FrameContentSequence: [{ DimensionIndexValues: [segment, 1] }],
+      SegmentIdentificationSequence: [{ ReferencedSegmentNumber: segment }],
+    });
+    const binaryDataset = (transferSyntax: string) => ({
+      _meta: { TransferSyntaxUID: { Value: [transferSyntax], vr: 'UI' } },
+      _vrMap: { PixelData: 'OB' },
+      SOPClassUID: BINARY_SOP,
+      SOPInstanceUID: '2.25.9',
+      StudyInstanceUID: '1.2.3',
+      SeriesInstanceUID: '2.25.10',
+      FrameOfReferenceUID: '2.25.11',
+      Modality: 'SEG',
+      SeriesNumber: 1,
+      InstanceNumber: 1,
+      ContentLabel: 'SEG',
+      SegmentationType: 'BINARY',
+      BitsAllocated: 1,
+      BitsStored: 1,
+      HighBit: 0,
+      SamplesPerPixel: 1,
+      PhotometricInterpretation: 'MONOCHROME2',
+      Rows: 2,
+      Columns: 3,
+      NumberOfFrames: 2,
+      SegmentSequence: [1, 2].map((n) => ({
+        SegmentNumber: n,
+        SegmentLabel: n === 1 ? 'Liver' : 'Vessel',
+        SegmentAlgorithmType: 'MANUAL',
+        SegmentedPropertyCategoryCodeSequence: [{ CodeValue: 'T-D0050', CodingSchemeDesignator: 'SRT', CodeMeaning: 'Tissue' }],
+        SegmentedPropertyTypeCodeSequence: [{ CodeValue: 'T-D0050', CodingSchemeDesignator: 'SRT', CodeMeaning: 'Tissue' }],
+      })),
+      DimensionOrganizationSequence: [{ DimensionOrganizationUID: dim }],
+      DimensionIndexSequence: [
+        { DimensionOrganizationUID: dim, DimensionIndexPointer: 0x0062000b, FunctionalGroupPointer: 0x0062000a },
+        { DimensionOrganizationUID: dim, DimensionIndexPointer: 0x00200032, FunctionalGroupPointer: 0x00209113 },
+      ],
+      SharedFunctionalGroupsSequence: [
+        { PlaneOrientationSequence: [{ ImageOrientationPatient: [1, 0, 0, 0, 1, 0] }], PixelMeasuresSequence: [{ PixelSpacing: [1, 1], SliceThickness: 1 }] },
+      ],
+      PerFrameFunctionalGroupsSequence: [frame(1), frame(2)],
+      ReferencedSeriesSequence: [{ SeriesInstanceUID: '2.25.5', ReferencedInstanceSequence: [] }],
+      // Frame 1: bits 0-2 (Liver); frame 2: bits 8-9 (Vessel, voxels 2-3 of its slice).
+      PixelData: new Uint8Array([0b00000111, 0b00001100]).buffer,
+    });
+    // OHIF 3.13: segments that overlap cannot be a label map, so it writes
+    // binary, but in the transfer syntax it was asked for.
+    win.commandsManager = {
+      runCommand: (name, args) => {
+        calls.push(`${name}:${JSON.stringify(args)}`);
+        const options = (args as { options: { sopClassUID: string; transferSyntaxUID: string } }).options;
+        return name === 'generateSegmentation' ? { dataset: binaryDataset(options.transferSyntaxUID) } : undefined;
+      },
+    };
+    const out = await bridge.dicomSeg(segId, { type: 'labelmap' });
+    expect(out.type).toBe('binary');
+    expect(calls.filter((c) => c.startsWith('generateSegmentation')).map((c) => JSON.parse(c.slice(c.indexOf(':') + 1)).options.sopClassUID)).toEqual([
+      LABELMAP_SOP,
+      BINARY_SOP,
+    ]);
+    const { checkDicomSeg } = await import('../scripts/check-dicom-seg.mjs');
+    const checked = checkDicomSeg(out.bytes);
+    expect(checked.problems).toEqual([]);
+    expect(checked.transferSyntax).toBe('1.2.840.10008.1.2.1');
+    // Read independently of the app: the overlap voxel counts in both segments.
+    expect(checked.segments).toEqual({ '1': { label: 'Liver', voxels: 3 }, '2': { label: 'Vessel', voxels: 2 } });
   });
 
   it('marks edited model segments SEMIAUTOMATIC and hand-drawn ones MANUAL in the DICOM-SEG', async () => {

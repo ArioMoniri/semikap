@@ -23,6 +23,8 @@ import slideUrl from '../../../examples/pathology/colon_he_cptac_coad.jpg?url&no
 import slideSidecar from '../../../examples/pathology/colon_he_cptac_coad.json';
 import tissueModelUrl from '../../../examples/pathology/tissue_mask.onnx?url&inline';
 import tissueManifest from '../../../examples/pathology/tissue_mask.json?raw';
+import bandUrl from '../../../examples/liver_vessel_band.onnx?url&inline';
+import bandManifest from '../../../examples/offline/vessel_band_demo_chest.json';
 
 /** File name of the bundled study, as the viewer and recent files show it. */
 export const BUNDLED_STUDY_NAME = SHIPPED_EXAMPLE.fileName;
@@ -92,6 +94,18 @@ export async function bundledModel(): Promise<BundledModel> {
     hash,
     manifest,
   };
+}
+
+/**
+ * The second model of the example comparison (#155, lib/benchmark/image-example.ts): the
+ * kit's band-pass graph, set for the chest CT, checked against its manifest's SHA-256.
+ */
+export async function bundledBandModel(): Promise<Omit<BundledModel, 'source'>> {
+  const bytes = await readAsset(bandUrl, 'example model');
+  const manifest = parseManifest(bandManifest);
+  const hash = await sha256Hex(bytes);
+  if (manifest.sha256 && manifest.sha256.toLowerCase() !== hash) throw new Error('The example model does not match its manifest.');
+  return { bytes, hash, manifest };
 }
 
 /**

@@ -288,17 +288,28 @@ async function withDerivedOnly(files: PickedFile[]): Promise<{ files: PickedFile
 
 /** Open picked / dropped / example files in OHIF. Returns warnings to show (skipped files, annotations not shown). */
 export async function openLocalFiles(picked: PickedFile[]): Promise<string[]> {
-  if (picked.length === 0) return [];
+  return (await openLocalStudy(picked)).warnings;
+}
+
+/**
+ * {@link openLocalFiles}, saying whether the files were opened: not when
+ * there were none, the person kept the open study, or a newer open replaced
+ * this one.
+ */
+export async function openLocalStudy(picked: PickedFile[]): Promise<{ opened: boolean; warnings: string[] }> {
+  if (picked.length === 0) return { opened: false, warnings: [] };
   clearStudyErrors();
   const { files, modality } = await withDerivedOnly(picked);
-  if (!confirmReplaceStudy()) return [];
+  if (!confirmReplaceStudy()) return { opened: false, warnings: [] };
+  // A way back belongs to the study it was set for (lib/benchmark/open-case.ts sets it after its open).
+  useAppStore.getState().setReturnTo(null);
   try {
     const warnings = await openLocal(files, modality);
     clearStudyErrors();
-    return warnings;
+    return { opened: true, warnings };
   } catch (e) {
     // A newer open replaced this one: nothing to report.
-    if (isSupersededOpen(e)) return [];
+    if (isSupersededOpen(e)) return { opened: false, warnings: [] };
     throw e;
   }
 }
@@ -367,6 +378,7 @@ export async function openIdcSeries(
   }
   if (!confirmReplaceStudy()) return;
   clearStudyErrors();
+  useAppStore.getState().setReturnTo(null);
   // A refused, failing or unreachable image proxy is reported at once, with
   // the reason, instead of after the viewer's two-minute wait.
   onStage('Checking the image proxy');
@@ -545,4 +557,5 @@ export function closeStudy(): void {
   convertedSeries = {};
   useAppStore.getState().setVolume(null);
   useAppStore.getState().setSegmentations([]);
+  useAppStore.getState().setReturnTo(null);
 }

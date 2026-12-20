@@ -52,6 +52,7 @@ import { addExampleDataset, shortVersion } from '../../lib/datasets/store';
 import { deleteReads, readsLabel, type ReadsTable } from '../../lib/benchmark/reads';
 import { ReadsImport } from './ReadsImport';
 import { addExampleDatasetResults, addExampleResults } from '../../lib/benchmark/example-import';
+import { IMAGE_EXAMPLE, IMAGE_EXAMPLE_NOTE, prepareImageExample } from '../../lib/benchmark/image-example';
 import { pairImagesAndMasks } from '../../lib/benchmark/batch';
 import type { BatchProgress } from '../../lib/benchmark/batch-runner';
 import { mappingNote, runModelPair, saveRecords } from '../../lib/benchmark/batch-pair';
@@ -281,12 +282,28 @@ export function NewComparison({
   const [draft, setDraft] = useState<SetupDraft>(() => readDraft(profileId));
   const [images, setImages] = useState<File[]>([]);
   const [masks, setMasks] = useState<File[]>([]);
+  /** The files are the example's (the chest CT and its made reference), not the person's own. */
+  const [exampleFiles, setExampleFiles] = useState(false);
+  /** When the example's files and models were set, until Library lists the models and Review opens. */
+  const [exampleWaiting, setExampleWaiting] = useState<number | null>(null);
   const pairs = useMemo(() => pairImagesAndMasks(images.map((f) => f.name), masks.map((f) => f.name)), [images, masks]);
   const files = useMemo(
     () => ({ images: images.length, masks: masks.length, paired: pairs.filter((c) => c.referenceName).length }),
     [images, masks, pairs]
   );
   const { ctx, ready } = useSetupContext(profileId, files);
+  // The example: Review opens when both models are listed and ready to run (at most a few seconds).
+  useEffect(() => {
+    if (exampleWaiting === null) return;
+    const done = () => {
+      setExampleWaiting(null);
+      setBusy(null);
+      onStep('review', true);
+    };
+    if (stepIssues('models', draft, ctx).length === 0) return done();
+    const t = window.setTimeout(done, Math.max(0, exampleWaiting + 10_000 - Date.now()));
+    return () => window.clearTimeout(t);
+  }, [exampleWaiting, draft, ctx, onStep]);
   const [showIssues, setShowIssues] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   /** Readers vs AI: a table is open in step 2 whose AI column is not chosen yet (ReadsImport). */
@@ -332,12 +349,36 @@ export function NewComparison({
   useEffect(() => {
     if (!ready || !pendingQuery || applied.current === queryKey) return;
     const example = query.example === 'segmentation';
+    const imageExample = query.example === IMAGE_EXAMPLE;
     const current = draftRef.current;
-    const needsYes = current.type !== null && (example || applyQuery(current, query) !== current);
+    const needsYes = current.type !== null && (example || imageExample || applyQuery(current, query) !== current);
     // Never ask over another view: the question waits until Evaluate is shown.
     if (needsYes && hidden) return;
     applied.current = queryKey;
     const apply = () => {
+      if (imageExample) {
+        // The example from real images (#155): the chest CT and two test models, ready to run.
+        if (!profileId) {
+          setError('No workspace profile is open. Choose one in the profile menu, then try again.');
+          return;
+        }
+        setBusy('Preparing the example: the chest CT and two test models…');
+        void prepareImageExample(profileId)
+          .then((ex) => {
+            setImages([ex.image]);
+            setMasks([ex.reference]);
+            setExampleFiles(true);
+            setDraft({ ...EMPTY_DRAFT, type: 'segmentation', source: 'images', models: ex.models, images: 1, masks: 1 });
+            // Review opens once Library lists the two models (the effect below); busy until then.
+            setExampleWaiting(Date.now());
+          })
+          .catch((e: Error) => {
+            setError(`The example could not be added: ${e.message}`);
+            setBusy(null);
+            onStep(step, true);
+          });
+        return;
+      }
       if (example) {
         setBusy('Adding the example results…');
         void addExampleResults(profileId)
@@ -514,7 +555,9 @@ export function NewComparison({
         await saveRecords(startedIn, out.records);
         records = out.records;
       }
-      const input = comparisonFromDraft(draft, ctx, records);
+      // The example's own files (#155): its result pages say the reference was made by the app.
+      const example = exampleFiles && draft.type === 'segmentation' && draft.source === 'images';
+      const input = { ...comparisonFromDraft(draft, ctx, records), ...(example ? { example: IMAGE_EXAMPLE } : {}) };
       const problem = comparisonProblem(input);
       if (problem) throw new Error(problem);
       if (switched()) {
@@ -558,6 +601,12 @@ export function NewComparison({
 
   const typeControls = (
     <>
+      <InlineMessage role="note">
+        <span className="block">New here? Try the example: two test models on the chest CT that comes with the app, with both models chosen.</span>
+        <a className="mt-1.5 inline-block font-medium text-accent underline-offset-2 hover:underline" href={`#/evaluate/new/review?example=${IMAGE_EXAMPLE}`}>
+          Try the example comparison
+        </a>
+      </InlineMessage>
       <fieldset className="space-y-1.5">
         <legend className="sr-only">{SETUP_STEP_TITLES.type}</legend>
         {TYPE_OPTIONS.filter((o) => isAvailable(o.id)).map((o) => (
@@ -632,6 +681,7 @@ export function NewComparison({
             chosen={images.length ? count(images.length, 'image') : null}
             onFiles={(f) => {
               setImages(f);
+              setExampleFiles(false);
               update((d) => ({ ...d, images: f.length }));
             }}
           />
@@ -643,6 +693,7 @@ export function NewComparison({
             chosen={masks.length ? count(masks.length, 'mask') : null}
             onFiles={(f) => {
               setMasks(f);
+              setExampleFiles(false);
               update((d) => ({ ...d, masks: f.length }));
             }}
           />
@@ -793,6 +844,11 @@ export function NewComparison({
           checked={draft.surface}
           onChange={(e) => update((d) => ({ ...d, surface: e.target.checked }))}
         />
+      )}
+      {runsOnImages && exampleFiles && (
+        <div data-testid="image-example-note">
+          <InlineMessage role="note">{IMAGE_EXAMPLE_NOTE}</InlineMessage>
+        </div>
       )}
       {notes.map((n) => (
         <InlineMessage key={n} tone="warning">

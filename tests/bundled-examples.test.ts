@@ -276,6 +276,9 @@ describe('size of what ships with the app', () => {
     const files = [
       'examples/offline/threshold_demo_chest.json',
       'examples/threshold_seg.onnx',
+      // The second model of the example comparison (#155).
+      'examples/offline/vessel_band_demo_chest.json',
+      'examples/liver_vessel_band.onnx',
       'examples/pathology/colon_he_cptac_coad.jpg',
       'examples/pathology/colon_he_cptac_coad.json',
       'examples/pathology/tissue_mask.onnx',

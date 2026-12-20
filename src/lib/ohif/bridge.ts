@@ -77,6 +77,7 @@ import { applySegmentOrigins, lo, SegmentProvenance, type SegmentAlgorithm, type
 import type { SegmentLabelRef } from '../labels/dicom';
 import type { LabelList } from '../labels/lists';
 import type { LabelSchema } from '../labels/schema';
+import { dicomSegSaveOptions, dicomSegTypeOf, type DicomSegType } from '../export/dicom-seg-type';
 import { maxOf } from '../stats/extent';
 
 /* ----------------------------- OHIF surface ------------------------------ */
@@ -3631,16 +3632,40 @@ export class OhifBridge {
    * `generateSegmentation` command against the series it labels. Segments
    * get the coded concepts and colours of their label: found by the list and
    * value they were made from (in `lists`), else by name in `schema`.
+   *
+   * `type` is the kind of SEG: 'binary' (the classic Segmentation Storage,
+   * one 1-bit frame per segment and slice, uncompressed: what most PACS and
+   * older tools read; the default) or 'labelmap' (Label Map Segmentation
+   * Storage, one value per voxel, RLE). OHIF writes a segmentation whose
+   * segments overlap as binary whatever is asked, since a label map cannot
+   * hold two segments on one voxel; {@link dicomSeg} says what was written.
    */
   async dicomSegBytes(
     segmentationId: string,
-    opts: { schema?: LabelSchema | null; lists?: readonly LabelList[] } = {}
+    opts: { schema?: LabelSchema | null; lists?: readonly LabelList[]; type?: DicomSegType } = {}
   ): Promise<Uint8Array<ArrayBuffer>> {
+    return (await this.dicomSeg(segmentationId, opts)).bytes;
+  }
+
+  /** {@link dicomSegBytes}, with the kind of SEG that was written (binary when the segments overlap). */
+  async dicomSeg(
+    segmentationId: string,
+    opts: { schema?: LabelSchema | null; lists?: readonly LabelList[]; type?: DicomSegType } = {}
+  ): Promise<{ bytes: Uint8Array<ArrayBuffer>; type: DicomSegType }> {
     const cm = this.win().commandsManager;
     if (!cm) throw new Error('OHIF commands are not available');
     if (!this.services().segmentationService.getSegmentation(segmentationId)) throw new Error('Segmentation not found');
     if (this.isScratch(segmentationId)) throw new Error(SCRATCH_REFUSED);
-    const out = (await cm.runCommand('generateSegmentation', { segmentationId })) as { dataset?: Record<string, unknown> } | undefined;
+    const asked = opts.type ?? 'binary';
+    const generate = async (type: DicomSegType) =>
+      (await cm.runCommand('generateSegmentation', { segmentationId, options: dicomSegSaveOptions(type) })) as
+        | { dataset?: Record<string, unknown> }
+        | undefined;
+    let out = await generate(asked);
+    // Overlapping segments: the viewer falls back to a binary SEG but keeps
+    // the label map's RLE transfer syntax, so its 1-bit frames would be RLE.
+    // Write it again as classic binary, uncompressed, as readers expect.
+    if (asked === 'labelmap' && out?.dataset && dicomSegTypeOf(out.dataset.SOPClassUID) === 'binary') out = await generate('binary');
     if (!out?.dataset) throw new Error('The viewer did not produce a DICOM-SEG for this segmentation');
     // Copy into this window's realm: dcmjs tests ArrayBuffer / typed arrays
     // with instanceof, which fails for objects made in the viewer iframe.
@@ -3652,7 +3677,9 @@ export class OhifBridge {
       import('./dicom-seg'),
     ]);
     applySchemaToSegDataset(dataset, opts.schema ?? null, { refs: this.segmentLabelRefs(segmentationId), lists: opts.lists ?? [] });
-    return segDatasetToPart10(dataset);
+    const type = dicomSegTypeOf(dataset.SOPClassUID);
+    if (!type) throw new Error('The viewer did not produce a DICOM-SEG for this segmentation');
+    return { bytes: segDatasetToPart10(dataset), type };
   }
 
   /**

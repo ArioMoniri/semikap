@@ -7,7 +7,8 @@ import { useLabelSchemaStore } from '../lib/labels/store';
 import { maskExportName } from '../lib/export/filenames';
 import { buildReproducibilityBundle, bundleToBytes } from '../lib/export/repro';
 import { runModelOf } from '../lib/inference/run-inputs';
-import { saveBytes } from '../lib/fs/filesystem';
+import { saveBytesAs, savedLine, type SavedFile } from '../lib/fs/filesystem';
+import { DICOM_SEG_TYPES, type DicomSegType } from '../lib/export/dicom-seg-type';
 import { appendAudit } from '../lib/fs/audit';
 import { ohifBridge } from '../lib/ohif/instance';
 import { maskForExport } from '../lib/export/mask-grid';
@@ -149,6 +150,9 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
   const [busy, setBusy] = useState<string | null>(null);
   const [picked, setPicked] = useState<string>('');
   const [copied, setCopied] = useState(false);
+  const [segType, setSegType] = useState<DicomSegType>('binary');
+  /** The last file saved from this step, for the "Saved …" line (screen only), and the segmentation selected then. */
+  const [savedAs, setSavedAs] = useState<{ file: SavedFile; note?: string; of: string } | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const shown = useShown(rootRef);
 
@@ -161,6 +165,9 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
     return segmentations[0]?.segmentationId ?? '';
   }, [picked, segmentations, result]);
   const segLabel = segmentations.find((s) => s.segmentationId === segmentationId)?.label ?? 'segmentation';
+  // The line is about the segmentation it was saved from: another one selected clears it.
+  const saved = savedAs?.of === segmentationId ? savedAs : null;
+  const setSaved = useCallback((x: { file: SavedFile; note?: string }) => setSavedAs({ ...x, of: segmentationId }), [segmentationId]);
 
   // The labels of the selected segmentation, re-read from the viewer when
   // OHIF reports a change (brush / eraser edits), so they never go stale.
@@ -242,8 +249,9 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
       const meta = { dims: out.dims, spacing: affineSpacing(out.affineRas) };
       const bytes = await gzipBytes(writeNifti1Uint8({ mask: out.labels, dims: out.dims, spacing: meta.spacing, srowX: srowX!, srowY: srowY!, srowZ: srowZ! }));
       const suggested = maskExportName({ series: seriesNameOf(seg.seriesInstanceUID), model: modelOf(segmentationId), segmentation: segLabel, kind: 'nifti' });
-      const ok = await saveBytes(bytes, suggested, 'NIfTI label mask', '.gz');
-      if (ok) {
+      const file = await saveBytesAs(bytes, suggested, 'NIfTI label mask', '.gz');
+      if (file) {
+        setSaved({ file });
         markWorkSaved(segmentationKey(segmentationId));
         await appendAudit({
           kind: 'export',
@@ -262,7 +270,7 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
     } finally {
       setBusy(null);
     }
-  }, [segmentationId, segLabel, seriesNameOf, modelOf, ran, pushError]);
+  }, [segmentationId, segLabel, seriesNameOf, modelOf, ran, pushError, setSaved]);
 
   // Colours and codes of the labels: from the label list a segment was made
   // from, else by name in the active list, else the colours the model declares.
@@ -300,8 +308,9 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
       });
       const mask = maskExportName({ series: seriesNameOf(seg.seriesInstanceUID), model: modelOf(segmentationId), segmentation: segLabel, kind: 'nifti' });
       const suggested = labelsFileName(mask);
-      const ok = await saveBytes(new TextEncoder().encode(labelsSidecarJson(file)), suggested, 'TAMIAS labels file', '.json');
-      if (ok) {
+      const out2 = await saveBytesAs(new TextEncoder().encode(labelsSidecarJson(file)), suggested, 'TAMIAS labels file', '.json');
+      if (out2) {
+        setSaved({ file: out2 });
         await appendAudit({
           kind: 'export',
           message: `Saved labels file ${suggested} (${file.labels.length} labels)`,
@@ -313,7 +322,7 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
     } finally {
       setBusy(null);
     }
-  }, [segmentationId, segLabel, seriesNameOf, modelOf, ran, detailsOf, pushError]);
+  }, [segmentationId, segLabel, seriesNameOf, modelOf, ran, detailsOf, pushError, setSaved]);
 
   // A NIfTI / NRRD source is shown as a DICOM series TAMIAS converted (UIDs
   // derived from the file). DICOM-SEG references that series, so offer it
@@ -334,8 +343,9 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
       );
       const bytes = zipStored(files);
       const suggested = `${baseName}__dicom_series.zip`;
-      const ok = await saveBytes(bytes, suggested, 'DICOM series (ZIP)', '.zip');
-      if (ok) {
+      const file = await saveBytesAs(bytes, suggested, 'DICOM series (ZIP)', '.zip');
+      if (file) {
+        setSaved({ file });
         await appendAudit({
           kind: 'export',
           message: `Exported converted DICOM series ${suggested} (${files.length} instances)`,
@@ -347,28 +357,31 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
     } finally {
       setBusy(null);
     }
-  }, [volume, baseName, pushError]);
+  }, [volume, baseName, pushError, setSaved]);
 
   const handleExportDicomSeg = useCallback(async () => {
     if (!segmentationId) return;
     try {
       await ensureStudyDisplayed();
       const labels = useLabelSchemaStore.getState();
-      const bytes = await ohifBridge.dicomSegBytes(segmentationId, { schema: labels.schema, lists: labels.lists });
+      const { bytes, type } = await ohifBridge.dicomSeg(segmentationId, { schema: labels.schema, lists: labels.lists, type: segType });
       const series = table?.id === segmentationId ? table.seriesInstanceUID : undefined;
       const suggested = maskExportName({ series: seriesNameOf(series), model: modelOf(segmentationId), segmentation: segLabel, kind: 'dicom-seg' });
-      if (await saveBytes(bytes, suggested, 'DICOM Segmentation', '.dcm')) {
+      const file = await saveBytesAs(bytes, suggested, 'DICOM Segmentation', '.dcm');
+      if (file) {
+        // A label map cannot hold two segments on one voxel: the viewer wrote the classic binary type instead.
+        setSaved({ file, note: type !== segType ? 'Some segments overlap, so it was saved as classic binary.' : `${type === 'binary' ? 'Classic binary' : 'Label map'} DICOM-SEG.` });
         markWorkSaved(segmentationKey(segmentationId));
         await appendAudit({
           kind: 'export',
           message: `Exported DICOM-SEG ${suggested} for "${segLabel}"`,
-          details: { segmentation: segLabel, model: ran?.name, modelHash: ran?.sha256 },
+          details: { segmentation: segLabel, model: ran?.name, modelHash: ran?.sha256, segType: type },
         });
       }
     } catch (e) {
       pushError(`DICOM-SEG export failed: ${(e as Error).message}`);
     }
-  }, [segmentationId, segLabel, seriesNameOf, table, modelOf, ran, pushError]);
+  }, [segmentationId, segLabel, seriesNameOf, table, modelOf, ran, pushError, segType, setSaved]);
 
   const handleExportRepro = useCallback(async () => {
     if (!result || !volume || !model) return;
@@ -392,8 +405,9 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
       });
       const bytes = bundleToBytes(bundle);
       const suggested = `${baseName}__${modelTag}__repro.json`;
-      const ok = await saveBytes(bytes, suggested, 'TAMIAS run details', '.json');
-      if (ok) {
+      const file = await saveBytesAs(bytes, suggested, 'TAMIAS run details', '.json');
+      if (file) {
+        setSaved({ file });
         await appendAudit({
           kind: 'export',
           message: `Saved run details ${suggested}`,
@@ -405,7 +419,7 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
     } finally {
       setBusy(null);
     }
-  }, [result, volume, model, runMeta, ran, baseName, modelTag, pushError]);
+  }, [result, volume, model, runMeta, ran, baseName, modelTag, pushError, setSaved]);
 
   useEffect(() => {
     if (result) {
@@ -438,6 +452,27 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
         </Select>
       </Field>
     ) : null;
+  const segTypeField = segmentationId ? (
+    <fieldset className="flex min-w-0 flex-col gap-1">
+      <legend className="mb-1 text-body-sm text-muted">DICOM-SEG type</legend>
+      {DICOM_SEG_TYPES.map((t) => (
+        <label key={t.value} className="flex min-w-0 items-start gap-2 text-body-sm text-fg">
+          <input
+            type="radio"
+            name="dicom-seg-type"
+            value={t.value}
+            checked={segType === t.value}
+            onChange={() => setSegType(t.value)}
+            className="mt-[3px] shrink-0"
+          />
+          <span className="min-w-0">
+            {t.label}
+            <span className="block text-caption text-subtle">{t.hint}</span>
+          </span>
+        </label>
+      ))}
+    </fieldset>
+  ) : null;
   const segButtons = (
     <div className="flex flex-wrap gap-2">
       <Button variant="primary" onClick={handleExportMask} disabled={busy !== null || !segmentationId}>
@@ -497,7 +532,11 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
     <div ref={rootRef}>
       <Section title="Export">
         {segmentPicker}
+        {segTypeField}
         {segButtons}
+        <p role="status" aria-label="Last saved file" className="text-body-sm text-muted [overflow-wrap:anywhere]">
+          {saved ? `${savedLine(saved.file)}.${saved.note ? ` ${saved.note}` : ''}` : ''}
+        </p>
         <div className="flex flex-wrap gap-x-1 gap-y-0.5">
           {segmentationId && (
             <Button

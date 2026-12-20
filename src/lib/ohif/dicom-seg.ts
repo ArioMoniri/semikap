@@ -52,6 +52,57 @@ function renewOwnUids(attrs: Record<string, unknown>, uid: () => string): void {
   }
 }
 
+const asItems = (v: unknown): Array<Record<string, unknown>> =>
+  (Array.isArray(v) ? v : v && typeof v === 'object' ? [v] : []) as Array<Record<string, unknown>>;
+const IMAGE_POSITION_TAG = '00200032';
+/** An AT value as 8 hex digits: dcmjs gives a number (0x00200032) or a string ("00200032", "(0020,0032)"). */
+const tagOf = (v: unknown): string => {
+  const x = Array.isArray(v) ? v[0] : v;
+  if (typeof x === 'number') return x.toString(16).padStart(8, '0').toUpperCase();
+  return String(x ?? '').replace(/[^0-9A-Fa-f]/g, '').toUpperCase();
+};
+
+/**
+ * Give a LABELMAP SEG the dimension data PS3.3 requires and readers need
+ * (highdicom refuses the file without it). The viewer writes the BINARY
+ * dimensions (segment number, then position) and no Frame Content: a label
+ * map frame holds every segment, so its one dimension is the position. Each
+ * frame gets Dimension Index Values: the rank of its position along the
+ * slice normal, 1 for the first.
+ */
+function fixLabelmapDimensions(attrs: Record<string, unknown>): void {
+  if (attrs.SegmentationType !== 'LABELMAP') return;
+  const dims = asItems(attrs.DimensionIndexSequence).filter((d) => tagOf(d.DimensionIndexPointer) === IMAGE_POSITION_TAG);
+  if (dims.length === 0) return;
+  attrs.DimensionIndexSequence = dims.slice(0, 1);
+  const frames = asItems(attrs.PerFrameFunctionalGroupsSequence);
+  const shared = asItems(attrs.SharedFunctionalGroupsSequence)[0];
+  const orientationOf = (f: Record<string, unknown>): number[] | undefined => {
+    const o = asItems(f.PlaneOrientationSequence)[0]?.ImageOrientationPatient ?? asItems(shared?.PlaneOrientationSequence)[0]?.ImageOrientationPatient;
+    return Array.isArray(o) && o.length === 6 ? o.map(Number) : undefined;
+  };
+  const positionOf = (f: Record<string, unknown>): number[] | undefined => {
+    const p = asItems(f.PlanePositionSequence)[0]?.ImagePositionPatient;
+    return Array.isArray(p) && p.length === 3 ? p.map(Number) : undefined;
+  };
+  const o = frames.map(orientationOf).find(Boolean);
+  if (!o) return;
+  const n = [o[1]! * o[5]! - o[2]! * o[4]!, o[2]! * o[3]! - o[0]! * o[5]!, o[0]! * o[4]! - o[1]! * o[3]!];
+  const along = frames.map((f) => {
+    const p = positionOf(f);
+    return p ? p[0]! * n[0]! + p[1]! * n[1]! + p[2]! * n[2]! : NaN;
+  });
+  if (along.some((x) => !Number.isFinite(x))) return;
+  // Distinct positions, to 1 µm, in order along the normal.
+  const key = (x: number) => Math.round(x * 1000);
+  const ranks = new Map([...new Set(along.map(key))].sort((a, b) => a - b).map((k, i) => [k, i + 1]));
+  frames.forEach((f, i) => {
+    const content = asItems(f.FrameContentSequence)[0] ?? {};
+    f.FrameContentSequence = [{ ...content, DimensionIndexValues: [ranks.get(key(along[i]!))!] }];
+  });
+  attrs.PerFrameFunctionalGroupsSequence = frames;
+}
+
 /**
  * Write a naturalized DICOM-SEG dataset as a Part-10 file. The SEG's own
  * UIDs are replaced with valid ones from `uid` (default: 128 random bits).
@@ -62,6 +113,7 @@ export function segDatasetToPart10(dataset: Record<string, unknown>, uid: () => 
     throw new Error('The viewer did not produce a DICOM-SEG dataset');
   }
   renewOwnUids(attrs, uid);
+  fixLabelmapDimensions(attrs);
   const meta = {
     FileMetaInformationVersion: new Uint8Array([0, 1]).buffer,
     MediaStorageSOPClassUID: attrs.SOPClassUID,
