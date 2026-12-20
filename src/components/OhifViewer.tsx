@@ -66,13 +66,18 @@ export function OhifViewer({ onFilesDropped, onOpenExample, onMoreExamples, exam
   const reloadTimer = useRef<number | undefined>(undefined);
   // A fresh viewer document: one whose lazily loaded parts failed offline stays broken.
   // The old document is going away: not ready until the new one is.
-  const reload = useCallback(() => {
-    window.clearTimeout(reloadTimer.current);
-    markUnavailable(false);
-    setViewerReady(false);
-    const frame = frameRef.current;
-    if (frame) frame.src = '/ohif/';
-  }, [markUnavailable, setViewerReady]);
+  const reload = useCallback(
+    (navigate = true) => {
+      window.clearTimeout(reloadTimer.current);
+      markUnavailable(false);
+      setViewerReady(false);
+      const frame = frameRef.current;
+      if (frame && navigate) frame.src = '/ohif/';
+    },
+    [markUnavailable, setViewerReady]
+  );
+  // Bumped for a new iframe element (the start's reload, #190).
+  const [frameKey, setFrameKey] = useState(0);
   const retry = useCallback(() => {
     reloadFailures.current = 0;
     reload();
@@ -103,7 +108,12 @@ export function OhifViewer({ onFilesDropped, onOpenExample, onMoreExamples, exam
     () =>
       new ViewerStart({
         wait: (ms) => ohifBridge.waitForReady(ms, { ownClock: true }),
-        reload: () => reloadRef.current(),
+        // A new frame, not a new src: setting the same src again is ignored while the frame
+        // still waits for a document that never arrives.
+        reload: () => {
+          reloadRef.current(false);
+          setFrameKey((k) => k + 1);
+        },
         offline: (e) => offlineExplanation(e as Error).then(Boolean),
         diagnose: () => ohifBridge.startDiagnostics(),
         onPhase: (phase, detail) => {
@@ -263,6 +273,7 @@ export function OhifViewer({ onFilesDropped, onOpenExample, onMoreExamples, exam
     >
       <div className="relative min-h-0 flex-1">
         <iframe
+          key={frameKey}
           ref={setFrame}
           src="/ohif/"
           title="OHIF viewer"
