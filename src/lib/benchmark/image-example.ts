@@ -22,6 +22,7 @@ import { bundledModel, bundledStudy } from '../fs/bundled-examples';
 import { getEntry } from '../registry/registry';
 import { addTaskModel } from '../registry/library-actions';
 import { validateOnnx } from '../registry/onnx-validate';
+import { useBenchmarkStore } from '../state/benchmarkStore';
 import bandUrl from '../../../examples/liver_vessel_band.onnx?url&inline';
 import bandManifest from '../../../examples/offline/vessel_band_demo_chest.json';
 
@@ -101,9 +102,14 @@ async function bandModel() {
  */
 export async function prepareImageExample(profileId: string): Promise<ImageExample> {
   const [a, b, study] = await Promise.all([bundledModel(), bandModel(), bundledStudy()]);
+  let added = false;
   for (const m of [a, b]) {
-    if (!getEntry(profileId, m.hash)) await addTaskModel(profileId, { bytes: m.bytes, manifest: m.manifest, validation: validateOnnx(m.bytes), hash: m.hash });
+    if (getEntry(profileId, m.hash)) continue;
+    await addTaskModel(profileId, { bytes: m.bytes, manifest: m.manifest, validation: validateOnnx(m.bytes), hash: m.hash });
+    added = true;
   }
+  // Library lists (and the setup's model choices) read the registry again.
+  if (added) useBenchmarkStore.getState().bump();
   const reference = await thresholdMask(study.bytes, REFERENCE_HU);
   return {
     image: new File([study.bytes as Uint8Array<ArrayBuffer>], study.name),

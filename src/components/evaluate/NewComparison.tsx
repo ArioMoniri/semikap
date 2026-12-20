@@ -284,12 +284,26 @@ export function NewComparison({
   const [masks, setMasks] = useState<File[]>([]);
   /** The files are the example's (the chest CT and its made reference), not the person's own. */
   const [exampleFiles, setExampleFiles] = useState(false);
+  /** When the example's files and models were set, until Library lists the models and Review opens. */
+  const [exampleWaiting, setExampleWaiting] = useState<number | null>(null);
   const pairs = useMemo(() => pairImagesAndMasks(images.map((f) => f.name), masks.map((f) => f.name)), [images, masks]);
   const files = useMemo(
     () => ({ images: images.length, masks: masks.length, paired: pairs.filter((c) => c.referenceName).length }),
     [images, masks, pairs]
   );
   const { ctx, ready } = useSetupContext(profileId, files);
+  // The example: Review opens when both models are listed and ready to run (at most a few seconds).
+  useEffect(() => {
+    if (exampleWaiting === null) return;
+    const done = () => {
+      setExampleWaiting(null);
+      setBusy(null);
+      onStep('review', true);
+    };
+    if (stepIssues('models', draft, ctx).length === 0) return done();
+    const t = window.setTimeout(done, Math.max(0, exampleWaiting + 10_000 - Date.now()));
+    return () => window.clearTimeout(t);
+  }, [exampleWaiting, draft, ctx, onStep]);
   const [showIssues, setShowIssues] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   /** Readers vs AI: a table is open in step 2 whose AI column is not chosen yet (ReadsImport). */
@@ -355,13 +369,14 @@ export function NewComparison({
             setMasks([ex.reference]);
             setExampleFiles(true);
             setDraft({ ...EMPTY_DRAFT, type: 'segmentation', source: 'images', models: ex.models, images: 1, masks: 1 });
-            onStep('review', true);
+            // Review opens once Library lists the two models (the effect below); busy until then.
+            setExampleWaiting(Date.now());
           })
           .catch((e: Error) => {
             setError(`The example could not be added: ${e.message}`);
+            setBusy(null);
             onStep(step, true);
-          })
-          .finally(() => setBusy(null));
+          });
         return;
       }
       if (example) {
