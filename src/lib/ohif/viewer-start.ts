@@ -119,8 +119,11 @@ export class ViewerStart {
     let excused = 0;
     let total = 0;
     let seen = this.d.progress().resources;
+    let failedShown = false;
     const stalled = () => {
       end();
+      // Said once per attempt: the wait failing after "did not start" says nothing new.
+      if (failedShown) return;
       if (!this.autoReloaded) {
         this.autoReloaded = true;
         this.d.reload();
@@ -128,6 +131,7 @@ export class ViewerStart {
         return;
       }
       // Still waiting, quietly: a document that starts late is taken as ready.
+      failedShown = true;
       this.d.onPhase('failed', { diagnostics: this.d.diagnose() });
     };
     ticker = setInterval(() => {

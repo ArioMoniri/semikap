@@ -140,6 +140,32 @@ describe('ViewerStart (#190)', () => {
     expect(h.reloads).toHaveLength(1);
   });
 
+  it('"did not start" is said once, even when the wait then fails', async () => {
+    vi.useFakeTimers();
+    const h = harness();
+    h.start.begin();
+    await vi.advanceTimersByTimeAsync(2 * (ATTEMPT + 1_500));
+    expect(h.phases.at(-1)).toBe('failed');
+    // The quiet wait after "did not start" ends with an error (here: the viewer is marked unavailable).
+    h.bridge.setUnavailable(true);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(h.phases.filter((p) => p === 'failed')).toHaveLength(1);
+    expect(h.failures).toHaveLength(1);
+  });
+
+  it('a start whose files keep arriving is still given up after 10 minutes', async () => {
+    vi.useFakeTimers();
+    const h = harness();
+    h.start.begin();
+    // A file every second, for ever (a request retried in a loop): progress, but no start.
+    const drip = setInterval(() => h.doc.resources++, 1_000);
+    await vi.advanceTimersByTimeAsync(10 * 60_000 - 5_000);
+    expect(h.reloads).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(h.reloads).toHaveLength(1);
+    clearInterval(drip);
+  });
+
   it('a viewer still downloading on a slow link is not reloaded: the bound runs once its files are in', async () => {
     vi.useFakeTimers();
     const h = harness();
