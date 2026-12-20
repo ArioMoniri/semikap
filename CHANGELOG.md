@@ -6,6 +6,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- Masks not yet exported on an example or a public archive study are kept on this computer as they
+  change. After a reload or a crash the app offers "Restore your work on <study>": Restore opens the
+  study again with its masks (a model's segments still export as the model's), Discard removes the
+  copy. Exported work is not offered. The copy keeps the segment names as typed. While it waits,
+  new masks are not kept (the strip says so); it is never replaced. Settings › Files › Unsaved masks
+  shows the copy and can remove it; deleting a profile removes its copy. In the desktop app, closing
+  the window with work not exported asks first, in a dialog of the app (#152).
+
+### Changed
+
+- macOS installer: the DMG window now opens at 660 x 400 with a Tamias background, one arrow from
+  the app to Applications and a "Research use only" line, sharp on retina screens. Before, the
+  release build skipped this step on CI and the DMG opened as a plain folder.
+
 ### Fixed
 
 - A NIfTI file whose header has no orientation (sform and qform codes both 0) now opens the way FSL and nibabel read such files (the old Analyze rule: x stored right to left, centred); ITK-based tools such as Slicer read them differently. The study says "This file has no orientation. It is shown the way FSL and nibabel read it; left/right or front/back may be wrong." in the top bar (a dot on a narrow bar) and the side panels, and the converted DICOM series and the DICOM-SEG saved from it carry that note (#176).
@@ -13,6 +29,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Masks that earlier versions saved from such a file use the old orientation (RAS, origin at the first voxel) and may be mirrored against the image as it opens now; Evaluate says so and does not use one as the reference (#176).
 - Files tilted more than 40 degrees from the patient axes are stored in the same slice layout nibabel picks (`io_orientation`); positions were already exact (#176).
 - Opening a NIfTI or NRRD file converts it in the background: the page stays responsive, the top bar shows the slice being converted, and opening another study stops the conversion (#164).
+- After a reload the page no longer comes back on an empty Export step: Review opens on Open (#152).
+- Images with no value (NaN) outside the brain or body, as SPM, AFNI and skull-stripping tools write them, run again: each NaN is filled with the image's lowest value (background), so the result is that of the image filled that way, and it says how many voxels had no value (Review, Batch rows, Evaluate's summary, pre-labelling, the run details). An image with infinite values, or more than 90 % NaN, is still refused (#218).
 - After the viewer reloads (offline recovery, a restart), errors inside it are still recorded and
   explained, and the slice tools still follow the viewport made active (#220).
 - The test for the "Details closed" note prints what the layout did when the note stays too long,

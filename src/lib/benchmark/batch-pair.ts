@@ -58,6 +58,7 @@ import type { BackendInfo, Bytes, ModelManifest } from '../../types';
 import type { ModelLoad } from '../registry/library-actions';
 import type { ModelRecord } from '../state/store';
 import { logReadFailure, logRun, type RuntimeTimings } from './runtime-log';
+import { noValueWarning } from '../inference/non-finite';
 import { count } from '../ui/format';
 import { watchWorker } from '../diagnostics/crash-log';
 import { useBenchmarkStore } from '../state/benchmarkStore';
@@ -192,7 +193,7 @@ export async function inferOnImage(
   image: ScalarVolume,
   model: LoadedModel,
   log: { profileId: string; backend: BackendInfo | null; readMs: number; signal?: AbortSignal },
-): Promise<{ mask: Uint8Array; dims: [number, number, number]; spacing: [number, number, number]; elapsedMs: number; provider: string; timings: RuntimeTimings }> {
+): Promise<{ mask: Uint8Array; dims: [number, number, number]; spacing: [number, number, number]; elapsedMs: number; provider: string; timings: RuntimeTimings; noValueVoxels?: number }> {
   const noop = Comlink.proxy((_e: InferenceProgressEvent) => {});
   const at = new Date().toISOString();
   const t0 = performance.now();
@@ -204,7 +205,7 @@ export async function inferOnImage(
     const timings: RuntimeTimings = { readMs: log.readMs, ...res.timings, totalMs: log.readMs + performance.now() - t0 };
     if (log.signal?.aborted) throw new DOMException('Cancelled.', 'AbortError');
     void logRun(log.profileId, log.backend, { at, model: ref, ok: true, provider: res.provider, attempted: res.attempted, timings, voxels: voxelCount });
-    return { mask, dims, spacing, elapsedMs: res.elapsedMs, provider: res.provider, timings };
+    return { mask, dims, spacing, elapsedMs: res.elapsedMs, provider: res.provider, timings, ...(res.noValueVoxels ? { noValueVoxels: res.noValueVoxels } : {}) };
   } catch (e) {
     if (log.signal?.aborted || (e instanceof DOMException && e.name === 'AbortError')) throw e;
     void logRun(log.profileId, log.backend, {
@@ -500,6 +501,7 @@ export async function runModelPair(opts: ModelPairRun): Promise<ModelPairResult>
               // Scored under the list, as Score cases stamps it; under a mapping the record says which.
               ...labelListStamp(list),
               ...(model.mappingRecord ? { labelMapping: model.mappingRecord } : {}),
+              ...(res.noValueVoxels ? { noValueVoxels: res.noValueVoxels } : {}),
               env: { provider: res.provider, appVersion: __APP_VERSION__ },
               importId: runId,
               createdAt: new Date().toISOString(),
@@ -510,10 +512,13 @@ export async function runModelPair(opts: ModelPairRun): Promise<ModelPairResult>
         }
       }
       collected.push(...recs);
+      // The image is the same for both models: the same count (#218).
+      const noValue = rA.noValueVoxels ?? rB.noValueVoxels;
       return {
         records: recs,
         diff: { both: d.both, aOnly: d.aOnly, bOnly: d.bOnly, agreeFraction: d.agreeFraction },
         scored,
+        ...(noValue ? { warning: noValueWarning(noValue) } : {}),
       };
     };
 
