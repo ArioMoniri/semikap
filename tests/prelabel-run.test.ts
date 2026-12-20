@@ -734,12 +734,17 @@ describe('the real chest CT with no value (NaN) outside the body (#218)', () => 
     return gzipSync(Buffer.concat([head, Buffer.from(body.buffer)]));
   }
 
-  it('runs, writes the mask of the image with 0 in place of NaN, and says how many voxels on the row and in the record', async () => {
+  it('runs, writes the mask of the image filled with its lowest value, and says how many voxels on the row and in the record', async () => {
     const outside = outsideBody(chest.values, chest.dims);
     const n = outside.reduce((s, x) => s + x, 0);
+    let lowest = Infinity;
+    chest.values.forEach((x, i) => {
+      if (!outside[i] && Math.fround(x) < lowest) lowest = Math.fround(x);
+    });
+    expect(lowest).toBeLessThan(-900);
     const all: Record<string, Uint8Array> = {
       'chest_nan.nii.gz': float32Chest((x, i) => (outside[i] ? NaN : x)),
-      'chest_zero.nii.gz': float32Chest((x, i) => (outside[i] ? 0 : x)),
+      'chest_low.nii.gz': float32Chest((x, i) => (outside[i] ? lowest : x)),
     };
     const folder = memoryFolder();
     const res = await runPrelabel({ cases: prelabelCases(Object.keys(all)), read: async (c) => all[c.imageName]!, model: thresholdModel(), mapping: null, labelList: null, infer, sink: folder.sink, appVersion: 'test' });
@@ -748,12 +753,33 @@ describe('the real chest CT with no value (NaN) outside the body (#218)', () => 
       ['done', undefined],
     ]);
     const nanMask = readNodeNifti(folder.written.get('chest_nan.seg.nii.gz')!).values;
-    const zeroMask = readNodeNifti(folder.written.get('chest_zero.seg.nii.gz')!).values;
-    expect(Buffer.from(nanMask.buffer).equals(Buffer.from(zeroMask.buffer))).toBe(true);
-    // Worked out independently of the app, on the image with 0 in place of NaN.
-    const zero = { ...chest, values: Float64Array.from(chest.values, (x, i) => (outside[i] ? 0 : x)) };
-    expect([...nanMask]).toEqual([...thresholdLabels(zero, THRESHOLD)]);
+    const lowMask = readNodeNifti(folder.written.get('chest_low.seg.nii.gz')!).values;
+    expect(Buffer.from(nanMask.buffer).equals(Buffer.from(lowMask.buffer))).toBe(true);
+    // Worked out independently of the app, on the image with NaN replaced by its lowest value.
+    const low = { ...chest, values: Float64Array.from(chest.values, (x, i) => (outside[i] ? lowest : x)) };
+    expect([...nanMask]).toEqual([...thresholdLabels(low, THRESHOLD)]);
     const record = JSON.parse(text(folder.written.get(PRELABEL_FILE)!)) as PrelabelRecord;
     expect(record.cases.map((c) => c.noValueVoxels)).toEqual([n, undefined]);
+  }, 300_000);
+
+  it('an infinite value, or more than 90 % NaN, stops the case before the model is run', async () => {
+    const outside = outsideBody(chest.values, chest.dims);
+    const per = chest.dims[0] * chest.dims[1];
+    const all: Record<string, Uint8Array> = {
+      'a_inf.nii.gz': float32Chest((x, i) => (i === 20 * per + 100 ? Infinity : outside[i] ? NaN : x)),
+      'b_mostly.nii.gz': float32Chest((x, i) => (i < 4 * per ? x : NaN)),
+    };
+    let calls = 0;
+    const counted = async (inputs: InferenceInputs) => {
+      calls++;
+      return infer(inputs);
+    };
+    const folder = memoryFolder();
+    const res = await runPrelabel({ cases: prelabelCases(Object.keys(all)), read: async (c) => all[c.imageName]!, model: thresholdModel(), mapping: null, labelList: null, infer: counted, sink: folder.sink, appVersion: 'test' });
+    expect(res.entries.map((e) => [e.status, e.reason])).toEqual([
+      ['failed', 'The image has infinite values in 1 voxel, so the model did not run. Check the image file.'],
+      ['failed', `More than 90 % of the image (${(37 * per).toLocaleString('en-US')} voxels) has no value (NaN), so the model did not run. Check the image file.`],
+    ]);
+    expect(calls).toBe(0);
   }, 300_000);
 });

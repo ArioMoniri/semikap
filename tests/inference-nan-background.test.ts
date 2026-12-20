@@ -11,9 +11,9 @@
  * chest wall, stay inside. No voxel is drawn.
  *
  * Expected, worked out here from the image alone:
- *   - with a fixed normalisation (window, min-max), the mask is the mask of the same image
- *     with 0 in place of NaN, voxel for voxel, also through resampling and reorienting;
- *   - with the volume's own z-score, mean and spread are over the body only;
+ *   - with every normalisation (window, min-max, fixed z-score, the volume's own z-score with
+ *     and without clipping), on the image's own grid and resampled and reoriented, the mask is
+ *     the mask of the same image with NaN replaced by its lowest finite value, byte for byte;
  *   - the result says how many voxels had no value;
  *   - the unchanged CT gives the labels pinned by the independent numpy reference of
  *     tests/sliding-window-real-images.test.ts (parity: finite images are not changed).
@@ -63,7 +63,9 @@ const hu = Float32Array.from(chest.voxels as ArrayLike<number>);
 const outside = outsideBody(hu, chest.dims);
 const noValue = ones(outside);
 const withNaN = hu.map((x, i) => (outside[i] ? NaN : x));
-const withZero = hu.map((x, i) => (outside[i] ? 0 : x));
+/** The image's lowest finite value: what the worker fills NaN with (air, about -1000 HU, on this CT). */
+const lowest = withNaN.reduce((m, x) => (x < m ? x : m), Infinity);
+const withLowest = hu.map((x, i) => (outside[i] ? lowest : x));
 
 function model(onnxFile: string, over: Record<string, unknown>): { bytes: Uint8Array; manifest: ModelManifest } {
   const bytes = new Uint8Array(readFileSync(onnxFile));
@@ -72,7 +74,8 @@ function model(onnxFile: string, over: Record<string, unknown>): { bytes: Uint8A
 
 /** As Review › Run hands the image to the worker: in the model's orientation, then `run`. */
 async function run(voxels: Float32Array, m: { bytes: Uint8Array; manifest: ModelManifest }) {
-  const input = modelInput({ voxels, dims: chest.dims, affineRas: chest.affineRas }, m.manifest.orientation ?? 'native');
+  // The worker gets its own copy (structured clone) and may fill it in place: hand it one here too.
+  const input = modelInput({ voxels: voxels.slice(), dims: chest.dims, affineRas: chest.affineRas }, m.manifest.orientation ?? 'native');
   return exposed.api!.run(
     {
       voxels: input.voxels as InferenceInputs['voxels'],
@@ -109,18 +112,20 @@ describe('the real chest CT with NaN outside the body (#218)', () => {
     expect('noValueVoxels' in r).toBe(false);
   }, 240_000);
 
-  it('the same model on the image with NaN runs, says how many voxels, and gives the mask of the image with 0 in their place', async () => {
+  it('the same model on the image with NaN runs, says how many voxels, and gives the mask of the image filled with its lowest value', async () => {
+    expect(lowest).toBeLessThan(-900);
     const m = model(BOX3, { name: 'Box-Mean-Test', spacing: ownSpacing(), normalization: { type: 'window', level: 150, width: 100 } });
     const before = created.n;
     const nan = await run(withNaN, m);
     expect(created.n).toBe(before + 1);
-    const zero = await run(withZero, m);
+    const filled = await run(withLowest, m);
     expect(nan.noValueVoxels).toBe(noValue);
-    expect('noValueVoxels' in zero).toBe(false);
-    expect(noValueWarning(nan.noValueVoxels!)).toBe(`${noValue.toLocaleString('en-US')} voxels had no value (NaN) and were treated as background.`);
-    expect(Buffer.from(nan.mask).equals(Buffer.from(zero.mask))).toBe(true);
+    expect('noValueVoxels' in filled).toBe(false);
+    expect(noValueWarning(nan.noValueVoxels!)).toBe(
+      `${noValue.toLocaleString('en-US')} voxels had no value (NaN) and were filled with the image's lowest value, as background.`
+    );
+    expect(Buffer.from(nan.mask).equals(Buffer.from(filled.mask))).toBe(true);
     expect(ones(nan.mask)).toBeGreaterThan(0);
-    expect(nan.labelCounts).toEqual(zero.labelCounts);
   }, 240_000);
 
   it('the run details (reproducibility bundle) keep the count; a finite run has none', async () => {
@@ -141,44 +146,39 @@ describe('the real chest CT with NaN outside the body (#218)', () => {
     expect((await bundle(hu)).result).not.toHaveProperty('noValueVoxels');
   }, 240_000);
 
-  it('resampled to 1 mm and reoriented (the shipped threshold manifest): the same mask as with 0 in place of NaN', async () => {
-    const m = model(THRESHOLD, {});
-    const full = await run(hu, m);
-    // tests/sliding-window-real-images.test.ts: 108,414 voxels on the finite CT.
-    expect(full.labelCounts[1]).toBe(108_414);
-    const nan = await run(withNaN, m);
-    const zero = await run(withZero, m);
-    expect(nan.noValueVoxels).toBe(noValue);
-    expect(Buffer.from(nan.mask).equals(Buffer.from(zero.mask))).toBe(true);
+  it('the shipped threshold manifest on the finite CT: 108,414 voxels, as before', async () => {
+    // tests/sliding-window-real-images.test.ts: 108,414 voxels.
+    expect((await run(hu, model(THRESHOLD, {}))).labelCounts[1]).toBe(108_414);
   }, 240_000);
 
-  it('the volume’s own z-score: mean and spread over the body only', async () => {
-    const m = model(THRESHOLD, { name: 'ZScore-Test', orientation: 'native', spacing: ownSpacing(), normalization: { type: 'zscore_volume' } });
-    const nan = await run(withNaN, m);
-    expect(nan.noValueVoxels).toBe(noValue);
-    // Worked out here: mean and population spread of the body's HU; label 1 where the z-score is over 0.5.
-    let sum = 0;
-    let n = 0;
-    hu.forEach((x, i) => {
-      if (!outside[i]) {
-        sum += x;
-        n++;
-      }
-    });
-    const mean = sum / n;
-    let ss = 0;
-    hu.forEach((x, i) => {
-      if (!outside[i]) ss += (x - mean) ** 2;
-    });
-    const sd = Math.sqrt(ss / n);
-    const expected = Uint8Array.from(withZero, (x) => (Math.fround((Math.fround(x) - mean) / sd) > 0.5 ? 1 : 0));
-    const differ = nan.mask.reduce((d, v, i) => d + (v !== expected[i] ? 1 : 0), 0);
-    expect(differ).toBe(0);
-    expect(ones(nan.mask)).toBeGreaterThan(0);
-    // With 0 in place of NaN the air counts in the statistics, and the mask is another.
-    const zero = await run(withZero, m);
-    expect(Buffer.from(nan.mask).equals(Buffer.from(zero.mask))).toBe(false);
-  }, 240_000);
+  // Every normalisation, on the image's own grid and resampled to 1 mm and reoriented to RAS:
+  // the mask of the image with NaN is the mask of the same image with NaN replaced by its lowest value.
+  const norms = [
+    ['window 150 / 100', { type: 'window', level: 150, width: 100 }],
+    ['min-max -1000 to 1000', { type: 'minmax', min: -1000, max: 1000 }],
+    ['fixed z-score', { type: 'zscore', mean: -300, std: 500 }],
+    ['the volume’s own z-score', { type: 'zscore_volume' }],
+    ['the volume’s own z-score, clipped', { type: 'zscore_volume', clip: [-1000, 1000] }],
+  ] as const;
+  const grids = [
+    ['own grid', () => ({ orientation: 'native', spacing: ownSpacing() })],
+    ['resampled to 1 mm, RAS', () => ({ orientation: 'RAS', spacing: [1, 1, 1] })],
+  ] as const;
+  it.each(norms.flatMap(([n, norm]) => grids.map(([g, grid]) => [n, g, norm, grid] as const)))(
+    '%s, %s: the same mask as the image filled with its lowest value, byte for byte',
+    async (_n, _g, normalization, grid) => {
+      const m = model(THRESHOLD, { name: 'Fill-Test', ...grid(), normalization });
+      const nan = await run(withNaN, m);
+      const filled = await run(withLowest, m);
+      expect(nan.noValueVoxels).toBe(noValue);
+      expect(Buffer.from(nan.mask).equals(Buffer.from(filled.mask))).toBe(true);
+      // Not trivially empty or full.
+      const marked = ones(nan.mask);
+      expect(marked).toBeGreaterThan(0);
+      expect(marked).toBeLessThan(nan.mask.length);
+    },
+    240_000
+  );
 
   it.each([Infinity, -Infinity])('%s in the real image is still refused, before the model is loaded', async (bad) => {
     const m = model(THRESHOLD, {});
@@ -194,7 +194,7 @@ describe('the real chest CT with NaN outside the body (#218)', () => {
     // Only the first 4 slices keep their values (4 of 41, under 10 %).
     const img = hu.map((x, i) => (i < 4 * nx * ny ? x : NaN));
     const before = created.n;
-    await expect(run(img, m)).rejects.toThrow(mostlyNoValueMessage(37 * nx * ny, hu.length));
+    await expect(run(img, m)).rejects.toThrow(mostlyNoValueMessage(37 * nx * ny));
     expect(created.n).toBe(before);
   });
 });

@@ -491,13 +491,15 @@ describe('the real chest CT with no value (NaN) outside the body (#218)', () => 
     const vol = await readNifti(new Uint8Array(readFileSync('examples/real/chest_ct.nii.gz')));
     const outside = outsideBody(vol.voxels, vol.dims);
     const n = outside.reduce((s, v) => s + v, 0);
-    const withNaN = { ...vol, voxels: Float32Array.from(vol.voxels as ArrayLike<number>, (x, i) => (outside[i] ? NaN : x)) };
-    const withZero = { ...vol, voxels: Float32Array.from(vol.voxels as ArrayLike<number>, (x, i) => (outside[i] ? 0 : x)) };
+    // A new array per run: the worker fills its own copy in place (in this thread there is no copy).
+    const withNaN = () => ({ ...vol, voxels: Float32Array.from(vol.voxels as ArrayLike<number>, (x, i) => (outside[i] ? NaN : x)) });
+    const lowest = withNaN().voxels.reduce((a, x) => (x < a ? x : a), Infinity);
+    const withLowest = () => ({ ...vol, voxels: Float32Array.from(vol.voxels as ArrayLike<number>, (x, i) => (outside[i] ? lowest : x)) });
     const m = threshold(affineSpacing(vol.affineRas));
-    // Review's labels on the image with 0 in place of NaN are the reference.
-    const ref = maskFile('ref.nii', await reviewRun(withZero, m, null), vol);
-    expect(await reviewRun(withNaN, m, null)).toEqual(await reviewRun(withZero, m, null));
-    const out = await batchRun(imageFile('nan.nii', withNaN), m, partner(affineSpacing(vol.affineRas)), ref);
+    // Review's labels on the image with NaN replaced by its lowest value are the reference.
+    const ref = maskFile('ref.nii', await reviewRun(withLowest(), m, null), vol);
+    expect(await reviewRun(withNaN(), m, null)).toEqual(await reviewRun(withLowest(), m, null));
+    const out = await batchRun(imageFile('nan.nii', withNaN()), m, partner(affineSpacing(vol.affineRas)), ref);
     const o = out.outcomes[0]!;
     expect(o.error).toBeUndefined();
     expect(o.warning).toBe(noValueWarning(n));
@@ -505,6 +507,6 @@ describe('the real chest CT with no value (NaN) outside the body (#218)', () => 
     expect(differing(rec)).toBe(0);
     expect(rec!.noValueVoxels).toBe(n);
     // Evaluate's summary of a comparison made from these records: the case counts once, not once per model.
-    expect(noValueCasesNote(out.records)).toBe(`In 1 case the image had voxels with no value (NaN): ${n.toLocaleString('en-US')} voxels in all, treated as background.`);
+    expect(noValueCasesNote(out.records)).toBe(`In 1 case the image had voxels with no value (NaN): ${n.toLocaleString('en-US')} voxels in all, filled with the image's lowest value, as background.`);
   }, 300_000);
 });
