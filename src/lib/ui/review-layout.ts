@@ -1,9 +1,9 @@
 /**
  * Review's column layout: side panel, viewer, Details. The rule is that the
  * image always has room (issues #139 and #158): with a study open the
- * viewer's image area is at least 55 % of the Review width and never under
- * MIN_IMAGE, whatever the user opens and whatever the viewer shows beside
- * the image (its segmentation panel opens with a model result).
+ * viewer's image area is never under MIN_IMAGE wide, whatever the user opens
+ * and whatever the viewer shows beside the image (its segmentation panel
+ * opens with a model result).
  *
  * Pure functions, so the rule is unit-tested (tests/review-layout.test.ts)
  * and e2e/viewer-layout-matrix.spec.ts and e2e/review-scaling.spec.ts
@@ -15,10 +15,8 @@ import { PANEL_MAX, PANEL_MIN } from '../../components/shell/usePanelWidth';
 export const RAIL_WIDTH = 64;
 /** The Details panel (w-80). */
 export const DETAILS_WIDTH = 320;
-/** The image area a study is guaranteed, at the least. */
+/** The image area a study is guaranteed. */
 export const MIN_IMAGE = 480;
-/** The share of the Review width the image keeps. */
-const IMAGE_SHARE = 0.55;
 /**
  * What the viewer draws beside the image when both of its own panels are
  * collapsed: two 33 px strips and two 4 px handles, rounded up.
@@ -30,11 +28,6 @@ export const MIN_VIEWER = MIN_IMAGE + VIEWER_CHROME;
 const HANDLE = 1;
 /** As a drawer the side panel leaves this much of the viewer to click on. */
 const DRAWER_GUTTER = 56;
-
-/** The least image area for a Review area `width` px wide. */
-export function minImage(width: number): number {
-  return Math.max(MIN_IMAGE, Math.ceil(IMAGE_SHARE * width));
-}
 
 export interface ReviewLayout {
   /**
@@ -65,15 +58,16 @@ const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v
  * beside the image (VIEWER_CHROME with its own panels collapsed, more with
  * its segmentation panel open).
  *
- * - Where Details cannot dock beside a viewer with its panels collapsed
- *   (a window of about 950 px) both panels are drawers.
- * - Otherwise, the side panel gives way first: it is drawn narrower than
- *   chosen when the image would drop under its least width.
+ * - Under MIN_VIEWER + DETAILS_WIDTH (880 px, a window of about 940) Details
+ *   cannot dock without squeezing the image, so both panels become drawers.
+ * - Docked, the side panel gives way first: it is drawn narrower than chosen
+ *   when the image would otherwise drop under MIN_IMAGE.
  * - When even a 260 px side panel does not fit beside Details, they do not
  *   fit together (`fitsBoth` false) and the shell keeps one open.
- * - With the viewer's own panels open, Details that would squeeze the image
- *   opens over the viewer instead (and may then be open with a docked side
- *   panel); a side panel that would, too (one at a time, as drawers).
+ * - With the viewer's own segmentation panel open (#158), Details that would
+ *   squeeze the image opens over the viewer instead (and may then be open
+ *   with a docked side panel); a side panel that would, too (one at a time,
+ *   as drawers).
  */
 export function reviewLayout(
   width: number,
@@ -81,9 +75,8 @@ export function reviewLayout(
   detailsOpen: boolean,
   chrome: number = VIEWER_CHROME
 ): ReviewLayout {
-  const image = minImage(width);
-  const drawer = width < image + VIEWER_CHROME + DETAILS_WIDTH;
-  const need = image + Math.max(chrome, VIEWER_CHROME);
+  const drawer = width < MIN_VIEWER + DETAILS_WIDTH;
+  const need = MIN_IMAGE + Math.max(chrome, VIEWER_CHROME);
   const panelDrawer = drawer || width - HANDLE - PANEL_MIN < need;
   const detailsDrawer = drawer || width - DETAILS_WIDTH < need;
   const fitsBoth =

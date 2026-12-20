@@ -101,8 +101,8 @@ for (const zoom of ZOOMS) {
     for (const win of WINDOWS) {
       const css = { width: Math.round(win.width / zoom), height: Math.round(win.height / zoom) };
       const where = `${win.width}x${win.height} at ${zoom * 100} % (CSS ${css.width} px)`;
-      // Below about 950 CSS px the panels are drawers; from there up they dock.
-      const drawer = css.width < 953;
+      // Below about 940 CSS px the panels are drawers; from there up they dock.
+      const drawer = css.width < 944;
       await resized(page, css, drawer ? 'drawer' : 'docked', where);
 
       // Start from the side panel alone.
@@ -130,9 +130,8 @@ for (const zoom of ZOOMS) {
       for (const [i, [what, toggle]] of steps.entries()) {
         await toggle();
         const now = await measure(page, frame);
-        // Details asked for with the side panel open: both stay where they fit beside 55 % of
-        // the Review width for the image (#158): a window of 1533 CSS px or more.
-        if (i === 0) expect(now.panel && now.details, `${where}: both together`).toBe(css.width >= 1533);
+        // Details asked for with the side panel open: both stay where they fit (a window of 1205 CSS px or more).
+        if (i === 0) expect(now.panel && now.details, `${where}: both together`).toBe(css.width >= 1205);
         const state = `${where}: ${now.panel ? 'side panel' : ''}${now.panel && now.details ? ' + ' : ''}${now.details ? 'Details' : ''}${!now.panel && !now.details ? 'neither' : ''}`;
         expect(now.image, state).toBeGreaterThanOrEqual(MIN_IMAGE);
         seen.add(`${now.panel}/${now.details}`);
@@ -161,9 +160,8 @@ for (const zoom of ZOOMS) {
       expect(bare.image, `${where}: neither`).toBeGreaterThanOrEqual(MIN_IMAGE);
       await expect.poll(() => viewportInk(frame), { message: where }).toBeGreaterThan(2000);
     }
-    // Every combination that fits was on screen at this zoom: both together in the 1920 px window up to
-    // 125 % (1536 CSS px); at 150 % the widest window is 1280 CSS px, where they never fit together.
-    expect([...seen].sort()).toEqual(['false/false', 'false/true', 'true/false', ...(1920 / zoom >= 1533 ? ['true/true'] : [])]);
+    // All four combinations were on screen at this zoom (both together in the 1920 px window at least).
+    expect([...seen].sort()).toEqual(['false/false', 'false/true', 'true/false', 'true/true']);
     expect(errors).toEqual([]);
     await page.context().close();
   });
@@ -234,34 +232,33 @@ test('where they do not fit together the side panel narrows first, then one give
   const frame = await openCtAvm(page);
   const panelWidth = async () => Math.round((await sidePanel(page).boundingBox())!.width);
 
-  // 1920 px: both fit once the 480 px side panel is drawn at 434 (the image keeps 55 %, #158).
-  await resized(page, { width: 1920, height: 1080 }, 'docked');
+  // 1280 px: both fit once the 480 px side panel is drawn at 335.
+  await resized(page, { width: 1280, height: 720 }, 'docked');
   await expect.poll(panelWidth).toBe(480);
   await detailsButton(page).click();
   await expect(details(page)).toBeVisible();
-  await expect.poll(panelWidth).toBe(434);
+  await expect.poll(panelWidth).toBe(335);
   expect((await settledPanels(frame)).image).toBeGreaterThanOrEqual(MIN_IMAGE);
   // Details closed: the chosen width is back.
   await detailsButton(page).click();
   await expect.poll(panelWidth).toBe(480);
 
-  // The resize handle stops where the image would lose its room (1024 px: 351 px), and says so.
+  // The resize handle stops where the image would lose its room (1024 px: 399 px), and says so.
   await resized(page, { width: 1024, height: 768 }, 'docked');
-  await expect.poll(panelWidth).toBe(351);
+  await expect.poll(panelWidth).toBe(399);
   const handle = page.getByRole('separator', { name: 'Resize radiology panel' });
-  await expect(handle).toHaveAttribute('aria-valuemax', '351');
-  await expect(handle).toHaveAttribute('aria-valuenow', '351');
+  await expect(handle).toHaveAttribute('aria-valuemax', '399');
+  await expect(handle).toHaveAttribute('aria-valuenow', '399');
   await handle.focus();
   await page.keyboard.press('Shift+ArrowRight');
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
-  expect(await panelWidth()).toBe(351);
+  expect(await panelWidth()).toBe(399);
   // Wider, the handle can go to the widest a side panel is (480 px).
   await resized(page, { width: 1440, height: 900 }, 'docked');
   await expect(handle).toHaveAttribute('aria-valuemax', '480');
   expect((await settledPanels(frame)).image).toBeGreaterThanOrEqual(MIN_IMAGE);
 
-  // 1920 px with both open, then the window is made smaller: Details gives way, and says so.
-  await resized(page, { width: 1920, height: 1080 }, 'docked');
+  // 1440 px with both open, then the window is made smaller: Details gives way, and says so.
   await detailsButton(page).click();
   await expect(details(page)).toBeVisible();
   await expect(sidePanel(page)).toBeVisible();

@@ -13,10 +13,9 @@ import { settledPanels } from './fixtures/layout';
 /**
  * Issue #158: Review at 125 and 150 % display scaling, with a model result
  * on screen. A 1440 px laptop at 125 % is a 1152 x 720 window, at 150 % a
- * 960 x 600 one. Whatever is open, the image keeps at least 55 % of the
- * Review width (the window less the rail) and never less than 480 px: the
+ * 960 x 600 one. Whatever is open, the image keeps at least 480 px: the
  * side panel and Details give way or open over the viewer instead of
- * squeezing it. The viewer's toolbar buttons never lie on top of each other
+ * squeezing it, and the viewer's segmentation panel keeps its width. The viewer's toolbar buttons never lie on top of each other
  * and its layout button can be clicked.
  *
  * Real study: examples/real/chest_ct.nii.gz (examples/real/SOURCES.json);
@@ -25,7 +24,6 @@ import { settledPanels } from './fixtures/layout';
 
 test.use({ serviceWorkers: 'block' });
 
-const RAIL = 64;
 const SIZES = [
   { width: 911, height: 512 },
   { width: 960, height: 600 },
@@ -147,8 +145,7 @@ for (const theme of ['dark', 'light'] as const) {
     for (const size of SIZES) {
       await page.setViewportSize(size);
       await frames(page);
-      const review = size.width - RAIL;
-      const least = Math.max(480, Math.ceil(0.55 * review));
+      const least = 480;
       // Every combination the reader can ask for: side panel and Details each on and off.
       for (const [panel, info] of [
         [true, true],
@@ -167,6 +164,8 @@ for (const theme of ['dark', 'light'] as const) {
         else await expect(details(page), where).toBeHidden();
         const cols = await settledPanels(frame);
         expect(cols.image, `${where}: image width`).toBeGreaterThanOrEqual(least);
+        // The viewer's segmentation panel keeps the width it opened at, however often the viewer was resized.
+        expect(cols.right, `${where}: segmentation panel width`).toBeLessThanOrEqual(290);
 
         const { buttons, frameWidth } = await toolbarButtons(frame);
         expect(buttons.length, where).toBeGreaterThan(8);
