@@ -20,7 +20,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   shrinks to a strip: Details, and in the narrowest windows the side panel, open over the viewer
   instead of squeezing it, the viewer's segmentation panel keeps the width it opened at instead of
   growing after each resize, and the viewer's toolbar no longer runs under its undo and redo buttons
-  in a narrow viewer.
+  in a narrow viewer. When a result closes a panel to keep the image wide, the status bar says so,
+  and the panel opens again by itself once there is room, unless you opened or closed a panel since.
 - **Review small fixes (#157).** Keys 1 to 5 set the CT windows in the order the window menu lists
   them (5 is Brain), and the menu shows each key; on a series with no window presets (MR) the
   viewer says so. Length is a button on the toolbar. Back from MPR to one viewport, the mouse tool
