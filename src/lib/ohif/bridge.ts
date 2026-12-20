@@ -41,7 +41,7 @@ import { segDatasetToPart10 } from './dicom-seg';
 import { proxyFailure, type IdcProxyError } from '../idc/proxy-errors';
 import { watchWindow } from '../diagnostics/crash-log';
 import { OfflineAssetsError } from '../offline/assets';
-import type { ViewerStartDiagnostics } from './viewer-start';
+import type { ViewerStartDiagnostics, ViewerStartProgress } from './viewer-start';
 import { prepareLocalStudy, type LocalStudy, type LocalStudyFile } from './local-study';
 import type { ConvertModality } from './nifti-to-dicom';
 import {
@@ -224,10 +224,10 @@ export interface OhifWindowLike {
   dispatchEvent(e: Event): boolean;
   addEventListener?(type: string, listener: (e: Event) => void, capture?: boolean): void;
   removeEventListener?(type: string, listener: (e: Event) => void, capture?: boolean): void;
-  performance?: { timeOrigin: number };
+  performance?: { timeOrigin: number; getEntriesByType?(type: string): unknown[] };
   /** Paused in a background tab, as cornerstone's drawing is. */
   requestAnimationFrame?(callback: () => void): unknown;
-  document?: { visibilityState?: string; readyState?: string };
+  document?: { visibilityState?: string; readyState?: string; querySelector?(selector: string): unknown };
   focus?(): void;
   console?: { error(...args: unknown[]): void };
   PopStateEvent?: typeof PopStateEvent;
@@ -615,6 +615,9 @@ function nameSegDataset(dataset: Record<string, unknown>, label: string | undefi
 /** Where the viewer document lives (ohif/app-config.js routerBasename). */
 const OHIF_ROOT = '/ohif/';
 
+/** A wait for the viewer (Run, for one) while the viewer shows it did not start (#190). */
+export const VIEWER_DID_NOT_START = 'The viewer did not start. Press Try again in the viewer, then try once more.';
+
 /** A lazily loaded part of the viewer (webpack chunk) that could not be fetched. */
 const CHUNK_FAILED = /ChunkLoadError|Loading (CSS )?chunk \S+ failed/i;
 
@@ -934,29 +937,41 @@ export class OhifBridge {
   }
 
   /**
-   * Set by the shell while it supervises the viewer's start (OhifViewer,
-   * viewer-start.ts): from the first start until the viewer is ready,
-   * including while it shows "did not start" and waits for "Try again".
-   * The start has its own bound then, so a study asked for meanwhile waits
-   * for it and opens after a successful retry instead of timing out (#190).
+   * The viewer's start as the shell supervises it (OhifViewer,
+   * viewer-start.ts): 'starting' until the viewer is ready, 'failed' while it
+   * shows "did not start" and waits for "Try again", 'none' otherwise. While
+   * it is not 'none' the start has its own bound: a study asked for meanwhile
+   * (`queue`) waits for it and opens after a successful retry (#190). Any
+   * other wait (Run) fails at once with {@link VIEWER_DID_NOT_START} once the
+   * start failed, instead of waiting without a word.
    */
-  private startHeld = false;
+  private startState: 'none' | 'starting' | 'failed' = 'none';
 
-  holdStart(on: boolean): void {
-    this.startHeld = on;
+  setStartState(state: 'none' | 'starting' | 'failed'): void {
+    this.startState = state;
   }
 
   /**
-   * Wait until the viewer is ready. `ownClock`: this wait times out after
-   * `timeoutMs` whatever the shell's start supervision says (the supervisor's
-   * own wait); otherwise the clock only runs while no start is held.
+   * Wait until the viewer is ready.
+   *  - `ownClock`: the shell's own start wait: times out after `timeoutMs`
+   *    whatever the start state, and never fails for "did not start";
+   *  - `queue`: a study open: waits through a failed start for "Try again";
+   *  - `signal`: stop waiting (rejects) once `signal.aborted` is true.
+   * Otherwise the clock only runs while no start is supervised.
    */
-  async waitForReady(timeoutMs = 60_000, opts: { ownClock?: boolean } = {}): Promise<void> {
+  async waitForReady(
+    timeoutMs = 60_000,
+    opts: { ownClock?: boolean; queue?: boolean; signal?: { aborted: boolean } } = {}
+  ): Promise<void> {
     let t0 = Date.now();
     let checked = t0;
     while (!this.isReady()) {
+      if (opts.signal?.aborted) throw new Error('Stopped waiting for the OHIF viewer');
       if (this.unavailable) throw new OfflineAssetsError();
-      if (this.startHeld && !opts.ownClock) t0 = Date.now();
+      if (!opts.ownClock) {
+        if (this.startState === 'failed' && !opts.queue) throw new Error(VIEWER_DID_NOT_START);
+        if (this.startState !== 'none') t0 = Date.now();
+      }
       if (Date.now() - t0 > timeoutMs) throw new Error('Timed out waiting for the OHIF viewer to start');
       this.watchErrors();
       // Offline while the viewer is still starting: fail once it shows it cannot start.
@@ -965,6 +980,28 @@ export class OhifBridge {
         await this.failIfAssetsMissing(this.cannotStart(t0));
       }
       await sleep(100);
+    }
+  }
+
+  /**
+   * Is the viewer document still getting its files (#190)? Loading: the
+   * document at /ohif/ has not finished loading its scripts, or a part it
+   * loads on demand is on its way (webpack's script element is in the page
+   * until the part has arrived). Resources: how many files have arrived.
+   */
+  startProgress(): ViewerStartProgress {
+    try {
+      const w = this.getWindow();
+      if (!w) return { loading: false, resources: 0 };
+      const atViewer = (w.location?.pathname ?? '').startsWith(OHIF_ROOT);
+      const doc = w.document;
+      const loading =
+        atViewer && (doc?.readyState !== 'complete' || !!doc?.querySelector?.('script[data-webpack]'));
+      const resources = w.performance?.getEntriesByType?.('resource').length ?? 0;
+      return { loading, resources };
+    } catch {
+      // The browser's error page (another origin): nothing is arriving.
+      return { loading: false, resources: 0 };
     }
   }
 
@@ -1196,7 +1233,7 @@ export class OhifBridge {
     path: (mode: OhifMode) => string,
     opts: { mode?: OhifMode; timeoutMs?: number; seq?: number }
   ): Promise<OhifDisplaySet> {
-    await this.waitForReady();
+    await this.waitForReady(undefined, { queue: true });
     // The viewer has started: try the open. Offline it may still work from
     // the files OHIF cached while it was used online.
     if (this.unavailable) throw new OfflineAssetsError();
@@ -1227,7 +1264,7 @@ export class OhifBridge {
     // destroyed"), and OHIF jumps to the first segmented slice anyway.
     const annotated = manifest.studies.some((st) => st.series.some((x) => SHOWN_ON_IMAGES.has(String(x.Modality ?? ''))));
     const attempt = async (restart: boolean): Promise<OhifDisplaySet> => {
-      await this.waitForReady();
+      await this.waitForReady(undefined, { queue: true });
       if (this.unavailable) throw new OfflineAssetsError();
       if (restart || uids.some((u) => this.win().__tamiasStudies?.includes(u))) {
         // Earlier manifests must not be served to the fresh document.
@@ -1484,7 +1521,7 @@ export class OhifBridge {
     try {
       ds = await this.openUntilDrawn(async (restart) => {
         if (restart) {
-          await this.waitForReady();
+          await this.waitForReady(undefined, { queue: true });
           await this.restartViewer(seq);
         }
         const shown = await this.openPath(

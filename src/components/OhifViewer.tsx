@@ -107,7 +107,8 @@ export function OhifViewer({ onFilesDropped, onOpenExample, onMoreExamples, exam
   const [start] = useState(
     () =>
       new ViewerStart({
-        wait: (ms) => ohifBridge.waitForReady(ms, { ownClock: true }),
+        wait: (signal) => ohifBridge.waitForReady(Number.POSITIVE_INFINITY, { ownClock: true, signal }),
+        progress: () => ohifBridge.startProgress(),
         // A new frame, not a new src: setting the same src again is ignored while the frame
         // still waits for a document that never arrives.
         reload: () => {
@@ -119,20 +120,21 @@ export function OhifViewer({ onFilesDropped, onOpenExample, onMoreExamples, exam
         onPhase: (phase, detail) => {
           const store = useAppStore.getState();
           if (phase === 'starting') {
-            ohifBridge.holdStart(true);
+            ohifBridge.setStartState('starting');
             store.setViewerReady(false);
             store.setViewerStartFailed(false);
             setReadyDoc(0);
           } else if (phase === 'ready') {
-            ohifBridge.holdStart(false);
+            ohifBridge.setStartState('none');
             store.setViewerStartFailed(false);
             store.setViewerReady(true);
             setReadyDoc(++readyCount.current);
           } else if (phase === 'unavailable') {
-            ohifBridge.holdStart(false);
+            ohifBridge.setStartState('none');
             ohifBridge.setUnavailable(true);
           } else {
-            // Kept held: a study asked for opens once "Try again" starts the viewer.
+            // A study asked for still opens once the viewer starts; Run says it did not start.
+            ohifBridge.setStartState('failed');
             store.setViewerStartFailed(true);
             const d = detail?.diagnostics;
             const flat: Record<string, string | number | boolean> = d
@@ -161,7 +163,7 @@ export function OhifViewer({ onFilesDropped, onOpenExample, onMoreExamples, exam
   useEffect(
     () => () => {
       start.stop();
-      ohifBridge.holdStart(false);
+      ohifBridge.setStartState('none');
     },
     [start]
   );
