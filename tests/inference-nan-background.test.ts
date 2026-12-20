@@ -45,6 +45,8 @@ const { parseManifest } = await import('../src/lib/inference/manifest');
 const { modelInput } = await import('../src/lib/inference/orientation');
 const { readNifti } = await import('../src/lib/ohif/volume-readers');
 const { infiniteImageMessage, mostlyNoValueMessage, noValueWarning } = await import('../src/lib/inference/non-finite');
+const { buildReproducibilityBundle } = await import('../src/lib/export/repro');
+const { outsideBody } = await import('./fixtures/nan-background');
 
 const CHEST = 'examples/real/chest_ct.nii.gz';
 const BOX3 = 'tests/fixtures/onnx/box3_mean.onnx';
@@ -55,43 +57,10 @@ const ones = (m: Uint8Array) => m.reduce((n, v) => n + (v === 1 ? 1 : 0), 0);
 const thresholdRaw = JSON.parse(readFileSync('examples/threshold_seg.json', 'utf8')) as Record<string, unknown>;
 
 const chest = await readNifti(new Uint8Array(readFileSync(CHEST)));
-const [nx, ny, nz] = chest.dims;
+const [nx, ny] = chest.dims;
 const hu = Float32Array.from(chest.voxels as ArrayLike<number>);
 
-/** Outside the body, per slice: air (under -500 HU) reached from the slice's edge, 4-connected. */
-function outsideBody(v: Float32Array): Uint8Array {
-  const out = new Uint8Array(v.length);
-  const stack: number[] = [];
-  for (let z = 0; z < nz; z++) {
-    const base = z * nx * ny;
-    const push = (x: number, y: number) => {
-      if (x < 0 || y < 0 || x >= nx || y >= ny) return;
-      const i = base + y * nx + x;
-      if (out[i] || v[i]! >= -500) return;
-      out[i] = 1;
-      stack.push(x, y);
-    };
-    for (let x = 0; x < nx; x++) {
-      push(x, 0);
-      push(x, ny - 1);
-    }
-    for (let y = 0; y < ny; y++) {
-      push(0, y);
-      push(nx - 1, y);
-    }
-    while (stack.length) {
-      const y = stack.pop()!;
-      const x = stack.pop()!;
-      push(x + 1, y);
-      push(x - 1, y);
-      push(x, y + 1);
-      push(x, y - 1);
-    }
-  }
-  return out;
-}
-
-const outside = outsideBody(hu);
+const outside = outsideBody(hu, chest.dims);
 const noValue = ones(outside);
 const withNaN = hu.map((x, i) => (outside[i] ? NaN : x));
 const withZero = hu.map((x, i) => (outside[i] ? 0 : x));
@@ -152,6 +121,24 @@ describe('the real chest CT with NaN outside the body (#218)', () => {
     expect(Buffer.from(nan.mask).equals(Buffer.from(zero.mask))).toBe(true);
     expect(ones(nan.mask)).toBeGreaterThan(0);
     expect(nan.labelCounts).toEqual(zero.labelCounts);
+  }, 240_000);
+
+  it('the run details (reproducibility bundle) keep the count; a finite run has none', async () => {
+    const m = model(THRESHOLD, {});
+    const bundle = async (voxels: Float32Array) =>
+      buildReproducibilityBundle({
+        inputFileName: 'chest_ct.nii.gz',
+        inputBytes: new Uint8Array(readFileSync(CHEST)) as InferenceInputs['modelBytes'],
+        modelManifest: m.manifest,
+        modelBytes: m.bytes as InferenceInputs['modelBytes'],
+        result: await run(voxels, m),
+        provider: 'wasm',
+        attempted: ['wasm'],
+        startedAt: '2026-12-20T00:00:00Z',
+        appVersion: 'test',
+      });
+    expect((await bundle(withNaN)).result.noValueVoxels).toBe(noValue);
+    expect((await bundle(hu)).result).not.toHaveProperty('noValueVoxels');
   }, 240_000);
 
   it('resampled to 1 mm and reoriented (the shipped threshold manifest): the same mask as with 0 in place of NaN', async () => {

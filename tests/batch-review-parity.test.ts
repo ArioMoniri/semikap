@@ -77,6 +77,8 @@ const { writeNifti1Uint8 } = await import('../src/lib/export/nifti');
 const { runModelPair, scoringPrediction } = await import('../src/lib/benchmark/batch-pair');
 const { alignToLabelSchema } = await import('../src/lib/benchmark/label-names');
 const { scoreSegmentation } = await import('../src/lib/metrics/score');
+const { noValueWarning } = await import('../src/lib/inference/non-finite');
+const { outsideBody } = await import('./fixtures/nan-background');
 
 class FakeWorker {
   addEventListener(): void {}
@@ -482,4 +484,25 @@ describe('two models of several labels under the Brain AVM list', () => {
       'Vessel bands, model B 1.0.0: the label mapping saved for Brain AVM (CT angiography) is out of date, so it was not used. Check it in Review › Run, then try again.'
     );
   }, 900_000);
+});
+
+describe('the real chest CT with no value (NaN) outside the body (#218)', () => {
+  it('runs in the batch as in Review, with the warning on the case and the count on the record', async () => {
+    const vol = await readNifti(new Uint8Array(readFileSync('examples/real/chest_ct.nii.gz')));
+    const outside = outsideBody(vol.voxels, vol.dims);
+    const n = outside.reduce((s, v) => s + v, 0);
+    const withNaN = { ...vol, voxels: Float32Array.from(vol.voxels as ArrayLike<number>, (x, i) => (outside[i] ? NaN : x)) };
+    const withZero = { ...vol, voxels: Float32Array.from(vol.voxels as ArrayLike<number>, (x, i) => (outside[i] ? 0 : x)) };
+    const m = threshold(affineSpacing(vol.affineRas));
+    // Review's labels on the image with 0 in place of NaN are the reference.
+    const ref = maskFile('ref.nii', await reviewRun(withZero, m, null), vol);
+    expect(await reviewRun(withNaN, m, null)).toEqual(await reviewRun(withZero, m, null));
+    const out = await batchRun(imageFile('nan.nii', withNaN), m, partner(affineSpacing(vol.affineRas)), ref);
+    const o = out.outcomes[0]!;
+    expect(o.error).toBeUndefined();
+    expect(o.warning).toBe(noValueWarning(n));
+    const rec = out.records.find((r) => r.model.name === m.manifest.name);
+    expect(differing(rec)).toBe(0);
+    expect(rec!.noValueVoxels).toBe(n);
+  }, 300_000);
 });
