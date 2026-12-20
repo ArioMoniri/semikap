@@ -18,6 +18,8 @@ const h = vi.hoisted(() => ({
   sessions: 0,
   /** While set, a run waits for it inside the model. */
   gate: null as Promise<void> | null,
+  /** The session whose next run fails once. */
+  failOnce: null as string | null,
 }));
 
 vi.mock('comlink', () => ({ expose: (a: InferenceApi) => (h.api = a) }));
@@ -43,6 +45,10 @@ vi.mock('../src/lib/inference/sliding-window', () => ({
   slidingWindowInference: async (s: { id: string }, _d: Float32Array, dims: [number, number, number]) => {
     h.log.push(`run ${s.id}`);
     if (h.gate) await h.gate;
+    if (h.failOnce === s.id) {
+      h.failOnce = null;
+      throw new Error('device lost');
+    }
     if (h.swFail) throw new Error('boom');
     return { mask: new Uint8Array(dims[0] * dims[1] * dims[2]), dims, numClasses: 2, nonFiniteVoxels: 0 };
   },
@@ -54,7 +60,7 @@ vi.mock('../src/lib/inference/sliding-window', () => ({
   sequentialMembers: () => [],
 }));
 
-const { SESSION_IDLE_MS, SESSION_KEEP_MAX_BYTES } = await import('../src/workers/inference.worker');
+const { SESSION_GONE, SESSION_IDLE_MS, SESSION_KEEP_MAX_BYTES } = await import('../src/workers/inference.worker');
 
 /** A model "file" told apart by its first byte. */
 const model = (n: number, size = 1) => {
@@ -83,6 +89,7 @@ describe('inference worker: a kept session for the next run of the same model', 
     h.swFail = false;
     h.sessions = 0;
     h.gate = null;
+    h.failOnce = null;
   });
   afterEach(() => vi.useRealTimers());
 
@@ -134,15 +141,33 @@ describe('inference worker: a kept session for the next run of the same model', 
     expect(h.log).toContain('release s1');
   });
 
-  it('a run that fails releases its session; the next run loads the model again', async () => {
-    await h.api.run(inputs(model(1), reuse), () => {});
+  it('a run that fails on a fresh session releases it; the next run loads the model again', async () => {
     h.swFail = true;
     await expect(h.api.run(inputs(model(1), reuse), () => {})).rejects.toThrow('boom');
-    expect(h.log).toEqual(['create s1 model 1 auto', 'run s1', 'run s1', 'release s1']);
+    expect(h.log).toEqual(['create s1 model 1 auto', 'run s1', 'release s1']);
     h.swFail = false;
     const r = await h.api.run(inputs(model(1), reuse), () => {});
     expect(r.sessionReused).toBe(false);
     expect(h.log.slice(-2)).toEqual(['create s2 model 1 auto', 'run s2']);
+  });
+
+  it('a run that fails on a kept session (a lost GPU device) is tried once more on a fresh session', async () => {
+    await h.api.run(inputs(model(1), reuse), () => {});
+    h.failOnce = 's1';
+    const r = await h.api.run(inputs(model(1), reuse), () => {});
+    expect(h.log).toEqual(['create s1 model 1 auto', 'run s1', 'run s1', 'release s1', 'create s2 model 1 auto', 'run s2']);
+    expect(r.sessionReused).toBe(true);
+    // The fresh session is kept in its place.
+    const again = await h.api.run(inputs(model(1), reuse), () => {});
+    expect(again.sessionReused).toBe(true);
+    expect(h.log.at(-1)).toBe('run s2');
+  });
+
+  it('when the retry fails too, both sessions are released and the run fails', async () => {
+    await h.api.run(inputs(model(1), reuse), () => {});
+    h.swFail = true;
+    await expect(h.api.run(inputs(model(1), reuse), () => {})).rejects.toThrow('boom');
+    expect(h.log).toEqual(['create s1 model 1 auto', 'run s1', 'run s1', 'release s1', 'create s2 model 1 auto', 'run s2', 'release s2']);
   });
 
   it('a kept session is released after the idle period', async () => {
@@ -183,17 +208,83 @@ describe('inference worker: a kept session for the next run of the same model', 
     expect(h.log.indexOf('release s1')).toBeLessThan(h.log.indexOf('create s2 model 7 auto'));
   });
 
-  it('two runs at once never share a session', async () => {
+  it('two runs at once go one after the other, so no session is released or shared while another runs', async () => {
     await h.api.run(inputs(model(1), reuse), () => {});
     let open = () => {};
     h.gate = new Promise((r) => (open = r));
     const a = h.api.run(inputs(model(1), reuse), () => {});
-    const b = h.api.run(inputs(model(1), reuse), () => {});
-    // Both runs are inside the model before either ends.
-    await vi.waitFor(() => expect(h.log.filter((l) => l.startsWith('run'))).toHaveLength(3));
+    const b = h.api.run(inputs(model(2), reuse), () => {});
+    await vi.waitFor(() => expect(h.log.filter((l) => l.startsWith('run'))).toHaveLength(2));
+    await new Promise((r) => setTimeout(r, 20));
+    // The second run has not started: model 1's session is not released under the first run.
+    expect(h.log).toEqual(['create s1 model 1 auto', 'run s1', 'run s1']);
     open();
     const [ra, rb] = await Promise.all([a, b]);
-    expect([ra.sessionReused, rb.sessionReused].sort()).toEqual([false, true]);
-    expect(h.log.filter((l) => l.startsWith('create'))).toHaveLength(2);
+    expect([ra.sessionReused, rb.sessionReused]).toEqual([true, false]);
+    expect(h.log.slice(3)).toEqual(['release s1', 'create s2 model 2 auto', 'run s2']);
+  });
+
+  it('two models of 300 MB, two kept at most: the first is released before the second loads (512 MB in all)', async () => {
+    const two = { reuse: { sessions: 2 } };
+    const mb300 = 300 * 1024 * 1024;
+    await h.api.run(inputs(model(1, mb300), two), () => {});
+    await h.api.run(inputs(model(2, mb300), two), () => {});
+    expect(h.log).toEqual(['create s1 model 1 auto', 'run s1', 'release s1', 'create s2 model 2 auto', 'run s2']);
+  });
+
+  it('pair batch with runs longer than the idle period: the other model stays loaded while one runs', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const two = { reuse: { sessions: 2 } };
+    await h.api.run(inputs(model(1), two), () => {});
+    let open = () => {};
+    h.gate = new Promise((r) => (open = r));
+    const b = h.api.run(inputs(model(2), two), () => {});
+    await vi.waitFor(() => expect(h.log).toContain('run s2'));
+    await vi.advanceTimersByTimeAsync(SESSION_IDLE_MS * 3);
+    expect(h.log).not.toContain('release s1');
+    open();
+    h.gate = null;
+    await b;
+    const again = await h.api.run(inputs(model(1), two), () => {});
+    expect(again.sessionReused).toBe(true);
+    // With no run under way, the idle period releases both.
+    await vi.advanceTimersByTimeAsync(SESSION_IDLE_MS);
+    expect(h.log.filter((l) => l.startsWith('release')).sort()).toEqual(['release s1', 'release s2']);
+  });
+
+  it('releaseSessions during a run waits for it to end, and the running session is not kept', async () => {
+    const two = { reuse: { sessions: 2 } };
+    await h.api.run(inputs(model(1), two), () => {});
+    let open = () => {};
+    h.gate = new Promise((r) => (open = r));
+    const b = h.api.run(inputs(model(2), two), () => {});
+    await vi.waitFor(() => expect(h.log).toContain('run s2'));
+    const released = h.api.releaseSessions();
+    await released;
+    // Nothing is released while model 2 is inside its run.
+    expect(h.log.filter((l) => l.startsWith('release'))).toEqual([]);
+    open();
+    h.gate = null;
+    const rb = await b;
+    expect(rb.labelCounts).toBeDefined();
+    expect(h.log.filter((l) => l.startsWith('release')).sort()).toEqual(['release s1', 'release s2']);
+    const r = await h.api.run(inputs(model(2), two), () => {});
+    expect(r.sessionReused).toBe(false);
+  });
+
+  it('with the Library key, the worker keeps the session by key and runs without the model bytes', async () => {
+    const keyed = { ...reuse, modelKey: 'abc' };
+    await h.api.run(inputs(model(1), keyed), () => {});
+    expect(await h.api.hasSession('abc', 'auto')).toBe(true);
+    expect(await h.api.hasSession('abc', 'wasm')).toBe(false);
+    const r = await h.api.run(inputs(new Uint8Array(0), keyed), () => {});
+    expect(r.sessionReused).toBe(true);
+    expect(h.log.filter((l) => l.startsWith('create'))).toHaveLength(1);
+  });
+
+  it('a run without bytes whose session is gone fails with SESSION_GONE, loading nothing', async () => {
+    const keyed = { ...reuse, modelKey: 'abc' };
+    await expect(h.api.run(inputs(new Uint8Array(0), keyed), () => {})).rejects.toThrow(SESSION_GONE);
+    expect(h.log).toEqual([]);
   });
 });

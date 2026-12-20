@@ -43,6 +43,12 @@ export interface InferenceInputs {
   reuse?: { sessions?: number };
   /** Given back unchanged with the result, so the caller can check the result is for this run. */
   runId?: string;
+  /**
+   * With `reuse`: the model file's key, the Library's SHA-256 of it (without one the worker
+   * hashes the bytes). When the worker keeps a session for it (`hasSession`), `modelBytes`
+   * may be empty: the model is not copied to the worker again.
+   */
+  modelKey?: string;
 }
 
 export interface InferenceProgressEvent {
@@ -75,22 +81,31 @@ export interface InferenceApi {
       sessionReused?: boolean;
     }
   >;
-  /** Release every session kept for reuse (the model was removed, the profile changed, memory is short). */
+  /** Whether a session is kept for this model key and provider (the caller may then send no model bytes). */
+  hasSession(modelKey: string, preferredEP: string): Promise<boolean>;
+  /**
+   * Release every kept session (the model was removed, the profile changed, memory is short).
+   * During a run the release waits for the run to end, and that run's session is not kept.
+   */
   releaseSessions(): Promise<void>;
 }
 
-/** A kept session is released after this long without a run. */
+/** Kept sessions are released after this long without a run. */
 export const SESSION_IDLE_MS = 2 * 60 * 1000;
 /** At most this many bytes of model files stay loaded between runs; a larger model is released after its run. */
 export const SESSION_KEEP_MAX_BYTES = 512 * 1024 * 1024;
 /** At most this many models stay loaded between runs, whatever a caller asks. */
 const SESSION_KEEP_MAX = 2;
+/**
+ * The run sent no model bytes for a session that is no longer kept (released in between, or
+ * its run failed): the caller sends the run again with the bytes.
+ */
+export const SESSION_GONE = 'The kept model session is gone; send the model again.';
 
 interface KeptSession {
   key: string;
   created: CreatedSession;
   bytes: number;
-  timer: ReturnType<typeof setTimeout> | null;
 }
 
 /**
@@ -98,27 +113,67 @@ interface KeptSession {
  * load the model again. Memory stays bounded (the rule of #192 S1, which released every
  * session after its run): at most {@link SESSION_KEEP_MAX} models and
  * {@link SESSION_KEEP_MAX_BYTES} bytes; the oldest is released before another model is
- * loaded, so a model change never holds two sessions where one was asked for. A kept session
- * is released after {@link SESSION_IDLE_MS} without a run, when its run fails (a session
+ * loaded, so a model change never holds two sessions where one was asked for. Kept sessions
+ * are released after {@link SESSION_IDLE_MS} without a run, when their run fails (a session
  * whose run failed is never used again), when an ensemble runs, and on `releaseSessions()`.
- * Tensors are still disposed after every run. A session in use is taken out of the cache, so
- * two runs never share one. Terminating the worker (a cancelled run) frees everything; the
- * desktop app's native sessions too (native-backend.ts releases a gone worker's sessions).
+ *
+ * Runs in this worker go one at a time ({@link exclusive}), so no session is ever released
+ * while another is inside `run` (the WASM runtime is shared): the idle period starts only
+ * when no run is under way, and a `releaseSessions()` during a run waits for its end.
+ * Tensors are still disposed after every run. Terminating the worker (a cancelled run) frees
+ * everything; the desktop app's native sessions too (native-backend.ts releases a gone
+ * worker's sessions).
  */
 class SessionCache {
   private kept: KeptSession[] = [];
+  private inFlight = 0;
+  /** Bumped by clear(): a session taken before it is not kept after its run. */
+  private generation = 0;
+  private clearPending = false;
+  private timer: ReturnType<typeof setTimeout> | null = null;
 
-  /** The kept session for `key`, taken out of the cache for the caller's run, or null. */
-  take(key: string): KeptSession | null {
-    const i = this.kept.findIndex((k) => k.key === key);
-    if (i < 0) return null;
-    const [k] = this.kept.splice(i, 1);
-    if (k!.timer) clearTimeout(k!.timer);
-    k!.timer = null;
-    return k!;
+  /** A run starts: the idle period stops. */
+  begin(): void {
+    this.inFlight++;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
   }
 
-  /** Release the oldest kept sessions until one more of `bytes` fits within `sessions` models. */
+  /** A run ended: a release asked for during it happens now; with nothing under way the idle period starts. */
+  async end(): Promise<void> {
+    this.inFlight--;
+    if (this.inFlight > 0) return;
+    if (this.clearPending) {
+      this.clearPending = false;
+      await this.releaseKept();
+    }
+    if (this.kept.length > 0) {
+      this.timer = setTimeout(() => {
+        this.timer = null;
+        void this.clear();
+      }, SESSION_IDLE_MS);
+    }
+  }
+
+  has(key: string): boolean {
+    return this.kept.some((k) => k.key === key);
+  }
+
+  /** The kept session for `key`, taken out of the cache for the caller's run, with the generation to give back to put(). */
+  take(key: string): { kept: KeptSession; generation: number } | null {
+    const i = this.kept.findIndex((k) => k.key === key);
+    if (i < 0) return null;
+    return { kept: this.kept.splice(i, 1)[0]!, generation: this.generation };
+  }
+
+  get currentGeneration(): number {
+    return this.generation;
+  }
+
+  /**
+   * Release the oldest kept sessions until one more of `bytes` fits within `sessions` models.
+   * Called inside a run, before its session is created: runs are exclusive, so none is in use.
+   */
   async makeRoom(bytes: number, sessions: number): Promise<void> {
     const total = () => this.kept.reduce((s, k) => s + k.bytes, 0);
     while (this.kept.length > 0 && (this.kept.length >= sessions || total() + bytes > SESSION_KEEP_MAX_BYTES)) {
@@ -126,25 +181,30 @@ class SessionCache {
     }
   }
 
-  /** Keep `k` for the next run, if it fits; otherwise release it. */
-  async put(k: KeptSession, sessions: number): Promise<void> {
-    if (k.bytes > SESSION_KEEP_MAX_BYTES) return release(k.created);
+  /** Keep `k` for the next run, if it fits and no release was asked for since it was taken; otherwise release it. */
+  async put(k: KeptSession, generation: number, sessions: number): Promise<void> {
+    if (generation !== this.generation || k.bytes > SESSION_KEEP_MAX_BYTES) return release(k.created);
     await this.makeRoom(k.bytes, sessions);
-    k.timer = setTimeout(() => {
-      const i = this.kept.indexOf(k);
-      if (i >= 0) this.kept.splice(i, 1);
-      void release(k.created);
-    }, SESSION_IDLE_MS);
     this.kept.push(k);
   }
 
-  async clear(): Promise<void> {
+  /** Release every kept session now. Only inside a run (an ensemble) or with none under way. */
+  async releaseKept(): Promise<void> {
     const all = this.kept;
     this.kept = [];
-    for (const k of all) {
-      if (k.timer) clearTimeout(k.timer);
-      await release(k.created);
+    for (const k of all) await release(k.created);
+  }
+
+  /** Release every kept session: now, or when the run under way ends. */
+  async clear(): Promise<void> {
+    this.generation++;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+    if (this.inFlight > 0) {
+      this.clearPending = true;
+      return;
     }
+    await this.releaseKept();
   }
 }
 
@@ -155,130 +215,164 @@ async function release(c: CreatedSession): Promise<void> {
 
 const cache = new SessionCache();
 
-/** The kept-session key: the model file's SHA-256 and the provider asked for. */
-async function sessionKey(bytes: Bytes, ep: string): Promise<string> {
-  return `${await sha256Hex(bytes)}|${ep}`;
+let queue: Promise<unknown> = Promise.resolve();
+/** Runs one at a time, in the order asked (see SessionCache). */
+function exclusive<T>(fn: () => Promise<T>): Promise<T> {
+  const p = queue.then(fn, fn);
+  queue = p.catch(() => {});
+  return p;
+}
+
+/** The kept-session key: the caller's model key (the Library's SHA-256 of the file), else the file's SHA-256, and the provider asked for. */
+async function sessionKey(inputs: InferenceInputs, ep: string): Promise<string> {
+  return `${inputs.modelKey ?? (await sha256Hex(inputs.modelBytes))}|${ep}`;
+}
+
+/** The model's output on one session: the mask on the model grid. Every tensor is disposed before it returns. */
+async function inferOn(
+  session: Ort.InferenceSession,
+  inputs: InferenceInputs,
+  pre: ReturnType<typeof preparePreprocessing>,
+  onProgress: (e: InferenceProgressEvent) => void
+): Promise<{ mask: Bytes; dims: [number, number, number] }> {
+  if (inputs.manifest.inference.type === 'whole') {
+    const { ort } = await import('../lib/inference/ort-runtime');
+    const inputName = session.inputNames[0]!;
+    const tensor: Ort.Tensor = new ort.Tensor('float32', pre.data, [1, 1, pre.dims[2], pre.dims[1], pre.dims[0]]);
+    onProgress({ stage: 'inference', fraction: 0.5 });
+    let output: Ort.InferenceSession.OnnxValueMapType;
+    try {
+      output = await session.run({ [inputName]: tensor });
+    } finally {
+      tensor.dispose?.();
+    }
+    try {
+      const outName = session.outputNames[0]!;
+      const outTensor = output[outName]!;
+      const data = outTensor.data as Float32Array;
+      const odims = outTensor.dims;
+      if (odims.length !== 5 || odims[0] !== 1) {
+        throw new Error(`Unexpected model output dims [${odims.join(',')}]`);
+      }
+      const C = odims[1]!;
+      const Z = odims[2]!;
+      const Y = odims[3]!;
+      const X = odims[4]!;
+      // More than 256 classes is refused before any label is written (#179).
+      const out = wholeVolumeArgmax(data, C, [X, Y, Z]);
+      if (out.nonFiniteVoxels > 0) throw new Error(nonFiniteOutputMessage(out.nonFiniteVoxels));
+      return { mask: out.mask, dims: [X, Y, Z] };
+    } finally {
+      for (const t of Object.values(output)) t.dispose?.();
+    }
+  }
+  // Patch, overlap and padding as the manifest says (padding: the constant 0 when it says nothing).
+  // The sliding window disposes each patch's tensors itself.
+  const sw = await slidingWindowInference(session, pre.data, pre.dims, {
+    ...manifestWindowOptions(inputs.manifest.inference),
+    onProgress: (f) => onProgress({ stage: 'inference', fraction: f }),
+  });
+  if (sw.nonFiniteVoxels > 0) throw new Error(nonFiniteOutputMessage(sw.nonFiniteVoxels));
+  return { mask: sw.mask, dims: sw.dims };
+}
+
+async function runModel(inputs: InferenceInputs, onProgress: (e: InferenceProgressEvent) => void): Promise<RunOutput> {
+  const t0 = performance.now();
+
+  onProgress({ stage: 'preprocessing', fraction: -1 });
+  // A NaN or infinite voxel would poison the model's output around it, and the
+  // normalisation of the whole image (#172): say so before anything runs. Only a
+  // float image can hold one.
+  const v: unknown = inputs.voxels;
+  if (v instanceof Float32Array || v instanceof Float64Array) {
+    const badInput = countNonFinite(v);
+    if (badInput > 0) throw new Error(nonFiniteImageMessage(badInput));
+  }
+  const pre = preparePreprocessing(inputs.voxels, inputs.dims, inputs.spacing, inputs.manifest);
+
+  const tPre = performance.now();
+  if (inputs.manifest.ensemble) {
+    // An ensemble loads every member (up to 1 GB): no other model stays loaded beside it.
+    await cache.releaseKept();
+    onProgress({ stage: 'inference', fraction: 0, message: 'Loading the ensemble…' });
+    const ens = await runEnsemble(inputs, pre, (f) => onProgress({ stage: 'inference', fraction: f }));
+    if (ens.nonFiniteVoxels > 0) throw new Error(nonFiniteOutputMessage(ens.nonFiniteVoxels));
+    return finish(inputs, ens.mask, ens.dims, onProgress, ens.session, {
+      t0,
+      preprocessMs: tPre - t0,
+      loadMs: ens.loadMs,
+      inferStart: tPre + ens.loadMs,
+    });
+  }
+  onProgress({ stage: 'inference', fraction: 0, message: 'Loading model…' });
+  const ep = inputs.manifest.preferredEP ?? 'auto';
+  const sessions = inputs.reuse ? Math.max(1, Math.min(SESSION_KEEP_MAX, inputs.reuse.sessions ?? 1)) : 0;
+  const key = sessions > 0 ? await sessionKey(inputs, ep) : null;
+  const noBytes = inputs.modelBytes.byteLength === 0;
+
+  const fresh = async (): Promise<{ kept: KeptSession; generation: number }> => {
+    if (noBytes) throw new Error(SESSION_GONE);
+    // Another model, or the first run: the oldest kept model goes first, so memory holds no more than asked.
+    if (key) await cache.makeRoom(inputs.modelBytes.byteLength, sessions);
+    // In the desktop app the model runs in the app's own process (native ONNX Runtime)
+    // when that loads; otherwise, and in a browser, in onnxruntime-web as before.
+    const created = await createSession(inputs.modelBytes, ep, { native: true });
+    return { kept: { key: key ?? '', created, bytes: inputs.modelBytes.byteLength }, generation: cache.currentGeneration };
+  };
+
+  let got = key ? cache.take(key) : null;
+  const sessionReused = !!got;
+  got ??= await fresh();
+  let tLoad = performance.now();
+
+  // Every tensor is disposed before returning, so back-to-back runs (the Batch tool, Run on
+  // images: many cases, many models) do not pile up WebAssembly or GPU memory in this
+  // worker. The session is released too, unless the caller asked to keep it and the run
+  // went well (SessionCache).
+  let out: { mask: Bytes; dims: [number, number, number] };
+  try {
+    out = await inferOn(got.kept.created.session, inputs, pre, onProgress);
+  } catch (e) {
+    await release(got.kept.created);
+    // A kept session that fails (a lost GPU device) is never used again: the run is tried
+    // once more on a fresh session, and fails as it would have on a fresh one.
+    if (!sessionReused) throw e;
+    got = await fresh();
+    tLoad = performance.now();
+    try {
+      out = await inferOn(got.kept.created.session, inputs, pre, onProgress);
+    } catch (e2) {
+      await release(got.kept.created);
+      throw e2;
+    }
+  }
+  if (key) await cache.put(got.kept, got.generation, sessions);
+  else await release(got.kept.created);
+
+  const { provider, attempted, nativeError } = got.kept.created;
+  const result = finish(inputs, out.mask, out.dims, onProgress, { provider, attempted, ...(nativeError ? { nativeError } : {}) }, {
+    t0,
+    preprocessMs: tPre - t0,
+    loadMs: tLoad - tPre,
+    inferStart: tLoad,
+  });
+  return key ? { ...result, sessionReused } : result;
 }
 
 const api: InferenceApi = {
-  async run(inputs, onProgress) {
-    const t0 = performance.now();
-
-    onProgress({ stage: 'preprocessing', fraction: -1 });
-    // A NaN or infinite voxel would poison the model's output around it, and the
-    // normalisation of the whole image (#172): say so before anything runs. Only a
-    // float image can hold one.
-    const v: unknown = inputs.voxels;
-    if (v instanceof Float32Array || v instanceof Float64Array) {
-      const badInput = countNonFinite(v);
-      if (badInput > 0) throw new Error(nonFiniteImageMessage(badInput));
-    }
-    const pre = preparePreprocessing(
-      inputs.voxels,
-      inputs.dims,
-      inputs.spacing,
-      inputs.manifest
-    );
-
-    const tPre = performance.now();
-    if (inputs.manifest.ensemble) {
-      // An ensemble loads every member (up to 1 GB): no other model stays loaded beside it.
-      await cache.clear();
-      onProgress({ stage: 'inference', fraction: 0, message: 'Loading the ensemble…' });
-      const ens = await runEnsemble(inputs, pre, (f) => onProgress({ stage: 'inference', fraction: f }));
-      if (ens.nonFiniteVoxels > 0) throw new Error(nonFiniteOutputMessage(ens.nonFiniteVoxels));
-      return finish(inputs, ens.mask, ens.dims, onProgress, ens.session, {
-        t0,
-        preprocessMs: tPre - t0,
-        loadMs: ens.loadMs,
-        inferStart: tPre + ens.loadMs,
-      });
-    }
-    onProgress({ stage: 'inference', fraction: 0, message: 'Loading model…' });
-    const ep = inputs.manifest.preferredEP ?? 'auto';
-    const sessions = inputs.reuse ? Math.max(1, Math.min(SESSION_KEEP_MAX, inputs.reuse.sessions ?? 1)) : 0;
-    const key = sessions > 0 ? await sessionKey(inputs.modelBytes, ep) : null;
-    let kept = key ? cache.take(key) : null;
-    const sessionReused = !!kept;
-    if (!kept) {
-      // Another model, or the first run: the oldest kept model goes first, so memory holds no more than asked.
-      if (key) await cache.makeRoom(inputs.modelBytes.byteLength, sessions);
-      // In the desktop app the model runs in the app's own process (native ONNX Runtime)
-      // when that loads; otherwise, and in a browser, in onnxruntime-web as before.
-      const created = await createSession(inputs.modelBytes, ep, { native: true });
-      kept = { key: key ?? '', created, bytes: inputs.modelBytes.byteLength, timer: null };
-    }
-    const { session, provider, attempted, nativeError } = kept.created;
-    const tLoad = performance.now();
-
-    let modelMask: Bytes;
-    let modelDims: [number, number, number];
-
-    // Every tensor is disposed before returning, so back-to-back runs (the Batch tool, Run on
-    // images: many cases, many models) do not pile up WebAssembly or GPU memory in this
-    // worker. The session is released too, unless the caller asked to keep it and the run
-    // went well (SessionCache).
-    let ok = false;
-    try {
-      if (inputs.manifest.inference.type === 'whole') {
-        const { ort } = await import('../lib/inference/ort-runtime');
-        const inputName = session.inputNames[0]!;
-        const tensor: Ort.Tensor = new ort.Tensor(
-          'float32',
-          pre.data,
-          [1, 1, pre.dims[2], pre.dims[1], pre.dims[0]]
-        );
-        onProgress({ stage: 'inference', fraction: 0.5 });
-        let output: Ort.InferenceSession.OnnxValueMapType;
-        try {
-          output = await session.run({ [inputName]: tensor });
-        } finally {
-          tensor.dispose?.();
-        }
-        try {
-          const outName = session.outputNames[0]!;
-          const outTensor = output[outName]!;
-          const data = outTensor.data as Float32Array;
-          const odims = outTensor.dims;
-          if (odims.length !== 5 || odims[0] !== 1) {
-            throw new Error(`Unexpected model output dims [${odims.join(',')}]`);
-          }
-          const C = odims[1]!;
-          const Z = odims[2]!;
-          const Y = odims[3]!;
-          const X = odims[4]!;
-          // More than 256 classes is refused before any label is written (#179).
-          const out = wholeVolumeArgmax(data, C, [X, Y, Z]);
-          if (out.nonFiniteVoxels > 0) throw new Error(nonFiniteOutputMessage(out.nonFiniteVoxels));
-          modelMask = out.mask;
-          modelDims = [X, Y, Z];
-        } finally {
-          for (const t of Object.values(output)) t.dispose?.();
-        }
-      } else {
-        // Patch, overlap and padding as the manifest says (padding: the constant 0 when it says nothing).
-        // The sliding window disposes each patch's tensors itself.
-        const sw = await slidingWindowInference(session, pre.data, pre.dims, {
-          ...manifestWindowOptions(inputs.manifest.inference),
-          onProgress: (f) => onProgress({ stage: 'inference', fraction: f }),
-        });
-        if (sw.nonFiniteVoxels > 0) throw new Error(nonFiniteOutputMessage(sw.nonFiniteVoxels));
-        modelMask = sw.mask;
-        modelDims = sw.dims;
+  run(inputs, onProgress) {
+    return exclusive(async () => {
+      cache.begin();
+      try {
+        return await runModel(inputs, onProgress);
+      } finally {
+        await cache.end();
       }
-      ok = true;
-    } finally {
-      if (ok && key) await cache.put(kept, sessions);
-      else await release(kept.created);
-    }
-
-    const out = finish(inputs, modelMask, modelDims, onProgress, { provider, attempted, ...(nativeError ? { nativeError } : {}) }, {
-      t0,
-      preprocessMs: tPre - t0,
-      loadMs: tLoad - tPre,
-      inferStart: tLoad,
     });
-    return key ? { ...out, sessionReused } : out;
+  },
+
+  async hasSession(modelKey, preferredEP) {
+    return cache.has(`${modelKey}|${preferredEP}`);
   },
 
   async releaseSessions() {
