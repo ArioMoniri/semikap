@@ -27,7 +27,8 @@ import { openAddModel, openConfirmModel, type AddModelFrom } from '../lib/state/
 import { usePendingAlarms } from '../lib/monitor/usePendingAlarms';
 import { StorageNotice } from './StorageNotice';
 import { RestoreWorkNotice } from './RestoreWorkNotice';
-import { checkRestoreOffer, startWorkAutosave } from '../lib/ohif/work-restore';
+import { CloseAppDialog } from './CloseAppDialog';
+import { checkRestoreOffer, masksKeptForRestore, startWorkAutosave } from '../lib/ohif/work-restore';
 import { startDesktopCloseGuard } from '../lib/desktop/close-guard';
 import { CommandPalette } from './shell/CommandPalette';
 import { Rail } from './shell/Rail';
@@ -232,7 +233,7 @@ export function AppShell() {
     const off = registerWorkProbe(radiologyWork);
     window.addEventListener('beforeunload', askBeforeLeaving);
     // The desktop window's close button asks by the same rule.
-    const offClose = startDesktopCloseGuard();
+    const offClose = startDesktopCloseGuard({ keptForRestore: masksKeptForRestore });
     // Unsaved masks are kept on this computer as they change, and offered back after a reload.
     const offKeep = startWorkAutosave();
     void checkRestoreOffer();
@@ -618,6 +619,7 @@ export function AppShell() {
       />
       <AddModelSheet />
       {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
+      <CloseAppDialog />
       <Toaster view={nav.view} />
     </div>
   );
