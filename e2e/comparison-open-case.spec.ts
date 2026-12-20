@@ -74,7 +74,7 @@ test.describe('example comparison from real images (#155)', () => {
     await expect(page.getByRole('main', { name: 'Radiology' })).toBeVisible();
     await expect(page.getByRole('status', { name: 'Study' })).toContainText(EXAMPLE_CT.fileName, { timeout: 120_000 });
     const frame = await ohifFrame(page);
-    await expect.poll(async () => Object.keys(await segmentations(frame)).sort(), { timeout: 60_000 }).toEqual([BAND, THRESHOLD]);
+    await expect.poll(async () => Object.keys(await segmentations(frame)).sort(), { timeout: 60_000 }).toEqual([THRESHOLD, BAND]);
     const segs = await segmentations(frame);
     // The threshold model's mask is the voxels over 150 HU, counted from the file (e2e/fixtures/example-ct.ts).
     expect(segs[THRESHOLD]!.voxels).toBe(EXAMPLE_CT.model.voxels);
