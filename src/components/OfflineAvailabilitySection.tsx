@@ -58,11 +58,13 @@ export function OfflineAvailabilitySection() {
     if (state.kind !== 'ready') return;
     const lookup = cacheStorageLookup();
     if (!lookup) return;
+    // Read before anything is awaited: while it waits, the row can be laid out again
+    // ("Save everything for a demo" appearing beside it), which takes focus off the button.
+    focusStop.current = !!startRef.current && startRef.current === document.activeElement;
     const ctl = new AbortController();
     abort.current = ctl;
     setError(null);
     setWarning(storageWarning(await freeStorage(), state.remaining));
-    focusStop.current = !!startRef.current && startRef.current === document.activeElement;
     // The status bar's "Offline use" item shows the same percentage while this runs (L5).
     const show = (p: WarmProgress) => {
       setProgress(p);

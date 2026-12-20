@@ -17,6 +17,7 @@
  *      from http://127.0.0.1 since the localhost origin), and a worker would
  *      keep serving the previous version's files after an update.
  */
+import { leaveWithoutAsking } from '../state/unsaved-work';
 import { checkDesktopUpdate, isTauri } from '../desktop/updater';
 import { useNotices } from '../ui/notice-store';
 import { watchServiceWorker, type SwContainer, type SwWatch } from './sw-update';
@@ -39,7 +40,11 @@ function watchWebUpdates(): void {
       // Another tab applied an update: this page's files are gone from the cache.
       onOutOfDate: () => useNotices.setState({ outOfDate: true }),
       onError: (e) => console.warn('[TAMIAS] SW registration error:', e),
-      reload: () => window.location.reload(),
+      // After "Reload now", whose dialog said what a reload loses: the browser does not ask again.
+      reload: () => {
+        leaveWithoutAsking();
+        window.location.reload();
+      },
     });
     window.setInterval(() => void watch?.check(), WEB_CHECK_INTERVAL_MS);
   };
