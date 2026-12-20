@@ -90,6 +90,12 @@ interface AppState {
   /** True once the embedded OHIF viewer has started. */
   viewerReady: boolean;
   setViewerReady(ready: boolean): void;
+  /**
+   * A way back to the page that opened the study (a comparison's case, #155):
+   * shown beside the study name while `study` (its file name) is the one open.
+   */
+  returnTo: { href: string; label: string; study: string } | null;
+  setReturnTo(r: { href: string; label: string; study: string } | null): void;
   /** /ohif/ could not load: offline before the viewer was ever downloaded. */
   viewerUnavailable: boolean;
   setViewerUnavailable(on: boolean): void;
@@ -380,6 +386,8 @@ export const useAppStore = create<AppState>((set) => ({
 
   viewerReady: false,
   setViewerReady: (ready) => set({ viewerReady: ready }),
+  returnTo: null,
+  setReturnTo: (returnTo) => set({ returnTo }),
   viewerUnavailable: false,
   setViewerUnavailable: (on) => set({ viewerUnavailable: on }),
   viewerStartFailed: false,

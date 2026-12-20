@@ -52,6 +52,7 @@ import { EmptyState } from '../ui/EmptyState';
 import { Input } from '../ui/Input';
 import { InlineMessage, KeyValue, PageHeader, PanelHeader } from '../ui/Panel';
 import { LabelListNote } from '../LabelListNote';
+import { OpenCase } from './OpenCase';
 import { ConfirmDialog } from '../ui/Dialog';
 import { Table, THead, Td, Th, Tr } from '../ui/Table';
 import { Tabs, tabPanelProps } from '../ui/Tabs';
@@ -64,13 +65,6 @@ import { TraceEvalPanel } from '../TraceEvalPanel';
 import { SubgroupsTab } from './ComparisonSubgroups';
 import { useComparisonAnswer, usePairedComparison, type PairedComparison } from '../usePairedComparison';
 import { useLastShown, useSameItems } from '../useSteady';
-
-/**
- * Where "Open Review" goes: Review's Open step, to open the case's image from
- * this device. There is no link to one case yet, so the label says Review.
- */
-const VIEWER_HREF = '#/review/radiology/open';
-const VIEWER_TIP = "Opens Review, where you open this case's image from this device. It does not open the case itself.";
 
 /** The tabs drawn from today's Evaluate pages, for this comparison's results. */
 export interface ComparisonViews {
@@ -680,9 +674,7 @@ function CaseTable({
               </Td>
               {viewer && (
                 <Td>
-                  <a className={LINK} href={VIEWER_HREF} aria-label={`Open Review for ${r.caseId}`} title={VIEWER_TIP}>
-                    Open Review
-                  </a>
+                  <OpenCase records={paired.records} caseId={r.caseId} />
                 </Td>
               )}
             </Tr>
@@ -768,7 +760,6 @@ function CaseDetails({ caseId, paired, onClose }: { caseId: string; paired: Pair
     return records.find((r) => keyOf(r, r.case.caseId) === caseId)?.case;
   }, [records, caseId]);
   const panel = useRef<HTMLElement>(null);
-  const panelId = useId();
   // Focus moves into Details when it opens (not on Previous and Next, which keep it).
   useEffect(() => panel.current?.focus(), []);
   const facts: [ReactNode, ReactNode][] = [['Case', <span title={caseId}>{caseId}</span>]];
@@ -808,12 +799,7 @@ function CaseDetails({ caseId, paired, onClose }: { caseId: string; paired: Pair
         </CollapsibleSection>
       ))}
       <div className="space-y-0.5 p-3">
-        <a className={LINK} href={VIEWER_HREF} aria-describedby={`${panelId}-viewer`}>
-          Open Review
-        </a>
-        <p id={`${panelId}-viewer`} className="text-caption text-muted">
-          Open this case&apos;s image from this device there. A link to the case itself is not available yet.
-        </p>
+        <OpenCase records={records} caseId={caseId} variant="details" />
       </div>
     </aside>
   );

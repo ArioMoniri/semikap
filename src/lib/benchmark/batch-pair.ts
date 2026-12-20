@@ -63,6 +63,7 @@ import { watchWorker } from '../diagnostics/crash-log';
 import { useBenchmarkStore } from '../state/benchmarkStore';
 import { modelRunIdentity, modelRunInputs, type RunIdentity } from '../inference/run-inputs';
 import { maxOf } from '../stats/extent';
+import { keepCaseMasks } from './case-masks';
 
 /** A Library model loaded for a batch run (here and the catalogue's, lib/catalogue/batch.ts). */
 export interface LoadedModel {
@@ -510,6 +511,24 @@ export async function runModelPair(opts: ModelPairRun): Promise<ModelPairResult>
         }
       }
       collected.push(...recs);
+      // Kept for this session, so the comparison can open the case in Review with both masks (#155).
+      if (recs.length > 0) {
+        await keepCaseMasks(
+          recs.map((r) => r.id),
+          {
+            caseId: bc.caseId,
+            image: imgFile,
+            dims: rA.dims,
+            affineRas: vol.affineRas,
+            models: ([[rA, mA], [rB, mB]] as const).map(([res, model]) => ({
+              id: `${model.ref.name}@${model.ref.version}`,
+              name: model.name,
+              mask: res.mask,
+              names: model.mapping ? listNames(model.mapping.list) : model.manifest.output.labels,
+            })),
+          }
+        );
+      }
       return {
         records: recs,
         diff: { both: d.both, aOnly: d.aOnly, bOnly: d.bOnly, agreeFraction: d.agreeFraction },
