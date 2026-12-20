@@ -296,6 +296,8 @@ export interface OhifWindowLike {
   __tamiasRemovedSegments?: Map<string, Set<number>>;
   /** Above 0 while a bridge itself removes a segment (not a person's deletion). */
   __tamiasBridgeRemoving?: number;
+  /** Set on the viewer's window once the bridge listens to its errors; a reload of the frame starts without it. */
+  __tamiasErrorsWatched?: boolean;
   setTimeout?(callback: () => void, ms?: number): unknown;
 }
 
@@ -796,8 +798,6 @@ export class OhifBridge {
    */
   private seriesByDisplaySet = new Map<string, string>();
   private revokeUrl: (url: string) => void = (u) => URL.revokeObjectURL(u);
-  /** OHIF documents whose errors are recorded. */
-  private watched = new WeakSet<object>();
   /** Errors the OHIF document reported since the current open started. */
   private viewerErrors: string[] = [];
   /** What wrote each segmentation the bridge created, and whether a person may have edited it since. */
@@ -1128,11 +1128,14 @@ export class OhifBridge {
     let w: OhifWindowLike | null;
     try {
       w = this.getWindow();
-      if (!w?.addEventListener || this.watched.has(w)) return;
+      // Marked on the window that holds the listeners, not on the frame: a reload of the
+      // frame gives it a new window (unmarked, #220) behind the same object, while the
+      // first document, which replaces about:blank, keeps that one's window and listeners.
+      if (!w?.addEventListener || w.__tamiasErrorsWatched) return;
+      w.__tamiasErrorsWatched = true;
     } catch {
       return; // The browser's error page (another origin): nothing to watch.
     }
-    this.watched.add(w);
     // Also into the crash log (Settings, Crash reports), scrubbed.
     watchWindow(w as unknown as Window, 'viewer');
     const add = (msg: string) => {
@@ -2246,6 +2249,7 @@ export class OhifBridge {
 
   /** The last active viewport OHIF announced (it applies a change a moment before announcing it). */
   private announcedActive: string | undefined;
+  /** Viewport grid services whose active-viewport announcements are followed: a reload of the frame makes a new one (#220). */
   private activeWatched = new WeakSet<object>();
 
   /**
@@ -2264,8 +2268,10 @@ export class OhifBridge {
     }
     const w = this.win();
     const grid = s.viewportGridService;
-    if (!this.activeWatched.has(w)) {
-      this.activeWatched.add(w);
+    if (!this.activeWatched.has(grid)) {
+      this.activeWatched.add(grid);
+      // What the previous viewer document announced says nothing about this one.
+      this.announcedActive = undefined;
       const changed = grid.EVENTS?.ACTIVE_VIEWPORT_ID_CHANGED;
       if (changed) grid.subscribe(changed, (p) => (this.announcedActive = (p as { viewportId?: string } | undefined)?.viewportId));
       const layout = grid.EVENTS?.GRID_STATE_CHANGED;

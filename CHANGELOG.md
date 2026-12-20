@@ -13,6 +13,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Masks that earlier versions saved from such a file use the old orientation (RAS, origin at the first voxel) and may be mirrored against the image as it opens now; Evaluate says so and does not use one as the reference (#176).
 - Files tilted more than 40 degrees from the patient axes are stored in the same slice layout nibabel picks (`io_orientation`); positions were already exact (#176).
 - Opening a NIfTI or NRRD file converts it in the background: the page stays responsive, the top bar shows the slice being converted, and opening another study stops the conversion (#164).
+- After the viewer reloads (offline recovery, a restart), errors inside it are still recorded and
+  explained, and the slice tools still follow the viewport made active (#220).
+- The test for the "Details closed" note prints what the layout did when the note stays too long,
+  to find the cause of a rare failure in CI (#222).
 
 ## [0.19.0] — Steadier viewer start, warnings before you lose work, faster first load
 
