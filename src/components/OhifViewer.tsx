@@ -52,6 +52,7 @@ export function OhifViewer({ onFilesDropped, onOpenExample, onMoreExamples, exam
   // "Did not start" is shown instead of everything else but the offline message.
   const showStartFailed = startFailed && !unavailable;
   const tryAgainRef = useRef<HTMLButtonElement | null>(null);
+  const sectionRef = useRef<HTMLElement | null>(null);
   const [dragging, setDragging] = useState(false);
   const [loadKey, setLoadKey] = useState(0);
 
@@ -254,9 +255,16 @@ export function OhifViewer({ onFilesDropped, onOpenExample, onMoreExamples, exam
     }
   }, [markUnavailable, pushError, reload, setViewerReady]);
 
-  // "Did not start": the one thing to do next gets the focus.
+  // "Did not start": the one thing to do next gets the focus, but only from the viewer itself.
+  // The Radiology workspace stays mounted while another view is open: a start that fails there
+  // must not take the focus from what the person is doing (Settings, a dialog, a field).
   useEffect(() => {
-    if (showStartFailed) tryAgainRef.current?.focus();
+    if (!showStartFailed) return;
+    const button = tryAgainRef.current;
+    if (!button || button.getClientRects().length === 0) return;
+    const active = document.activeElement;
+    const free = !active || active === document.body || !!sectionRef.current?.contains(active);
+    if (free) button.focus();
   }, [showStartFailed]);
 
   const chooseFiles = useCallback(async () => {
@@ -266,6 +274,7 @@ export function OhifViewer({ onFilesDropped, onOpenExample, onMoreExamples, exam
 
   return (
     <section
+      ref={sectionRef}
       id="viewer"
       className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-viewer"
       aria-label="Image viewer"

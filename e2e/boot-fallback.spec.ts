@@ -23,9 +23,11 @@ let server: Server;
 let origin = '';
 let release = 0;
 let broken: 'throws' | 'missing' = 'throws';
+/** The releases whose entry chunk is broken. */
+let brokenReleases = new Set([1]);
 let entry = ''; // /assets/index-<hash>.js of the build
 
-const brokenEntry = () => entry.replace(/\.js$/, '-r1.js');
+const brokenEntry = (r = release) => entry.replace(/\.js$/, `-r${r}.js`);
 
 test.beforeAll(async ({ baseURL }) => {
   const html = await (await fetch(`${baseURL}/index.html`)).text();
@@ -36,7 +38,7 @@ test.beforeAll(async ({ baseURL }) => {
       try {
         const url = req.url ?? '/';
         const path = url.split('?')[0];
-        if (release === 1 && path === brokenEntry()) {
+        if (brokenReleases.has(release) && path === brokenEntry()) {
           if (broken === 'missing') {
             res.writeHead(404);
             res.end('Not found');
@@ -53,12 +55,12 @@ test.beforeAll(async ({ baseURL }) => {
         });
         let body = Buffer.from(await upstream.arrayBuffer());
         const isHtml = (headers['content-type'] ?? '').startsWith('text/html');
-        if (release === 1 && isHtml) {
+        if (brokenReleases.has(release) && isHtml) {
           body = Buffer.from(body.toString('utf8').replace(entry, brokenEntry()));
         }
         if (release > 0 && path === '/sw.js') {
           let text = body.toString('utf8');
-          if (release === 1) text = text.replace(`"${entry.slice(1)}"`, `"${brokenEntry().slice(1)}"`);
+          if (brokenReleases.has(release)) text = text.replace(`"${entry.slice(1)}"`, `"${brokenEntry().slice(1)}"`);
           text = text.replace(/\{url:"index\.html",revision:"[^"]*"\}/, `{url:"index.html",revision:"release-${release}"}`);
           body = Buffer.from(`${text}\n// release ${release}\n`);
         }
@@ -72,6 +74,11 @@ test.beforeAll(async ({ baseURL }) => {
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+});
+
+test.beforeEach(() => {
+  brokenReleases = new Set([1]);
+  broken = 'throws';
 });
 
 test.afterAll(async () => {
@@ -191,5 +198,85 @@ test('a newer release already waiting takes over on its own, once, when the rele
   await page.reload();
   await expect(home(page)).toBeVisible({ timeout: 60_000 });
   await expect(fallback(page)).toBeHidden();
+  await context.close();
+});
+
+test('a slow but healthy start is never replaced: the message does not come, or goes when the app mounts', async ({
+  browser,
+}) => {
+  release = 0;
+  const context = await browser.newContext({ serviceWorkers: 'block' });
+  const page = await context.newPage();
+  // The app's entry module takes long to arrive (a slow link).
+  let releaseEntry: () => void = () => undefined;
+  const arrived = new Promise<void>((resolve) => (releaseEntry = resolve));
+  await page.route(`${origin}${entry}`, async (route) => {
+    await arrived;
+    await route.continue();
+  });
+  await page.clock.install();
+  await page.goto(`${origin}/#/home`, { waitUntil: 'commit' });
+  await expect(page.locator('#boot-fallback')).toBeAttached();
+  // Longer than the bound while the entry is still downloading: not a failed start.
+  await page.clock.fastForward(31_000);
+  await page.waitForTimeout(500);
+  await expect(fallback(page)).toBeHidden();
+  // One of the app's own scripts reports a non-fatal error meanwhile; the message may show...
+  await page.evaluate(() =>
+    window.dispatchEvent(new ErrorEvent('error', { message: 'x', filename: `${location.origin}/assets/other-chunk.js` }))
+  );
+  await page.clock.fastForward(1_500);
+  await expect(fallback(page)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Reload app' })).toBeFocused();
+  // ...and goes once the app mounts: no message under the working app, focus back, flag cleared.
+  releaseEntry();
+  await expect(home(page)).toBeVisible({ timeout: 30_000 });
+  await expect(fallback(page)).toBeHidden();
+  expect(await page.evaluate(() => document.activeElement?.id ?? '')).not.toBe('boot-fallback-reload');
+  expect(await page.evaluate(() => sessionStorage.getItem('tamias.bootAutoReload'))).toBeNull();
+  // An error from someone else's script (an extension) is not the app failing.
+  await page.evaluate(() =>
+    window.dispatchEvent(new ErrorEvent('error', { message: 'x', filename: 'chrome-extension://abc/content.js' }))
+  );
+  await page.clock.fastForward(60_000);
+  await expect(fallback(page)).toBeHidden();
+  await context.close();
+});
+
+test('when the newer release is broken too, the page reloads on its own exactly once', async ({ browser }) => {
+  test.setTimeout(180_000);
+  release = 0;
+  brokenReleases = new Set([1, 2]);
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'allow' });
+  const page = await context.newPage();
+  await page.goto(`${origin}/#/home`);
+  await expect(home(page)).toBeVisible({ timeout: 30_000 });
+  await expect
+    .poll(() => page.evaluate(() => navigator.serviceWorker.ready.then(() => !!navigator.serviceWorker.controller)), { timeout: 60_000 })
+    .toBe(true);
+  release = 1;
+  await page.evaluate(() => navigator.serviceWorker.getRegistration().then((r) => r?.update()));
+  await expect
+    .poll(() => page.evaluate(() => navigator.serviceWorker.getRegistration().then((r) => !!r?.waiting)), { timeout: 60_000 })
+    .toBe(true);
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        navigator.serviceWorker.addEventListener('controllerchange', () => resolve(), { once: true });
+        void navigator.serviceWorker.getRegistration().then((r) => r?.waiting?.postMessage({ type: 'SKIP_WAITING' }));
+      })
+  );
+  // Release 2 is out, and broken as well.
+  release = 2;
+  let documents = 0;
+  page.on('request', (r) => {
+    if (r.isNavigationRequest() && r.frame() === page.mainFrame()) documents++;
+  });
+  await page.reload();
+  // Release 1 fails, release 2 takes over (one automatic reload), fails too: the message, no more reloads.
+  await expect(fallback(page)).toBeVisible({ timeout: 60_000 });
+  await page.waitForTimeout(5_000);
+  expect(documents).toBe(2);
+  expect(await page.evaluate(() => fetch('/sw.js').then((r) => r.text()))).toContain('// release 2');
   await context.close();
 });
