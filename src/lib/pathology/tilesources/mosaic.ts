@@ -13,6 +13,7 @@
 // Decoded images are kept in a least-recently-used cache.
 
 import type { SlideMetadata, TileBitmap } from '../../../types';
+import { maxOf } from '../../stats/extent';
 
 export interface RgbaImage {
   width: number;
@@ -73,7 +74,7 @@ const PARALLEL_DECODES = 6;
 export function createMosaic(levels: MosaicLevel[], opts: { cacheBytes?: number } = {}): Mosaic {
   if (levels.length === 0) throw new Error('A mosaic needs at least one level.');
   const indexed: IndexedLevel[] = levels.map((l) => {
-    const cell = Math.max(64, ...l.pieces.slice(0, 64).map((p) => Math.max(p.w, p.h)));
+    const cell = Math.max(64, maxOf(l.pieces.slice(0, 64).map((p) => Math.max(p.w, p.h))));
     return { ...l, cell, buckets: null, cols: Math.ceil(l.width / cell) + 1 };
   });
   const cache = new ImageCache(opts.cacheBytes ?? DEFAULT_CACHE_BYTES);

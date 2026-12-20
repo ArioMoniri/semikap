@@ -2,7 +2,7 @@
 import * as Comlink from 'comlink';
 import type { Bytes, ModelManifest, RunResult } from '../types';
 import { preparePreprocessing } from '../lib/inference/preprocess';
-import { resampleNearest, labelCounts } from '../lib/inference/postprocess';
+import { resampleNearest, labelCounts, wholeVolumeArgmax } from '../lib/inference/postprocess';
 import {
   manifestWindowOptions,
   preloadedMembers,
@@ -11,6 +11,7 @@ import {
   slidingWindowInference,
   type EnsembleMemberSource,
 } from '../lib/inference/sliding-window';
+import { countNonFinite, nonFiniteImageMessage, nonFiniteOutputMessage } from '../lib/inference/non-finite';
 import { createSession, type CreatedSession, type Provider } from '../lib/inference/ort';
 import type { ort as Ort } from '../lib/inference/ort-runtime';
 
@@ -60,6 +61,14 @@ const api: InferenceApi = {
     const t0 = performance.now();
 
     onProgress({ stage: 'preprocessing', fraction: -1 });
+    // A NaN or infinite voxel would poison the model's output around it, and the
+    // normalisation of the whole image (#172): say so before anything runs. Only a
+    // float image can hold one.
+    const v: unknown = inputs.voxels;
+    if (v instanceof Float32Array || v instanceof Float64Array) {
+      const badInput = countNonFinite(v);
+      if (badInput > 0) throw new Error(nonFiniteImageMessage(badInput));
+    }
     const pre = preparePreprocessing(
       inputs.voxels,
       inputs.dims,
@@ -71,6 +80,7 @@ const api: InferenceApi = {
     if (inputs.manifest.ensemble) {
       onProgress({ stage: 'inference', fraction: 0, message: 'Loading the ensemble…' });
       const ens = await runEnsemble(inputs, pre, (f) => onProgress({ stage: 'inference', fraction: f }));
+      if (ens.nonFiniteVoxels > 0) throw new Error(nonFiniteOutputMessage(ens.nonFiniteVoxels));
       return finish(inputs, ens.mask, ens.dims, onProgress, ens.session, {
         t0,
         preprocessMs: tPre - t0,
@@ -122,25 +132,10 @@ const api: InferenceApi = {
           const Z = odims[2]!;
           const Y = odims[3]!;
           const X = odims[4]!;
-          const mask = new Uint8Array(new ArrayBuffer(X * Y * Z)) as Bytes;
-          for (let z = 0; z < Z; z++) {
-            for (let y = 0; y < Y; y++) {
-              for (let x = 0; x < X; x++) {
-                let best = 0;
-                let bestVal = -Infinity;
-                const idx = z * X * Y + y * X + x;
-                for (let c = 0; c < C; c++) {
-                  const v = data[c * X * Y * Z + idx]!;
-                  if (v > bestVal) {
-                    bestVal = v;
-                    best = c;
-                  }
-                }
-                mask[idx] = best;
-              }
-            }
-          }
-          modelMask = mask;
+          // More than 256 classes is refused before any label is written (#179).
+          const out = wholeVolumeArgmax(data, C, [X, Y, Z]);
+          if (out.nonFiniteVoxels > 0) throw new Error(nonFiniteOutputMessage(out.nonFiniteVoxels));
+          modelMask = out.mask;
           modelDims = [X, Y, Z];
         } finally {
           for (const t of Object.values(output)) t.dispose?.();
@@ -152,6 +147,7 @@ const api: InferenceApi = {
           ...manifestWindowOptions(inputs.manifest.inference),
           onProgress: (f) => onProgress({ stage: 'inference', fraction: f }),
         });
+        if (sw.nonFiniteVoxels > 0) throw new Error(nonFiniteOutputMessage(sw.nonFiniteVoxels));
         modelMask = sw.mask;
         modelDims = sw.dims;
       }
@@ -232,7 +228,13 @@ async function runEnsemble(
   inputs: InferenceInputs,
   pre: ReturnType<typeof preparePreprocessing>,
   onFraction: (f: number) => void
-): Promise<{ mask: Bytes; dims: [number, number, number]; session: Pick<CreatedSession, 'provider' | 'attempted' | 'nativeError'>; loadMs: number }> {
+): Promise<{
+  mask: Bytes;
+  dims: [number, number, number];
+  nonFiniteVoxels: number;
+  session: Pick<CreatedSession, 'provider' | 'attempted' | 'nativeError'>;
+  loadMs: number;
+}> {
   const spec = inputs.manifest.ensemble!;
   const inf = inputs.manifest.inference;
   if (inf.type !== 'sliding_window') throw new Error('An ensemble runs with a sliding window.');
@@ -319,7 +321,7 @@ async function runEnsemble(
     // The provider of the ensemble as a whole (every member ran on it), and every provider tried for any member.
     const attempted = [...new Set(made.flatMap((c) => c.attempted))];
     const session = { provider: first.provider, attempted, ...(first.nativeError ? { nativeError: first.nativeError } : {}) };
-    return { mask: sw.mask, dims: sw.dims, session, loadMs };
+    return { mask: sw.mask, dims: sw.dims, nonFiniteVoxels: sw.nonFiniteVoxels, session, loadMs };
   } finally {
     await releaseAll(made);
   }

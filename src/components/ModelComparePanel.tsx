@@ -49,6 +49,7 @@ import { Term } from './ui/Term';
 import type { PairedComparison } from './usePairedComparison';
 import { RankVerdictChip } from './ui/VerdictChip';
 import { ciLabel as intervalLabel, familySize, metricInfo, pairInterval, rankChips } from '../lib/benchmark/verdict';
+import { maxOf } from '../lib/stats/extent';
 
 const SELECT =
   'mt-1 block h-7 w-full rounded-sm border border-line-control bg-raised px-2 text-body text-fg hover:border-muted';
@@ -426,9 +427,9 @@ export function DecisionSection({ records, alpha }: { records: BenchmarkRecord[]
     result && result.da.length
       ? Math.max(
           0.05,
-          ...result.da.map((p) => p.treatAll),
-          ...result.da.map((p) => p.netBenefit),
-          ...result.db.map((p) => p.netBenefit),
+          maxOf(result.da.map((p) => p.treatAll)),
+          maxOf(result.da.map((p) => p.netBenefit)),
+          maxOf(result.db.map((p) => p.netBenefit)),
         )
       : 1;
   const d = data.data;

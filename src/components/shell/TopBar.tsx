@@ -87,9 +87,13 @@ export function StudyContext() {
           title={patient}
           tabIndex={0}
           data-study-patient=""
-          className="group relative flex shrink-[10] items-baseline overflow-visible whitespace-nowrap rounded-sm text-body-sm text-muted outline-none focus-visible:ring-1 focus-visible:ring-accent"
+          className={cn(
+            'group relative flex shrink-[10] items-baseline overflow-visible whitespace-nowrap rounded-sm text-body-sm text-muted outline-none focus-visible:ring-1 focus-visible:ring-accent',
+            // A converted file has no patient ID to keep whole: the note gives way before the file name.
+            converted && 'min-w-0'
+          )}
         >
-          <span data-patient-id="" className="shrink-0">
+          <span data-patient-id="" className={converted ? 'min-w-0 truncate' : 'shrink-0'}>
             {patientPart}
           </span>
           <span className="min-w-0 truncate">&nbsp;· {studyPart}</span>

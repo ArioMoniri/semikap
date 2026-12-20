@@ -19,6 +19,7 @@
  */
 
 import type { Affine, Vec3 } from '../ohif/geometry';
+import { maxOf } from '../stats/extent';
 
 export type AxisCode = string;
 export type ModelOrientation = 'native' | AxisCode;
@@ -51,7 +52,7 @@ export function axisCodes(affineRas: Affine): AxisCode {
   // Assign the strongest component first so a near-45° axis does not steal
   // the world axis of a cleaner one.
   const order = [0, 1, 2]
-    .map((c) => ({ c, m: Math.max(...[0, 1, 2].map((r) => Math.abs(affineRas[r]![c]!))) }))
+    .map((c) => ({ c, m: maxOf([0, 1, 2].map((r) => Math.abs(affineRas[r]![c]!))) }))
     .sort((a, b) => b.m - a.m)
     .map((x) => x.c);
   const letters: string[] = [];
