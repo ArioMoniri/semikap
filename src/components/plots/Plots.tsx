@@ -305,26 +305,28 @@ export function ConfusionMatrix({ tp, fp, fn, tn }: { tp: number; fp: number; fn
 export const SCATTER_DOT_LIMIT = 2000;
 
 /**
- * Every point of a large scatter, as one path per colour. Points that land on the
- * same half pixel are drawn once: they would cover each other anyway, so the
- * picture is the same and the page stays quick with tens of thousands of records.
+ * Every point of a large scatter, as one path per colour, in the order given:
+ * the same dots as one circle each (radius 2.5, centre exactly where the circle
+ * would be), in one element, so the page stays quick with tens of thousands of
+ * records. A point off the chart (not a number) is left out, as a circle there
+ * would not show.
  */
 function scatterLayers(points: Pt[], sx: (x: number) => number, sy: (y: number) => number): { color: SeriesColor; d: string }[] {
-  const byColor = new Map<SeriesColor, { seen: Set<string>; parts: string[] }>();
+  const byColor = new Map<SeriesColor, string[]>();
   for (const p of points) {
-    const color = p.color ?? 1;
-    let layer = byColor.get(color);
-    if (!layer) byColor.set(color, (layer = { seen: new Set(), parts: [] }));
-    const x = Math.round(sx(p.x) * 2) / 2;
-    const y = Math.round(sy(p.y) * 2) / 2;
+    const x = sx(p.x);
+    const y = sy(p.y);
     if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
-    const key = `${x},${y}`;
-    if (layer.seen.has(key)) continue;
-    layer.seen.add(key);
-    layer.parts.push(`M${x - 2.5},${y}a2.5,2.5 0 1,0 5,0a2.5,2.5 0 1,0 -5,0`);
+    const color = p.color ?? 1;
+    let parts = byColor.get(color);
+    if (!parts) byColor.set(color, (parts = []));
+    parts.push(`M${x},${y}${DOT}`);
   }
-  return [...byColor].map(([color, l]) => ({ color, d: l.parts.join('') }));
+  return [...byColor].map(([color, parts]) => ({ color, d: parts.join('') }));
 }
+
+/** A dot of radius 2.5 around the current point (the next dot starts with its own absolute move). */
+const DOT = 'm-2.5,0a2.5,2.5 0 1,0 5,0a2.5,2.5 0 1,0 -5,0';
 
 /** Scatter with optional horizontal reference lines (Bland-Altman bias/LoA). */
 export function Scatter({
