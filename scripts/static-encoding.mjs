@@ -12,10 +12,25 @@
  *
  * The service worker never lists the copies: its precache globs match the
  * original extensions only, and it is generated before they are written.
+ *
+ * Which copies are current is told by content, not by file times: the build
+ * writes MANIFEST (each compressed file's size and SHA-256 when its copies
+ * were made), and the server sends a copy only while its file still has that
+ * size and hash. Copying dist/ in a way that resets times (a CI artifact,
+ * `cp -r`) keeps the copies in use; a file edited after the build does not.
  */
 
+/** Written at the root of the folder by precompressDir. */
+export const MANIFEST = 'precompressed.json';
+const MANIFEST_SCHEMA = 'tamias.precompressed.v1';
+
+const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
+const relKey = (root, path) => relative(root, path).split(sep).join('/');
+
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { readdir, readFile, stat, writeFile } from 'node:fs/promises';
-import { extname, join } from 'node:path';
+import { extname, join, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { brotliCompress, constants as zlib, gzip } from 'node:zlib';
 
@@ -139,6 +154,8 @@ export async function precompressDir(dir, { concurrency = 8 } = {}) {
   const files = [];
   for await (const path of filesUnder(dir)) if (isCompressible(path)) files.push(path);
   const totals = { files: 0, bytes: 0, br: 0, gzip: 0 };
+  /** For MANIFEST: the files that got a copy, as they were when it was made. */
+  const made = {};
   let next = 0;
   const worker = async () => {
     while (next < files.length) {
@@ -148,15 +165,46 @@ export async function precompressDir(dir, { concurrency = 8 } = {}) {
       const bytes = await readFile(path);
       totals.files++;
       totals.bytes += size;
+      let kept = false;
       for (const { name, suffix } of ENCODINGS) {
         const out = await compress(name, bytes);
         if (out.length <= size * (1 - MIN_SAVING)) {
           await writeFile(path + suffix, out);
           totals[name] += out.length;
+          kept = true;
         } else totals[name] += size;
       }
+      if (kept) made[relKey(dir, path)] = { size, sha256: sha256(bytes) };
     }
   };
   await Promise.all(Array.from({ length: concurrency }, worker));
+  const sorted = Object.fromEntries(Object.keys(made).sort().map((k) => [k, made[k]]));
+  await writeFile(join(dir, MANIFEST), JSON.stringify({ schema: MANIFEST_SCHEMA, files: sorted }));
   return totals;
+}
+
+/**
+ * For the server: whether the copies beside a file of `root` are current,
+ * that is, the file still has the size and SHA-256 MANIFEST recorded. The
+ * hash is worked out once per file (again only if its size or time changes).
+ * Without a MANIFEST no copy is sent.
+ */
+export function copyChecker(root) {
+  let files = {};
+  try {
+    const m = JSON.parse(readFileSync(join(root, MANIFEST), 'utf8'));
+    if (m?.schema === MANIFEST_SCHEMA && m.files && typeof m.files === 'object') files = m.files;
+  } catch {
+    // no manifest: no copies
+  }
+  const known = new Map();
+  return async function copiesCurrent(path, fileStat) {
+    const want = files[relKey(root, path)];
+    if (!want || want.size !== fileStat.size) return false;
+    const seen = known.get(path);
+    if (seen && seen.size === fileStat.size && seen.mtimeMs === fileStat.mtimeMs) return seen.hash === want.sha256;
+    const hash = sha256(await readFile(path));
+    known.set(path, { size: fileStat.size, mtimeMs: fileStat.mtimeMs, hash });
+    return hash === want.sha256;
+  };
 }

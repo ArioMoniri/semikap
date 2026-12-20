@@ -26,7 +26,7 @@ import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ENCODINGS, isCompressible, parseRange, pickEncoding } from './static-encoding.mjs';
+import { ENCODINGS, copyChecker, isCompressible, parseRange, pickEncoding } from './static-encoding.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = resolve(__filename, '..');
@@ -70,15 +70,19 @@ function setBaseHeaders(res) {
   res.setHeader('Permissions-Policy', 'interest-cohort=()');
 }
 
-/** The precompressed copies beside a file that are not older than it: [{ name, path, size }]. */
-async function variantsOf(filePath, sourceMtimeMs) {
+/** Whether a file's .br/.gz copies were made from its current content (the build's manifest). */
+const copiesCurrent = copyChecker(ROOT);
+
+/** The precompressed copies beside a file, if they are current: [{ name, path, size }]. */
+async function variantsOf(filePath, fileStat) {
   if (!isCompressible(filePath)) return [];
+  // A file changed after the build: its copies are out of date.
+  if (!(await copiesCurrent(filePath, fileStat))) return [];
   const out = [];
   for (const { name, suffix } of ENCODINGS) {
     try {
       const s = await stat(filePath + suffix);
-      // A copy older than its file is out of date (the file changed after the build).
-      if (s.isFile() && s.mtimeMs >= sourceMtimeMs) out.push({ name, path: filePath + suffix, size: s.size });
+      if (s.isFile()) out.push({ name, path: filePath + suffix, size: s.size });
     } catch {
       // no copy for this encoding
     }
@@ -108,7 +112,7 @@ async function tryServe(filePath, req, res) {
     } else if (ext === '.html' || ext === '.webmanifest') {
       res.setHeader('Cache-Control', 'no-cache');
     }
-    const variants = await variantsOf(filePath, s.mtimeMs);
+    const variants = await variantsOf(filePath, s);
     if (variants.length) res.setHeader('Vary', 'Accept-Encoding');
     // A range is of the file itself, never of a compressed copy. A Range
     // header it cannot use (several ranges, another unit) is ignored: the

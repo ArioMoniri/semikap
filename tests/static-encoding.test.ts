@@ -8,7 +8,7 @@
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -96,6 +96,11 @@ describe('precompressDir', () => {
     expect(brotliDecompressSync(readFileSync(`${js}.br`)).toString()).toBe(text);
     expect(gunzipSync(readFileSync(`${js}.gz`)).toString()).toBe(text);
     expect(existsSync(join(root, 'index.html.br'))).toBe(true);
+    // The manifest the server checks copies against: content, not file times.
+    const manifest = JSON.parse(readFileSync(join(root, 'precompressed.json'), 'utf8'));
+    expect(manifest.schema).toBe('tamias.precompressed.v1');
+    expect(manifest.files['assets/app-abc.js']).toEqual({ size: Buffer.byteLength(text), sha256: createHash('sha256').update(text).digest('hex') });
+    expect(Object.keys(manifest.files).sort()).toEqual(['assets/app-abc.js', 'index.html']);
     for (const left of ['tiny-abc.js', 'app-abc.js.map', 'chest_ct.nii-abc.gz', 'logo-abc.png']) {
       expect(existsSync(join(root, 'assets', `${left}.br`)), left).toBe(false);
       expect(existsSync(join(root, 'assets', `${left}.gz`)), left).toBe(false);
@@ -127,12 +132,18 @@ describe('scripts/serve.mjs', () => {
   let root = '';
   beforeAll(async () => {
     root = makeDist();
-    // A copy older than its file (the file changed after the build): never sent.
+    // A file changed after the build: its copies are out of date, never sent.
     writeFileSync(join(root, 'assets', 'stale-abc.js'), text);
+    // A file only copied after the build (an artifact download, `cp -r`): newer
+    // than its copies, the same bytes: its copies are still sent.
+    writeFileSync(join(root, 'assets', 'copied-abc.js'), text);
+    // An edit that keeps the size: still caught.
+    writeFileSync(join(root, 'assets', 'same-size-abc.js'), text);
     await precompressDir(root);
-    writeFileSync(join(root, 'assets', 'stale-abc.js'), text.toUpperCase());
     const later = new Date(Date.now() + 60_000);
-    utimesSync(join(root, 'assets', 'stale-abc.js'), later, later);
+    writeFileSync(join(root, 'assets', 'stale-abc.js'), text.toUpperCase());
+    writeFileSync(join(root, 'assets', 'same-size-abc.js'), text.replace('scan', 'SCAN'));
+    for (const f of ['stale-abc.js', 'copied-abc.js', 'same-size-abc.js']) utimesSync(join(root, 'assets', f), later, later);
     server = spawn(process.execPath, ['scripts/serve.mjs'], {
       env: { ...process.env, TAMIAS_DIST: root, HOST: '127.0.0.1', PORT: String(20000 + Math.floor(Math.random() * 20000)) },
       stdio: ['ignore', 'pipe', 'inherit'],
@@ -212,10 +223,20 @@ describe('scripts/serve.mjs', () => {
     expect(security(png.headers)).toEqual(SECURITY);
   });
 
-  it('sends the file itself when its copy is older than it', async () => {
+  it('sends the file itself when it changed after its copies were written', async () => {
     const r = await get(port, '/assets/stale-abc.js', { 'accept-encoding': 'br, gzip' });
     expect(r.headers['content-encoding']).toBeUndefined();
     expect(r.body.toString()).toBe(text.toUpperCase());
+    const same = await get(port, '/assets/same-size-abc.js', { 'accept-encoding': 'br, gzip' });
+    expect(same.headers['content-encoding']).toBeUndefined();
+    expect(same.body.toString()).toBe(text.replace('scan', 'SCAN'));
+  });
+
+  it('still sends the copies of a file only copied after the build (times reset)', async () => {
+    for (const [accept, encoding] of [['br', 'br'], ['gzip', 'gzip']] as const) {
+      const r = await get(port, '/assets/copied-abc.js', { 'accept-encoding': accept });
+      expect(r.headers['content-encoding'], accept).toBe(encoding);
+    }
   });
 
   it('still compresses when the Range header is one it does not use', async () => {
