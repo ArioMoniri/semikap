@@ -3412,6 +3412,17 @@ export class OhifBridge {
     return this.provenance.origins(segmentationId, indices, current);
   }
 
+  /**
+   * Put back where each segment of a restored segmentation came from (#152):
+   * `origins` as {@link segmentOrigins} gave them when the masks were kept,
+   * `labels` the label volume written with {@link writeLabelmap}. A model's
+   * untouched segment exports as AUTOMATIC again; a person's change after
+   * the restore makes it SEMIAUTOMATIC.
+   */
+  restoreProvenance(segmentationId: string, origins: ReadonlyMap<number, SegmentOrigin>, labels: ArrayLike<number>): void {
+    this.provenance.recordRestored(segmentationId, origins, labels);
+  }
+
   private displaySetForSegmentation(seg: OhifSegmentation): OhifDisplaySet | null {
     const ref = seg.representationData.Labelmap?.referencedImageIds?.[0];
     if (!ref) return null;

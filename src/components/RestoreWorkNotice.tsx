@@ -8,12 +8,27 @@ import { toast } from './ui/Toast';
  * computer (lib/ohif/work-restore.ts). One strip above the status bar offers
  * them back. Restore opens the study again and puts the masks back;
  * Discard removes the kept copy. The study's name is shown on screen only.
+ * When the open study's masks cannot be kept (the device refused, or an
+ * earlier copy waits to be restored), the strip says so.
  */
 export function RestoreWorkNotice({ onShowStudy }: { onShowStudy(): void }) {
   const offer = useRestoreOffer((s) => s.offer);
   const busy = useRestoreOffer((s) => s.busy);
   const error = useRestoreOffer((s) => s.error);
-  if (!offer) return null;
+  const note = useRestoreOffer((s) => s.note);
+  if (!offer) {
+    if (!note) return null;
+    return (
+      <div
+        role="status"
+        data-notice="keep-work"
+        className="flex shrink-0 items-center gap-2 border-t border-warning/40 bg-warning/10 px-3 py-1.5 text-body-sm text-fg forced-colors:border-[color:CanvasText]"
+      >
+        <History aria-hidden="true" className="h-4 w-4 shrink-0 text-warning" />
+        <span className="min-w-0 flex-1">{note}</span>
+      </div>
+    );
+  }
   const n = offer.segmentations.length;
   const restore = async () => {
     onShowStudy();
@@ -37,6 +52,11 @@ export function RestoreWorkNotice({ onShowStudy }: { onShowStudy(): void }) {
         <span className="text-muted">
           {n === 1 ? '1 mask was' : `${n} masks were`} not exported when the page closed. {n === 1 ? 'It was' : 'They were'} kept on this computer.
         </span>
+        {note && (
+          <span role="status" className="block">
+            {note}
+          </span>
+        )}
         {error && (
           <span role="alert" className="block text-danger">
             Could not restore: {error}

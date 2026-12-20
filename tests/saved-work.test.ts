@@ -12,6 +12,7 @@ import {
   type WorkToKeep,
 } from '../src/lib/state/saved-work';
 import { readNifti } from '../src/lib/ohif/volume-readers';
+import { applySegmentOrigins, SegmentProvenance } from '../src/lib/ohif/seg-provenance';
 import type { Vec3 } from '../src/lib/ohif/geometry';
 
 /*
@@ -342,6 +343,46 @@ describe('masks kept on the device (#152)', () => {
     // Same size: still listed, but its voxels are not given back.
     expect((await savedWork('local', { root }))?.segmentations[0]?.stored).toBe(bytes.length);
     await expect(savedLabels('local', seg, { root })).rejects.toThrow('The kept copy could not be read.');
+  });
+
+  it("Restore puts back where each segment came from: a model's untouched segment exports AUTOMATIC, an edit after it SEMIAUTOMATIC", async () => {
+    const root = memoryDirectory('tamias-unsaved-work');
+    const model = { name: 'TotalSegmentator', version: '2.4.0' };
+    // In the viewer: a model wrote the mask, then a person took one voxel out of segment 2.
+    const viewer = new SegmentProvenance();
+    viewer.recordWrite('s1', model, mask, [1, 2]);
+    viewer.markModified('s1');
+    const drawn = new Uint8Array(mask);
+    drawn[drawn.indexOf(2)] = 0;
+    const origins = viewer.origins('s1', [1, 2], drawn);
+    expect(origins.get(1)?.type).toBe('AUTOMATIC');
+    expect(origins.get(2)?.type).toBe('SEMIAUTOMATIC');
+    const segs = work().segmentations;
+    await keepWork('local', work({ segmentations: [{ ...segs[0]!, labels: drawn, origins: [...origins].map(([index, origin]) => ({ index, origin })) }] }), { root });
+
+    // After a reload: the mask is written into a new segmentation and its origins put back.
+    const saved = (await savedWork('local', { root }))!;
+    const seg = saved.segmentations[0]!;
+    const labels = await savedLabels('local', seg, { root });
+    const restored = new SegmentProvenance();
+    restored.recordRestored('r1', new Map(seg.origins!.map((o) => [o.index, o.origin])), labels);
+    restored.markModified('r1'); // the viewer reports the write as a change
+    const exported = (current: ArrayLike<number>) => {
+      const dataset = { SegmentSequence: [{ SegmentNumber: '1' }, { SegmentNumber: '2' }] };
+      applySegmentOrigins(dataset, restored.origins('r1', [1, 2], current));
+      return dataset.SegmentSequence as Record<string, unknown>[];
+    };
+    const [one, two] = exported(labels);
+    expect(one!.SegmentAlgorithmType).toBe('AUTOMATIC');
+    expect(one!.SegmentAlgorithmName).toBe('TotalSegmentator 2.4.0');
+    expect(two!.SegmentAlgorithmType).toBe('SEMIAUTOMATIC');
+    // A person changes segment 1 after the restore: it is SEMIAUTOMATIC from then on, the model still named.
+    const edited = new Uint8Array(labels);
+    edited[edited.indexOf(1)] = 0;
+    const [oneAfter, twoAfter] = exported(edited);
+    expect(oneAfter!.SegmentAlgorithmType).toBe('SEMIAUTOMATIC');
+    expect(oneAfter!.SegmentAlgorithmName).toBe('TotalSegmentator 2.4.0');
+    expect(twoAfter!.SegmentAlgorithmType).toBe('SEMIAUTOMATIC');
   });
 
   it('gives the same key for the same study, another for another', async () => {
