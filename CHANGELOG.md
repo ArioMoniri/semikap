@@ -6,6 +6,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.19.0] — Steadier viewer start, warnings before you lose work, faster first load
+
+This release fixes the problems found by the radiologist usage simulation and the reviews of
+0.18.0: the viewer no longer hangs on "Starting viewer…", the app asks before a reload throws away
+unsaved masks, the public archive adds a SEG to the open CT, Review works at 125-150 % display
+scaling, and Home opens without loading the viewer. TAMIAS is a research tool, not a medical
+device.
+
+### Before you update
+
+- **From 0.18.0 or 0.17.0:** nothing to do. Your profiles, models and results stay.
+- **From 0.16.x:** follow "Before you update" in the 0.18.0 notes (export your results from 0.16.2
+  first).
+- Installs from `.deb`, `.rpm` or `.msi` do not update themselves: download the new installer.
+- **Self-hosting:** the bundled server now sends compressed files. Rebuild with `npm run build`
+  and restart the server; `docs/DEPLOY.md` lists the headers to keep behind a proxy.
+
+### Known limits
+
+- A float image with NaN values (for example NaN outside the brain in a skull-stripped MR) is
+  refused before the run, with a message. Running it with a warning is planned (#218).
+- After a reload, unsaved masks are not restored; the app now asks before you leave (#152).
+- Review keeps the image at least 480 px wide; the 55 % share asked for in #158 is not applied.
 ### Added
 
 - Reloading or closing the tab with masks (drawn by hand or by a model), measurements, or a slide's
@@ -24,9 +47,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - A workspace whose code cannot be loaded (an out-of-date tab) says so in its own area, with Reload; the other workspaces and an open study stay. A workspace that takes a moment to load says "Loading …" (#160).
 - With the browser's Data Saver on, Settings › Storage says when the viewer is saved for offline use: with Make available offline, or the first time Review is opened online (#160).
 - The bundled server answers a malformed address with 400 instead of stopping (#163).
-- The Labels in this set end-to-end tests no longer lose a click now and then on a busy machine: they
-  wait for More analysis (and the section itself) to finish opening before clicking inside it.
-
 - **Review at 125-150 % display scaling (#158).** With a model result on screen the image no longer
   shrinks to a strip: Details, and in the narrowest windows the side panel, open over the viewer
   instead of squeezing it, the viewer's segmentation panel keeps the width it opened at instead of
