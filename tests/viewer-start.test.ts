@@ -167,15 +167,17 @@ describe('ViewerStart (#190)', () => {
 
   it('a later start (the next study reloads the viewer) gets its own automatic reload', async () => {
     vi.useFakeTimers();
-    const h = harness({ startsOnLoad: (n) => n === 1 || n === 2 });
+    // The first document hangs and the automatic reload starts the viewer.
+    const h = harness({ startsOnLoad: (n) => n === 2 || n === 3 });
     h.start.begin();
-    await vi.advanceTimersByTimeAsync(500);
-    expect(h.phases).toEqual(['starting', 'ready']);
+    await vi.advanceTimersByTimeAsync(ATTEMPT + 1_500);
+    expect(h.phases).toEqual(['starting', 'starting', 'ready']);
+    expect(h.reloads).toHaveLength(1);
     // The viewer restarts for another study and this document hangs: one automatic reload again.
     h.doc.ready = false;
     h.start.begin();
     await vi.advanceTimersByTimeAsync(ATTEMPT + 1_500);
-    expect(h.reloads).toHaveLength(1);
+    expect(h.reloads).toHaveLength(2);
     expect(h.phases.at(-1)).toBe('ready');
   });
 
