@@ -175,6 +175,7 @@ jobs:
         id: dmgshot
         if: matrix.target == 'aarch64-apple-darwin'
         continue-on-error: true
+        timeout-minutes: 5
         shell: bash
         env:
           TARGET: ${{ matrix.target }}

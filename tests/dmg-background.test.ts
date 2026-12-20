@@ -104,6 +104,50 @@ function tiffPages(buf: Buffer) {
   return pages;
 }
 
+/**
+ * The steps of a workflow's jobs, read line by line (no YAML library is a dependency): each
+ * step's own scalar keys and its env map, comments dropped.
+ */
+function workflowSteps(file: string) {
+  const lines = readFileSync(join(root, '.github', 'workflows', file), 'utf8').split('\n');
+  const steps: { keys: Record<string, string>; env: Record<string, string> }[] = [];
+  let step: (typeof steps)[number] | null = null;
+  let indent = -1;
+  let inEnv = false;
+  for (const raw of lines) {
+    const line = raw.replace(/\s+#.*$/, '');
+    if (!line.trim() || line.trim().startsWith('#')) continue;
+    const pad = line.length - line.trimStart().length;
+    const dash = /^(\s*)- (\w[\w-]*):\s*(.*)$/.exec(line);
+    if (
+      dash &&
+      (indent < 0 || dash[1].length === indent) &&
+      /^(name|uses|run|if|id)$/.test(dash[2])
+    ) {
+      indent = dash[1].length;
+      step = { keys: { [dash[2]]: dash[3] }, env: {} };
+      steps.push(step);
+      inEnv = false;
+      continue;
+    }
+    if (!step) continue;
+    if (pad <= indent) {
+      step = null;
+      continue;
+    }
+    const kv = /^\s*([\w-]+):\s*(.*)$/.exec(line);
+    if (pad === indent + 2 && kv) {
+      inEnv = kv[1] === 'env';
+      if (!inEnv) step.keys[kv[1]] = kv[2];
+    } else if (inEnv && pad === indent + 4 && kv) {
+      step.env[kv[1]] = kv[2];
+    } else if (pad === indent + 4 && step.keys.run === '|') {
+      step.keys.run = line.trim();
+    }
+  }
+  return steps;
+}
+
 function luminance([r, g, b]: number[]) {
   const lin = (c: number) => ((c /= 255) <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
   return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
@@ -174,7 +218,7 @@ describe('macOS installer window', () => {
     const below = visible - ys[1].y;
     expect(below).toBeGreaterThanOrEqual(30);
     expect(Math.abs(above - below)).toBeLessThanOrEqual(8);
-    expect(svg).toContain('Drag TAMIAS to Applications');
+    expect(svg).toContain(`Drag ${conf.productName} to Applications`);
     expect(svg).toContain('Not a medical device');
     // The app icon comes from the bundle at build time, never from the art.
     expect(svg).not.toMatch(/<image\b/);
@@ -198,11 +242,29 @@ describe('macOS installer window', () => {
 
   it('runs the Finder layout step on CI, where the bundler skips it by default', () => {
     // bundle_dmg.sh gets --skip-jenkins when CI=true, which drops the background and
-    // positions; TAURI_BUNDLER_DMG_IGNORE_CI keeps them.
-    for (const wf of ['tauri-release.yml', 'desktop-build-check.yml']) {
-      const text = readFileSync(join(root, '.github', 'workflows', wf), 'utf8');
-      expect(text, wf).toMatch(/TAURI_BUNDLER_DMG_IGNORE_CI: 'true'/);
-      expect(text, wf).toContain('node scripts/build-dmg-background.mjs --tiff');
+    // positions; TAURI_BUNDLER_DMG_IGNORE_CI in the bundling step's env keeps them.
+    const release = workflowSteps('tauri-release.yml');
+    const check = workflowSteps('desktop-build-check.yml');
+    const tauriAction = release.filter((st) =>
+      /^tauri-apps\/tauri-action@/.test(st.keys.uses ?? '')
+    );
+    const tauriBuild = check.filter((st) => /^npx tauri build\b/.test(st.keys.run ?? ''));
+    expect(tauriAction).toHaveLength(1);
+    expect(tauriBuild).toHaveLength(1);
+    for (const st of [...tauriAction, ...tauriBuild]) {
+      expect(st.env.TAURI_BUNDLER_DMG_IGNORE_CI).toBe("'true'");
+    }
+    // The retina TIFF is rebuilt with tiffutil on macOS before each of those steps.
+    for (const [steps, bundling] of [
+      [release, tauriAction[0]],
+      [check, tauriBuild[0]],
+    ] as const) {
+      const tiff = steps.findIndex(
+        (st) => st.keys.run === 'node scripts/build-dmg-background.mjs --tiff'
+      );
+      expect(tiff).toBeGreaterThanOrEqual(0);
+      expect(steps[tiff].keys.if).toBe("runner.os == 'macOS'");
+      expect(tiff).toBeLessThan(steps.indexOf(bundling));
     }
   });
 
