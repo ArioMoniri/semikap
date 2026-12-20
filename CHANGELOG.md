@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Changed
+
+- New TAMIAS logo (Split T): app icons on every platform, favicon, home-screen icons and the mark in the top bar and on Settings > About.
+
 ## [0.19.0] — Steadier viewer start, warnings before you lose work, faster first load
 
 This release fixes the problems found by the radiologist usage simulation and the reviews of
