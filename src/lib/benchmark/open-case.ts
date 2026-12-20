@@ -21,12 +21,7 @@ let shown: CaseMasks | null = null;
 /** True while the viewer shows this case as {@link openCaseInReview} opened it. */
 function caseIsOpen(c: CaseMasks): boolean {
   const s = useAppStore.getState();
-  return (
-    shown === c &&
-    s.returnTo !== null &&
-    s.returnTo.study === c.image.name &&
-    s.volume?.name === c.image.name
-  );
+  return shown === c && s.returnTo !== null && s.returnTo.study === c.image.name && s.volume?.name === c.image.name;
 }
 
 /**
@@ -35,18 +30,13 @@ function caseIsOpen(c: CaseMasks): boolean {
  * not opened again: only a model segmentation that is gone is added back,
  * so the masks are never there twice.
  */
-export async function openCaseInReview(
-  c: CaseMasks,
-  back: { href: string; label: string }
-): Promise<boolean> {
+export async function openCaseInReview(c: CaseMasks, back: { href: string; label: string }): Promise<boolean> {
   const store = useAppStore.getState();
   location.hash = '#/review/radiology';
   const again = caseIsOpen(c);
   if (!again) {
     const bytes = asBytes(new Uint8Array(await c.image.arrayBuffer()));
-    const { opened, warnings } = await openLocalStudy([
-      { name: c.image.name, hint: c.image.name, bytes },
-    ]);
+    const { opened, warnings } = await openLocalStudy([{ name: c.image.name, hint: c.image.name, bytes }]);
     for (const w of warnings) store.pushError(w, { kind: 'study' });
     if (!opened || useAppStore.getState().volume?.name !== c.image.name) return false;
   }
@@ -55,21 +45,14 @@ export async function openCaseInReview(
   const display = await ohifBridge.displaySetGeometry(shownStudy.displaySetInstanceUID);
   for (const [k, m] of c.models.entries()) {
     if (have.has(m.name)) continue;
-    const labels = resampleLabelsToGeometry(
-      { labels: await caseMaskLabels(m), dims: c.dims, affineRas: c.affineRas },
-      display
-    );
+    const labels = resampleLabelsToGeometry({ labels: await caseMaskLabels(m), dims: c.dims, affineRas: c.affineRas }, display);
     const values = [...new Set(labels)].filter((v) => v !== 0).sort((a, b) => a - b);
     await ohifBridge.writeLabelmap({
       labels,
       dims: display.dims,
       name: m.name,
       algorithm: { name: m.name, version: m.id.slice(m.id.lastIndexOf('@') + 1) },
-      segments: (values.length ? values : [1]).map((v) => ({
-        index: v,
-        label: `${m.name}: ${m.names[v] ?? `label ${v}`}`,
-        color: CASE_MODEL_COLORS[k % 2],
-      })),
+      segments: (values.length ? values : [1]).map((v) => ({ index: v, label: `${m.name}: ${m.names[v] ?? `label ${v}`}`, color: CASE_MODEL_COLORS[k % 2] })),
       displaySetInstanceUID: shownStudy.displaySetInstanceUID,
     });
   }

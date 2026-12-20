@@ -14,8 +14,7 @@ vi.mock('../src/lib/ohif/instance', () => ({
 
 const { useAppStore } = await import('../src/lib/state/store');
 const { useBenchmarkStore } = await import('../src/lib/state/benchmarkStore');
-const { startProfileSwitchReset, resetForProfileSwitch } =
-  await import('../src/lib/state/profile-switch');
+const { startProfileSwitchReset, resetForProfileSwitch } = await import('../src/lib/state/profile-switch');
 const { caseMasksFor, keepCaseMasks } = await import('../src/lib/benchmark/case-masks');
 
 const volume = {
@@ -28,28 +27,14 @@ const volume = {
   displaySetInstanceUID: 'DS',
   meta: { dims: [1, 1, 1], spacing: [1, 1, 1], origin: [0, 0, 0], dtype: 'int16' },
 } as never;
-const model = {
-  source: { name: 'm.onnx', bytes: new Uint8Array(1) },
-  bytes: new Uint8Array(1),
-  hash: 'h',
-  manifest: { name: 'Intensity-Threshold-Test' },
-} as never;
+const model = { source: { name: 'm.onnx', bytes: new Uint8Array(1) }, bytes: new Uint8Array(1), hash: 'h', manifest: { name: 'Intensity-Threshold-Test' } } as never;
 
 function loadEverything() {
   const s = useAppStore.getState();
   s.setVolume(volume);
   s.setModel(model);
-  s.setResult({
-    mask: new Uint8Array(1),
-    dims: [1, 1, 1],
-    spacing: [1, 1, 1],
-    origin: [0, 0, 0],
-    labelCounts: {},
-    elapsedMs: 1,
-  } as never);
-  s.setSegmentations([
-    { segmentationId: 'seg1', label: 'x', segments: [], displaySetInstanceUID: 'DS' },
-  ]);
+  s.setResult({ mask: new Uint8Array(1), dims: [1, 1, 1], spacing: [1, 1, 1], origin: [0, 0, 0], labelCounts: {}, elapsedMs: 1 } as never);
+  s.setSegmentations([{ segmentationId: 'seg1', label: 'x', segments: [], displaySetInstanceUID: 'DS' }]);
   s.pushError('Could not open the image: CT_AVM.nii.gz');
   s.setProgress({ active: false, stage: 'done', fraction: 1, message: 'on wasm in 1 s' });
 }
@@ -61,26 +46,14 @@ describe('profile switch', () => {
 
   it('closes the study, empties the viewer and unloads the model', async () => {
     loadEverything();
-    useAppStore
-      .getState()
-      .setReturnTo({
-        href: '#/evaluate/cmp-a/summary',
-        label: 'Back to comparison',
-        study: 'CT_AVM.nii.gz',
-      });
+    useAppStore.getState().setReturnTo({ href: '#/evaluate/cmp-a/summary', label: 'Back to comparison', study: 'CT_AVM.nii.gz' });
     const I4 = [
       [1, 0, 0, 0],
       [0, 1, 0, 0],
       [0, 0, 1, 0],
       [0, 0, 0, 1],
     ];
-    await keepCaseMasks(['rec-1'], {
-      caseId: 'c',
-      image: new File([new Uint8Array(1)], 'c.nii'),
-      dims: [1, 1, 1],
-      affineRas: I4,
-      models: [],
-    });
+    await keepCaseMasks(['rec-1'], { caseId: 'c', image: new File([new Uint8Array(1)], 'c.nii'), dims: [1, 1, 1], affineRas: I4, models: [] });
     resetForProfileSwitch();
     // The images and masks kept for Open in Review, and the way back, were the previous profile's.
     expect(caseMasksFor(['rec-1'])).toBeNull();
@@ -108,17 +81,13 @@ describe('profile switch', () => {
     off();
   });
 
-  it("drops the previous profile's benchmark records in the same update as the switch", () => {
+  it('drops the previous profile\'s benchmark records in the same update as the switch', () => {
     // Screens read records and the profile id together: for one render after
     // a switch they must never see the new id with the old profile's records.
     const seen: Array<{ id: string | null; records: number }> = [];
     useBenchmarkStore.getState().setCurrentProfile('local-default');
-    useBenchmarkStore
-      .getState()
-      .setRecords([{ model: { name: 'A' } }, { model: { name: 'B' } }] as never);
-    const off = useBenchmarkStore.subscribe((s) =>
-      seen.push({ id: s.currentProfileId, records: s.records.length })
-    );
+    useBenchmarkStore.getState().setRecords([{ model: { name: 'A' } }, { model: { name: 'B' } }] as never);
+    const off = useBenchmarkStore.subscribe((s) => seen.push({ id: s.currentProfileId, records: s.records.length }));
     useBenchmarkStore.getState().setCurrentProfile('reader2-abc');
     off();
     expect(seen).toEqual([{ id: 'reader2-abc', records: 0 }]);

@@ -47,9 +47,7 @@ function drop(e: CaseMasks): void {
 }
 
 async function gzip(bytes: Uint8Array): Promise<Uint8Array<ArrayBuffer>> {
-  const stream = new Blob([bytes as Uint8Array<ArrayBuffer>])
-    .stream()
-    .pipeThrough(new CompressionStream('gzip'));
+  const stream = new Blob([bytes as Uint8Array<ArrayBuffer>]).stream().pipeThrough(new CompressionStream('gzip'));
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
@@ -65,9 +63,7 @@ export async function caseMaskLabels(m: CaseMaskModel): Promise<Uint8Array> {
  */
 export async function keepCaseMasks(
   recordIds: readonly string[],
-  c: Omit<CaseMasks, 'models'> & {
-    models: Array<Omit<CaseMaskModel, 'labels'> & { mask: Uint8Array }>;
-  },
+  c: Omit<CaseMasks, 'models'> & { models: Array<Omit<CaseMaskModel, 'labels'> & { mask: Uint8Array }> },
   limits: { cases?: number; bytes?: number } = {}
 ): Promise<void> {
   if (recordIds.length === 0) return;
@@ -76,9 +72,7 @@ export async function keepCaseMasks(
     image: c.image,
     dims: c.dims,
     affineRas: c.affineRas,
-    models: await Promise.all(
-      c.models.map(async ({ mask, ...m }) => ({ ...m, labels: await gzip(mask) }))
-    ),
+    models: await Promise.all(c.models.map(async ({ mask, ...m }) => ({ ...m, labels: await gzip(mask) }))),
   };
   forgetCaseMasks(recordIds);
   for (const id of recordIds) byRecord.set(id, entry);
