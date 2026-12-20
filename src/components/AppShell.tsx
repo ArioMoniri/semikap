@@ -48,12 +48,13 @@ const SettingsPage = lazy(() => import('./SettingsPage').then((m) => ({ default:
 
 /**
  * Focus an element once it is on screen: a command can open a view that
- * mounts (or is un-hidden) on the next render. Gives up after about a second.
+ * mounts (or is un-hidden) on the next render, or loads its code first the
+ * first time it is shown (#160). Gives up after about five seconds.
  * A hidden Radiology workspace keeps its layout (so it has a box) but is
  * invisible and `aria-hidden`, and the page behind the palette is inert
  * while it closes: neither takes focus yet.
  */
-function focusWhenReady(selector: string, then?: (el: HTMLElement) => void, frames = 60): void {
+function focusWhenReady(selector: string, then?: (el: HTMLElement) => void, frames = 300): void {
   const el = document.querySelector<HTMLElement>(selector);
   if (el && el.getClientRects().length > 0 && !el.closest('[inert], [aria-hidden="true"]')) {
     el.focus({ preventScroll: true });
@@ -378,11 +379,16 @@ export function AppShell() {
     // A workspace shown for the first time loads its code first (#160): focus
     // it once it is there, unless the view changed or focus moved meanwhile.
     const from = document.activeElement;
+    // The workspace left behind may drop focus to the page as it hides: that is not a move.
+    const unmoved = () => {
+      const now = document.activeElement;
+      return now === from || now === null || now === document.body;
+    };
     let frame = 0;
     const tryFocus = (left: number) => {
       const el = document.querySelector<HTMLElement>(`main[data-view="${view}"]`);
       if (el) el.focus({ preventScroll: true });
-      else if (left > 0 && navRef.current.view === view && document.activeElement === from) {
+      else if (left > 0 && navRef.current.view === view && unmoved()) {
         frame = requestAnimationFrame(() => tryFocus(left - 1));
       }
     };
