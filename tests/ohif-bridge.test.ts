@@ -1282,7 +1282,11 @@ describe('OhifBridge', () => {
    * false; `resetAfterJumps` puts it back on slice 0 after that many jumps (as
    * OHIF did on WebKit once the open settled).
    */
-  function sliceViewport(win: OhifWindowLike, n: number, opts: { ready?: () => boolean; resetAfterJumps?: number; jumpThrows?: boolean } = {}) {
+  function sliceViewport(
+    win: OhifWindowLike,
+    n: number,
+    opts: { ready?: () => boolean; resetAfterJumps?: number; jumpThrows?: boolean; resetDelayMs?: (jump: number) => number | null } = {}
+  ) {
     const state = { index: 0, jumps: 0 };
     const ids = Array.from({ length: n }, (_, k) => `img:${k}`);
     const ready = opts.ready ?? (() => true);
@@ -1302,6 +1306,8 @@ describe('OhifBridge', () => {
         if (!ready()) return;
         state.index = o.imageIndex;
         if (opts.resetAfterJumps === state.jumps) setTimeout(() => (state.index = 0), 30);
+        const late = opts.resetDelayMs?.(state.jumps);
+        if (late != null) setTimeout(() => (state.index = 0), late);
       },
     };
     return state;
@@ -1315,6 +1321,22 @@ describe('OhifBridge', () => {
     expect(vp.index).toBe(77);
     await vi.waitFor(() => expect(vp.jumps).toBe(2), { timeout: 2000 });
     expect(vp.index).toBe(77);
+  });
+
+  it('keeps the middle slice when the viewer resets it again late, under load (#190)', async () => {
+    vi.useFakeTimers();
+    try {
+      const { win } = fakeOhif();
+      const { bridge } = bridgeWith(win);
+      // A first reset at once; a second one 2.45 s after the jump that undid it.
+      const vp = sliceViewport(win, 154, { resetDelayMs: (jump) => (jump === 1 ? 30 : jump === 2 ? 2_450 : null) });
+      await bridge.jumpToMiddleSlice();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(vp.jumps).toBe(3);
+      expect(vp.index).toBe(77);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('waits for the viewport to have its images before moving to the middle slice', async () => {

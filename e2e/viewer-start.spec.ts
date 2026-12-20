@@ -18,7 +18,11 @@ const isViewerDocument = (url: URL) => url.pathname === '/ohif/' || url.pathname
 
 const topBar = (page: Page) => page.getByRole('status', { name: 'Study' });
 
-async function radiology(page: Page, onDocument: (route: Route, n: number) => Promise<void> | void) {
+async function radiology(
+  page: Page,
+  onDocument: (route: Route, n: number) => Promise<void> | void,
+  path = '/#/radiology'
+) {
   let n = 0;
   await page.route(
     (url) => isViewerDocument(url),
@@ -28,7 +32,7 @@ async function radiology(page: Page, onDocument: (route: Route, n: number) => Pr
     }
   );
   await page.clock.install();
-  await page.goto('/#/radiology');
+  await page.goto(path);
   return { documents: () => n };
 }
 
@@ -52,12 +56,12 @@ test.describe('viewer start (#190)', () => {
     await dropFiles(page.getByTestId('image-dropzone'), [example('CT_AVM.nii.gz')]);
 
     // The bound passes: the frame is reloaded once, on its own.
-    await page.clock.fastForward(ATTEMPT_MS + 1_000);
+    await page.clock.runFor(ATTEMPT_MS + 1_000);
     await expect.poll(v.documents, { timeout: 10_000 }).toBe(2);
     await expect(page.getByText('The viewer did not start')).toHaveCount(0);
 
     // The second start fails too: the viewer says so, and the top bar stops saying "Starting viewer…".
-    await page.clock.fastForward(ATTEMPT_MS + 1_000);
+    await page.clock.runFor(ATTEMPT_MS + 1_000);
     await expect(page.getByText('The viewer did not start')).toBeVisible({ timeout: 10_000 });
     await expect(topBar(page)).toContainText('Viewer did not start');
     await expect(topBar(page)).not.toContainText('Starting viewer…');
@@ -65,7 +69,7 @@ test.describe('viewer start (#190)', () => {
     await expect(tryAgain).toBeFocused();
 
     // No loop: nothing restarts on its own any more.
-    await page.clock.fastForward(5 * 60_000);
+    await page.clock.runFor(5 * 60_000);
     await page.waitForTimeout(1_000);
     expect(v.documents()).toBe(2);
     await expect(tryAgain).toBeVisible();
@@ -92,10 +96,63 @@ test.describe('viewer start (#190)', () => {
       return route.continue();
     });
     await expect(topBar(page)).toContainText('Starting viewer…');
-    await page.clock.fastForward(ATTEMPT_MS + 1_000);
+    await page.clock.runFor(ATTEMPT_MS + 1_000);
     await expect.poll(v.documents, { timeout: 10_000 }).toBe(2);
     await waitForViewer(page);
     await expect(page.getByText('The viewer did not start')).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Try again' })).toHaveCount(0);
   });
+
+  test('a viewer still downloading on a slow link is not reloaded, however long the download takes', async ({ page }) => {
+    test.setTimeout(180_000);
+    // The viewer's 18 MB bundle arrives slowly.
+    let arrive: () => void = () => undefined;
+    const arrived = new Promise<void>((resolve) => (arrive = resolve));
+    await page.route(/\/ohif\/app\.bundle\.[\w]+\.js$/, async (route) => {
+      await arrived;
+      await route.continue();
+    });
+    const v = await radiology(page, (route) => route.continue());
+    await expect.poll(v.documents).toBe(1);
+    await page.clock.runFor(3 * 60_000);
+    expect(v.documents()).toBe(1);
+    await expect(page.getByText('The viewer did not start')).toHaveCount(0);
+    await expect(topBar(page)).toContainText('Starting viewer…');
+    arrive();
+    await waitForViewer(page);
+    expect(v.documents()).toBe(1);
+  });
+
+  test('a start that fails while another view is open does not take the focus', async ({ page }) => {
+    test.setTimeout(180_000);
+    const v = await radiology(page, () => undefined /* never answered */, '/#/settings/storage');
+    const field = page.getByRole('button', { name: 'Search or run a command' });
+    await field.focus();
+    await page.clock.runFor(ATTEMPT_MS + 1_000);
+    await expect.poll(v.documents, { timeout: 10_000 }).toBe(2);
+    await page.clock.runFor(ATTEMPT_MS + 1_000);
+    // The viewer did not start, in the background: the person's focus stays where it was.
+    await expect(topBar(page)).toHaveCount(0);
+    await page.waitForTimeout(500);
+    await expect(field).toBeFocused();
+    // Back in Radiology the viewer says so.
+    await page.goto('/#/radiology');
+    await expect(page.getByText('The viewer did not start')).toBeVisible();
+  });
+
+  test('on a narrow screen the message and Try again are on screen and can be pressed', async ({ page }) => {
+    test.setTimeout(180_000);
+    await page.setViewportSize({ width: 390, height: 844 });
+    const v = await radiology(page, () => undefined /* never answered */);
+    await page.clock.runFor(ATTEMPT_MS + 1_000);
+    await expect.poll(v.documents, { timeout: 10_000 }).toBe(2);
+    await page.clock.runFor(ATTEMPT_MS + 1_000);
+    const title = page.getByText('The viewer did not start');
+    const tryAgain = page.getByRole('button', { name: 'Try again' });
+    await expect(title).toBeInViewport({ ratio: 1 });
+    await expect(tryAgain).toBeInViewport({ ratio: 1 });
+    // Nothing lies over the button: a real click reaches it.
+    await tryAgain.click({ trial: true, timeout: 5_000 });
+  });
 });
+

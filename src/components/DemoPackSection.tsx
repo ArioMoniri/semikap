@@ -65,28 +65,69 @@ export function DemoPackSection({
     (running ? cancelRef.current : (retry ?? startRef.current ?? endRef.current))?.focus();
   }, [running]);
 
-  const own = (
-    <>
-      {beside}
-      {besideHelp}
-    </>
-  );
-  if ((availability.kind !== 'ready' && availability.kind !== 'desktop') || !items) return beside || besideHelp ? own : null;
+  const loaded = (availability.kind === 'ready' || availability.kind === 'desktop') && !!items;
+  if (!loaded && !beside && !besideHelp) return null;
 
-  const ready = demoReady(items) && !running;
-  const showList = running || (outcome !== null && !ready);
-  const summary = !running && outcome === 'partial' ? demoSummary(items) : null;
+  const ready = loaded && demoReady(items) && !running;
+  const showList = loaded && (running || (outcome !== null && !ready));
+  const summary = loaded && !running && outcome === 'partial' ? demoSummary(items) : null;
+  // The demo's own button and lines, when it is neither saved nor saving.
+  const offer = loaded && !ready && !running;
 
+  // `beside` ("Make available offline") keeps one place in the tree whatever the demo's state:
+  // while the demo list loads, and when it arrives, it is the same element, so its focus stays.
+  // (It used to move into a new row when the list arrived, a moment after the page showed: a
+  // keyboard user's focus fell to the page, and Stop never got it, #190 review.)
   return (
-    <div ref={rootRef} className={cn('space-y-2', className)} data-testid="demo-pack">
-      {(ready || running) && (beside || besideHelp) && <div className="space-y-1">{own}</div>}
+    <div
+      ref={rootRef}
+      className={cn('space-y-2', loaded && className)}
+      data-testid={loaded ? 'demo-pack' : undefined}
+    >
+      {(beside || besideHelp || offer) && (
+        <div className="space-y-1">
+          <div className="flex flex-wrap gap-2">
+            {beside}
+            {offer && (
+              <Button
+                ref={startRef}
+                onClick={() => {
+                  hadFocus.current = document.activeElement === startRef.current;
+                  void startDemo();
+                }}
+                disabled={disabled || otherSaving || !online}
+                aria-describedby="demo-pack-help"
+              >
+                <Download />
+                Save everything for a demo
+              </Button>
+            )}
+          </div>
+          {besideHelp}
+          {offer &&
+            (sharedLine && online ? (
+              <>
+                <p className="text-body-sm text-muted" data-testid="offline-sizes">
+                  {sharedLine(demoRemaining(items))}
+                </p>
+                <span id="demo-pack-help" className="sr-only">
+                  {demoHelper({ items, desktop })}
+                </span>
+              </>
+            ) : (
+              <p id="demo-pack-help" className="text-body-sm text-muted">
+                {online ? demoHelper({ items, desktop }) : 'Needs a network connection.'}
+              </p>
+            ))}
+        </div>
+      )}
       {ready ? (
         // Said when a run has just ended, not each time the page shows it.
         <p ref={endRef} tabIndex={-1} role={outcome === 'ready' ? 'status' : undefined} className="flex items-center gap-1.5 text-body text-fg outline-none" data-testid="demo-status">
           <Check className="size-4 shrink-0 text-success" aria-hidden="true" />
           {DEMO_READY}
         </p>
-      ) : running ? (
+      ) : loaded && running ? (
         <div className="flex items-center justify-between gap-2">
           <p role="status" className="text-body-sm text-muted" data-testid="demo-status">
             Saving everything for a demo…
@@ -102,48 +143,15 @@ export function DemoPackSection({
             Cancel
           </Button>
         </div>
-      ) : (
-        <div className="space-y-1">
-          <div className="flex flex-wrap gap-2">
-            {beside}
-            <Button
-              ref={startRef}
-              onClick={() => {
-                hadFocus.current = document.activeElement === startRef.current;
-                void startDemo();
-              }}
-              disabled={disabled || otherSaving || !online}
-              aria-describedby="demo-pack-help"
-            >
-              <Download />
-              Save everything for a demo
-            </Button>
-          </div>
-          {besideHelp}
-          {sharedLine && online ? (
-            <>
-              <p className="text-body-sm text-muted" data-testid="offline-sizes">
-                {sharedLine(demoRemaining(items))}
-              </p>
-              <span id="demo-pack-help" className="sr-only">
-                {demoHelper({ items, desktop })}
-              </span>
-            </>
-          ) : (
-            <p id="demo-pack-help" className="text-body-sm text-muted">
-              {online ? demoHelper({ items, desktop }) : 'Needs a network connection.'}
-            </p>
-          )}
-        </div>
-      )}
-      {showList && <DemoList items={items} running={running} online={online} hadFocus={hadFocus} />}
-      {!running && outcome === 'stopped' && !ready && (
+      ) : null}
+      {showList && items && <DemoList items={items} running={running} online={online} hadFocus={hadFocus} />}
+      {loaded && !running && outcome === 'stopped' && !ready && (
         <p role="status" className="text-body-sm text-muted">
           {DEMO_STOPPED}
         </p>
       )}
       {summary && <InlineMessage tone="danger">{summary}</InlineMessage>}
-      {warning && running && (
+      {loaded && warning && running && (
         <InlineMessage tone="warning" role="status">
           {warning}
         </InlineMessage>

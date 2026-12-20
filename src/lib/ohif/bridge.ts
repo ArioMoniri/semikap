@@ -2150,11 +2150,17 @@ export class OhifBridge {
     }
   }
 
-  /** Keep the viewport on `target` for ~2.5 s against a reset to `start` (see jumpToMiddleSlice). */
+  /**
+   * Keep the viewport on `target` against a reset to `start` (see
+   * jumpToMiddleSlice), until 2.5 s pass without one. Under load OHIF's reset
+   * can come later than 2.5 s after the jump: a fixed window then left the
+   * study on its first slice (seen when a study asked for during the
+   * viewer's start opened right after it, #190).
+   */
   private async holdSlice(target: number, start: number, seq: number): Promise<void> {
     let retries = 0;
     const moves = this.sliceMoves;
-    for (const t0 = Date.now(); Date.now() - t0 < 2_500 && retries < 5; ) {
+    for (let t0 = Date.now(); Date.now() - t0 < 2_500 && retries < 5; ) {
       await sleep(100);
       if (seq !== this.openSeq || moves !== this.sliceMoves) return;
       const k = this.activeViewport()?.getCurrentImageIdIndex?.();
@@ -2166,6 +2172,7 @@ export class OhifBridge {
       } catch {
         return;
       }
+      t0 = Date.now();
     }
   }
 
