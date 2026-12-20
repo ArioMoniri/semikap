@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { Camera, FileJson, Image as ImageIcon, Layers, PenTool, Sparkles } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { saveBytes } from '../../lib/fs/filesystem';
+import { markWorkSaved, PATHOLOGY_WORK } from '../../lib/state/unsaved-work';
 import { asBytes } from '../../types';
 import type { PickedSlide, SlideMetadata } from '../../types';
 import type { SamPrompt } from '../../lib/sam/types';
@@ -111,7 +112,7 @@ export function PathologyExportPanel({
     const { output } = result;
     const png = await encodeGrayPng(output.buffer, output.resultWidth, output.resultHeight);
     const name = (files.labelMask ?? files.scoreMap) as string;
-    await saveBytes(asBytes(png), name, 'PNG image', '.png');
+    if (await saveBytes(asBytes(png), name, 'PNG image', '.png')) markWorkSaved(PATHOLOGY_WORK.result);
   }, [result, resultFiles]);
 
   const saveResultJson = useCallback(async () => {
@@ -131,7 +132,9 @@ export function PathologyExportPanel({
       measurement,
       ...(isBundledSlide(slide) ? { slideSource: BUNDLED_SLIDE_CREDIT } : {}),
     });
-    await saveBytes(jsonBytes(sidecar), `${resultStem}.json`, 'JSON sidecar', '.json');
+    if (await saveBytes(jsonBytes(sidecar), `${resultStem}.json`, 'JSON sidecar', '.json')) {
+      markWorkSaved(PATHOLOGY_WORK.result);
+    }
   }, [result, resultFiles, slideInfo, resultStem, measurement, slide]);
 
   const saveAnnotations = useCallback(async () => {
@@ -147,10 +150,11 @@ export function PathologyExportPanel({
     setNote(null);
     const stem = exportStem([slide.name, 'annotations']);
     const files: Record<string, string> = {};
+    let maskSaved = !painted;
     if (painted) {
       files.mask = `${stem}.png`;
       const png = await encodeGrayPng(brush.buffer, brush.width, brush.height);
-      await saveBytes(asBytes(png), files.mask, 'PNG image', '.png');
+      maskSaved = await saveBytes(asBytes(png), files.mask, 'PNG image', '.png');
     }
     const values: Record<number, string> = { 0: 'unlabelled' };
     for (const c of BRUSH_PALETTE) values[c.label] = `label ${c.label} (${c.name} ${c.hex})`;
@@ -165,7 +169,10 @@ export function PathologyExportPanel({
       files,
       measurement,
     });
-    await saveBytes(jsonBytes(sidecar), `${stem}.json`, 'JSON sidecar', '.json');
+    const jsonSaved = await saveBytes(jsonBytes(sidecar), `${stem}.json`, 'JSON sidecar', '.json');
+    // The strokes are in the mask file, the measurement in the JSON file.
+    if (maskSaved && jsonSaved) markWorkSaved(PATHOLOGY_WORK.brush, PATHOLOGY_WORK.measurement);
+    else if (jsonSaved) markWorkSaved(PATHOLOGY_WORK.measurement);
   }, [viewer, slideInfo, slide, measurement]);
 
   const saveSam = useCallback(async () => {
@@ -175,7 +182,7 @@ export function PathologyExportPanel({
     const binary = new Uint8Array(samMask.mask.length);
     for (let i = 0; i < binary.length; i++) binary[i] = samMask.mask[i] ? 255 : 0;
     const png = await encodeGrayPng(binary, samMask.width, samMask.height);
-    await saveBytes(asBytes(png), `${stem}.png`, 'PNG image', '.png');
+    const pngSaved = await saveBytes(asBytes(png), `${stem}.png`, 'PNG image', '.png');
     const sidecar = buildMaskSidecar({
       appVersion: __APP_VERSION__,
       kind: 'sam',
@@ -189,7 +196,8 @@ export function PathologyExportPanel({
         sam: { model: samMask.modelName, prompts: samMask.prompts, promptFrame: 'level-0 pixels' },
       },
     });
-    await saveBytes(jsonBytes(sidecar), `${stem}.json`, 'JSON sidecar', '.json');
+    const jsonSaved = await saveBytes(jsonBytes(sidecar), `${stem}.json`, 'JSON sidecar', '.json');
+    if (pngSaved && jsonSaved) markWorkSaved(PATHOLOGY_WORK.sam);
   }, [samMask, slideInfo, slide]);
 
   const saveView = useCallback(async () => {

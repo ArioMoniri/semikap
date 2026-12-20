@@ -58,9 +58,8 @@ export function OfflineAvailabilitySection() {
     if (state.kind !== 'ready') return;
     const lookup = cacheStorageLookup();
     if (!lookup) return;
-    // Whether the button had the focus is read when it is pressed: while the free space is read,
-    // the demo list beside it can arrive and put it in a new row (a new element), and the focus
-    // with it is gone (seen under load in CI).
+    // Read before anything is awaited: while it waits, the row can be laid out again
+    // ("Save everything for a demo" appearing beside it), which takes focus off the button.
     focusStop.current = !!startRef.current && startRef.current === document.activeElement;
     const ctl = new AbortController();
     abort.current = ctl;
