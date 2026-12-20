@@ -33,6 +33,8 @@ const fake = vi.hoisted(() => {
     added: [] as string[][],
     layers: [] as string[],
     imageShown: [] as string[],
+    /** The image series each annotation series labels. */
+    refs: {} as Record<string, string>,
   };
   const geometry = { dims: [2, 2, 2], spacing: [1, 1, 1], origin: [0, 0, 0], direction: [1, 0, 0, 0, 1, 0, 0, 0, 1] };
   const show = () => {
@@ -78,8 +80,15 @@ const fake = vi.hoisted(() => {
     },
     async addAnnotationLayer(uid: string) {
       state.layers.push(uid);
+      // A SEG of another image series replaces the view with that series.
+      const ref = state.refs[uid];
+      if (ref && state.shown && state.shown.SeriesInstanceUID !== ref) state.shown = { ...state.shown, SeriesInstanceUID: ref };
     },
-    showImageSeries: (uid: string) => void state.imageShown.push(uid),
+    showImageSeries: (uid: string) => {
+      state.imageShown.push(uid);
+      if (state.shown) state.shown = { ...state.shown, SeriesInstanceUID: uid };
+    },
+    referencedSeriesOf: (uid: string) => state.refs[uid] ?? null,
     clearViewer: () => void state.viewerCleared++,
     tryActiveDisplaySet: () => (state.shown ? { ...state.shown, imageIds: ['a', 'b'] } : null),
     findDisplaySetForSeries: (se: string) =>
@@ -305,6 +314,46 @@ describe('OHIF session recovery', () => {
     } finally {
       vi.unstubAllGlobals();
       fake.state.idcShown = false;
+    }
+  });
+
+  it('names only what is shown when the view moves to another image series of the open IDC study (#151 review)', async () => {
+    const studySeries = [
+      { SeriesInstanceUID: 'CT1', Modality: 'CT', name: 'CT 1' },
+      { SeriesInstanceUID: 'CT2', Modality: 'CT', name: 'CT 2' },
+      { SeriesInstanceUID: 'SEG1', Modality: 'SEG', name: 'Seg of CT 1' },
+      { SeriesInstanceUID: 'SEG2', Modality: 'SEG', name: 'Seg of CT 2' },
+    ];
+    fake.state.refs = { SEG1: 'CT1', SEG2: 'CT2' };
+    fake.state.idcOpens = [];
+    fake.state.annotations = [];
+    fake.state.layers = [];
+    fake.state.series = 'CT1';
+    fake.state.idcShown = false;
+    await session.openIdcSeries('ST', 'CT1', 'CT 1', studySeries);
+    fake.state.idcShown = true;
+    try {
+      await session.openIdcSeries('ST', 'SEG1', 'Seg of CT 1', studySeries);
+      expect(useAppStore.getState().volume?.name).toBe('CT 1 + Seg of CT 1');
+      // Another image series: its view does not show SEG1.
+      await session.openIdcSeries('ST', 'CT2', 'CT 2', studySeries);
+      expect(useAppStore.getState().volume?.name).toBe('CT 2');
+      // Back on CT 1 with SEG1, then a SEG of CT 2: the view moves to CT 2.
+      await session.openIdcSeries('ST', 'CT1', 'CT 1', studySeries);
+      await session.openIdcSeries('ST', 'SEG1', 'Seg of CT 1', studySeries);
+      await session.openIdcSeries('ST', 'SEG2', 'Seg of CT 2', studySeries);
+      expect(useAppStore.getState().volume?.name).toBe('CT 2 + Seg of CT 2');
+      // A reopen shows what was on screen.
+      fake.state.idcShown = false;
+      fake.state.shown = null;
+      fake.state.annotations = [];
+      fake.state.layers = [];
+      await session.ensureStudyDisplayed();
+      expect(fake.state.annotations).toEqual(['SEG2']);
+      expect(fake.state.layers).toEqual([]);
+    } finally {
+      fake.state.idcShown = false;
+      fake.state.refs = {};
     }
   });
 

@@ -134,13 +134,51 @@ test('the open archive study names its patient, study and series on screen', asy
   const ct = studies.getByRole('listitem').filter({ hasText: /^CT/ }).first();
   await ct.getByRole('button', { name: 'Open' }).click();
   await expect(page.getByRole('status', { name: 'Study' })).toContainText('CT', { timeout: 120_000 });
+  // LUNG1-001 records no study or series description.
   const note = page.getByRole('note', { name: 'Patient and study' });
-  await expect(note).toHaveText(/^Patient LUNG1-001 · Study .+ · Series .+$/);
+  await expect(note).toHaveAttribute('title', 'Patient LUNG1-001 · Study not in the file · Series not in the file');
+  await expect(note.locator('[data-patient-id]')).toHaveText('Patient LUNG1-001');
+});
+
+test('a series with a study and series description shows both', async ({ page }) => {
+  await page.goto('/#/radiology');
+  await waitForViewer(page);
+  await page.getByRole('radio', { name: 'Public archive (IDC)' }).click();
+  await page.getByLabel('Patient ID').fill('ACRIN-FLT-Breast_054');
+  await page.getByLabel('Modality').selectOption('CT');
+  await page.getByRole('button', { name: /^Search$/ }).click();
+  const studies = page.getByRole('list', { name: 'Studies' });
+  await studies.getByRole('button', { name: /ACRIN-FLT-Breast_054/ }).first().click();
+  const ct = studies.getByRole('listitem').filter({ hasText: /^CT/ }).filter({ hasText: 'PET-CT SERIES' }).first();
+  await ct.getByRole('button', { name: 'Open' }).click({ timeout: 60_000 });
+  const note = page.getByRole('note', { name: 'Patient and study' });
+  await expect(note).toHaveAttribute('title', 'Patient ACRIN-FLT-Breast_054 · Study PET-CT STUDY · Series PET-CT SERIES', {
+    timeout: 120_000,
+  });
+});
+
+test('a search still running when the panel goes away keeps its results', async ({ page }) => {
+  await page.goto('/#/radiology');
+  await waitForViewer(page);
+  // The search answer comes late (it then goes to the recording as usual).
+  await page.route('https://api.imaging.datacommons.cancer.gov/**/sql', async (route) => {
+    await new Promise((r) => setTimeout(r, 2500));
+    await route.fallback();
+  });
+  await page.getByRole('radio', { name: 'Public archive (IDC)' }).click();
+  await page.getByLabel('Patient ID').fill('LUNG1-001');
+  await page.getByRole('button', { name: /^Search$/ }).click();
+  await page.getByRole('radio', { name: 'Examples' }).click();
+  await page.waitForTimeout(4000);
+  await page.getByRole('radio', { name: 'Public archive (IDC)' }).click();
+  await expect(page.getByRole('list', { name: 'Studies' }).getByRole('button', { name: /LUNG1-001/ })).toHaveCount(1);
 });
 
 test('a NIfTI says the patient and study are not in the file', async ({ page }) => {
   await page.goto('/#/radiology');
   await waitForViewer(page);
   await openCtAvm(page);
-  await expect(page.getByRole('note', { name: 'Patient and study' })).toHaveText('Patient ID, study and series: not in the file');
+  const note = page.getByRole('note', { name: 'Patient and study' });
+  await expect(note).toHaveAttribute('title', 'Patient ID not in the file · Study and series not in the file');
+  await expect(note.locator('[data-patient-id]')).toHaveText('Patient ID not in the file');
 });

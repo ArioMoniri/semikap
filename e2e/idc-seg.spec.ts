@@ -174,3 +174,54 @@ test('a SEG, then a second SEG of the same study: the first stays, nothing is as
   expect(asked).toBe(0);
   await expect(page.getByRole('status', { name: 'Study' })).toContainText('2 segmentations');
 });
+
+test('a SEG of a study opened earlier, after another study replaced it, loads (#151 review)', async ({ page }) => {
+  await page.goto('/#/radiology');
+  await waitForViewer(page);
+  await page.getByRole('radio', { name: 'Public archive (IDC)' }).click();
+  await page.getByLabel('Patient ID').fill('LUNG1-00');
+  await page.getByRole('button', { name: /^Search$/ }).click();
+  const studies = page.getByRole('list', { name: 'Studies' });
+  const seriesOf = async (patient: string) => {
+    await studies.getByRole('button', { name: new RegExp(`^${patient}`) }).first().click();
+    const rows = studies
+      .getByRole('listitem')
+      .filter({ has: page.getByRole('button', { name: new RegExp(`^${patient}`) }) })
+      .getByRole('listitem')
+      .filter({ has: page.getByRole('button', { name: 'Open' }) });
+    await expect(rows.first()).toBeVisible({ timeout: 60_000 });
+    return rows;
+  };
+  const lung1 = await seriesOf('LUNG1-001');
+  const lung2 = await seriesOf('LUNG1-002');
+  page.on('dialog', (d) => void d.accept());
+  await open(row(lung1, 'CT'));
+  await open(row(lung2, 'CT'));
+  await expect(page.getByRole('note', { name: 'Patient and study' })).toHaveAttribute('title', /^Patient LUNG1-002/);
+  await open(row(lung1, 'SEG', SEG_EXPERT));
+  await expect(studyErrors(page)).toHaveCount(0);
+  const frame = await ohifFrame(page);
+  await expect.poll(async () => (await segmentations(frame))?.length ?? 0, { timeout: 120_000 }).toBe(1);
+});
+
+test('at 1280 px the patient ID of the open study is on screen whole, and the full text is reachable by keyboard (#154 review)', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const rows = await listLung1(page);
+  await open(row(rows, 'CT'));
+  await open(row(rows, 'SEG', SEG_EXPERT));
+  const note = page.getByRole('note', { name: 'Patient and study' });
+  const id = note.locator('[data-patient-id]');
+  await expect(id).toHaveText('Patient LUNG1-001');
+  const whole = await id.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const bar = document.querySelector('header')!.getBoundingClientRect();
+    return el.scrollWidth <= el.clientWidth + 0.5 && r.width > 0 && r.left >= bar.left && r.right <= bar.right;
+  });
+  expect(whole).toBe(true);
+  // Keyboard: the note takes focus and then shows its whole text.
+  await note.focus();
+  await expect(note).toBeFocused();
+  const full = note.locator('[data-study-full]');
+  await expect(full).toBeVisible();
+  await expect(full).toHaveText('Patient LUNG1-001 · Study not in the file · Series not in the file');
+});
