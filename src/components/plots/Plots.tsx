@@ -10,6 +10,7 @@
  */
 import type { ReactNode } from 'react';
 import { cn } from '../../lib/ui/cn';
+import { maxOf, minOf } from '../../lib/stats/extent';
 
 interface Pt {
   x: number;
@@ -300,6 +301,48 @@ export function ConfusionMatrix({ tp, fp, fn, tn }: { tp: number; fp: number; fn
   );
 }
 
+/** Above this many points a scatter draws one path per colour instead of one element per point (#184). */
+export const SCATTER_DOT_LIMIT = 2000;
+
+/** Dots per path in a large scatter: overlaps between paths darken, as overlapping circles do. */
+export const SCATTER_DOTS_PER_PATH = 500;
+
+/**
+ * Every point of a large scatter as paths of up to {@link SCATTER_DOTS_PER_PATH}
+ * dots each: the same dots as one circle each (radius 2.5, centre exactly where
+ * the circle would be), in far fewer elements, so the page stays quick with tens
+ * of thousands of records. Each colour's points keep their order; the colours'
+ * paths take turns, so no colour is drawn wholly over another. Dots in one path
+ * cover each other without darkening, so a path is kept short: dots from
+ * different paths still build up where many fall together. A point off the chart
+ * (not a number) is left out, as a circle there would not show.
+ */
+function scatterLayers(points: Pt[], sx: (x: number) => number, sy: (y: number) => number): { key: string; color: SeriesColor; d: string }[] {
+  const byColor = new Map<SeriesColor, string[][]>();
+  for (const p of points) {
+    const x = sx(p.x);
+    const y = sy(p.y);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+    const color = p.color ?? 1;
+    let chunks = byColor.get(color);
+    if (!chunks) byColor.set(color, (chunks = []));
+    let last = chunks[chunks.length - 1];
+    if (!last || last.length === SCATTER_DOTS_PER_PATH) chunks.push((last = []));
+    last.push(`M${x},${y}${DOT}`);
+  }
+  const out: { key: string; color: SeriesColor; d: string }[] = [];
+  const most = Math.max(0, maxOf([...byColor.values()].map((c) => c.length)));
+  for (let k = 0; k < most; k++) {
+    for (const [color, chunks] of byColor) {
+      if (chunks[k]) out.push({ key: `${color}-${k}`, color, d: chunks[k]!.join('') });
+    }
+  }
+  return out;
+}
+
+/** A dot of radius 2.5 around the current point (the next dot starts with its own absolute move). */
+const DOT = 'm-2.5,0a2.5,2.5 0 1,0 5,0a2.5,2.5 0 1,0 -5,0';
+
 /** Scatter with optional horizontal reference lines (Bland-Altman bias/LoA). */
 export function Scatter({
   points,
@@ -321,10 +364,10 @@ export function Scatter({
 }) {
   const xs = points.map((p) => p.x);
   const ys = points.map((p) => p.y).concat(refLines.map((r) => r.y));
-  const xMin = Math.min(...xs, 0);
-  const xMax = Math.max(...xs, 1);
-  const yMin = Math.min(...ys, 0);
-  const yMax = Math.max(...ys, 0);
+  const xMin = Math.min(minOf(xs), 0);
+  const xMax = Math.max(maxOf(xs), 1);
+  const yMin = Math.min(minOf(ys), 0);
+  const yMax = Math.max(maxOf(ys), 0);
   const xT = niceTicks(xMin, xMax);
   const yT = niceTicks(yMin, yMax);
   const [ax0, ax1] = [Math.min(xMin, xT[0]!), Math.max(xMax, xT[xT.length - 1]!)];
@@ -348,9 +391,13 @@ export function Scatter({
             style={{ stroke: colorVar(r.color) }}
           />
         ))}
-        {points.map((p, i) => (
-          <circle key={i} cx={sx(p.x)} cy={sy(p.y)} r={2.5} opacity={0.75} style={{ fill: colorVar(p.color ?? 1) }} />
-        ))}
+        {points.length <= SCATTER_DOT_LIMIT
+          ? points.map((p, i) => (
+              <circle key={i} cx={sx(p.x)} cy={sy(p.y)} r={2.5} opacity={0.75} style={{ fill: colorVar(p.color ?? 1) }} />
+            ))
+          : scatterLayers(points, sx, sy).map((l) => (
+              <path key={l.key} data-testid="scatter-dots" d={l.d} fillOpacity={0.75} style={{ fill: colorVar(l.color) }} />
+            ))}
       </ChartSvg>
       {labelled.length + groups.length > 0 && (
         <Legend
@@ -366,7 +413,7 @@ export function Scatter({
 
 /** Horizontal bar chart (the runtime histogram). */
 export function BarChart({ bars, width = 360 }: { bars: { label: string; value: number }[]; width?: number }) {
-  const max = Math.max(...bars.map((b) => b.value), 1);
+  const max = Math.max(maxOf(bars.map((b) => b.value)), 1);
   return (
     <div className="w-full space-y-1" style={{ maxWidth: width }}>
       {bars.map((b) => (
@@ -391,8 +438,8 @@ export function ForestPlot({
   size?: number;
 }) {
   const all = rows.flatMap((r) => [r.low, r.high, r.value]).filter((v) => Number.isFinite(v));
-  const lo = Math.min(...all, 0);
-  const hi = Math.max(...all, 1);
+  const lo = Math.min(minOf(all), 0);
+  const hi = Math.max(maxOf(all), 1);
   const sx = (x: number) => 4 + ((x - lo) / (hi - lo || 1)) * (size - 8);
   return (
     <div className="space-y-1">

@@ -63,6 +63,7 @@ import { applySegmentOrigins, lo, SegmentProvenance, type SegmentAlgorithm, type
 import type { SegmentLabelRef } from '../labels/dicom';
 import type { LabelList } from '../labels/lists';
 import type { LabelSchema } from '../labels/schema';
+import { maxOf } from '../stats/extent';
 
 /* ----------------------------- OHIF surface ------------------------------ */
 
@@ -1583,7 +1584,7 @@ export class OhifBridge {
     // Stack viewport without a camera API: the displayed image is the plane.
     const k = this.getCurrentSliceIndex();
     const n = g.direction.slice(6, 9).map(Math.abs);
-    const major = n.indexOf(Math.max(...n));
+    const major = n.indexOf(maxOf(n));
     return { axis: 2, index: k, orientation: major === 0 ? 'sagittal' : major === 1 ? 'coronal' : 'axial' };
   }
 
