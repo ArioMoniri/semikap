@@ -2,14 +2,13 @@
 import * as Comlink from 'comlink';
 import type { Bytes, ModelManifest, RunResult } from '../types';
 import { preparePreprocessing } from '../lib/inference/preprocess';
-import { resampleNearest, labelCounts } from '../lib/inference/postprocess';
+import { resampleNearest, labelCounts, wholeVolumeArgmax } from '../lib/inference/postprocess';
 import {
   manifestWindowOptions,
   preloadedMembers,
   sequentialMembers,
   slidingWindowEnsembleInference,
   slidingWindowInference,
-  wholeVolumeArgmax,
   type EnsembleMemberSource,
 } from '../lib/inference/sliding-window';
 import { countNonFinite, nonFiniteImageMessage, nonFiniteOutputMessage } from '../lib/inference/non-finite';

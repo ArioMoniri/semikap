@@ -1,5 +1,6 @@
 import type { ort as Ort } from './ort-runtime';
 import type { Bytes, EnsembleAggregation, PaddingSpec } from '../../types';
+import { MAX_CLASSES, tooManyClassesMessage } from './postprocess';
 
 type InferenceSession = Ort.InferenceSession;
 type Tensor = Ort.Tensor;
@@ -85,8 +86,6 @@ export interface SlidingWindowOptions {
   onProgress?: (fraction: number) => void;
 }
 
-/** Labels a one-byte mask holds: 0 to 255. */
-const MAX_CLASSES = 256;
 
 /**
  * The options a manifest's sliding-window settings give: its patch, overlap
@@ -564,9 +563,7 @@ async function blendTiles(
             if (opts.numClasses !== undefined && C !== opts.numClasses) {
               throw new Error(`The model returns ${C} classes; ${opts.numClasses} were expected.`);
             }
-            if (C > maxClasses) {
-              throw new Error(`The model returns ${C} classes; a mask holds at most ${maxClasses} (labels 0 to ${maxClasses - 1}).`);
-            }
+            if (C > maxClasses) throw new Error(tooManyClassesMessage(C, maxClasses));
             numClasses = C;
           } else if (C !== numClasses) {
             throw new Error(`The model returned ${numClasses} classes for one patch and ${C} for another.`);
@@ -679,43 +676,6 @@ async function argmaxTiles(
   });
 
   return { mask, dims, numClasses, nonFiniteVoxels };
-}
-
-/**
- * The label of each voxel from a whole-volume model's output `[C, Z, Y, X]`
- * (x fastest): the class with the largest value. Refuses a model with more
- * classes than a one-byte mask holds, before any label is written (#179), with
- * the sliding window's sentence. Counts the voxels where a class value is not a
- * number, as {@link SlidingWindowResult.nonFiniteVoxels} (#172).
- */
-export function wholeVolumeArgmax(
-  data: ArrayLike<number>,
-  C: number,
-  dims: [number, number, number]
-): { mask: Bytes; numClasses: number; nonFiniteVoxels: number } {
-  if (C > MAX_CLASSES) {
-    throw new Error(`The model returns ${C} classes; a mask holds at most ${MAX_CLASSES} (labels 0 to ${MAX_CLASSES - 1}).`);
-  }
-  const [X, Y, Z] = dims;
-  const n = X * Y * Z;
-  const mask = new Uint8Array(new ArrayBuffer(n)) as Bytes;
-  let nonFiniteVoxels = 0;
-  for (let idx = 0; idx < n; idx++) {
-    let best = 0;
-    let bestVal = -Infinity;
-    let finite = true;
-    for (let c = 0; c < C; c++) {
-      const v = data[c * n + idx]!;
-      if (v - v !== 0) finite = false;
-      if (v > bestVal) {
-        bestVal = v;
-        best = c;
-      }
-    }
-    if (!finite) nonFiniteVoxels++;
-    mask[idx] = best;
-  }
-  return { mask, numClasses: C, nonFiniteVoxels };
 }
 
 /**

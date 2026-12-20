@@ -21,7 +21,8 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ort as Ort } from '../src/lib/inference/ort-runtime';
 import type { InferenceApi, InferenceInputs } from '../src/workers/inference.worker';
 import type { ModelManifest } from '../src/types';
-import { slidingWindowInference, wholeVolumeArgmax } from '../src/lib/inference/sliding-window';
+import { slidingWindowInference } from '../src/lib/inference/sliding-window';
+import { wholeVolumeArgmax } from '../src/lib/inference/postprocess';
 import { countNonFinite, nonFiniteImageMessage, nonFiniteOutputMessage } from '../src/lib/inference/non-finite';
 
 type Feeds = Record<string, { data: Float32Array; dims: readonly number[] }>;
