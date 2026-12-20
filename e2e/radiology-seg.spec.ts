@@ -3,7 +3,6 @@ import { expect, test, type Frame, type Page } from '@playwright/test';
 import { addModelInReview, captureSaves, dropFiles, example, ohifFrame, openCtAvm, savedFile, viewportInk, waitForViewer, type DropFile } from './fixtures/ohif';
 import { shownError } from './fixtures/notices';
 import { checkDicomSeg } from '../scripts/check-dicom-seg.mjs';
-import { formatBytes } from '../src/lib/ui/format';
 
 /**
  * DICOM-SEG round trip in OHIF: a model result on CT_AVM is exported as a
@@ -12,6 +11,10 @@ import { formatBytes } from '../src/lib/ui/format';
  * forbids eval; the SEG loader used to die on ndarray's `new Function`) and
  * show the segment with the voxel count it was exported with.
  */
+
+/** A file size as the app's "Saved" line writes it (src/lib/ui/format.ts formatBytes). */
+const formatBytes = (n: number): string =>
+  n >= 1024 * 1024 ? `${(n / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`;
 
 /** Entries of a ZIP written with stored (uncompressed) entries, as TAMIAS writes them. */
 function unzipStored(zip: Buffer): DropFile[] {
