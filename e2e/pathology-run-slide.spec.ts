@@ -141,3 +141,79 @@ test('a whole-slide run started on the example stops when another slide is opene
   expect(sidecar.result.roi).toEqual({ x: 0, y: 0, width: OWN_SIZE, height: OWN_SIZE });
   expect(errors).toEqual([]);
 });
+
+test('a run that would end while the next slide is still loading gives nothing to either slide', async ({
+  page,
+  context,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.addInitScript(() => {
+    const w = window as unknown as Record<string, unknown>;
+    delete w.showOpenFilePicker;
+    delete w.showSaveFilePicker;
+    // A slow slide: while a gate is set, decoding an image file in the page waits for it.
+    const decode = window.createImageBitmap.bind(window);
+    const gated = window as unknown as { __pngGate?: Promise<void> | null };
+    window.createImageBitmap = ((src: ImageBitmapSource, ...rest: never[]) =>
+      src instanceof Blob && gated.__pngGate
+        ? gated.__pngGate.then(() => decode(src, ...rest))
+        : decode(src, ...rest)) as typeof window.createImageBitmap;
+  });
+  let releaseRuntime!: () => void;
+  const runtimeHeld = new Promise<void>((r) => (releaseRuntime = r));
+  let asked = 0;
+  let served = 0;
+  await context.route(/\.wasm(\?.*)?$/, async (route) => {
+    asked++;
+    await runtimeHeld;
+    await route.continue();
+    served++;
+  });
+
+  await page.goto('/#/review/pathology/open');
+  await expect(page.getByTestId('pathology-viewer')).toBeVisible();
+  const crop = await cropOfExample(page);
+  await page
+    .getByRole('region', { name: 'Whole-slide viewer' })
+    .getByRole('button', { name: 'Open the example' })
+    .click();
+  await expect(slideMeta(page)).toContainText(SLIDE);
+  const run = panel(page)
+    .getByTestId('example-row')
+    .getByRole('button', { name: 'Run on whole slide' });
+  await expect(run).toBeFocused({ timeout: 10_000 });
+  await run.click();
+  await expect.poll(() => asked, { timeout: 30_000 }).toBeGreaterThan(0);
+
+  // The next slide is chosen, and its decode is held: it is still loading.
+  await page.evaluate(() => {
+    const w = window as unknown as { __pngGate?: Promise<void>; __releasePng?: () => void };
+    w.__pngGate = new Promise<void>((r) => (w.__releasePng = r));
+  });
+  await panel(page).getByRole('radio', { name: 'Local' }).click();
+  const chooser = page.waitForEvent('filechooser');
+  await panel(page).getByRole('button', { name: 'Open slide' }).click();
+  await (await chooser).setFiles({ name: OWN, buffer: crop, mimeType: 'image/png' });
+  await page.waitForTimeout(500);
+  await expect(slideMeta(page)).toContainText(SLIDE);
+
+  // The old run could end now, during the load: it must not.
+  releaseRuntime();
+  await expect.poll(() => served, { timeout: 30_000 }).toBe(asked);
+  await page.waitForTimeout(5000);
+  await expect(panel(page).getByRole('tab', { name: 'Export', selected: true })).toHaveCount(0);
+  expect(await greenPixels(page)).toBe(0);
+
+  // The load ends: nothing from the old run on the new slide.
+  await page.evaluate(() => (window as unknown as { __releasePng: () => void }).__releasePng());
+  await expect(slideMeta(page)).toContainText(OWN);
+  await page.waitForTimeout(1000);
+  await expect(panel(page).getByRole('tab', { name: 'Export', selected: true })).toHaveCount(0);
+  expect(await greenPixels(page)).toBe(0);
+  await panel(page).getByRole('tab', { name: 'Export' }).click();
+  await expect(page.getByRole('button', { name: /Result JSON/ })).toBeDisabled();
+  await panel(page).getByRole('tab', { name: 'Run' }).click();
+  await expect(panel(page).getByRole('progressbar')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
