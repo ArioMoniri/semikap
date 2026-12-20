@@ -6,6 +6,7 @@ import { Button } from './ui/Button';
 import { InlineMessage, KeyValue } from './ui/Panel';
 import { ExternalLink } from './ExternalLink';
 import { WEB_UPDATE_ADVICE } from '../lib/ui/notices';
+import { BrandMark } from './shell/BrandMark';
 
 const REPO_URL = 'https://github.com/ArioMoniri/semikap';
 const RELEASES_URL = `${REPO_URL}/releases`;
@@ -55,6 +56,7 @@ export function AboutPanel() {
   return (
     <div className="space-y-4">
       <div className="space-y-1">
+        <BrandMark className="mb-2 h-8 w-8 text-accent" />
         <p className="text-body text-fg">Evaluate imaging AI on your own cases, on your own machine.</p>
         <p className="text-body-sm text-muted">
           TAMIAS (Transparent locAl Medical Image AnalysiS) is a research tool, not a diagnostic device. Studies,

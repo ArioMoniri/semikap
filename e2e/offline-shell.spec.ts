@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 
 /**
@@ -79,4 +80,21 @@ test('the shell is served compressed', async ({ page }) => {
   expect(entry?.encoding, 'the entry chunk').toBe('br');
   expect(entry?.vary).toBe('Accept-Encoding');
   expect(responses.find((r) => r.path === '/')?.encoding, 'the page').toBe('br');
+});
+
+test('the built manifest has a maskable icon, and the worker precaches each launcher icon once', () => {
+  const manifest = JSON.parse(readFileSync('dist/manifest.webmanifest', 'utf8')) as {
+    icons: { src: string; sizes: string; purpose?: string }[];
+  };
+  const maskable = manifest.icons.filter((i) => i.purpose === 'maskable');
+  expect(maskable.map((i) => [i.src, i.sizes])).toEqual([['pwa-maskable-512x512.png', '512x512']]);
+  expect(manifest.icons.filter((i) => (i.purpose ?? 'any') === 'any').map((i) => i.src)).toEqual([
+    'favicon.svg',
+    'pwa-192x192.png',
+    'pwa-512x512.png',
+  ]);
+  const sw = readFileSync('dist/sw.js', 'utf8');
+  for (const f of ['favicon.svg', 'favicon.ico', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png']) {
+    expect(sw.split(`url:"${f}"`).length - 1, f).toBe(1);
+  }
 });
