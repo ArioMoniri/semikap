@@ -6,6 +6,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Fixed
+
+- **Review at 125-150 % display scaling (#158).** With a model result on screen the image no longer
+  shrinks to a strip: Details, and in the narrowest windows the side panel, open over the viewer
+  instead of squeezing it, the viewer's segmentation panel keeps the width it opened at instead of
+  growing after each resize, and the viewer's toolbar no longer runs under its undo and redo buttons
+  in a narrow viewer.
+- **Review small fixes (#157).** Keys 1 to 5 set the CT windows in the order the window menu lists
+  them (5 is Brain), and the menu shows each key; on a series with no window presets (MR) the
+  viewer says so. Length is a button on the toolbar. Back from MPR to one viewport, the mouse tool
+  is the one used before MPR and the crosshairs dot is gone. The Run tab no longer shows the last
+  run of the study before. Model, segmentation and file names cut short are whole in a tooltip.
+  Monitor names its limits in plain words ("mix-shift limit") with the method in brackets.
+- **MPR panes show their orientation letters as soon as they are drawn (#175),** not after the
+  first scroll or zoom.
+
 ## [0.18.0] — Model catalogue, public datasets and batch runs, native desktop runtime
 
 This release brings back the 0.16.x model catalogue, the public liver CT datasets with batch runs
