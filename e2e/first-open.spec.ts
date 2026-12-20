@@ -98,3 +98,35 @@ for (const [command, query, source] of [
     await expect(page.getByRole('radio', { name: source })).toBeChecked();
   });
 }
+
+test('with Data Saver, Settings says when the viewer is saved, and after "Make available offline" the example opens offline from Home', async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(400_000);
+  await homeWithoutViewer(page);
+  await expect
+    .poll(() => page.evaluate(() => navigator.serviceWorker.ready.then(() => !!navigator.serviceWorker.controller)), { timeout: 60_000 })
+    .toBe(true);
+  await page.goto('/#/settings/storage');
+  const row = page.locator('#setting-offline');
+  await expect(row.getByTestId('offline-data-saver')).toHaveText(
+    'Data Saver is on, so the viewer is not downloaded in the background. It is saved for offline use when you choose Make available offline, or the first time you open Review while online.'
+  );
+  await row.getByRole('button', { name: 'Make available offline' }).click();
+  await expect(row.getByTestId('offline-status')).toHaveText('Available offline: viewer yes, model runtime yes, foundation model runtime yes', {
+    timeout: 240_000,
+  });
+  await expect(row.getByTestId('offline-data-saver')).toHaveCount(0);
+
+  await context.setOffline(true);
+  try {
+    await page.goto('/#/home');
+    await page.reload();
+    await page.getByRole('region', { name: 'Get started' }).getByTestId('home-example-ct').click();
+    await expect(page.getByRole('main', { name: 'Radiology' })).toBeVisible();
+    await expect(study(page)).toContainText(EXAMPLE_CT.fileName, { timeout: 120_000 });
+  } finally {
+    await context.setOffline(false);
+  }
+});

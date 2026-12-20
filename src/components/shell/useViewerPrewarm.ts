@@ -1,10 +1,5 @@
 import { useEffect, useState } from 'react';
-
-/** The browser asks for less data ("Data Saver"): the viewer then waits for first use. */
-function savesData(): boolean {
-  const c = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
-  return c?.saveData === true;
-}
+import { savesData } from '../../lib/offline/data-saver';
 
 /**
  * True once the page has loaded and the browser is idle (#160). Radiology,
