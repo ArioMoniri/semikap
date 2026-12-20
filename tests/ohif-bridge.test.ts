@@ -2621,4 +2621,35 @@ describe('OhifBridge: what SAM annotate does in the viewer (#153)', () => {
     expect(bridge.renameSegment(id, 9, 'x')).toBe(false);
     expect(bridge.renameSegment('nope', 1, 'x')).toBe(false);
   });
+
+  it('a segmentation made empty gets its segment from the first write, inside its undo step: undone, no empty segment and nothing to lose (L4)', async () => {
+    const f = withAnnotations();
+    const { bridge } = bridgeWith(f.win);
+    const history: HistoryMemoItem[] = [];
+    (f.win.cornerstone as unknown as { utilities: unknown }).utilities = { HistoryMemo: { DefaultHistoryMemo: { push: (m: HistoryMemoItem) => history.push(m) } } };
+    const id = await bridge.writeLabelmap({ labels: new Uint8Array(12), dims: [3, 2, 2], name: 'SAM annotation', segments: [], empty: true });
+    // OHIF made it with a "Segment 1"; the bridge took it out before anyone heard of it.
+    expect(bridge.listSegmentations().find((x) => x.segmentationId === id)!.segments).toEqual([]);
+    expect(bridge.segmentationWork(id)).toBeNull();
+    const out = await bridge.writePlanesIntoSegmentation({
+      segmentationId: id,
+      segmentValue: 1,
+      planes: [{ plane: { axis: 2, index: 1 }, mask: Uint8Array.from([1, 1, 0, 0, 0, 0]) }],
+      mode: 'fill-empty-and-same',
+      segment: { index: 1, label: 'Structure 1', color: '#e6194b' },
+      origin: 'semiautomatic',
+    });
+    expect(out.addedSegment).toBe(true);
+    expect(history).toHaveLength(1);
+    expect(bridge.listSegmentations().find((x) => x.segmentationId === id)!.segments).toEqual([{ index: 1, label: 'Structure 1' }]);
+    expect(bridge.segmentationWork(id)).not.toBeNull();
+    // Undo of the first Keep: its voxels and its segment go, and there is nothing to lose.
+    history[0]!.restoreMemo(true);
+    expect(bridge.listSegmentations().find((x) => x.segmentationId === id)!.segments).toEqual([]);
+    expect(bridge.segmentationWork(id)).toBeNull();
+    // Redo brings both back.
+    history[0]!.restoreMemo(false);
+    expect(bridge.listSegmentations().find((x) => x.segmentationId === id)!.segments).toEqual([{ index: 1, label: 'Structure 1' }]);
+    expect(bridge.segmentationWork(id)).not.toBeNull();
+  });
 });

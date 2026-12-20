@@ -368,6 +368,14 @@ export interface WriteLabelmapInput {
    * blocked.
    */
   scratch?: boolean;
+  /**
+   * Made with no segment (`segments` is not used): the first plane write
+   * into it adds one, inside that write's undo step, so undoing it leaves no
+   * empty segment behind (SAM annotate's working segmentation, #153). OHIF
+   * always makes a segmentation with a segment; the bridge takes it out at
+   * once, before anyone is told.
+   */
+  empty?: boolean;
 }
 
 export interface SegmentationSummary {
@@ -2508,8 +2516,10 @@ export class OhifBridge {
     }
     if (input.labels.length !== nx * ny * nz) throw new Error('Mask size does not match its dimensions');
     const segments: Record<number, { label: string; active?: boolean }> = {};
-    const specs: SegmentSpec[] = input.segments.length ? input.segments : [{ index: 1, label: 'Segment 1' }];
-    specs.forEach((seg, i) => {
+    const made: SegmentSpec[] = input.segments.length && !input.empty ? input.segments : [{ index: 1, label: 'Segment 1' }];
+    /** The segments it keeps (none for an empty one). */
+    const specs: SegmentSpec[] = input.empty ? [] : made;
+    made.forEach((seg, i) => {
       segments[seg.index] = { label: seg.label, ...(i === 0 ? { active: true } : {}) };
     });
     // A scratch layer is marked before OHIF announces it, so the app's lists never show it.
@@ -2523,6 +2533,7 @@ export class OhifBridge {
       segments,
       ...(scratchId ? { segmentationId: scratchId } : {}),
     });
+    if (input.empty) for (const x of made) this.removeSegmentQuietly(segmentationId, x.index);
     if (input.scratch) {
       this.scratchIds().add(segmentationId);
       // Locked: a person's brush or eraser in another segment leaves the preview's voxels alone.
@@ -2693,13 +2704,19 @@ export class OhifBridge {
 
   /**
    * A segmentation's part of the work a reload would lose (#152), or null.
-   * One made here counts once labels were drawn or written in it. One that
-   * came with the study (DICOM-SEG, RTSTRUCT) counts only once its voxels
-   * differ from how they came: the viewer may announce its labels as changed
-   * while it shows them, with nothing changed.
+   * One made here counts once labels were drawn or written in it, while it
+   * has a segment (an empty one, or one whose only Keep was undone, holds
+   * nothing to lose). One that came with the study (DICOM-SEG, RTSTRUCT)
+   * counts only once its voxels differ from how they came: the viewer may
+   * announce its labels as changed while it shows them, with nothing changed.
    */
   segmentationWork(segmentationId: string): WorkPart | null {
-    if (!this.fromStudy(segmentationId)) return segmentationPart(segmentationId);
+    if (!this.fromStudy(segmentationId)) {
+      // No segment left (an empty one made here, or its only Keep undone): nothing to lose.
+      const seg = this.getWindow()?.services?.segmentationService.getSegmentation(segmentationId);
+      if (seg && !Object.values(seg.segments).some((v) => !!v)) return null;
+      return segmentationPart(segmentationId);
+    }
     if (!this.studyLabels.has(segmentationId)) {
       this.noteAsLoaded(segmentationId);
       return null;

@@ -34,7 +34,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   to find the cause of a rare failure in CI (#222).
 - Segment with SAM: Clear removes the prompts from the viewer, Undo and Ctrl+Z take back a kept
   mask, each structure is one named segment that can be renamed in place, propagation shows slices
-  done, time left and Cancel, and the panel fits a narrow sidebar without storage paths (#153).
+  done, time left and Cancel, and the panel fits a narrow sidebar without storage paths. Keep and
+  Propagate wait for the preview of the prompts in the viewer, a preview that arrives after Discard
+  or Clear is not shown, Forget stops a propagation at once, and undoing the first Keep leaves no
+  empty segment (#153).
 
 ## [0.19.0] — Steadier viewer start, warnings before you lose work, faster first load
 

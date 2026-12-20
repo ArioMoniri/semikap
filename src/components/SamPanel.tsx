@@ -577,7 +577,7 @@ export function SamPanel() {
               onStart={handleStart}
               prompts={sam.prompts}
               onRemovePrompt={(i) => session.removePrompt(i)}
-              onClear={() => session.clear()}
+              onClear={() => void session.clear()}
               labels={labelList ? orderedLabels(labelList) : null}
               labelValue={labelValue}
               structures={structures}
@@ -783,6 +783,7 @@ export function ReadyView(props: {
   updating: boolean;
   onKeep: () => void;
   onDiscard: () => void;
+  /** There is a mask to carry: the preview, or the last one kept. Not while the preview is updated. */
   canPropagate: boolean;
   onPropagate: (radius: number) => void;
   /** Something was kept: Undo and Redo are offered. */
@@ -939,7 +940,14 @@ export function ReadyView(props: {
       )}
 
       {(started || props.kept) && (
-        <PropagateControls onPropagate={props.onPropagate} {...(props.canPropagate ? {} : { disabledReason: 'Keep a mask first, or wait for the preview.' })} />
+        <PropagateControls
+          onPropagate={props.onPropagate}
+          {...(props.updating
+            ? { disabledReason: 'Wait for the preview to match the prompts.' }
+            : props.canPropagate
+              ? {}
+              : { disabledReason: 'Keep a mask first, or wait for the preview.' })}
+        />
       )}
     </div>
   );

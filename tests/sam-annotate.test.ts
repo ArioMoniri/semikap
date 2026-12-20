@@ -12,7 +12,8 @@ import {
   structureColor,
   structureName,
 } from '../src/lib/sam/annotate';
-import { KEEP_MODE, keptMask } from '../src/lib/sam/overwrite';
+import { KEEP_MODE, keptAfterWrite } from '../src/lib/sam/overwrite';
+import { readPlaneFromSlices, writePlaneIntoSlices } from '../src/lib/ohif/planes';
 
 describe('one named segment per structure (F-11)', () => {
   it('names structures "Structure 1, 2, ..." by their value', () => {
@@ -80,17 +81,19 @@ describe('overwrite rule: Keep never changes another label (#127 item 5)', () =>
     expect(KEEP_MODE).toBe('fill-empty-and-same');
   });
 
-  it('keeps only voxels that are empty or already this label; other labels under the mask stay', () => {
-    // A 4 × 2 plane: label 2 on the left two voxels of row 0, label 1 on the last voxel.
-    const current = [2, 2, 0, 1, 0, 0, 0, 0];
-    const mask = [1, 1, 1, 1, 0, 1, 1, 0];
-    const out = keptMask(current, mask, 1);
-    expect(Array.from(out.mask)).toEqual([0, 0, 1, 1, 0, 1, 1, 0]);
-    expect(out.skipped).toBe(2);
-    expect(out.kept).toBe(4);
+  it('keeps only voxels that are empty or already this label; other labels, and values no segment has, stay', () => {
+    // A 4 × 2 plane: label 2 on the left two voxels of row 0, label 1 on the last voxel, a value 9 that is no segment.
+    const slices = [Uint8Array.from([2, 2, 0, 1, 9, 0, 0, 0])];
+    const mask = [1, 1, 1, 1, 1, 1, 1, 0];
+    const plane = { axis: 2 as const, index: 0 };
+    writePlaneIntoSlices(slices, [4, 2, 1], plane, mask, 1, KEEP_MODE);
+    expect(Array.from(slices[0]!)).toEqual([2, 2, 1, 1, 9, 1, 1, 0]);
+    // Read back as the label (1 where it is label 1): the 9 counts as left alone, not as kept.
+    const after = readPlaneFromSlices(slices, [4, 2, 1], plane, 1);
+    expect(keptAfterWrite(after, mask)).toEqual({ kept: 4, skipped: 3 });
   });
 
   it('refuses masks of another size', () => {
-    expect(() => keptMask([0, 0], [1], 1)).toThrow();
+    expect(() => keptAfterWrite([0, 0], [1])).toThrow();
   });
 });

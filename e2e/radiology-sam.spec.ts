@@ -332,6 +332,24 @@ async function voxelsBySlice(frame: Frame, label: string): Promise<Record<number
   }, label);
 }
 
+/** The pixels (row by row) that hold a label on one slice of a segmentation, by its name. */
+async function pixelsOnSlice(frame: Frame, label: string, slice: number): Promise<number[]> {
+  return frame.evaluate(
+    ({ label, slice }) => {
+      const w = window as any;
+      const seg = w.services.segmentationService.getSegmentations().find((s: any) => s.label === label);
+      if (!seg) return [];
+      const img = w.cornerstone.cache.getImage(seg.representationData.Labelmap.imageIds[slice]);
+      if (!img) return [];
+      const d: ArrayLike<number> = img.voxelManager ? img.voxelManager.getScalarData() : img.getPixelData();
+      const out: number[] = [];
+      for (let i = 0; i < d.length; i++) if (d[i]) out.push(i);
+      return out;
+    },
+    { label, slice }
+  );
+}
+
 const total = (m: Record<number, Record<number, number>>, value?: number) =>
   Object.values(m).reduce((sum, per) => sum + Object.entries(per).reduce((t, [v, n]) => t + (value === undefined || Number(v) === value ? n : 0), 0), 0);
 
@@ -453,6 +471,8 @@ test.describe('radiology SAM with the real SAM 2.1 Tiny checkpoint', () => {
     const sliceIndex = Number(Object.keys(previewVoxels)[0]);
     expect(Object.keys(previewVoxels)).toHaveLength(1);
     expect(total(previewVoxels)).toBeGreaterThan(target.component.length / 2);
+    // The preview of the probe alone: what Keep must keep once the box is removed again.
+    const probeOnly = await pixelsOnSlice(frame, PREVIEW, sliceIndex);
     const previewColour = await frame.evaluate((id) => {
       const w = window as any;
       return (w.services.segmentationService.getSegmentColor(w.services.viewportGridService.getActiveViewportId(), id, 1) as number[]).slice(0, 3);
@@ -474,6 +494,9 @@ test.describe('radiology SAM with the real SAM 2.1 Tiny checkpoint', () => {
     await expect(page.getByRole('button', { name: 'Keep', exact: true })).toBeEnabled({ timeout: 60_000 });
     expect((await segmentations(frame)).filter((s) => s.label === PREVIEW).map((s) => s.id)).toEqual([previewId]);
     expect(await previewHolds(frame, target)).toBe(true);
+    // With the box the mask is another one: keeping it after the box is gone would keep the wrong mask.
+    const withBox = await pixelsOnSlice(frame, PREVIEW, sliceIndex);
+    expect(withBox).not.toEqual(probeOnly);
     await page.getByRole('button', { name: 'Remove prompt 2 from the viewer' }).click();
     await expect(page.getByText('Prompts (1)')).toBeVisible({ timeout: 10_000 });
     expect(await annotationsOf(frame, 'RectangleROI')).toEqual([]);
@@ -484,6 +507,8 @@ test.describe('radiology SAM with the real SAM 2.1 Tiny checkpoint', () => {
     expect(await probeCount(frame)).toBe(0);
     await expect(page.getByText('Prompts (0)')).toBeVisible();
     await expect(page.getByText(/^Kept in Vessels on axial slice \d+\./)).toBeVisible();
+    // Kept: the preview of the prompts in the viewer then (the probe alone), voxel for voxel, not the one with the box.
+    expect(await pixelsOnSlice(frame, 'SAM annotation', sliceIndex)).toEqual(probeOnly);
 
     const seg = await samSegmentOnSlice(frame, target, 1);
     expect(seg).not.toBeNull();
