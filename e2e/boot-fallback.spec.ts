@@ -1,6 +1,6 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
 
 /**
  * Issue #185: a release that fails while its modules load, before
@@ -92,6 +92,39 @@ test.afterAll(async () => {
   await new Promise((resolve) => server.close(resolve));
 });
 
+/**
+ * A context with the service worker. The viewer (always mounted, under Home too) is kept from
+ * loading: its 18 MB download through the worker delays the next version's activation until it
+ * has finished, which under load (2 workers) outlasted the test. These tests are about the shell.
+ */
+async function swContext(browser: Browser): Promise<BrowserContext> {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'allow' });
+  await context.route(/\/ohif\//, (route) => route.abort());
+  return context;
+}
+
+/**
+ * Let the waiting version take over, as "Reload now" does. Asked again until it has: a single
+ * message could be missed while the worker was still settling, and waiting for one
+ * controllerchange event then hung the test (seen once with 2 workers).
+ */
+async function takeOver(page: Page): Promise<void> {
+  await expect
+    .poll(
+      () =>
+        page.evaluate(async () => {
+          const r = await navigator.serviceWorker.getRegistration();
+          if (r?.waiting) {
+            r.waiting.postMessage({ type: 'SKIP_WAITING' });
+            return false;
+          }
+          return r?.active?.state === 'activated';
+        }),
+      { timeout: 60_000, intervals: [250, 500, 1_000] }
+    )
+    .toBe(true);
+}
+
 const fallback = (page: Page) => page.getByRole('alert').filter({ hasText: 'TAMIAS did not start' });
 const home = (page: Page) => page.getByRole('main', { name: 'Home' });
 const rootEmpty = (page: Page) => page.evaluate(() => !document.getElementById('root')?.firstChild);
@@ -138,7 +171,7 @@ test('a broken release the service worker serves is replaced by a newer one thro
   test.setTimeout(180_000);
   release = 0;
   broken = 'throws';
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'allow' });
+  const context = await swContext(browser);
   const page = await context.newPage();
   const controlled = () =>
     page.evaluate(() => navigator.serviceWorker.ready.then(() => !!navigator.serviceWorker.controller)).catch(() => false);
@@ -152,13 +185,7 @@ test('a broken release the service worker serves is replaced by a newer one thro
   await expect
     .poll(() => page.evaluate(() => navigator.serviceWorker.getRegistration().then((r) => !!r?.waiting)), { timeout: 60_000 })
     .toBe(true);
-  await page.evaluate(
-    () =>
-      new Promise<void>((resolve) => {
-        navigator.serviceWorker.addEventListener('controllerchange', () => resolve(), { once: true });
-        void navigator.serviceWorker.getRegistration().then((r) => r?.waiting?.postMessage({ type: 'SKIP_WAITING' }));
-      })
-  );
+  await takeOver(page);
   await page.reload();
   // The broken release runs from the service worker's cache: before #185 a blank page with no way out.
   await expect(fallback(page)).toBeVisible({ timeout: 15_000 });
@@ -181,7 +208,7 @@ test('a newer release already waiting takes over on its own, once, when the rele
   test.setTimeout(180_000);
   release = 0;
   broken = 'throws';
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'allow' });
+  const context = await swContext(browser);
   const page = await context.newPage();
   await page.goto(`${origin}/#/home`);
   await expect(home(page)).toBeVisible({ timeout: 30_000 });
@@ -193,13 +220,7 @@ test('a newer release already waiting takes over on its own, once, when the rele
   await expect
     .poll(() => page.evaluate(() => navigator.serviceWorker.getRegistration().then((r) => !!r?.waiting)), { timeout: 60_000 })
     .toBe(true);
-  await page.evaluate(
-    () =>
-      new Promise<void>((resolve) => {
-        navigator.serviceWorker.addEventListener('controllerchange', () => resolve(), { once: true });
-        void navigator.serviceWorker.getRegistration().then((r) => r?.waiting?.postMessage({ type: 'SKIP_WAITING' }));
-      })
-  );
+  await takeOver(page);
   // The fixed release is out before the page loads the broken one: the page reloads onto it by itself.
   release = 2;
   await page.reload();
@@ -254,7 +275,7 @@ test('when every newer release is broken too, the page reloads on its own exactl
   test.setTimeout(180_000);
   release = 0;
   brokenReleases = new Set([1]);
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'allow' });
+  const context = await swContext(browser);
   const page = await context.newPage();
   await page.goto(`${origin}/#/home`);
   await expect(home(page)).toBeVisible({ timeout: 30_000 });
@@ -266,13 +287,7 @@ test('when every newer release is broken too, the page reloads on its own exactl
   await expect
     .poll(() => page.evaluate(() => navigator.serviceWorker.getRegistration().then((r) => !!r?.waiting)), { timeout: 60_000 })
     .toBe(true);
-  await page.evaluate(
-    () =>
-      new Promise<void>((resolve) => {
-        navigator.serviceWorker.addEventListener('controllerchange', () => resolve(), { once: true });
-        void navigator.serviceWorker.getRegistration().then((r) => r?.waiting?.postMessage({ type: 'SKIP_WAITING' }));
-      })
-  );
+  await takeOver(page);
   // From now on every update check finds a newer release, and every one is broken.
   churn = true;
   let documents = 0;
