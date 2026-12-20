@@ -62,6 +62,7 @@ import { count } from '../ui/format';
 import { watchWorker } from '../diagnostics/crash-log';
 import { useBenchmarkStore } from '../state/benchmarkStore';
 import { modelRunIdentity, modelRunInputs, type RunIdentity } from '../inference/run-inputs';
+import { maxOf } from '../stats/extent';
 
 /** A Library model loaded for a batch run (here and the catalogue's, lib/catalogue/batch.ts). */
 export interface LoadedModel {
@@ -105,7 +106,7 @@ function onImageGrid(
 ): Uint8Array {
   const n = image.dims[0] * image.dims[1] * image.dims[2];
   if (mask.length !== n || from.dims[0] * from.dims[1] * from.dims[2] !== n) throw new Error(offGrid);
-  const scale = Math.max(...image.affineRas.slice(0, 3).flat().map(Math.abs), 1);
+  const scale = Math.max(maxOf(image.affineRas.slice(0, 3).flat().map(Math.abs)), 1);
   const same = (a: Affine, b: Affine, tol: number) => a.every((row, r) => row.every((v, c) => Math.abs(v - b[r]![c]!) <= tol * scale));
   if (from.dims.every((d, i) => d === image.dims[i]) && same(from.affineRas, image.affineRas, 1e-6)) return mask;
   const back = reorientVolume({ voxels: mask, dims: from.dims, affineRas: from.affineRas }, axisCodes(image.affineRas), (len) => new Uint8Array(len));

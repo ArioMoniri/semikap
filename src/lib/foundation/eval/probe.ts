@@ -16,6 +16,7 @@ import {
   selectRows,
   type Embeddings,
 } from './linalg';
+import { maxOf } from '../../stats/extent';
 
 export interface LogisticModel {
   classes: number;
@@ -294,7 +295,7 @@ function balancedAccuracy(labels: readonly number[], predictions: readonly numbe
 
 export function crossValidateProbe(emb: Embeddings, labels: readonly number[], opts: ProbeOptions): ProbeResult {
   if (labels.length !== emb.n) throw new Error(`Linear probe: ${labels.length} labels for ${emb.n} items.`);
-  const classes = Math.max(...labels) + 1;
+  const classes = maxOf(labels) + 1;
   const folds = stratifiedFolds(labels, opts.folds);
   const lambdas = opts.lambdas && opts.lambdas.length > 0 ? opts.lambdas : [1e-4, 1e-3, 1e-2, 1e-1, 1];
   const standardize = opts.standardize ?? true;

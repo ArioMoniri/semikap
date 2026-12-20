@@ -53,6 +53,7 @@ import { count } from '../ui/format';
 import { buildLabelsSidecar, labelDetails, labelsSidecarJson } from '../export/labels-sidecar';
 import type { SegmentOrigin } from '../ohif/seg-provenance';
 import { modelRunInputs } from '../inference/run-inputs';
+import { maxOf } from '../stats/extent';
 
 /** The model of a run: its file and the manifest this profile added it with. */
 export interface PrelabelModel {
@@ -86,7 +87,7 @@ function nonFiniteVoxels(voxels: ArrayLike<number>): number {
 /** The plain reason a model cannot write a one-byte mask, or null. */
 export function modelLabelProblem(manifest: Pick<ModelManifest, 'output'>): string | null {
   const values = Object.keys(manifest.output.labels).map(Number).filter((v) => Number.isFinite(v));
-  const top = values.length ? Math.max(...values) : 0;
+  const top = values.length ? maxOf(values) : 0;
   if (top > MAX_LABEL) return `The model names label ${top}; a mask file holds labels 0 to ${MAX_LABEL} only.`;
   return null;
 }
@@ -102,7 +103,7 @@ function maskOnImageGrid(mask: Uint8Array, input: Pick<ModelInput, 'dims' | 'aff
   if (mask.length !== input.dims[0] * input.dims[1] * input.dims[2] || mask.length !== n) {
     throw new Error('The model’s result does not fit the image grid.');
   }
-  const scale = Math.max(...image.affineRas.slice(0, 3).flat().map(Math.abs), 1);
+  const scale = Math.max(maxOf(image.affineRas.slice(0, 3).flat().map(Math.abs)), 1);
   if (input.dims.every((d, i) => d === image.dims[i]) && same(input.affineRas, image.affineRas, 1e-6 * scale)) return mask;
   const back = reorientVolume({ voxels: mask, dims: input.dims, affineRas: input.affineRas }, axisCodes(image.affineRas), (len) => new Uint8Array(len));
   if (!back.dims.every((d, i) => d === image.dims[i]) || !same(back.affineRas, image.affineRas, 1e-4 * scale)) {
