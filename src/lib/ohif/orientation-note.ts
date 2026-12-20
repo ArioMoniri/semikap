@@ -4,4 +4,5 @@
  * codes both 0, issue #176). Kept apart from the converter so the shell can
  * show it without loading the DICOM writer.
  */
-export const ORIENTATION_UNKNOWN_WARNING = 'This file does not say how it is oriented. Left and right may be swapped.';
+export const ORIENTATION_UNKNOWN_WARNING =
+  'This file has no orientation. It is shown the way FSL and nibabel read it; left/right or front/back may be wrong.';

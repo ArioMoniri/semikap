@@ -185,7 +185,9 @@ describe('a NIfTI file with no orientation in its header', async () => {
       expect(ds.ImageComments).toBe(ORIENTATION_UNKNOWN_WARNING);
       expect(inst.metadata.ImageComments).toBe(ORIENTATION_UNKNOWN_WARNING);
     }
-    expect(ORIENTATION_UNKNOWN_WARNING).toBe('This file does not say how it is oriented. Left and right may be swapped.');
+    expect(ORIENTATION_UNKNOWN_WARNING).toBe(
+      'This file has no orientation. It is shown the way FSL and nibabel read it; left/right or front/back may be wrong.'
+    );
   });
 
   it('a file that says its orientation gets no such note', async () => {

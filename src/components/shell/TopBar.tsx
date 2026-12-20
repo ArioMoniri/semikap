@@ -88,6 +88,11 @@ export function StudyContext() {
           {studyProgress}
         </span>
       )}
+      {/*
+        Words only on a wide bar; narrower it is the dot alone (the note in
+        full in its title and name), so the study, patient text and Open-as
+        selector keep their room.
+      */}
       {volume?.orientationWarning && (
         <span
           role="note"
@@ -95,9 +100,11 @@ export function StudyContext() {
           title={volume.orientationWarning}
           tabIndex={0}
           data-orientation-warning=""
-          className="shrink-0 rounded-sm text-body-sm text-fg outline-none focus-visible:ring-1 focus-visible:ring-accent"
+          className="flex h-5 shrink-0 items-center rounded-sm px-0.5 text-body-sm text-fg outline-none focus-visible:ring-1 focus-visible:ring-accent"
         >
-          <StatusDot status="warning">Orientation not in file</StatusDot>
+          <StatusDot status="warning">
+            <span className="hidden whitespace-nowrap min-[1440px]:inline">Orientation not in file</span>
+          </StatusDot>
         </span>
       )}
       {/*

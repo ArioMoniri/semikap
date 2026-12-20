@@ -7,7 +7,6 @@ import { Button } from './ui/Button';
 import { InlineMessage, KeyValue, Section } from './ui/Panel';
 import { cn } from '../lib/ui/cn';
 
-
 const IMAGE_ACCEPT: Record<string, string[]> = {
   'application/dicom': ['.dcm', '.dicom'],
   // .nii.gz stays for the <input type="file"> fallback; the File System

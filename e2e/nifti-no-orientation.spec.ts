@@ -9,7 +9,7 @@ import { dropFiles, ohifFrame, viewportInk, waitForViewer } from './fixtures/ohi
  * two header fields set to 0. The study says so, in plain words, for as
  * long as it is open, and keeps saying so after another look at the panels.
  */
-const NOTE = 'This file does not say how it is oriented. Left and right may be swapped.';
+const NOTE = 'This file has no orientation. It is shown the way FSL and nibabel read it; left/right or front/back may be wrong.';
 
 function withoutOrientation(): string {
   const raw = gunzipSync(readFileSync('examples/real/chest_ct.nii.gz'));
@@ -32,6 +32,43 @@ test('a NIfTI with no orientation in its header opens with a lasting note', asyn
   await expect(topBar).toHaveAttribute('title', NOTE);
   // The Open panel says it in full.
   await expect(page.getByRole('note').filter({ hasText: NOTE })).toBeVisible();
+  // On a wide bar the words are shown.
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await expect(topBar.getByText('Orientation not in file')).toBeVisible();
+
+  // Narrower, the note is a dot (its words in the title and the name) and
+  // the rest of the bar keeps its room (#176 review).
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(topBar.getByText('Orientation not in file')).toBeHidden();
+  await expect(topBar).toBeVisible();
+  const patientWidth = await page.locator('[data-study-patient]').evaluate((el) => el.getBoundingClientRect().width);
+  expect(patientWidth).toBeGreaterThan(150);
+
+  await page.setViewportSize({ width: 720, height: 800 });
+  await expect(topBar).toBeVisible();
+  const select = page.getByRole('combobox', { name: 'Modality of the converted series' });
+  await expect(select).toBeVisible();
+  // Nothing covers the Open-as selector, and the header does not overflow.
+  const onTop = await select.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return hit === el || el.contains(hit);
+  });
+  expect(onTop).toBe(true);
+  const overflow = await page.locator('header').first().evaluate((header) => {
+    const box = header.getBoundingClientRect();
+    const context = header.children[1]!.getBoundingClientRect();
+    const kids = Array.from(header.children[1]!.querySelectorAll('[data-orientation-warning], select, [data-study-name]'));
+    return {
+      scroll: header.scrollWidth - header.clientWidth,
+      outside: kids.filter((k) => {
+        const r = k.getBoundingClientRect();
+        return r.right > context.right + 0.5 || r.left < context.left - 0.5 || r.right > box.right;
+      }).length,
+    };
+  });
+  expect(overflow).toEqual({ scroll: 0, outside: 0 });
+  await page.setViewportSize({ width: 1280, height: 720 });
 
   // Still there after the viewer has been in use for a while.
   await page.waitForTimeout(3000);
