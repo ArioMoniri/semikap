@@ -12,6 +12,7 @@ import { IS_MAC } from './useNav';
 import { ThemeToggle } from '../ThemeToggle';
 import { WorkspacePicker } from '../WorkspacePicker';
 import { ReviewSwitch } from './ReviewSwitch';
+import { BrandMark } from './BrandMark';
 import { cn } from '../../lib/ui/cn';
 
 
@@ -169,8 +170,9 @@ export function TopBar({
           onClick={onHome}
           aria-label="TAMIAS Home"
           title="Home"
-          className="-mx-1 rounded-sm px-1 text-body font-semibold tracking-[0.02em] text-fg transition-colors hover:text-accent motion-reduce:transition-none"
+          className="-mx-1 flex items-center gap-2 rounded-sm px-1 text-body font-semibold tracking-[0.02em] text-fg transition-colors hover:text-accent motion-reduce:transition-none"
         >
+          <BrandMark className="h-4 w-4 shrink-0 text-accent" />
           TAMIAS
         </button>
         <span aria-hidden="true" className="h-4 w-px bg-line" />
