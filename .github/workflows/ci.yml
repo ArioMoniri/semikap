@@ -92,8 +92,10 @@ jobs:
       # The public archive specs (e2e/idc-seg.spec.ts, e2e/idc-panel.spec.ts) answer IDC requests
       # from this folder (e2e/fixtures/idc-recording.ts): real NSCLC-Radiomics data, fetched once,
       # too large for the repository. Later runs need no network for them.
-      - name: Cache the recorded public archive (IDC) answers
-        uses: actions/cache@v4
+      # Saved after the tests even when they fail, so what was recorded is not fetched again.
+      - name: Restore the recorded public archive (IDC) answers
+        id: idc-cache
+        uses: actions/cache/restore@v4
         with:
           path: .cache/e2e-idc
           key: e2e-idc-${{ hashFiles('e2e/idc-seg.spec.ts', 'e2e/idc-panel.spec.ts', 'e2e/fixtures/idc-recording.ts') }}
@@ -104,6 +106,13 @@ jobs:
           PLAYWRIGHT_HTML_OPEN: never
           E2E_EXAMPLE_CACHE: .cache/e2e-examples
           E2E_IDC_CACHE: .cache/e2e-idc
+
+      - name: Save the recorded public archive (IDC) answers
+        if: always() && steps.idc-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .cache/e2e-idc
+          key: e2e-idc-${{ hashFiles('e2e/idc-seg.spec.ts', 'e2e/idc-panel.spec.ts', 'e2e/fixtures/idc-recording.ts') }}
 
       - name: Upload Playwright report
         if: failure()

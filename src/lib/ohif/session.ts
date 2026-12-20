@@ -245,6 +245,13 @@ async function addToOpenIdc(
   }
   const names = { ...(r.names ?? {}), ...Object.fromEntries(studySeries.map((s) => [s.SeriesInstanceUID, s.name])) };
   const shownImage = ohifBridge.tryActiveDisplaySet()?.SeriesInstanceUID;
+  // Only what the view shows: annotations of another image series are not on it
+  // (after a switch of series, or a SEG of another series that replaced the view).
+  const onView = annotations.filter((a) => {
+    const ref = ohifBridge.referencedSeriesOf(a);
+    return !ref || !shownImage || ref === shownImage;
+  });
+  annotations.splice(0, annotations.length, ...onView);
   const imageName = (shownImage && names[shownImage]) || (isAnnotation ? undefined : chosen.name) || r.name;
   const name = idcStudyLabel(imageName, annotations, names);
   lastOpen = {

@@ -1557,6 +1557,17 @@ export class OhifBridge {
     }
   }
 
+  /** The image series a loaded SEG / RTSTRUCT labels, or null when not known. */
+  referencedSeriesOf(seriesUID: string): string | null {
+    try {
+      const ds = this.services().displaySetService.getActiveDisplaySets().find((d) => d.SeriesInstanceUID === seriesUID);
+      const ref = (ds as { referencedDisplaySetInstanceUID?: string } | undefined)?.referencedDisplaySetInstanceUID;
+      return (ref && this.services().displaySetService.getDisplaySetByUID(ref)?.SeriesInstanceUID) || null;
+    } catch {
+      return null;
+    }
+  }
+
   /**
    * Show a loaded image series of the open study in the active viewport.
    * Nothing changes when it is shown already (with its segmentations).
@@ -1590,7 +1601,6 @@ export class OhifBridge {
     const better = annotationSeriesLabel({ ...(ds.instance ?? {}), Modality: ds.Modality, SeriesDescription: ds.SeriesDescription });
     if (better) ds.SeriesDescription = better;
     const vp = () => s.cornerstoneViewportService?.getCornerstoneViewport(viewportId);
-    const slice = vp()?.getCurrentImageIdIndex?.();
     const voi = vp()?.getProperties?.()?.voiRange;
     const known = new Set(s.segmentationService.getSegmentations().map((x) => x.segmentationId));
     const represented = () => (s.segmentationService.getSegmentationRepresentations?.(viewportId) ?? []).map((r) => r.segmentationId);
@@ -1604,7 +1614,10 @@ export class OhifBridge {
       const t0 = Date.now();
       for (;;) {
         this.checkCurrent(seq);
-        const loaded = s.segmentationService.getSegmentations().some((x) => !known.has(x.segmentationId));
+        // A new segmentation, or (shown before on this series) the one OHIF still has, drawn again.
+        const loaded =
+          s.segmentationService.getSegmentations().some((x) => !known.has(x.segmentationId)) ||
+          represented().includes(ds.displaySetInstanceUID);
         // The viewport is mounted again with the layer: wait for its image.
         if (loaded && vp()?.getCurrentImageId?.()) break;
         const errors = [...new Set(this.viewerErrors)].slice(-3).join('; ');
@@ -1619,9 +1632,8 @@ export class OhifBridge {
       for (const id of onView) {
         if (!now.has(id) && s.segmentationService.getSegmentation(id)) await s.segmentationService.addSegmentationRepresentation(viewportId, { segmentationId: id });
       }
-      // OHIF keeps the position of the view; the window it resets.
+      // OHIF keeps the slice (its stored position); the window it resets.
       const v = vp();
-      if (typeof slice === 'number' && v?.getCurrentImageIdIndex?.() !== slice) await this.scrollViewport(v, slice);
       if (voi && v?.setProperties) {
         v.setProperties({ voiRange: { lower: voi.lower, upper: voi.upper } });
         v.render?.();

@@ -79,20 +79,22 @@ export async function recordIdc(page: Page, baseURL: string): Promise<IdcRecordi
       return route.abort();
     }
     let res;
+    let bytes: Buffer;
     try {
       res = await route.fetch({ timeout: 120_000 });
+      bytes = await res.body();
     } catch {
-      return route.abort();
+      // Failed, or the test ended while it was on its way.
+      return route.abort().catch(() => undefined);
     }
     const headers = Object.fromEntries(Object.entries(res.headers()).filter(([k]) => KEEP.includes(k.toLowerCase())));
-    const bytes = await res.body();
     // Only answers that worked: a quota refusal must not be replayed.
     if (res.status() < 400) {
       writeFileSync(body, bytes);
       writeFileSync(meta, JSON.stringify({ status: res.status(), headers } satisfies Recorded));
       stats.recorded++;
     }
-    return route.fulfill({ status: res.status(), headers: { ...headers, ...CORS }, body: bytes });
+    return route.fulfill({ status: res.status(), headers: { ...headers, ...CORS }, body: bytes }).catch(() => undefined);
   });
   return stats;
 }

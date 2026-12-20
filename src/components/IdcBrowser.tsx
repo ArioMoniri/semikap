@@ -79,6 +79,14 @@ let kept: KeptSearch = {
   collections: null,
 };
 
+interface SearchOutcome {
+  results: IdcStudy[];
+  error: string | null;
+}
+/** The search on its way, if any (it outlives the panel). */
+let pendingSearch: Promise<SearchOutcome> | null = null;
+const NO_MATCH = 'No studies match these filters. Remove one, or widen the date range.';
+
 export function IdcBrowser() {
   const pushError = useAppStore((s) => s.pushError);
   const [proxyOk, setProxyOk] = useState<boolean | null>(null);
@@ -108,7 +116,7 @@ export function IdcBrowser() {
   const [studyDate, setStudyDate] = useState(kept.studyDate);
   const dateError = useMemo(() => parseStudyDate(studyDate).error, [studyDate]);
 
-  const [searching, setSearching] = useState(false);
+  const [searching, setSearching] = useState(() => pendingSearch !== null);
   const [results, setResults] = useState<IdcStudy[]>(kept.results);
   const [error, setError] = useState<string | null>(kept.error);
 
@@ -208,23 +216,48 @@ export function IdcBrowser() {
     setResults([]);
     setExpanded(new Set());
     setSeriesByStudy({});
-    try {
-      const studies = await searchStudies({
-        ...(collection && { collection }),
-        ...(patientId && { PatientID: patientId.trim() }),
-        ...(modality && { ModalitiesInStudy: modality }),
-        ...(studyDescription && { StudyDescription: studyDescription.trim() }),
-        ...(studyDate && { StudyDate: studyDate }),
-        limit: SEARCH_LIMIT,
-      });
-      setResults(studies);
-      if (studies.length === 0) setError('No studies match these filters. Remove one, or widen the date range.');
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setSearching(false);
+    const run = (async (): Promise<SearchOutcome> => {
+      try {
+        const studies = await searchStudies({
+          ...(collection && { collection }),
+          ...(patientId && { PatientID: patientId.trim() }),
+          ...(modality && { ModalitiesInStudy: modality }),
+          ...(studyDescription && { StudyDescription: studyDescription.trim() }),
+          ...(studyDate && { StudyDate: studyDate }),
+          limit: SEARCH_LIMIT,
+        });
+        return { results: studies, error: studies.length === 0 ? NO_MATCH : null };
+      } catch (e) {
+        return { results: [], error: (e as Error).message };
+      }
+    })();
+    pendingSearch = run;
+    const out = await run;
+    // Kept even when the panel went away meanwhile; a panel shown again takes it (see below).
+    if (pendingSearch === run) {
+      pendingSearch = null;
+      kept = { ...kept, results: out.results, error: out.error, expanded: new Set(), seriesByStudy: {} };
     }
+    setResults(out.results);
+    setError(out.error);
+    setSearching(false);
   }, [collection, patientId, modality, studyDescription, studyDate, dateError, goOnline]);
+
+  // Shown again while a search started earlier is still running: its result lands here.
+  useEffect(() => {
+    const run = pendingSearch;
+    if (!run) return;
+    let alive = true;
+    void run.then((out) => {
+      if (!alive) return;
+      setResults(out.results);
+      setError(out.error);
+      setSearching(false);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   const toggleStudy = useCallback(
     async (study: IdcStudy) => {
