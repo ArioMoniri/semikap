@@ -78,7 +78,7 @@ const { runModelPair, scoringPrediction } = await import('../src/lib/benchmark/b
 const { alignToLabelSchema } = await import('../src/lib/benchmark/label-names');
 const { scoreSegmentation } = await import('../src/lib/metrics/score');
 const { noValueCasesNote, noValueWarning } = await import('../src/lib/inference/non-finite');
-const { outsideBody } = await import('./fixtures/nan-background');
+const { outsideBody } = await import('../e2e/fixtures/nan-background');
 
 class FakeWorker {
   addEventListener(): void {}

@@ -27,7 +27,7 @@ import type { InferenceApi, InferenceInputs } from '../src/workers/inference.wor
 import type { PrelabelRecord } from '../src/lib/prelabel/report';
 import type { PrelabelModel } from '../src/lib/prelabel/label-case';
 import { countOnes, cutSlices, readNodeNifti, thresholdLabels, voxelMm3, type NodeNifti, type ThresholdModel } from '../e2e/fixtures/prelabel';
-import { outsideBody } from './fixtures/nan-background';
+import { outsideBody } from '../e2e/fixtures/nan-background';
 
 const exposed: { api: InferenceApi | null } = { api: null };
 vi.mock('comlink', () => ({

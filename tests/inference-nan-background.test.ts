@@ -46,7 +46,7 @@ const { modelInput } = await import('../src/lib/inference/orientation');
 const { readNifti } = await import('../src/lib/ohif/volume-readers');
 const { infiniteImageMessage, mostlyNoValueMessage, noValueWarning } = await import('../src/lib/inference/non-finite');
 const { buildReproducibilityBundle } = await import('../src/lib/export/repro');
-const { outsideBody } = await import('./fixtures/nan-background');
+const { outsideBody } = await import('../e2e/fixtures/nan-background');
 
 const CHEST = 'examples/real/chest_ct.nii.gz';
 const BOX3 = 'tests/fixtures/onnx/box3_mean.onnx';
