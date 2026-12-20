@@ -58,11 +58,14 @@ export function OfflineAvailabilitySection() {
     if (state.kind !== 'ready') return;
     const lookup = cacheStorageLookup();
     if (!lookup) return;
+    // Whether the button had the focus is read when it is pressed: while the free space is read,
+    // the demo list beside it can arrive and put it in a new row (a new element), and the focus
+    // with it is gone (seen under load in CI).
+    focusStop.current = !!startRef.current && startRef.current === document.activeElement;
     const ctl = new AbortController();
     abort.current = ctl;
     setError(null);
     setWarning(storageWarning(await freeStorage(), state.remaining));
-    focusStop.current = !!startRef.current && startRef.current === document.activeElement;
     // The status bar's "Offline use" item shows the same percentage while this runs (L5).
     const show = (p: WarmProgress) => {
       setProgress(p);
