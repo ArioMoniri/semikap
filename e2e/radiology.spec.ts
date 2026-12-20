@@ -166,7 +166,8 @@ test.describe('radiology viewer (OHIF)', () => {
     expect(tools.path).toMatch(/^\/ohif\/segmentation\//);
     expect(tools.inToolGroup).toHaveLength(6);
     expect(tools.buttons).toHaveLength(7);
-    expect(tools.primary[0]).toBe('MeasurementTools');
+    // Length on the bar itself (#157), then the other measurement tools.
+    expect(tools.primary.slice(0, 2)).toEqual(['Length', 'MeasurementTools']);
     // Activate Probe from OHIF's toolbar machinery and place nothing: the
     // segmentation must still be there.
     await frame.evaluate(() => {

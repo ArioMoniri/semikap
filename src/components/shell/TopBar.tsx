@@ -1,7 +1,8 @@
-import type { ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { PanelRight, Search } from 'lucide-react';
 import { useAppStore } from '../../lib/state/store';
 import { convertLocalStudyAs } from '../../lib/ohif/session';
+import { ohifBridge } from '../../lib/ohif/instance';
 import { VIEW_TITLES, paletteShortcutLabel } from '../../lib/ui/commands';
 import { isReviewMode, type ReviewMode, type View } from '../../lib/ui/workspace';
 import { Button } from '../ui/Button';
@@ -19,15 +20,29 @@ export function StudyContext() {
   const volume = useAppStore((s) => s.volume);
   const ready = useAppStore((s) => s.viewerReady);
   const unavailable = useAppStore((s) => s.viewerUnavailable);
+  const startFailed = useAppStore((s) => s.viewerStartFailed);
   const pushError = useAppStore((s) => s.pushError);
   const meta = volume?.meta;
   // NIfTI / NRRD files carry no modality: the converter guesses CT or MR.
-  const converted = volume?.origin === 'local' && volume.sourceFormat !== 'dicom';
   const convertedAs = meta?.modality === 'CT' || meta?.modality === 'MR' ? meta.modality : null;
   // "CT · 256 × 242 × 154 · 0.80 × 0.80 × 1.00 mm"
   const details = meta
     ? `${meta.modality ? `${meta.modality} · ` : ''}${meta.dims.join(' × ')} · ${meta.spacing.map((s) => s.toFixed(2)).join(' × ')} mm`
     : '';
+  // Patient ID, study and series description: on screen only (#154), read
+  // from the viewer each time, never kept in the store, logs or files.
+  const converted = volume?.origin === 'local' && volume.sourceFormat !== 'dicom';
+  const text = useMemo(
+    () => (volume ? ohifBridge.studyText(volume.displaySetInstanceUID, converted) : null),
+    [volume, converted]
+  );
+  // The patient ID part is never cut; the study and series part gives way.
+  const [patientPart, studyPart] = text
+    ? converted
+      ? ['Patient ID not in the file', 'Study and series not in the file']
+      : [`Patient ${text.patientId}`, `Study ${text.studyDescription} · Series ${text.seriesDescription}`]
+    : ['', ''];
+  const patient = patientPart ? `${patientPart} · ${studyPart}` : '';
   return (
     <div className="flex min-w-0 items-center gap-3">
       {/*
@@ -57,10 +72,47 @@ export function StudyContext() {
           </>
         ) : (
           <span className="min-w-0 max-w-full truncate text-muted">
-            {ready ? 'No study open' : unavailable ? 'Viewer not available offline' : 'Starting viewer…'}
+            {ready
+              ? 'No study open'
+              : unavailable
+                ? 'Viewer not available offline'
+                : startFailed
+                  ? 'Viewer did not start'
+                  : 'Starting viewer…'}
           </span>
         )}
       </div>
+      {/*
+        Gives way first when the bar is narrow, down to the patient ID,
+        which stays whole. Hover or keyboard focus shows the whole text.
+      */}
+      {patient && (
+        <div
+          role="note"
+          aria-label="Patient and study"
+          aria-description={patient}
+          title={patient}
+          tabIndex={0}
+          data-study-patient=""
+          className={cn(
+            'group relative flex shrink-[10] items-baseline overflow-visible whitespace-nowrap rounded-sm text-body-sm text-muted outline-none focus-visible:ring-1 focus-visible:ring-accent',
+            // A converted file has no patient ID to keep whole: the note gives way before the file name.
+            converted && 'min-w-0'
+          )}
+        >
+          <span data-patient-id="" className={converted ? 'min-w-0 truncate' : 'shrink-0'}>
+            {patientPart}
+          </span>
+          <span className="min-w-0 truncate">&nbsp;· {studyPart}</span>
+          <span
+            data-study-full=""
+            aria-hidden
+            className="pointer-events-none absolute left-0 top-full z-50 mt-1 hidden w-max max-w-[min(36rem,90vw)] whitespace-normal rounded-sm border border-line bg-raised px-2 py-1 text-body-sm text-fg shadow-overlay group-hover:block group-focus:block"
+          >
+            {patient}
+          </span>
+        </div>
+      )}
       {converted && convertedAs && (
         <label
           className="flex shrink-0 items-center gap-1.5 text-body-sm text-muted"

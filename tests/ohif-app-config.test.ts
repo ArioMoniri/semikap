@@ -9,8 +9,23 @@ import { runInNewContext } from 'node:vm';
  */
 
 interface ModeBlock {
+  'cornerstone.windowLevelPresets'?: { CT?: { $apply?(list: Preset[]): Preset[] } };
+  'ohif.hotkeyBindings'?: { $apply?(list: Binding[]): Binding[] };
   toolGroupAdditions?: Record<string, { $push?: unknown[] }>;
   toolbarSections?: { $push?: Array<Record<string, string[]>> };
+}
+
+interface Preset {
+  id: string;
+  description: string;
+  window: string;
+  level: string;
+}
+interface Binding {
+  commandName: string;
+  commandOptions?: Record<string, unknown>;
+  label: string;
+  keys: string[];
 }
 
 function loadConfig() {
@@ -42,11 +57,45 @@ describe('ohif/app-config.js segmentation-mode customization', () => {
     // registerModeToolbar shallow-merges section objects in order: emulate it
     // on top of the mode's own sections.
     const merged = Object.assign({ primary: SEGMENTATION_PRIMARY }, ...pushed) as Record<string, string[]>;
-    expect(merged.primary?.[0]).toBe('MeasurementTools');
+    // Length on the bar itself (#157), then the group with the other measurement tools.
+    expect(merged.primary?.slice(0, 2)).toEqual(['Length', 'MeasurementTools']);
     for (const id of SEGMENTATION_PRIMARY) expect(merged.primary).toContain(id);
-    for (const tool of REQUIRED_TOOLS) expect(merged.MeasurementTools).toContain(tool);
+    for (const tool of REQUIRED_TOOLS) expect([...merged.MeasurementTools!, ...merged.primary!]).toContain(tool);
+    expect(merged.MeasurementTools).not.toContain('Length');
     // Segmentation toolbox sections are not touched.
     expect(Object.keys(merged).sort()).toEqual(['MeasurementTools', 'primary']);
+  });
+
+  it('number keys 1 to 5 set the CT windows in the order the window menu lists them, which names each key (#157)', () => {
+    // OHIF 3.13.18's defaults (extensions/cornerstone defaultWindowLevelPresets.ts, core hotkeyBindings.js).
+    const ct: Preset[] = [
+      { id: 'ct-soft-tissue', description: 'Soft tissue', window: '400', level: '40' },
+      { id: 'ct-lung', description: 'Lung', window: '1500', level: '-600' },
+      { id: 'ct-liver', description: 'Liver', window: '150', level: '90' },
+      { id: 'ct-bone', description: 'Bone', window: '2500', level: '480' },
+      { id: 'ct-brain', description: 'Brain', window: '80', level: '40' },
+    ];
+    const hotkeys: Binding[] = [
+      { commandName: 'resetViewport', label: 'Reset', keys: ['space'] },
+      ...['ct-soft-tissue', 'ct-lung', 'ct-bone', 'ct-brain'].map((presetName, presetIndex) => ({
+        commandName: 'setWindowLevelPreset',
+        commandOptions: { presetName, presetIndex },
+        label: `W/L Preset ${presetIndex + 1}`,
+        keys: [String(presetIndex + 1)],
+      })),
+    ];
+    const menu = block?.['cornerstone.windowLevelPresets']?.CT?.$apply?.(ct) ?? [];
+    expect(menu.map((p) => p.description)).toEqual(['Soft tissue (1)', 'Lung (2)', 'Liver (3)', 'Bone (4)', 'Brain (5)']);
+    const keys = block?.['ohif.hotkeyBindings']?.$apply?.(hotkeys) ?? [];
+    expect(keys.find((b) => b.commandName === 'resetViewport')).toBeDefined();
+    const presetKeys = keys.filter((b) => b.commandName === 'setWindowLevelPreset');
+    expect(presetKeys).toHaveLength(5);
+    // OHIF picks the preset by `presetIndex` in the modality's list (setWindowLevelPreset): key n is the menu's n-th.
+    for (const [i, b] of presetKeys.entries()) {
+      expect(b.keys).toEqual([String(i + 1)]);
+      expect(b.commandOptions).toEqual({ presetIndex: i });
+      expect(b.label).toBe(`Window preset ${i + 1} (CT: ${ct[i]!.description.toLowerCase()})`);
+    }
   });
 
   it("starts the segmentation mode with both of the viewer's own panels collapsed (#139)", () => {

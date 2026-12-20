@@ -63,6 +63,27 @@
   </head>
   <body class="antialiased">
     <div id="root"></div>
+    <!-- Shown by boot-fallback.js only when this release fails before the app
+         mounts (#185): plain markup and inline styles, because the app's
+         stylesheet may be part of what failed to load. Fixed in the window:
+         #root (full height, empty) is above it in the page. -->
+    <div
+      id="boot-fallback"
+      hidden
+      role="alert"
+      style="position: fixed; top: 15vh; left: 50%; transform: translateX(-50%); box-sizing: border-box; width: min(32rem, calc(100% - 2rem)); max-height: 80vh; overflow: auto; z-index: 2147483647; padding: 1.5rem; border-radius: 6px; background: #fff; font: 15px/1.5 system-ui, sans-serif; color: #1f2937"
+    >
+      <h1 style="font-size: 18px; font-weight: 600; margin: 0 0 0.5rem">TAMIAS did not start</h1>
+      <p style="margin: 0 0 1rem">This version of the app failed to load. Reload to get a fixed version if there is one.</p>
+      <button
+        id="boot-fallback-reload"
+        type="button"
+        style="font: inherit; font-weight: 500; padding: 0.375rem 0.75rem; border: 0; border-radius: 4px; background: #0b1d3a; color: #fff; cursor: pointer"
+      >
+        Reload app
+      </button>
+      <p id="boot-fallback-status" role="status" style="margin: 0.75rem 0 0"></p>
+    </div>
     <!-- coi-serviceworker promotes the page to cross-origin isolation on hosts
          (e.g. GitHub Pages) that don't set COOP/COEP. coi-config.js gates
          registration to http:/https: only — under the Tauri custom protocol
@@ -71,6 +92,8 @@
          COOP/COEP from app.security.headers in tauri.conf.json instead.
          Both files are external (script-src 'self') because our strict
          CSP doesn't allow inline scripts (`'unsafe-inline'`). -->
+    <!-- Before the app's module: it must run even when that module never does. -->
+    <script src="/boot-fallback.js"></script>
     <script src="/coi-config.js"></script>
     <script src="/coi-serviceworker.min.js"></script>
     <script type="module" src="/src/main.tsx"></script>

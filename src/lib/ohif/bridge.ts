@@ -28,6 +28,8 @@ import {
 import {
   manifestUrlFor,
   annotationSeriesLabel,
+  studyTextOf,
+  type StudyText,
   annotationsToPrompts,
   assembleVolume,
   buildViewerPath,
@@ -50,6 +52,7 @@ import type { DicomJsonManifest } from './dicom-json';
 import { proxyFailure, type IdcProxyError } from '../idc/proxy-errors';
 import { watchWindow } from '../diagnostics/crash-log';
 import { OfflineAssetsError } from '../offline/assets';
+import type { ViewerStartDiagnostics, ViewerStartProgress } from './viewer-start';
 // The DICOM writers (dcmjs) load on first use, not with the shell (#160).
 import type { LocalStudy, LocalStudyFile } from './local-study';
 import type { ConvertModality } from './nifti-to-dicom';
@@ -69,6 +72,7 @@ import {
   type VoxelAxis,
 } from './planes';
 import { geometryFromImagePlanes, sliceSpacingWarning, type ImagePlane, type Vec3, type VolumeGeometry } from './geometry';
+import { resetToolsAfterMpr } from './mpr-tools';
 import { applySegmentOrigins, lo, SegmentProvenance, type SegmentAlgorithm, type SegmentOrigin } from './seg-provenance';
 import type { SegmentLabelRef } from '../labels/dicom';
 import type { LabelList } from '../labels/lists';
@@ -135,6 +139,15 @@ interface CsImage {
   voxelManager?: { getScalarData(): { [i: number]: number; length: number } };
 }
 
+/** The part of OHIF's DICOMweb data source used to add series to an open study. */
+interface OhifDataSource {
+  retrieve?: {
+    series?: { metadata?(opts: { StudyInstanceUID: string; filters?: { seriesInstanceUID?: string[] } }): Promise<unknown> };
+  };
+  /** Forget the study's cached metadata request (OHIF keys it `<data source name>:<StudyInstanceUID>`). */
+  deleteStudyMetadataPromise?(key: string): void;
+}
+
 export interface OhifWindowLike {
   services?: {
     displaySetService: PubSub & {
@@ -156,6 +169,8 @@ export interface OhifWindowLike {
       addSegmentationRepresentation(viewportId: string, opts: { segmentationId: string }): Promise<void>;
       getSegmentation(id: string): OhifSegmentation | undefined;
       getSegmentations(): OhifSegmentation[];
+      /** The segmentations a viewport shows. */
+      getSegmentationRepresentations?(viewportId: string): Array<{ segmentationId: string }>;
       setSegmentColor(viewportId: string, segmentationId: string, index: number, color: number[]): void;
       setActiveSegmentation?(viewportId: string, segmentationId: string): void;
       /** The segmentation a viewport's brush paints into. */
@@ -196,17 +211,26 @@ export interface OhifWindowLike {
             getImageIds?(): string[];
             setImageIdIndex?(index: number): unknown;
             getCamera?(): { viewPlaneNormal?: number[]; focalPoint?: number[] };
+            setCamera?(camera: object): void;
+            render?(): void;
             /** The on-screen canvas cornerstone draws into. */
             canvas?: { width: number; height: number; getContext(type: '2d'): { getImageData(x: number, y: number, w: number, h: number): { data: ArrayLike<number> } } | null };
             /** The image the viewport has loaded for its current slice. */
             csImage?: CsImage & { imageId?: string; color?: boolean; rgba?: boolean };
             getProperties?(): { voiRange?: { lower: number; upper: number }; invert?: boolean };
+            setProperties?(props: { voiRange?: { lower: number; upper: number } }): void;
+            render?(): void;
           }
         | undefined;
     };
     uiNotificationService?: { show(opts: { title: string; message: string; type?: string }): void };
   };
   commandsManager?: { runCommand(name: string, args?: Record<string, unknown>): unknown };
+  /** OHIF's extension manager: the data source of the open route. */
+  extensionManager?: {
+    getActiveDataSource?(): Array<OhifDataSource | undefined> | undefined;
+    getDataSources?(name: string): Array<OhifDataSource | undefined> | undefined;
+  };
   cornerstone?: {
     metaData: { get(type: string, imageId: string): unknown };
     imageLoader: { loadAndCacheImage(imageId: string): Promise<CsImage> };
@@ -234,10 +258,14 @@ export interface OhifWindowLike {
   dispatchEvent(e: Event): boolean;
   addEventListener?(type: string, listener: (e: Event) => void, capture?: boolean): void;
   removeEventListener?(type: string, listener: (e: Event) => void, capture?: boolean): void;
-  performance?: { timeOrigin: number };
+  performance?: { timeOrigin: number; getEntriesByType?(type: string): unknown[] };
   /** Paused in a background tab, as cornerstone's drawing is. */
   requestAnimationFrame?(callback: () => void): unknown;
-  document?: { visibilityState?: string; readyState?: string };
+  document?: {
+    visibilityState?: string;
+    readyState?: string;
+    querySelectorAll?(selector: string): ArrayLike<{ src?: string }>;
+  };
   focus?(): void;
   console?: { error(...args: unknown[]): void };
   PopStateEvent?: typeof PopStateEvent;
@@ -252,6 +280,8 @@ export interface OhifWindowLike {
   __tamiasBoot?: boolean;
   /** Viewer scripts and stylesheets of this document that failed to load (ohif/tamias-boot.js). */
   __tamiasAssetFailures?: Array<{ url: string; at: number }>;
+  /** Set by tamias-boot.js when the document lost a WebGL context (#190 diagnostics). */
+  __tamiasWebglLost?: boolean;
   /**
    * Ids of the segmentations in this viewer document that are a tool's
    * working layer (see WriteLabelmapInput.scratch). Kept with the document,
@@ -622,6 +652,26 @@ function nameSegDataset(dataset: Record<string, unknown>, label: string | undefi
 
 /** Where the viewer document lives (ohif/app-config.js routerBasename). */
 const OHIF_ROOT = '/ohif/';
+/** The data source of IDC studies (ohif/app-config.js). */
+const IDC_DATA_SOURCE = 'idc';
+
+/**
+ * A part of the viewer loaded on demand is still arriving (#190). OHIF's
+ * webpack loader adds a script element for each part (`<name>.bundle.<hash>.js`,
+ * with only nonce and src: no data-webpack attribute) and removes it once the
+ * part has arrived or failed. The document's own scripts (tamias-boot.js,
+ * app-config.js, app.bundle) stay in the page and are not counted.
+ */
+function lazyPartPending(doc: { querySelectorAll?(selector: string): ArrayLike<{ src?: string }> } | undefined): boolean {
+  const scripts = Array.from(doc?.querySelectorAll?.('script[src]') ?? []);
+  return scripts.some((el) => {
+    const src = el.src ?? '';
+    return src.includes(OHIF_ROOT) && /\/(?!app\.bundle\.)[\w-]+\.bundle\.\w+\.js(\?|$)/.test(src);
+  });
+}
+
+/** A wait for the viewer (Run, for one) while the viewer shows it did not start (#190). */
+export const VIEWER_DID_NOT_START = 'The viewer did not start. Press Try again in the viewer, then try once more.';
 
 /** A lazily loaded part of the viewer (webpack chunk) that could not be fetched. */
 const CHUNK_FAILED = /ChunkLoadError|Loading (CSS )?chunk \S+ failed/i;
@@ -714,6 +764,21 @@ function fittedCoverage(image: CsImage, canvas: { width: number; height: number 
 
 /* --------------------------------- Bridge -------------------------------- */
 
+/**
+ * The orientation marker overlay of the viewport whose element is `el`: the
+ * closest ancestor that has one, while no other viewport is inside (as
+ * ohif/tamias-boot.js finds it).
+ */
+function markerBox(el: HTMLElement): Element | null {
+  let node: HTMLElement | null = el;
+  for (let i = 0; node && i < 8; i++, node = node.parentElement) {
+    if (node !== el && node.querySelectorAll('[data-viewport-uid]').length > 1) return null;
+    const box = node.querySelector('.ViewportOrientationMarkers');
+    if (box) return box;
+  }
+  return null;
+}
+
 export class OhifBridge {
   private manifestCounter = 0;
   /** OHIF route TAMIAS opens studies in (see ohif/app-config.js). */
@@ -805,6 +870,37 @@ export class OhifBridge {
     } catch {
       // The browser's error page (another origin) when /ohif/ could not load.
       return false;
+    }
+  }
+
+  /**
+   * What is cheap to know about a viewer document that did not start (#190):
+   * its state only, never a file name or an identifier.
+   */
+  startDiagnostics(): ViewerStartDiagnostics {
+    const none = { services: false, commandsManager: false, cornerstone: false, cornerstoneTools: false };
+    let w: OhifWindowLike | null;
+    try {
+      w = this.getWindow();
+      void w?.services;
+    } catch {
+      return { readyState: 'error-page', bootRan: false, globals: none, assetFailures: 0, webglContextLost: false };
+    }
+    try {
+      return {
+        readyState: w?.document?.readyState ?? 'none',
+        bootRan: !!w?.__tamiasBoot,
+        globals: {
+          services: !!w?.services,
+          commandsManager: !!w?.commandsManager,
+          cornerstone: !!w?.cornerstone,
+          cornerstoneTools: !!w?.cornerstoneTools,
+        },
+        assetFailures: w?.__tamiasAssetFailures?.length ?? 0,
+        webglContextLost: !!w?.__tamiasWebglLost,
+      };
+    } catch {
+      return { readyState: 'unknown', bootRan: false, globals: none, assetFailures: 0, webglContextLost: false };
     }
   }
 
@@ -910,11 +1006,42 @@ export class OhifBridge {
     }
   }
 
-  async waitForReady(timeoutMs = 60_000): Promise<void> {
-    const t0 = Date.now();
+  /**
+   * The viewer's start as the shell supervises it (OhifViewer,
+   * viewer-start.ts): 'starting' until the viewer is ready, 'failed' while it
+   * shows "did not start" and waits for "Try again", 'none' otherwise. While
+   * it is not 'none' the start has its own bound: a study asked for meanwhile
+   * (`queue`) waits for it and opens after a successful retry (#190). Any
+   * other wait (Run) fails at once with {@link VIEWER_DID_NOT_START} once the
+   * start failed, instead of waiting without a word.
+   */
+  private startState: 'none' | 'starting' | 'failed' = 'none';
+
+  setStartState(state: 'none' | 'starting' | 'failed'): void {
+    this.startState = state;
+  }
+
+  /**
+   * Wait until the viewer is ready.
+   *  - `ownClock`: the shell's own start wait: times out after `timeoutMs`
+   *    whatever the start state, and never fails for "did not start";
+   *  - `queue`: a study open: waits through a failed start for "Try again";
+   *  - `signal`: stop waiting (rejects) once `signal.aborted` is true.
+   * Otherwise the clock only runs while no start is supervised.
+   */
+  async waitForReady(
+    timeoutMs = 60_000,
+    opts: { ownClock?: boolean; queue?: boolean; signal?: { aborted: boolean } } = {}
+  ): Promise<void> {
+    let t0 = Date.now();
     let checked = t0;
     while (!this.isReady()) {
+      if (opts.signal?.aborted) throw new Error('Stopped waiting for the OHIF viewer');
       if (this.unavailable) throw new OfflineAssetsError();
+      if (!opts.ownClock) {
+        if (this.startState === 'failed' && !opts.queue) throw new Error(VIEWER_DID_NOT_START);
+        if (this.startState !== 'none') t0 = Date.now();
+      }
       if (Date.now() - t0 > timeoutMs) throw new Error('Timed out waiting for the OHIF viewer to start');
       this.watchErrors();
       // Offline while the viewer is still starting: fail once it shows it cannot start.
@@ -923,6 +1050,27 @@ export class OhifBridge {
         await this.failIfAssetsMissing(this.cannotStart(t0));
       }
       await sleep(100);
+    }
+  }
+
+  /**
+   * Is the viewer document still getting its files (#190)? Loading: the
+   * document at /ohif/ has not finished loading its scripts, or a part it
+   * loads on demand is on its way (see {@link lazyPartPending}). Resources:
+   * how many files have arrived.
+   */
+  startProgress(): ViewerStartProgress {
+    try {
+      const w = this.getWindow();
+      if (!w) return { loading: false, resources: 0 };
+      const atViewer = (w.location?.pathname ?? '').startsWith(OHIF_ROOT);
+      const doc = w.document;
+      const loading = atViewer && (doc?.readyState !== 'complete' || lazyPartPending(doc));
+      const resources = w.performance?.getEntriesByType?.('resource').length ?? 0;
+      return { loading, resources };
+    } catch {
+      // The browser's error page (another origin): nothing is arriving.
+      return { loading: false, resources: 0 };
     }
   }
 
@@ -1154,7 +1302,7 @@ export class OhifBridge {
     path: (mode: OhifMode) => string,
     opts: { mode?: OhifMode; timeoutMs?: number; seq?: number }
   ): Promise<OhifDisplaySet> {
-    await this.waitForReady();
+    await this.waitForReady(undefined, { queue: true });
     // The viewer has started: try the open. Offline it may still work from
     // the files OHIF cached while it was used online.
     if (this.unavailable) throw new OfflineAssetsError();
@@ -1185,7 +1333,7 @@ export class OhifBridge {
     // destroyed"), and OHIF jumps to the first segmented slice anyway.
     const annotated = manifest.studies.some((st) => st.series.some((x) => SHOWN_ON_IMAGES.has(String(x.Modality ?? ''))));
     const attempt = async (restart: boolean): Promise<OhifDisplaySet> => {
-      await this.waitForReady();
+      await this.waitForReady(undefined, { queue: true });
       if (this.unavailable) throw new OfflineAssetsError();
       if (restart || uids.some((u) => this.win().__tamiasStudies?.includes(u))) {
         // Earlier manifests must not be served to the fresh document.
@@ -1443,14 +1591,17 @@ export class OhifBridge {
     try {
       ds = await this.openUntilDrawn(async (restart) => {
         if (restart) {
-          await this.waitForReady();
+          await this.waitForReady(undefined, { queue: true });
           await this.restartViewer(seq);
         }
+        // OHIF would answer this open with the series of an earlier open of
+        // the same study (#151).
+        this.forgetIdcMetadata(studyInstanceUID);
         const shown = await this.openPath(
           studyInstanceUID,
           seriesInstanceUIDs,
           (mode) =>
-            buildViewerPath({ mode, dataSource: 'idc', studyInstanceUIDs: [studyInstanceUID], seriesInstanceUIDs }),
+            buildViewerPath({ mode, dataSource: IDC_DATA_SOURCE, studyInstanceUIDs: [studyInstanceUID], seriesInstanceUIDs }),
           { ...opts, seq }
         );
         // The local study it replaced is gone from the viewer.
@@ -1465,6 +1616,169 @@ export class OhifBridge {
     }
     this.focusViewer();
     return ds;
+  }
+
+  /** The viewer's IDC data source, or null when this document has none. */
+  private idcDataSource(): OhifDataSource | null {
+    try {
+      const em = this.getWindow()?.extensionManager;
+      return em?.getDataSources?.(IDC_DATA_SOURCE)?.[0] ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * OHIF keeps one metadata request per study and answers every later
+   * request for that study with it, whatever series are asked for: a study
+   * opened with its CT, then opened again with the CT and a SEG, got the CT
+   * only, and the SEG never loaded (#151). Forget it before asking again.
+   */
+  private forgetIdcMetadata(studyInstanceUID: string): void {
+    const source = this.idcDataSource();
+    try {
+      source?.deleteStudyMetadataPromise?.(`${IDC_DATA_SOURCE}:${studyInstanceUID}`);
+      source?.deleteStudyMetadataPromise?.(studyInstanceUID);
+    } catch {
+      /* nothing cached */
+    }
+  }
+
+  /** True when the viewer shows `studyInstanceUID` from the IDC data source. */
+  showsIdcStudy(studyInstanceUID: string): boolean {
+    try {
+      const w = this.getWindow();
+      if (!w?.location.pathname.includes(`/${IDC_DATA_SOURCE}`) || !this.idcDataSource()) return false;
+      return this.tryActiveDisplaySet()?.StudyInstanceUID === studyInstanceUID;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Load more series of the IDC study on screen into the viewer, without
+   * opening it again: the view, its slice and window, and its segmentations
+   * stay as they are (opening the study again closed them, #151). Resolves
+   * once OHIF has a display set for each series.
+   */
+  async addIdcSeries(studyInstanceUID: string, seriesInstanceUIDs: string[], timeoutMs = 120_000): Promise<void> {
+    const seq = ++this.openSeq;
+    this.opening++;
+    try {
+      const has = (uid: string) => this.services().displaySetService.getActiveDisplaySets().some((d) => d.SeriesInstanceUID === uid);
+      const missing = seriesInstanceUIDs.filter((u) => !has(u));
+      if (missing.length === 0) return;
+      const source = this.idcDataSource();
+      const metadata = source?.retrieve?.series?.metadata;
+      if (!source || !metadata) throw new Error('The viewer cannot add series to this study. Open it again.');
+      const t0 = Date.now();
+      this.forgetIdcMetadata(studyInstanceUID);
+      try {
+        await metadata.call(source.retrieve!.series, { StudyInstanceUID: studyInstanceUID, filters: { seriesInstanceUID: missing } });
+      } catch {
+        // Not the viewer's message: it can name the study's URL.
+        throw this.proxyFailureSince(t0) ?? new Error('The viewer could not load the series from the archive.');
+      } finally {
+        // A later open of the study must ask for all of its series again.
+        this.forgetIdcMetadata(studyInstanceUID);
+      }
+      for (;;) {
+        this.checkCurrent(seq);
+        if (missing.every(has)) return;
+        const failure = this.proxyFailureSince(t0);
+        if (failure) throw failure;
+        if (Date.now() - t0 > timeoutMs) throw new Error('The viewer did not load the series.');
+        await sleep(150);
+      }
+    } finally {
+      this.opening--;
+    }
+  }
+
+  /** The image series a loaded SEG / RTSTRUCT labels, or null when not known. */
+  referencedSeriesOf(seriesUID: string): string | null {
+    try {
+      const ds = this.services().displaySetService.getActiveDisplaySets().find((d) => d.SeriesInstanceUID === seriesUID);
+      const ref = (ds as { referencedDisplaySetInstanceUID?: string } | undefined)?.referencedDisplaySetInstanceUID;
+      return (ref && this.services().displaySetService.getDisplaySetByUID(ref)?.SeriesInstanceUID) || null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Show a loaded image series of the open study in the active viewport.
+   * Nothing changes when it is shown already (with its segmentations).
+   */
+  showImageSeries(seriesUID: string): void {
+    const s = this.services();
+    const viewportId = s.viewportGridService.getActiveViewportId();
+    if (this.tryActiveDisplaySet()?.SeriesInstanceUID === seriesUID) return;
+    const ds = this.findDisplaySetForSeries(seriesUID);
+    if (!ds) throw new Error('The viewer did not load the series.');
+    s.viewportGridService.setDisplaySetsForViewport?.({ viewportId, displaySetInstanceUIDs: [ds.displaySetInstanceUID] });
+  }
+
+  /**
+   * Show a DICOM-SEG / RTSTRUCT the viewer has loaded on the image series
+   * in the active viewport, as one more layer: segmentations already shown
+   * stay, and the slice and window are kept. Falls back to
+   * {@link showAnnotationSeries} when the active viewport shows another
+   * series or this viewer has no layers.
+   */
+  async addAnnotationLayer(seriesUID: string, timeoutMs = 60_000): Promise<void> {
+    const s = this.services();
+    const ds = s.displaySetService.getActiveDisplaySets().find((d) => d.SeriesInstanceUID === seriesUID);
+    if (!ds) throw new Error('The viewer did not load the annotation series.');
+    const viewportId = s.viewportGridService.getActiveViewportId();
+    const shown = s.viewportGridService.getDisplaySetsUIDsForViewport(viewportId) ?? [];
+    const refUid = (ds as { referencedDisplaySetInstanceUID?: string }).referencedDisplaySetInstanceUID;
+    const cm = this.win().commandsManager;
+    if (shown.includes(ds.displaySetInstanceUID)) return;
+    if (!cm || !refUid || shown[0] !== refUid) return this.showAnnotationSeries(seriesUID, timeoutMs);
+    const better = annotationSeriesLabel({ ...(ds.instance ?? {}), Modality: ds.Modality, SeriesDescription: ds.SeriesDescription });
+    if (better) ds.SeriesDescription = better;
+    const vp = () => s.cornerstoneViewportService?.getCornerstoneViewport(viewportId);
+    const voi = vp()?.getProperties?.()?.voiRange;
+    const known = new Set(s.segmentationService.getSegmentations().map((x) => x.segmentationId));
+    const represented = () => (s.segmentationService.getSegmentationRepresentations?.(viewportId) ?? []).map((r) => r.segmentationId);
+    const onView = represented();
+    const seq = this.openSeq;
+    this.viewerErrors = [];
+    this.watchErrors();
+    this.opening++;
+    try {
+      cm.runCommand('addDisplaySetAsLayer', { viewportId, displaySetInstanceUID: ds.displaySetInstanceUID });
+      const t0 = Date.now();
+      for (;;) {
+        this.checkCurrent(seq);
+        // A new segmentation, or (shown before on this series) the one OHIF still has, drawn again.
+        const loaded =
+          s.segmentationService.getSegmentations().some((x) => !known.has(x.segmentationId)) ||
+          represented().includes(ds.displaySetInstanceUID);
+        // The viewport is mounted again with the layer: wait for its image.
+        if (loaded && vp()?.getCurrentImageId?.()) break;
+        const errors = [...new Set(this.viewerErrors)].slice(-3).join('; ');
+        if (errors && Date.now() - t0 > 2_000) throw new Error(`The viewer could not load the ${ds.Modality} series (${errors}).`);
+        if (Date.now() - t0 > timeoutMs) {
+          throw new Error(`The viewer did not load the ${ds.Modality} series within ${Math.round(timeoutMs / 1000)} s.`);
+        }
+        await sleep(150);
+      }
+      // Segmentations shown before stay shown.
+      const now = new Set(represented());
+      for (const id of onView) {
+        if (!now.has(id) && s.segmentationService.getSegmentation(id)) await s.segmentationService.addSegmentationRepresentation(viewportId, { segmentationId: id });
+      }
+      // OHIF keeps the slice (its stored position); the window it resets.
+      const v = vp();
+      if (voi && v?.setProperties) {
+        v.setProperties({ voiRange: { lower: voi.lower, upper: voi.upper } });
+        v.render?.();
+      }
+    } finally {
+      this.opening--;
+    }
   }
 
   /**
@@ -1561,6 +1875,19 @@ export class OhifBridge {
     if (!ds) throw new Error('No image series is displayed in OHIF');
     if (!ds.imageIds?.length) throw new Error(`Series "${ds.SeriesDescription ?? ds.Modality ?? ''}" has no images`);
     return this.remember(ds);
+  }
+
+  /**
+   * Patient ID, study and series description of a display set, for the
+   * screen only: never log or store them. Null while the viewer has no such
+   * display set.
+   */
+  studyText(displaySetInstanceUID: string, converted: boolean): StudyText | null {
+    try {
+      return studyTextOf(this.getWindow()?.services?.displaySetService.getDisplaySetByUID(displaySetInstanceUID), converted);
+    } catch {
+      return null;
+    }
   }
 
   /** Index (in display-set order) of the slice shown in the active viewport. */
@@ -2072,22 +2399,41 @@ export class OhifBridge {
     }
   }
 
-  /** Keep the viewport on `target` for ~2.5 s against a reset to `start` (see jumpToMiddleSlice). */
+  /**
+   * Keep the viewport on `target` against a reset to `start` (see
+   * jumpToMiddleSlice): until 2.5 s pass without a reset, and never longer
+   * than 6 s after the jump, with at most 5 corrections. Under load OHIF's
+   * reset can come later than 2.5 s after the jump: a window fixed at the
+   * jump then left the study on its first slice (#190). It stops at once
+   * when the reader acts on the viewport (a key such as Home, the wheel, a
+   * click or touch): a slice they went to is never taken back.
+   */
   private async holdSlice(target: number, start: number, seq: number): Promise<void> {
     let retries = 0;
     const moves = this.sliceMoves;
-    for (const t0 = Date.now(); Date.now() - t0 < 2_500 && retries < 5; ) {
-      await sleep(100);
-      if (seq !== this.openSeq || moves !== this.sliceMoves) return;
-      const k = this.activeViewport()?.getCurrentImageIdIndex?.();
-      if (typeof k !== 'number' || k === target) continue;
-      if (k !== start) return; // the user scrolled
-      retries++;
-      try {
-        await this.scrollActiveViewport(target);
-      } catch {
-        return;
+    const jumpedAt = Date.now();
+    const el = this.activeViewport()?.element as EventTarget | undefined;
+    let touched = false;
+    const onInput = () => (touched = true);
+    const kinds = ['keydown', 'wheel', 'pointerdown', 'touchstart'];
+    for (const k of kinds) el?.addEventListener?.(k, onInput, { capture: true, passive: true } as AddEventListenerOptions);
+    try {
+      for (let t0 = jumpedAt; Date.now() - t0 < 2_500 && Date.now() - jumpedAt < 6_000 && retries < 5; ) {
+        await sleep(100);
+        if (touched || seq !== this.openSeq || moves !== this.sliceMoves) return;
+        const k = this.activeViewport()?.getCurrentImageIdIndex?.();
+        if (typeof k !== 'number' || k === target) continue;
+        if (k !== start) return; // the reader scrolled
+        retries++;
+        try {
+          await this.scrollActiveViewport(target);
+        } catch {
+          return;
+        }
+        t0 = Date.now();
       }
+    } finally {
+      for (const k of kinds) el?.removeEventListener?.(k, onInput, { capture: true } as EventListenerOptions);
     }
   }
 
@@ -2205,6 +2551,58 @@ export class OhifBridge {
     // OHIF's statistics of the new segments arrive seconds later: an echo of this call, not news (see isEcho).
     this.recentWrites.set(segmentationId, { until: Date.now() + ECHO_WINDOW_MS, meta: this.segmentationMeta(segmentationId) });
     return segmentationId;
+  }
+
+  private markersWatched = new WeakSet<object>();
+  /**
+   * Orientation letters on a volume (MPR) viewport as soon as it is drawn
+   * (#175). OHIF 3.13 draws a viewport's letters after a camera change that
+   * its marker overlay hears; an MPR pane gets none once the overlay is
+   * mounted, so the letters stayed away until the reader scrolled or zoomed
+   * (ohif/tamias-boot.js looked again only 300 ms later). Once a viewport is
+   * mounted with its data, frame by frame for up to two seconds: as soon as
+   * the pane's marker overlay is there without letters, the camera is set
+   * to itself (the picture does not move), again every few frames until the
+   * letters show. On every mount (a second MPR mounts its panes again), one
+   * look at a time per viewport. Stack viewports get their camera event as
+   * they open. Followed per viewer document: keyed on its services, which a
+   * reload of the frame replaces while the frame's window stays.
+   */
+  private showMarkersOnMount(w: OhifWindowLike): void {
+    const cvs = w.services?.cornerstoneViewportService;
+    const event = cvs?.EVENTS?.VIEWPORT_DATA_CHANGED;
+    if (!cvs?.subscribe || !event || this.markersWatched.has(cvs)) return;
+    this.markersWatched.add(cvs);
+    /** The look under way for each viewport: a newer mount replaces it. */
+    const looking = new Map<string, object>();
+    const frame = (f: () => void) => (w.requestAnimationFrame ? w.requestAnimationFrame(f) : setTimeout(f, 16));
+    cvs.subscribe(event, (payload) => {
+      const p = (payload ?? {}) as { viewportId?: unknown; viewportData?: { data?: unknown } };
+      if (typeof p.viewportId !== 'string') return;
+      const viewportId = p.viewportId;
+      const token = {};
+      looking.set(viewportId, token);
+      let frames = 0;
+      let wait = 0;
+      const look = () => {
+        if (looking.get(viewportId) !== token) return;
+        try {
+          const vp = cvs.getCornerstoneViewport(viewportId);
+          if (vp?.type === 'stack') return;
+          const box = vp?.element?.isConnected ? markerBox(vp.element) : null;
+          if (box?.querySelector('.orientation-marker')) return; // letters shown
+          if (vp?.getCamera && vp.setCamera && box && wait-- <= 0) {
+            vp.setCamera(vp.getCamera());
+            vp.render?.();
+            wait = 10;
+          }
+        } catch {
+          return; // the viewport went away in the meantime
+        }
+        if (++frames < 120) frame(look);
+      };
+      frame(look);
+    });
   }
 
   /** The measurements as the leave-the-page check reads them (lib/state/unsaved-work.ts). */
@@ -3260,6 +3658,8 @@ export class OhifBridge {
     const w = this.getWindow();
     const s = w?.services;
     if (!w || !s) return () => undefined;
+    this.showMarkersOnMount(w);
+    resetToolsAfterMpr(w);
     // Edits made in the viewer itself (its brush) are followed from the start, not only after a bridge write (#152).
     this.trackEdits();
     const subs: Array<{ unsubscribe(): void }> = [];

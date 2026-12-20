@@ -93,6 +93,9 @@ interface AppState {
   /** /ohif/ could not load: offline before the viewer was ever downloaded. */
   viewerUnavailable: boolean;
   setViewerUnavailable(on: boolean): void;
+  /** The viewer did not start, after one automatic reload; "Try again" is offered (#190). */
+  viewerStartFailed: boolean;
+  setViewerStartFailed(on: boolean): void;
 
   /** OHIF segmentations (labelmaps) currently loaded, for panel pickers. */
   segmentations: SegmentationSummary[];
@@ -348,7 +351,13 @@ export const useAppStore = create<AppState>((set) => ({
       }));
       return;
     }
-    set({ volume: v, result: null });
+    // Another series: what the Run tab said about the last run (finished, failed) was about the
+    // series before (#157, F-33). A run under way keeps its progress.
+    set((s) =>
+      s.volume?.seriesInstanceUID === v.seriesInstanceUID || s.progress.active
+        ? { volume: v, result: null }
+        : { volume: v, result: null, runMeta: null, progress: { active: false, stage: 'idle', fraction: 0 } }
+    );
   },
 
   model: null,
@@ -373,6 +382,8 @@ export const useAppStore = create<AppState>((set) => ({
   setViewerReady: (ready) => set({ viewerReady: ready }),
   viewerUnavailable: false,
   setViewerUnavailable: (on) => set({ viewerUnavailable: on }),
+  viewerStartFailed: false,
+  setViewerStartFailed: (on) => set({ viewerStartFailed: on }),
 
   segmentations: [],
   setSegmentations: (list) => set({ segmentations: list }),

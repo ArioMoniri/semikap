@@ -21,11 +21,42 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - A workspace whose code cannot be loaded (an out-of-date tab) says so in its own area, with Reload; the other workspaces and an open study stay. A workspace that takes a moment to load says "Loading …" (#160).
 - With the browser's Data Saver on, Settings › Storage says when the viewer is saved for offline use: with Make available offline, or the first time Review is opened online (#160).
 - The bundled server answers a malformed address with 400 instead of stopping (#163).
+- **Review at 125-150 % display scaling (#158).** With a model result on screen the image no longer
+  shrinks to a strip: Details, and in the narrowest windows the side panel, open over the viewer
+  instead of squeezing it, the viewer's segmentation panel keeps the width it opened at instead of
+  growing after each resize, and the viewer's toolbar no longer runs under its undo and redo buttons
+  in a narrow viewer. When a result closes a panel to keep the image wide, the status bar says so,
+  and the panel opens again by itself once there is room, unless you opened or closed a panel since.
+- **Review small fixes (#157).** Keys 1 to 5 set the CT windows in the order the window menu lists
+  them (5 is Brain), and the menu shows each key; on a series with no window presets (MR) the
+  viewer says so. Length is a button on the toolbar. Back from MPR to one viewport, the mouse tool
+  is the one used before MPR and the crosshairs dot is gone. The Run tab no longer shows the last
+  run of the study before. Model, segmentation and file names cut short are whole in a tooltip.
+  Monitor names its limits in plain words ("mix-shift limit") with the method in brackets.
+- **MPR panes show their orientation letters as soon as they are drawn (#175),** not after the
+  first scroll or zoom.
+- Public archive: a segmentation of the study already open (CT, then its SEG, or a second SEG) is
+  added to it instead of failing with "The viewer did not load the annotation series". Earlier
+  segmentations, the slice and the window stay, and nothing asks to close the study (#151).
+- Public archive panel: rows show the whole patient ID and series description (they wrap instead
+  of being cut), the fields fit the panel, and the search and its results are kept when you switch
+  the data source or the workspace. The top bar shows the patient ID, study and series
+  description of the open study, on screen only ("not in the file" for NIfTI / NRRD) (#154).
 - Evaluate › Analysis no longer crashes with a large result set ("Maximum call stack size exceeded"). Smallest and largest values are found in a loop everywhere, and a scatter with more than 2,000 points draws all of them in a few hundred shapes instead of one element each, so 50,000 records stay quick (#184).
 - A model whose output has values that are not finite numbers (NaN or infinite) no longer gives a mask that is partly background with no message: the run stops and says for how many voxels. An image with such values is refused before the model runs. This applies to every run: Review, Batch, Evaluate and pre-labelling (#172).
 - A whole-volume model with more than 256 classes is refused before any mask is written, as the sliding window already did, instead of having its labels wrapped (#179).
 - Pathology: opening another slide while a whole-slide run is going stops the run, as soon as the
   new slide starts loading. Its mask, Export and Result JSON no longer appear on the new slide (#178).
+- **"Starting viewer…" no longer lasts for ever (#190).** When the viewer shows no progress for
+  45 s (time spent downloading it does not count) it is reloaded once on its own. If it still does
+  not start, the viewer says so and offers **Try again**; a study asked for meanwhile opens once the
+  viewer starts, and Run says the viewer did not start instead of waiting.
+- **A release that fails to load shows a message instead of a blank page (#185).** The page says
+  TAMIAS did not start and offers **Reload app**, which moves to a fixed version when one is
+  published. A fixed version that is already waiting takes over on its own, once. A slow but
+  working start is never replaced: if the message shows, it goes away once the app has started.
+- Settings › Storage: **Make available offline** keeps the keyboard focus when the demo list next to
+  it finishes loading; Stop gets the focus once the download starts.
 
 ## [0.18.0] — Model catalogue, public datasets and batch runs, native desktop runtime
 

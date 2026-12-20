@@ -36,6 +36,7 @@ import { usePanelWidth } from './shell/usePanelWidth';
 import { useReviewLayout } from './shell/useReviewLayout';
 import { LAYOUT_NOTES } from '../lib/ui/review-layout';
 import { Toaster, toast } from './ui/Toast';
+import { useNotices } from '../lib/ui/notice-store';
 import { useViewerPrewarm } from './shell/useViewerPrewarm';
 import { WorkspaceBoundary } from './shell/WorkspaceBoundary';
 
@@ -212,7 +213,7 @@ export function AppShell() {
   navRef.current = nav;
   const [width, setWidth] = usePanelWidth();
   const [inspectorOpen, setInspectorOpen] = useState(false);
-  const layout = useReviewLayout(width, inspectorOpen);
+  const layout = useReviewLayout(width, inspectorOpen, nav.view === 'radiology');
   const layoutRef = useRef(layout);
   layoutRef.current = layout;
   // What the shell closed to keep the image wide enough (a polite live region).
@@ -303,19 +304,81 @@ export function AppShell() {
     setInspectorOpen(false);
     setLayoutNote(LAYOUT_NOTES.detailsClosedForPanel);
   }, [reviewPanelOpen, inspectorOpen, layout.fitsBoth]);
-  // The window got narrow enough for drawers with a study on screen: what was
-  // docked beside it closes rather than lie over it under a scrim.
-  const wasDrawer = useRef(layout.drawer);
+  // The shell's own note in the status bar when it closed a panel for the image: one at a time
+  // (crossing the width back and forth does not pile up the same note), gone once it is undone.
+  const closedNote = useRef<number | null>(null);
+  const sayClosed = useCallback((message: string) => {
+    const shown = useNotices.getState().toasts.find((t) => t.message === message);
+    if (shown) {
+      closedNote.current = shown.id;
+      return;
+    }
+    toast(message, 'neutral', { durationMs: 10_000 });
+    closedNote.current = useNotices.getState().toasts.at(-1)?.id ?? null;
+  }, []);
+  const unsayClosed = useCallback(() => {
+    if (closedNote.current !== null) useNotices.getState().dismissToast(closedNote.current);
+    closedNote.current = null;
+  }, []);
+  // The window got narrow enough for drawers with a study on screen, or the
+  // viewer needs more room beside the image (its segmentation panel opened
+  // for a result): what was docked beside it closes rather than lie over it
+  // under a scrim, or squeeze the image (#158).
+  const wasOver = useRef({ drawer: layout.drawer, panel: layout.panelDrawer, details: layout.detailsDrawer });
   useEffect(() => {
-    const entered = layout.drawer && !wasDrawer.current;
-    wasDrawer.current = layout.drawer;
     const n = navRef.current;
-    const panel = !n.collapsed.radiology;
-    if (!entered || n.view !== 'radiology' || !useAppStore.getState().volume || (!panel && !inspectorOpen)) return;
+    // Away from Radiology the layout is the other view's (no viewer panels): what is
+    // remembered stays Radiology's, so coming back is not taken for a change (#158 review).
+    if (n.view !== 'radiology') return;
+    const prev = wasOver.current;
+    wasOver.current = { drawer: layout.drawer, panel: layout.panelDrawer, details: layout.detailsDrawer };
+    if (!useAppStore.getState().volume) return;
+    const panel = layout.panelDrawer && !prev.panel && !n.collapsed.radiology;
+    const details = layout.detailsDrawer && !prev.details && inspectorOpen;
+    // Room again (a wider window, the segmentation panel closed): what the shell
+    // closed for the image comes back, unless the reader has opened or closed it since.
+    // Not when it would only push aside what the reader has open (they do not fit together).
+    const back = shellClosed.current;
+    if (back.panel && !layout.panelDrawer && prev.panel && n.collapsed.radiology && !(inspectorOpen && !layout.fitsBoth)) {
+      justChanged.current.panel = true;
+      select('radiology');
+      unsayClosed();
+    }
+    if (back.details && !layout.detailsDrawer && prev.details && !inspectorOpen && (n.collapsed.radiology || layout.fitsBoth)) {
+      justChanged.current.details = true;
+      setInspectorOpen(true);
+      unsayClosed();
+    }
+    if (!layout.panelDrawer) back.panel = false;
+    if (!layout.detailsDrawer) back.details = false;
+    if (!panel && !details) return;
     if (panel) collapseReviewPanel();
-    if (inspectorOpen) setInspectorOpen(false);
-    setLayoutNote(LAYOUT_NOTES[panel && inspectorOpen ? 'bothClosedForWindow' : panel ? 'panelClosedForWindow' : 'detailsClosedForWindow']);
-  }, [layout.drawer, inspectorOpen, collapseReviewPanel]);
+    if (details) setInspectorOpen(false);
+    const which = panel && details ? 'both' : panel ? 'panel' : 'details';
+    if (layout.drawer && !prev.drawer) {
+      setLayoutNote(LAYOUT_NOTES[`${which}ClosedForWindow`]);
+      return;
+    }
+    // Not something the reader did: said on screen (the status bar), which also reaches a screen reader.
+    shellClosed.current = { panel: back.panel || panel, details: back.details || details };
+    justChanged.current = { panel: justChanged.current.panel || panel, details: justChanged.current.details || details };
+    sayClosed(LAYOUT_NOTES[`${which}ClosedForImage`]);
+  }, [layout.drawer, layout.panelDrawer, layout.detailsDrawer, layout.fitsBoth, inspectorOpen, collapseReviewPanel, select, sayClosed, unsayClosed]);
+  // What the shell closed to keep the image wide, to open again once there is room.
+  const shellClosed = useRef({ panel: false, details: false });
+  // The change the shell has just made (closed or opened again), not to be taken for the reader's.
+  const justChanged = useRef({ panel: false, details: false });
+  // The reader opened or closed one of them: the layout is theirs now, the shell leaves it alone.
+  // Details opened or closed by the reader counts for the side panel too: it would be pushed aside.
+  const radiologyCollapsed = nav.collapsed.radiology;
+  useEffect(() => {
+    if (justChanged.current.panel) justChanged.current.panel = false;
+    else shellClosed.current.panel = false;
+  }, [radiologyCollapsed]);
+  useEffect(() => {
+    if (justChanged.current.details) justChanged.current.details = false;
+    else shellClosed.current = { panel: false, details: false };
+  }, [inspectorOpen]);
   // The note is for the change just made: clear it so the same one can be said again.
   useEffect(() => {
     if (!layoutNote) return;
@@ -383,7 +446,7 @@ export function AppShell() {
         // opened is shown by closing it.
         const opened = s.volume && s.volume.name !== prev.volume?.name;
         const n = navRef.current;
-        if (opened && layoutRef.current.drawer && n.view === 'radiology' && !n.collapsed.radiology) {
+        if (opened && layoutRef.current.panelDrawer && n.view === 'radiology' && !n.collapsed.radiology) {
           collapseReviewPanel();
           setLayoutNote(LAYOUT_NOTES.panelClosedForStudy);
           requestAnimationFrame(() => focusWhenReady('main[data-view="radiology"]'));
@@ -459,10 +522,12 @@ export function AppShell() {
               <RadiologyWorkspace
                 nav={nav}
                 hidden={view !== 'radiology'}
-                width={layout.drawer ? layout.drawerWidth : layout.panelWidth}
+                width={layout.panelDrawer ? layout.drawerWidth : layout.panelWidth}
                 maxWidth={layout.maxPanelWidth}
                 onWidth={setPanelWidth}
                 drawer={layout.drawer}
+                panelDrawer={layout.panelDrawer}
+                detailsDrawer={layout.detailsDrawer}
                 onClosePanel={collapseReviewPanel}
                 inspectorOpen={inspectorOpen}
                 onCloseDetails={closeDetails}

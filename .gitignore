@@ -28,6 +28,7 @@ public/ohif/
 .cache/ohif/
 # The two example images e2e/demo-pack.spec.ts fetches (not in this repository; never commit them)
 .cache/e2e-examples/
+.cache/e2e-idc/
 
 # Python bytecode (e.g. from scripts/vjepa2)
 __pycache__/
