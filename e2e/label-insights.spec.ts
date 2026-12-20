@@ -522,3 +522,23 @@ test('the summary table says when it scrolls sideways, and the outliers column i
   const [box, cell] = [await region.boundingBox(), await head.boundingBox()];
   expect(cell!.x + cell!.width).toBeLessThanOrEqual(box!.x + box!.width + 1);
 });
+
+test('Labels in this set opens on the first click, even when More analysis is still opening on a slow machine', async ({
+  page,
+}) => {
+  // A slow machine, made certain: More analysis takes 1.2 s to open, and the
+  // frames move on between pressing and releasing the mouse (as they do when
+  // CI is busy). A click aimed while the section is still opening lands on a
+  // spot that has moved by the time the button is released, and is lost.
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Animation.enable');
+  await cdp.send('Animation.setPlaybackRate', { playbackRate: 0.1 });
+  await page.addInitScript(() => {
+    document.addEventListener('pointerdown', () => document.getAnimations().forEach((a) => a.finish()), true);
+  });
+  const data = seed(BANDS);
+  await store(page, data, BANDS);
+  const section = await openSection(page);
+  await section.getByRole('button', { name: /^Labels in this set/ }).click();
+  await expect(section.getByRole('table', { name: 'Labels in this set' }).locator('tbody tr')).toHaveCount(BANDS.length);
+});
