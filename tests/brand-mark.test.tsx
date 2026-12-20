@@ -41,6 +41,6 @@ describe('brand mark (Split T)', () => {
   it('replaced the old live-text "T" desktop icon master', () => {
     const svg = readFileSync(join(root, 'src-tauri/icons/icon.svg'), 'utf8');
     expect(svg).not.toContain('<text');
-    expect(pngSize(join(root, 'src-tauri/icons/icon.png'))).toEqual([512, 512]);
+    expect(pngSize(join(root, 'src-tauri/icons/icon.png'))).toEqual([1024, 1024]);
   });
 });
