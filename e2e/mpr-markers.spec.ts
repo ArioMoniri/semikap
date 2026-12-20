@@ -111,8 +111,8 @@ test('MPR panes show their orientation letters as soon as they are drawn, withou
   await expect.poll(() => viewportInk(frame), { timeout: 60_000 }).toBeGreaterThan(2000);
 
   // MPR, then nothing: no scroll, zoom, pan or camera call from here.
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   await frame.evaluate(() =>
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (window as any).commandsManager.runCommand('setHangingProtocol', { protocolId: 'mpr' })
   );
   let last: Pane[] = [];

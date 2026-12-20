@@ -35,7 +35,8 @@ const rail = (page: Page) => page.getByRole('navigation', { name: 'Workspaces' }
 const sidePanel = (page: Page) => page.getByRole('complementary', { name: 'Radiology panel' });
 const details = (page: Page) => page.getByRole('complementary', { name: 'Details' });
 const detailsButton = (page: Page) => page.getByRole('button', { name: /^(Show|Hide) details$/ });
-const reviewButton = (page: Page) => rail(page).getByRole('button', { name: 'Review', exact: true });
+const reviewButton = (page: Page) =>
+  rail(page).getByRole('button', { name: 'Review', exact: true });
 const note = (page: Page) => page.getByTestId('layout-note');
 const scrim = (page: Page) => page.getByTestId('drawer-scrim');
 
@@ -60,18 +61,33 @@ async function measure(page: Page, frame: Frame) {
  * attribute is read only once it is the expected one: straight after
  * setViewportSize it can still be the old one.
  */
-async function resized(page: Page, css: { width: number; height: number }, layout: 'drawer' | 'docked', where = '') {
+async function resized(
+  page: Page,
+  css: { width: number; height: number },
+  layout: 'drawer' | 'docked',
+  where = ''
+) {
   await page.setViewportSize(css);
-  await expect(page.locator('main[data-view="radiology"]'), where).toHaveAttribute('data-layout', layout);
+  await expect(page.locator('main[data-view="radiology"]'), where).toHaveAttribute(
+    'data-layout',
+    layout
+  );
   // Effects of that render (a panel the shell closes) have run by the second frame.
-  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  await page.evaluate(
+    () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+  );
 }
 
 /** Open the real chest CT (examples/real, CC BY 4.0) and wait until the viewport shows it. */
 async function openChestCt(page: Page): Promise<Frame> {
-  const file = { name: 'chest_ct.nii.gz', base64: readFileSync('examples/real/chest_ct.nii.gz').toString('base64') };
+  const file = {
+    name: 'chest_ct.nii.gz',
+    base64: readFileSync('examples/real/chest_ct.nii.gz').toString('base64'),
+  };
   await dropFiles(page.getByTestId('image-dropzone'), [file]);
-  await expect(page.getByRole('status', { name: 'Study' })).toContainText('chest_ct.nii.gz', { timeout: 120_000 });
+  await expect(page.getByRole('status', { name: 'Study' })).toContainText('chest_ct.nii.gz', {
+    timeout: 120_000,
+  });
   const frame = await ohifFrame(page);
   await expect.poll(() => viewportInk(frame), { timeout: 60_000 }).toBeGreaterThan(2000);
   return frame;
@@ -88,7 +104,9 @@ async function newPage(browser: Browser, zoom: number): Promise<Page> {
 }
 
 for (const zoom of ZOOMS) {
-  test(`criterion 17: the image keeps ${MIN_IMAGE} px at ${zoom * 100} % zoom, in every window and with every combination of side panel and Details`, async ({ browser }) => {
+  test(`criterion 17: the image keeps ${MIN_IMAGE} px at ${zoom * 100} % zoom, in every window and with every combination of side panel and Details`, async ({
+    browser,
+  }) => {
     test.setTimeout(600_000);
     const page = await newPage(browser, zoom);
     const errors: string[] = [];
@@ -101,8 +119,8 @@ for (const zoom of ZOOMS) {
     for (const win of WINDOWS) {
       const css = { width: Math.round(win.width / zoom), height: Math.round(win.height / zoom) };
       const where = `${win.width}x${win.height} at ${zoom * 100} % (CSS ${css.width} px)`;
-      // Below about 940 CSS px the panels are drawers; from there up they dock.
-      const drawer = css.width < 944;
+      // Below about 950 CSS px the panels are drawers; from there up they dock.
+      const drawer = css.width < 953;
       await resized(page, css, drawer ? 'drawer' : 'docked', where);
 
       // Start from the side panel alone.
@@ -130,8 +148,10 @@ for (const zoom of ZOOMS) {
       for (const [i, [what, toggle]] of steps.entries()) {
         await toggle();
         const now = await measure(page, frame);
-        // Details asked for with the side panel open: both stay where they fit (a window of 1205 CSS px or more).
-        if (i === 0) expect(now.panel && now.details, `${where}: both together`).toBe(css.width >= 1205);
+        // Details asked for with the side panel open: both stay where they fit beside 55 % of
+        // the Review width for the image (#158): a window of 1533 CSS px or more.
+        if (i === 0)
+          expect(now.panel && now.details, `${where}: both together`).toBe(css.width >= 1533);
         const state = `${where}: ${now.panel ? 'side panel' : ''}${now.panel && now.details ? ' + ' : ''}${now.details ? 'Details' : ''}${!now.panel && !now.details ? 'neither' : ''}`;
         expect(now.image, state).toBeGreaterThanOrEqual(MIN_IMAGE);
         seen.add(`${now.panel}/${now.details}`);
@@ -149,7 +169,10 @@ for (const zoom of ZOOMS) {
         } else expect(now[other], `${state}: ${other} left alone`).toBe(before[other]);
         // A drawer covers the viewer under a scrim; docked panels never do.
         await expect(scrim(page)).toHaveCount(drawer && (now.panel || now.details) ? 1 : 0);
-        if (drawer) expect(now.image, `${state}: a drawer takes no room`).toBeGreaterThanOrEqual(css.width - 64 - 80);
+        if (drawer)
+          expect(now.image, `${state}: a drawer takes no room`).toBeGreaterThanOrEqual(
+            css.width - 64 - 80
+          );
         before = now;
       }
       // Nothing open: the whole image is in view and the picture is still there.
@@ -160,14 +183,22 @@ for (const zoom of ZOOMS) {
       expect(bare.image, `${where}: neither`).toBeGreaterThanOrEqual(MIN_IMAGE);
       await expect.poll(() => viewportInk(frame), { message: where }).toBeGreaterThan(2000);
     }
-    // All four combinations were on screen at this zoom (both together in the 1920 px window at least).
-    expect([...seen].sort()).toEqual(['false/false', 'false/true', 'true/false', 'true/true']);
+    // Every combination that fits was on screen at this zoom: both together in the 1920 px window up to
+    // 125 % (1536 CSS px); at 150 % the widest window is 1280 CSS px, where they never fit together.
+    expect([...seen].sort()).toEqual([
+      'false/false',
+      'false/true',
+      'true/false',
+      ...(1920 / zoom >= 1533 ? ['true/true'] : []),
+    ]);
     expect(errors).toEqual([]);
     await page.context().close();
   });
 }
 
-test('in a narrow window the side panel is a drawer: a study that opens closes it, the scrim and Escape close it', async ({ browser }) => {
+test('in a narrow window the side panel is a drawer: a study that opens closes it, the scrim and Escape close it', async ({
+  browser,
+}) => {
   test.setTimeout(300_000);
   // 1024x768 at 150 %: the smallest window of the matrix, where "Open the example" seemed to do nothing.
   const page = await newPage(browser, 1.5);
@@ -188,7 +219,9 @@ test('in a narrow window the side panel is a drawer: a study that opens closes i
   const frame = await openCtAvm(page);
   await expect(sidePanel(page)).toBeHidden();
   await expect(scrim(page)).toHaveCount(0);
-  await expect(note(page)).toHaveText('Study opened. Side panel closed to show it. Review in the rail opens it again.');
+  await expect(note(page)).toHaveText(
+    'Study opened. Side panel closed to show it. Review in the rail opens it again.'
+  );
   await expect(page.getByTestId('viewer-column')).not.toHaveAttribute('inert', '');
   expect((await settledPanels(frame)).image).toBeGreaterThanOrEqual(MIN_IMAGE);
   await expect(reviewButton(page)).toHaveAttribute('aria-expanded', 'false');
@@ -223,7 +256,9 @@ test('in a narrow window the side panel is a drawer: a study that opens closes i
   await page.context().close();
 });
 
-test('where they do not fit together the side panel narrows first, then one gives way, and the choice is kept through a resize', async ({ browser }) => {
+test('where they do not fit together the side panel narrows first, then one gives way, and the choice is kept through a resize', async ({
+  browser,
+}) => {
   test.setTimeout(300_000);
   const page = await newPage(browser, 1);
   await page.addInitScript(() => localStorage.setItem('tamias.sidebarWidth', '480'));
@@ -232,45 +267,52 @@ test('where they do not fit together the side panel narrows first, then one give
   const frame = await openCtAvm(page);
   const panelWidth = async () => Math.round((await sidePanel(page).boundingBox())!.width);
 
-  // 1280 px: both fit once the 480 px side panel is drawn at 335.
-  await resized(page, { width: 1280, height: 720 }, 'docked');
+  // 1920 px: both fit once the 480 px side panel is drawn at 434 (the image keeps 55 %, #158).
+  await resized(page, { width: 1920, height: 1080 }, 'docked');
   await expect.poll(panelWidth).toBe(480);
   await detailsButton(page).click();
   await expect(details(page)).toBeVisible();
-  await expect.poll(panelWidth).toBe(335);
+  await expect.poll(panelWidth).toBe(434);
   expect((await settledPanels(frame)).image).toBeGreaterThanOrEqual(MIN_IMAGE);
   // Details closed: the chosen width is back.
   await detailsButton(page).click();
   await expect.poll(panelWidth).toBe(480);
 
-  // The resize handle stops where the image would lose its room (1024 px: 399 px), and says so.
+  // The resize handle stops where the image would lose its room (1024 px: 351 px), and says so.
   await resized(page, { width: 1024, height: 768 }, 'docked');
-  await expect.poll(panelWidth).toBe(399);
+  await expect.poll(panelWidth).toBe(351);
   const handle = page.getByRole('separator', { name: 'Resize radiology panel' });
-  await expect(handle).toHaveAttribute('aria-valuemax', '399');
-  await expect(handle).toHaveAttribute('aria-valuenow', '399');
+  await expect(handle).toHaveAttribute('aria-valuemax', '351');
+  await expect(handle).toHaveAttribute('aria-valuenow', '351');
   await handle.focus();
   await page.keyboard.press('Shift+ArrowRight');
-  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
-  expect(await panelWidth()).toBe(399);
+  await page.evaluate(
+    () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+  );
+  expect(await panelWidth()).toBe(351);
   // Wider, the handle can go to the widest a side panel is (480 px).
   await resized(page, { width: 1440, height: 900 }, 'docked');
   await expect(handle).toHaveAttribute('aria-valuemax', '480');
   expect((await settledPanels(frame)).image).toBeGreaterThanOrEqual(MIN_IMAGE);
 
-  // 1440 px with both open, then the window is made smaller: Details gives way, and says so.
+  // 1920 px with both open, then the window is made smaller: Details gives way, and says so.
+  await resized(page, { width: 1920, height: 1080 }, 'docked');
   await detailsButton(page).click();
   await expect(details(page)).toBeVisible();
   await expect(sidePanel(page)).toBeVisible();
   await resized(page, { width: 1024, height: 768 }, 'docked');
   await expect(details(page)).toBeHidden();
   await expect(sidePanel(page)).toBeVisible();
-  await expect(note(page)).toHaveText('Details closed to make room for the side panel. The Details button opens it again.');
+  await expect(note(page)).toHaveText(
+    'Details closed to make room for the side panel. The Details button opens it again.'
+  );
   expect((await settledPanels(frame)).image).toBeGreaterThanOrEqual(MIN_IMAGE);
   await page.context().close();
 });
 
-test('narrowing the window into drawers with a study open closes the side panel instead of covering the study', async ({ browser }) => {
+test('narrowing the window into drawers with a study open closes the side panel instead of covering the study', async ({
+  browser,
+}) => {
   test.setTimeout(300_000);
   const page = await newPage(browser, 1);
   await page.setViewportSize({ width: 1100, height: 750 });
@@ -285,7 +327,9 @@ test('narrowing the window into drawers with a study open closes the side panel 
   await expect(sidePanel(page)).toBeHidden();
   await expect(scrim(page)).toHaveCount(0);
   await expect(page.getByTestId('viewer-column')).not.toHaveAttribute('inert', '');
-  await expect(note(page)).toHaveText('Window narrowed. Side panel closed to show the study. Review in the rail opens it again.');
+  await expect(note(page)).toHaveText(
+    'Window narrowed. Side panel closed to show the study. Review in the rail opens it again.'
+  );
   await expect(reviewButton(page)).toHaveAttribute('aria-expanded', 'false');
   expect((await settledPanels(frame)).image).toBeGreaterThanOrEqual(MIN_IMAGE);
   await expect.poll(() => viewportInk(frame)).toBeGreaterThan(2000);
@@ -297,7 +341,9 @@ test('narrowing the window into drawers with a study open closes the side panel 
   await resized(page, { width: 900, height: 700 }, 'drawer');
   await expect(details(page)).toBeHidden();
   await expect(scrim(page)).toHaveCount(0);
-  await expect(note(page)).toHaveText('Window narrowed. Details closed to show the study. The Details button opens it again.');
+  await expect(note(page)).toHaveText(
+    'Window narrowed. Details closed to show the study. The Details button opens it again.'
+  );
 
   // Asked for again, each opens over the study as a drawer.
   await reviewButton(page).click();
@@ -306,7 +352,9 @@ test('narrowing the window into drawers with a study open closes the side panel 
   await page.context().close();
 });
 
-test('a drawer opened from the keyboard takes focus, Escape closes it from anywhere, and focus goes back', async ({ browser }) => {
+test('a drawer opened from the keyboard takes focus, Escape closes it from anywhere, and focus goes back', async ({
+  browser,
+}) => {
   test.setTimeout(300_000);
   const page = await newPage(browser, 1);
   await page.setViewportSize({ width: 900, height: 700 });
@@ -339,7 +387,9 @@ test('a drawer opened from the keyboard takes focus, Escape closes it from anywh
   await detailsButton(page).focus();
   await page.keyboard.press('Enter');
   await expect(details(page)).toBeVisible();
-  await expect.poll(() => details(page).evaluate((el) => el.contains(document.activeElement))).toBe(true);
+  await expect
+    .poll(() => details(page).evaluate((el) => el.contains(document.activeElement)))
+    .toBe(true);
   await page.keyboard.press('Escape');
   await expect(details(page)).toBeHidden();
   await expect(detailsButton(page)).toBeFocused();

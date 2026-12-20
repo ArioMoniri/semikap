@@ -12,11 +12,16 @@
  *    viewer's document holds it at the width it last had while the frame
  *    kept its size, which is the width the reader chose.
  * 2. How much of the frame they take beside the image (`chrome`), so the
- *    shell can keep the image wide enough (lib/ui/review-layout.ts).
+ *    shell can keep the image wide enough (lib/ui/review-layout.ts): the
+ *    two collapsed strips and handles, and what an open panel adds.
  */
+
+import { VIEWER_CHROME } from '../ui/review-layout';
 
 const PANELS = ['viewerLayoutResizableLeftPanel', 'viewerLayoutResizableRightPanel'] as const;
 const IMAGE_PANEL = 'viewerLayoutResizableViewportGridPanel';
+/** A collapsed panel: its strip (VIEWER_CHROME counts two). */
+const COLLAPSED = 33;
 const STYLE_ID = 'tamias-panel-widths';
 /** How often the frame is looked at: panels mount late, and come again when the viewer restarts. */
 const EVERY_MS = 250;
@@ -107,9 +112,15 @@ export function watchViewerPanels(win: Window): () => void {
       follow(id, el);
     }
     writeRules(doc);
-    const image = doc.querySelector<HTMLElement>(`[data-panel-id="${IMAGE_PANEL}"]`);
+    // From what is open, not from a measurement: while the frame is resized OHIF's columns lag
+    // a frame or two behind, and a reading then would close a panel of the shell for nothing.
+    let open = 0;
+    for (const [id, { el }] of watched)
+      if (openWidth(el) !== null) open += Math.max(0, (kept.get(id) ?? 0) - COLLAPSED);
     setChrome(
-      image ? Math.max(0, Math.round(win.innerWidth - image.getBoundingClientRect().width)) : null
+      doc.querySelector(`[data-panel-id="${IMAGE_PANEL}"]`)
+        ? Math.round(VIEWER_CHROME + open)
+        : null
     );
   };
   look();
