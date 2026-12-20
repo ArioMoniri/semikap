@@ -291,6 +291,33 @@ export function dicomSeriesLabel(s: { SeriesDescription?: unknown; Modality?: un
   return `${desc} (${[modality, number ? `series ${number}` : ''].filter(Boolean).join(', ')})`;
 }
 
+/** Patient and study text of the open series, for the screen only (never logged or stored). */
+export interface StudyText {
+  patientId: string;
+  studyDescription: string;
+  seriesDescription: string;
+}
+
+const NOT_IN_FILE = 'not in the file';
+
+/**
+ * Patient ID, study and series description of a series from its metadata.
+ * A converted NIfTI / NRRD (`converted`) records none of them: what the
+ * converter wrote in their place is not shown. Null without a series.
+ */
+export function studyTextOf(
+  ds: { SeriesDescription?: unknown; instance?: Record<string, unknown> } | null | undefined,
+  converted: boolean
+): StudyText | null {
+  if (!ds) return null;
+  const text = (v: unknown) => (converted ? '' : typeof v === 'string' || typeof v === 'number' ? String(v).trim() : '') || NOT_IN_FILE;
+  return {
+    patientId: text(ds.instance?.PatientID),
+    studyDescription: text(ds.instance?.StudyDescription),
+    seriesDescription: text(ds.SeriesDescription ?? ds.instance?.SeriesDescription),
+  };
+}
+
 /** What dcmjs writes when a derived series is given no description. */
 const GENERIC_DESCRIPTIONS = /^\s*research derived series\s*$/i;
 /** What OHIF writes for segments with no algorithm (drawn, or written through the bridge). */

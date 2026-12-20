@@ -30,6 +30,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   Monitor names its limits in plain words ("mix-shift limit") with the method in brackets.
 - **MPR panes show their orientation letters as soon as they are drawn (#175),** not after the
   first scroll or zoom.
+- Public archive: a segmentation of the study already open (CT, then its SEG, or a second SEG) is
+  added to it instead of failing with "The viewer did not load the annotation series". Earlier
+  segmentations, the slice and the window stay, and nothing asks to close the study (#151).
+- Public archive panel: rows show the whole patient ID and series description (they wrap instead
+  of being cut), the fields fit the panel, and the search and its results are kept when you switch
+  the data source or the workspace. The top bar shows the patient ID, study and series
+  description of the open study, on screen only ("not in the file" for NIfTI / NRRD) (#154).
 - Evaluate › Analysis no longer crashes with a large result set ("Maximum call stack size exceeded"). Smallest and largest values are found in a loop everywhere, and a scatter with more than 2,000 points draws all of them in a few hundred shapes instead of one element each, so 50,000 records stay quick (#184).
 - A model whose output has values that are not finite numbers (NaN or infinite) no longer gives a mask that is partly background with no message: the run stops and says for how many voxels. An image with such values is refused before the model runs. This applies to every run: Review, Batch, Evaluate and pre-labelling (#172).
 - A whole-volume model with more than 256 classes is refused before any mask is written, as the sliding window already did, instead of having its labels wrapped (#179).

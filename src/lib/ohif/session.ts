@@ -31,7 +31,16 @@ interface OpenStudyInfo {
 /** What is needed to open the current study again. */
 type Reopen =
   | { kind: 'local'; files: PickedFile[]; modality?: ConvertModality }
-  | { kind: 'idc'; studyInstanceUID: string; seriesInstanceUIDs: string[]; annotation: string | null; name: string };
+  | {
+      kind: 'idc';
+      studyInstanceUID: string;
+      seriesInstanceUIDs: string[];
+      /** Annotation series shown on the images, in the order they were added. */
+      annotations: string[];
+      name: string;
+      /** Display names of the study's series (to name the study on screen). */
+      names?: Record<string, string>;
+    };
 
 /** An IDC series as the IDC browser lists it. */
 export interface IdcSeriesRef {
@@ -162,22 +171,97 @@ async function openLocal(files: PickedFile[], modality?: ConvertModality): Promi
 async function openIdc(
   studyInstanceUID: string,
   seriesInstanceUIDs: string[],
-  annotation: string | null,
+  annotations: string[],
   name: string,
-  onStage: (stage: string) => void = () => undefined
+  onStage: (stage: string) => void = () => undefined,
+  names?: Record<string, string>
 ): Promise<void> {
   onStage('Loading the images');
-  await lostStudyCloses(() => ohifBridge.openIdcStudy(studyInstanceUID, seriesInstanceUIDs, annotation ? { jumpToMiddle: false } : {}));
+  await lostStudyCloses(() =>
+    ohifBridge.openIdcStudy(studyInstanceUID, seriesInstanceUIDs, annotations.length ? { jumpToMiddle: false } : {})
+  );
   current = { name, source: null, sourceFormat: 'dicom', origin: 'idc' };
-  lastOpen = { kind: 'idc', studyInstanceUID, seriesInstanceUIDs, annotation, name };
+  lastOpen = { kind: 'idc', studyInstanceUID, seriesInstanceUIDs, annotations, name, ...(names ? { names } : {}) };
   lastSeries = [];
   sourceVolumes = {};
   convertedSeries = {};
   // A DICOM-SEG / RTSTRUCT / SR opens on the image series it labels.
-  if (annotation) {
+  for (const [i, annotation] of annotations.entries()) {
     onStage('Loading the segmentation');
-    await showingAnnotation(() => ohifBridge.showAnnotationSeries(annotation));
+    await showingAnnotation(() =>
+      i === 0 || !SHOWN_ON_IMAGES.has(modalityOf(annotation))
+        ? ohifBridge.showAnnotationSeries(annotation)
+        : ohifBridge.addAnnotationLayer(annotation)
+    );
   }
+  await syncActiveSeries(true);
+}
+
+/** Modality of an IDC series of the open study ('' when not known). */
+const idcModalities = new Map<string, string>();
+function modalityOf(seriesUID: string): string {
+  return idcModalities.get(seriesUID) ?? '';
+}
+
+/**
+ * The open study as named on screen: the image series shown, and what is
+ * shown on it ("CT + Segmentation", "CT + 2 segmentations").
+ */
+function idcStudyLabel(imageName: string, annotations: string[], names: Record<string, string>): string {
+  if (annotations.length === 0) return imageName;
+  if (annotations.length === 1) return `${imageName} + ${names[annotations[0]!] ?? 'annotation'}`;
+  const allSeg = annotations.every((a) => modalityOf(a) === 'SEG');
+  return `${imageName} + ${annotations.length} ${allSeg ? 'segmentations' : 'annotation series'}`;
+}
+
+/**
+ * Add a series of the IDC study on screen to the viewer: a SEG or
+ * RTSTRUCT is shown on its images next to those already shown, an image
+ * series is shown in the viewport. Nothing is closed, so nothing is asked.
+ */
+async function addToOpenIdc(
+  r: Extract<Reopen, { kind: 'idc' }>,
+  chosen: IdcSeriesRef,
+  studySeries: IdcSeriesRef[],
+  onStage: (stage: string) => void
+): Promise<void> {
+  const uid = chosen.SeriesInstanceUID;
+  const isAnnotation = ANNOTATION_MODALITIES.has(chosen.Modality);
+  const images = studySeries.filter((s) => !ANNOTATION_MODALITIES.has(s.Modality)).map((s) => s.SeriesInstanceUID);
+  // A SEG labels one of the study's image series: have them all, as an open does.
+  const wanted = isAnnotation ? [...images, uid] : [uid];
+  onStage(isAnnotation ? 'Loading the segmentation' : 'Loading the images');
+  await ohifBridge.addIdcSeries(r.studyInstanceUID, wanted);
+  const annotations = [...r.annotations];
+  if (isAnnotation) {
+    if (!annotations.includes(uid)) {
+      await showingAnnotation(() =>
+        SHOWN_ON_IMAGES.has(chosen.Modality) ? ohifBridge.addAnnotationLayer(uid) : ohifBridge.showAnnotationSeries(uid)
+      );
+      annotations.push(uid);
+    }
+  } else {
+    ohifBridge.showImageSeries(uid);
+  }
+  const names = { ...(r.names ?? {}), ...Object.fromEntries(studySeries.map((s) => [s.SeriesInstanceUID, s.name])) };
+  const shownImage = ohifBridge.tryActiveDisplaySet()?.SeriesInstanceUID;
+  // Only what the view shows: annotations of another image series are not on it
+  // (after a switch of series, or a SEG of another series that replaced the view).
+  const onView = annotations.filter((a) => {
+    const ref = ohifBridge.referencedSeriesOf(a);
+    return !ref || !shownImage || ref === shownImage;
+  });
+  annotations.splice(0, annotations.length, ...onView);
+  const imageName = (shownImage && names[shownImage]) || (isAnnotation ? undefined : chosen.name) || r.name;
+  const name = idcStudyLabel(imageName, annotations, names);
+  lastOpen = {
+    ...r,
+    seriesInstanceUIDs: [...new Set([...r.seriesInstanceUIDs, ...wanted])],
+    annotations,
+    name,
+    names,
+  };
+  if (current) current = { ...current, name };
   await syncActiveSeries(true);
 }
 
@@ -249,16 +333,33 @@ export async function openIdcSeries(
 ): Promise<void> {
   const onStage = opts.onStage ?? (() => undefined);
   const chosen = studySeries.find((s) => s.SeriesInstanceUID === seriesInstanceUID);
+  for (const s of studySeries) idcModalities.set(s.SeriesInstanceUID, s.Modality);
+  // A series of the study on screen is added to it: nothing is closed (#151).
+  const r = lastOpen;
+  if (chosen && r?.kind === 'idc' && r.studyInstanceUID === studyInstanceUID && ohifBridge.showsIdcStudy(studyInstanceUID)) {
+    clearStudyErrors();
+    onStage('Checking the image proxy');
+    await preflightIdcSeries(studyInstanceUID, [chosen.SeriesInstanceUID]);
+    try {
+      await addToOpenIdc(r, chosen, studySeries, onStage);
+      clearStudyErrors();
+    } catch (e) {
+      if (isSupersededOpen(e)) return;
+      throw e;
+    }
+    return;
+  }
   let seriesUIDs = seriesInstanceUID ? [seriesInstanceUID] : [];
-  let annotation: string | null = null;
+  let annotations: string[] = [];
   let label = name;
+  const names = Object.fromEntries(studySeries.map((s) => [s.SeriesInstanceUID, s.name]));
   if (seriesInstanceUID && chosen && ANNOTATION_MODALITIES.has(chosen.Modality)) {
     const images = studySeries.filter((s) => !ANNOTATION_MODALITIES.has(s.Modality));
     if (images.length === 0) {
       throw new Error(`${name} is a ${chosen.Modality} series and its study has no image series to show it on.`);
     }
     seriesUIDs = [...images.map((s) => s.SeriesInstanceUID), seriesInstanceUID];
-    annotation = seriesInstanceUID;
+    annotations = [seriesInstanceUID];
     label = images.length === 1 ? `${images[0]!.name} + ${name}` : name;
   }
   if (!confirmReplaceStudy()) return;
@@ -268,7 +369,7 @@ export async function openIdcSeries(
   onStage('Checking the image proxy');
   await preflightIdcSeries(studyInstanceUID, seriesUIDs);
   try {
-    await openIdc(studyInstanceUID, seriesUIDs, annotation, label, onStage);
+    await openIdc(studyInstanceUID, seriesUIDs, annotations, label, onStage, names);
     clearStudyErrors();
   } catch (e) {
     if (isSupersededOpen(e)) return;
@@ -323,7 +424,7 @@ async function reopen(): Promise<void> {
   const r = lastOpen;
   if (!r) throw new Error('The study is no longer in the viewer. Open it again.');
   if (r.kind === 'local') await openLocal(r.files, r.modality);
-  else await openIdc(r.studyInstanceUID, r.seriesInstanceUIDs, r.annotation, r.name);
+  else await openIdc(r.studyInstanceUID, r.seriesInstanceUIDs, r.annotations, r.name, undefined, r.names);
 }
 
 /**
