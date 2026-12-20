@@ -87,12 +87,13 @@ test('every empty Library page stays within the control budget', async ({ page }
 
 /**
  * Home's load budget (#160): the page a first run lands on renders without
- * the viewer. The viewer document (/ohif/) is pre-warmed only once the page
- * has loaded and the browser is idle, so the first study still opens quickly.
+ * the viewer. Radiology and the viewer document (/ohif/) are pre-warmed only
+ * once the page has loaded and the browser is idle (the app marks
+ * `tamias:viewer-prewarm` then), so the first study still opens quickly.
  * Measured in the page: whether the viewer's frame is in the document when
- * Home first renders, when its first request starts, the bytes the page
- * fetched before that, and the main thread's blocking time before that (each
- * long task's time past 50 ms).
+ * Home first renders, when the pre-warm and the viewer's first request start,
+ * and the bytes fetched and the main thread's blocking time (each long
+ * task's time past 50 ms) before the pre-warm.
  */
 test('Home renders without the viewer, within its byte and blocking-time budget', async ({ page }) => {
   await page.addInitScript(() => {
@@ -117,7 +118,7 @@ test('Home renders without the viewer, within its byte and blocking-time budget'
   });
   await page.goto('/');
   await expect(page.getByRole('main', { name: 'Home' }).getByRole('heading', { level: 1 })).toBeVisible();
-  // The pre-warm: the viewer starts in the background while Home is on screen.
+  // The pre-warm: Radiology and the viewer start in the background while Home is on screen.
   await page.waitForFunction(() =>
     performance.getEntriesByType('resource').some((r) => new URL(r.name).pathname.startsWith('/ohif/'))
   );
@@ -127,21 +128,23 @@ test('Home renders without the viewer, within its byte and blocking-time budget'
     }).__homeProbe;
     const res = performance.getEntriesByType('resource') as PerformanceResourceTiming[];
     const viewer = res.filter((r) => new URL(r.name).pathname.startsWith('/ohif/'));
-    const viewerAt = Math.min(...viewer.map((r) => r.startTime));
+    const warmAt = performance.getEntriesByName('tamias:viewer-prewarm', 'mark')[0]?.startTime ?? NaN;
     const nav = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming;
     return {
       frameAtHome: probe.frameAtHome,
       homeAt: probe.homeAt ?? NaN,
-      viewerAt,
       loadEnd: nav.loadEventEnd,
-      bytes: res.filter((r) => r.startTime < viewerAt && !viewer.includes(r)).reduce((n, r) => n + r.encodedBodySize, 0),
-      blocking: probe.tasks.filter((t) => t.start < viewerAt).reduce((n, t) => n + Math.max(0, t.duration - 50), 0),
+      warmAt,
+      viewerAt: Math.min(...viewer.map((r) => r.startTime)),
+      bytes: nav.encodedBodySize + res.filter((r) => r.startTime < warmAt).reduce((n, r) => n + r.encodedBodySize, 0),
+      blocking: probe.tasks.filter((t) => t.start < warmAt).reduce((n, t) => n + Math.max(0, t.duration - 50), 0),
     };
   });
   test.info().annotations.push({ type: 'home-budget', description: JSON.stringify(m) });
   expect(m.frameAtHome, 'the viewer frame is in the page when Home first renders').toBe(false);
-  expect(m.viewerAt, 'the viewer starts after the page has loaded').toBeGreaterThan(m.loadEnd);
-  expect(m.viewerAt, 'the viewer starts after Home is on screen').toBeGreaterThan(m.homeAt);
-  expect(m.bytes, 'bytes fetched before the viewer starts').toBeLessThan(HOME_BYTES);
-  expect(m.blocking, 'blocking time before the viewer starts (ms)').toBeLessThan(HOME_BLOCKING_MS);
+  expect(m.warmAt, 'the pre-warm starts after the page has loaded').toBeGreaterThan(m.loadEnd);
+  expect(m.warmAt, 'the pre-warm starts after Home is on screen').toBeGreaterThan(m.homeAt);
+  expect(m.viewerAt, 'the viewer starts with the pre-warm, not before').toBeGreaterThan(m.warmAt);
+  expect(m.bytes, 'bytes fetched before the pre-warm').toBeLessThan(HOME_BYTES);
+  expect(m.blocking, 'blocking time before the pre-warm (ms)').toBeLessThan(HOME_BLOCKING_MS);
 });

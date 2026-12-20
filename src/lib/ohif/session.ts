@@ -14,7 +14,7 @@ import { useAppStore, type VolumeRecord } from '../state/store';
 import { detectSourceFormat, type Modality, type SourceFormat } from '../../types';
 import type { PickedFile } from '../fs/filesystem';
 import { dicomSeriesLabel, volumeMetaFromGeometry } from './bridge-core';
-import { derivedOnlyMessage, derivedOnlySelection, type LocalStudy } from './local-study';
+import type { LocalStudy } from './local-study';
 import { isSupersededOpen, lostStudy, type OhifDisplaySet } from './bridge';
 import { ohifBridge } from './instance';
 import { preflightIdcSeries } from '../idc/dicomweb';
@@ -188,7 +188,9 @@ async function openIdc(
  * without their image series; opened alone they used to leave a blank
  * viewport and no message.
  */
-function withDerivedOnly(files: PickedFile[]): { files: PickedFile[]; modality?: ConvertModality } {
+async function withDerivedOnly(files: PickedFile[]): Promise<{ files: PickedFile[]; modality?: ConvertModality }> {
+  // The DICOM reader (dcmjs) loads on first use, not with the shell (#160).
+  const { derivedOnlyMessage, derivedOnlySelection } = await import('./local-study');
   const derived = derivedOnlySelection(files);
   if (!derived) return { files };
   const r = lastOpen;
@@ -203,7 +205,7 @@ function withDerivedOnly(files: PickedFile[]): { files: PickedFile[]; modality?:
 export async function openLocalFiles(picked: PickedFile[]): Promise<string[]> {
   if (picked.length === 0) return [];
   clearStudyErrors();
-  const { files, modality } = withDerivedOnly(picked);
+  const { files, modality } = await withDerivedOnly(picked);
   if (!confirmReplaceStudy()) return [];
   try {
     const warnings = await openLocal(files, modality);

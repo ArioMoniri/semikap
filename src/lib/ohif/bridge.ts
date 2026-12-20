@@ -37,11 +37,11 @@ import {
   worldToVoxel,
 } from './bridge-core';
 import type { DicomJsonManifest } from './dicom-json';
-import { segDatasetToPart10 } from './dicom-seg';
 import { proxyFailure, type IdcProxyError } from '../idc/proxy-errors';
 import { watchWindow } from '../diagnostics/crash-log';
 import { OfflineAssetsError } from '../offline/assets';
-import { prepareLocalStudy, type LocalStudy, type LocalStudyFile } from './local-study';
+// The DICOM writers (dcmjs) load on first use, not with the shell (#160).
+import type { LocalStudy, LocalStudyFile } from './local-study';
 import type { ConvertModality } from './nifti-to-dicom';
 import {
   checkPlaneWrite,
@@ -60,7 +60,7 @@ import {
 } from './planes';
 import { geometryFromImagePlanes, sliceSpacingWarning, type ImagePlane, type Vec3, type VolumeGeometry } from './geometry';
 import { applySegmentOrigins, lo, SegmentProvenance, type SegmentAlgorithm, type SegmentOrigin } from './seg-provenance';
-import { applySchemaToSegDataset, type SegmentLabelRef } from '../labels/dicom';
+import type { SegmentLabelRef } from '../labels/dicom';
 import type { LabelList } from '../labels/lists';
 import type { LabelSchema } from '../labels/schema';
 
@@ -1391,6 +1391,7 @@ export class OhifBridge {
   ): Promise<{ study: LocalStudy; displaySet: OhifDisplaySet }> {
     const seq = ++this.openSeq;
     if (opts.revokeUrl) this.revokeUrl = opts.revokeUrl;
+    const { prepareLocalStudy } = await import('./local-study');
     const study = await prepareLocalStudy(files, {
       ...(opts.createUrl ? { createUrl: opts.createUrl } : {}),
       ...(opts.modality ? { modality: opts.modality } : {}),
@@ -3111,6 +3112,10 @@ export class OhifBridge {
     const dataset = structuredClone(out.dataset);
     const origins = await this.segmentOrigins(segmentationId);
     nameSegDataset(dataset, this.services().segmentationService.getSegmentation(segmentationId)?.label, origins);
+    const [{ applySchemaToSegDataset }, { segDatasetToPart10 }] = await Promise.all([
+      import('../labels/dicom'),
+      import('./dicom-seg'),
+    ]);
     applySchemaToSegDataset(dataset, opts.schema ?? null, { refs: this.segmentLabelRefs(segmentationId), lists: opts.lists ?? [] });
     return segDatasetToPart10(dataset);
   }
