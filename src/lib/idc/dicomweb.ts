@@ -196,23 +196,6 @@ export function seriesLabel(s: Pick<IdcSeries, 'SeriesDescription' | 'Modality' 
   return `${name} (${s.NumberOfInstances} image${s.NumberOfInstances === 1 ? '' : 's'})`;
 }
 
-/** Characters kept visible at the end of a long description. */
-const TAIL = 14;
-
-/**
- * A description split for a narrow list: the head is cut with an ellipsis
- * when it does not fit, the tail (its last word or two) stays visible.
- * Series of one study often differ only at the end ("… Annotation Nodule
- * 001", "… Nodule 002"). `head + tail` is the whole text.
- */
-export function descriptionParts(text: string): { head: string; tail: string } {
-  if (text.length <= TAIL + 10) return { head: text, tail: '' };
-  const start = text.length - TAIL;
-  const space = text.indexOf(' ', start);
-  const cut = space >= 0 && space < text.length - 1 ? space : start;
-  return { head: text.slice(0, cut), tail: text.slice(cut) };
-}
-
 let collections: Promise<IdcCollection[]> | null = null;
 
 /** IDC's collections, sorted by name (fetched once per session). */

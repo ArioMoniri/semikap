@@ -12,6 +12,7 @@ import {
   presentLabels,
   resampleLabelsToGeometry,
   segmentSpecsFromManifest,
+  studyTextOf,
   tidyMeasurementLine,
   volumeMetaFromGeometry,
   worldToVoxel,
@@ -275,5 +276,30 @@ describe('tidyMeasurementLine', () => {
     expect(tidyMeasurementLine('Max: -Infinity HU')).toBeNull();
     // A word that only contains the letters is not a missing number.
     expect(tidyMeasurementLine('NaNa 3 mm')).toBe('NaNa 3 mm');
+  });
+});
+
+describe('studyTextOf (#154)', () => {
+  it('reads patient ID, study and series description of a DICOM series', () => {
+    expect(
+      studyTextOf({ SeriesDescription: 'Recon 2: LUNG', instance: { PatientID: 'LUNG1-001', StudyDescription: 'CT THORAX' } }, false)
+    ).toEqual({ patientId: 'LUNG1-001', studyDescription: 'CT THORAX', seriesDescription: 'Recon 2: LUNG' });
+  });
+  it('says "not in the file" for what the series does not record', () => {
+    expect(studyTextOf({ instance: { PatientID: ' ' } }, false)).toEqual({
+      patientId: 'not in the file',
+      studyDescription: 'not in the file',
+      seriesDescription: 'not in the file',
+    });
+  });
+  it('a converted NIfTI / NRRD has none of them, whatever the converter wrote', () => {
+    expect(studyTextOf({ SeriesDescription: 'ct.nii.gz', instance: { PatientID: 'TAMIAS-LOCAL', StudyDescription: 'ct.nii.gz' } }, true)).toEqual({
+      patientId: 'not in the file',
+      studyDescription: 'not in the file',
+      seriesDescription: 'not in the file',
+    });
+  });
+  it('is null without a series', () => {
+    expect(studyTextOf(null, false)).toBeNull();
   });
 });
