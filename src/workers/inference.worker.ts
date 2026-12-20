@@ -33,6 +33,16 @@ export interface InferenceInputs {
   memberBytes?: Bytes[];
   /** Ensemble manifests: turn the manifest's mirror TTA off (false) or on (true); default as the manifest says. */
   ensembleTta?: boolean;
+  /**
+   * Keep the model's session loaded after the run, for the next run of the same model file on
+   * the same provider (#162): `sessions` is how many models may stay loaded at once (1, or 2
+   * for a run that takes turns between two models). Without it the session is released after
+   * the run, as before. Ensembles never stay loaded. See {@link SessionCache} for when a kept
+   * session is released.
+   */
+  reuse?: { sessions?: number };
+  /** Given back unchanged with the result, so the caller can check the result is for this run. */
+  runId?: string;
 }
 
 export interface InferenceProgressEvent {
@@ -53,7 +63,101 @@ export interface InferenceApi {
   run(
     inputs: InferenceInputs,
     onProgress: (e: InferenceProgressEvent) => void
-  ): Promise<RunResult & { provider: Provider; attempted: Provider[]; nativeError?: string; timings: WorkerTimings }>;
+  ): Promise<
+    RunResult & {
+      provider: Provider;
+      attempted: Provider[];
+      nativeError?: string;
+      timings: WorkerTimings;
+      /** The run's `runId`, when it gave one. */
+      runId?: string;
+      /** With `reuse`: whether the run used a session kept from an earlier run. */
+      sessionReused?: boolean;
+    }
+  >;
+  /** Release every session kept for reuse (the model was removed, the profile changed, memory is short). */
+  releaseSessions(): Promise<void>;
+}
+
+/** A kept session is released after this long without a run. */
+export const SESSION_IDLE_MS = 2 * 60 * 1000;
+/** At most this many bytes of model files stay loaded between runs; a larger model is released after its run. */
+export const SESSION_KEEP_MAX_BYTES = 512 * 1024 * 1024;
+/** At most this many models stay loaded between runs, whatever a caller asks. */
+const SESSION_KEEP_MAX = 2;
+
+interface KeptSession {
+  key: string;
+  created: CreatedSession;
+  bytes: number;
+  timer: ReturnType<typeof setTimeout> | null;
+}
+
+/**
+ * Sessions kept between runs (#162), so a repeat run, or the next case of a batch, does not
+ * load the model again. Memory stays bounded (the rule of #192 S1, which released every
+ * session after its run): at most {@link SESSION_KEEP_MAX} models and
+ * {@link SESSION_KEEP_MAX_BYTES} bytes; the oldest is released before another model is
+ * loaded, so a model change never holds two sessions where one was asked for. A kept session
+ * is released after {@link SESSION_IDLE_MS} without a run, when its run fails (a session
+ * whose run failed is never used again), when an ensemble runs, and on `releaseSessions()`.
+ * Tensors are still disposed after every run. A session in use is taken out of the cache, so
+ * two runs never share one. Terminating the worker (a cancelled run) frees everything; the
+ * desktop app's native sessions too (native-backend.ts releases a gone worker's sessions).
+ */
+class SessionCache {
+  private kept: KeptSession[] = [];
+
+  /** The kept session for `key`, taken out of the cache for the caller's run, or null. */
+  take(key: string): KeptSession | null {
+    const i = this.kept.findIndex((k) => k.key === key);
+    if (i < 0) return null;
+    const [k] = this.kept.splice(i, 1);
+    if (k!.timer) clearTimeout(k!.timer);
+    k!.timer = null;
+    return k!;
+  }
+
+  /** Release the oldest kept sessions until one more of `bytes` fits within `sessions` models. */
+  async makeRoom(bytes: number, sessions: number): Promise<void> {
+    const total = () => this.kept.reduce((s, k) => s + k.bytes, 0);
+    while (this.kept.length > 0 && (this.kept.length >= sessions || total() + bytes > SESSION_KEEP_MAX_BYTES)) {
+      await release(this.kept.shift()!.created);
+    }
+  }
+
+  /** Keep `k` for the next run, if it fits; otherwise release it. */
+  async put(k: KeptSession, sessions: number): Promise<void> {
+    if (k.bytes > SESSION_KEEP_MAX_BYTES) return release(k.created);
+    await this.makeRoom(k.bytes, sessions);
+    k.timer = setTimeout(() => {
+      const i = this.kept.indexOf(k);
+      if (i >= 0) this.kept.splice(i, 1);
+      void release(k.created);
+    }, SESSION_IDLE_MS);
+    this.kept.push(k);
+  }
+
+  async clear(): Promise<void> {
+    const all = this.kept;
+    this.kept = [];
+    for (const k of all) {
+      if (k.timer) clearTimeout(k.timer);
+      await release(k.created);
+    }
+  }
+}
+
+/** A release that fails (already released, a lost GPU device) must not fail the run. */
+async function release(c: CreatedSession): Promise<void> {
+  await c.session.release?.().catch(() => {});
+}
+
+const cache = new SessionCache();
+
+/** The kept-session key: the model file's SHA-256 and the provider asked for. */
+async function sessionKey(bytes: Bytes, ep: string): Promise<string> {
+  return `${await sha256Hex(bytes)}|${ep}`;
 }
 
 const api: InferenceApi = {
@@ -78,6 +182,8 @@ const api: InferenceApi = {
 
     const tPre = performance.now();
     if (inputs.manifest.ensemble) {
+      // An ensemble loads every member (up to 1 GB): no other model stays loaded beside it.
+      await cache.clear();
       onProgress({ stage: 'inference', fraction: 0, message: 'Loading the ensemble…' });
       const ens = await runEnsemble(inputs, pre, (f) => onProgress({ stage: 'inference', fraction: f }));
       if (ens.nonFiniteVoxels > 0) throw new Error(nonFiniteOutputMessage(ens.nonFiniteVoxels));
@@ -89,21 +195,30 @@ const api: InferenceApi = {
       });
     }
     onProgress({ stage: 'inference', fraction: 0, message: 'Loading model…' });
-    // In the desktop app the model runs in the app's own process (native ONNX Runtime)
-    // when that loads; otherwise, and in a browser, in onnxruntime-web as before.
-    const { session, provider, attempted, nativeError } = await createSession(
-      inputs.modelBytes,
-      inputs.manifest.preferredEP ?? 'auto',
-      { native: true }
-    );
+    const ep = inputs.manifest.preferredEP ?? 'auto';
+    const sessions = inputs.reuse ? Math.max(1, Math.min(SESSION_KEEP_MAX, inputs.reuse.sessions ?? 1)) : 0;
+    const key = sessions > 0 ? await sessionKey(inputs.modelBytes, ep) : null;
+    let kept = key ? cache.take(key) : null;
+    const sessionReused = !!kept;
+    if (!kept) {
+      // Another model, or the first run: the oldest kept model goes first, so memory holds no more than asked.
+      if (key) await cache.makeRoom(inputs.modelBytes.byteLength, sessions);
+      // In the desktop app the model runs in the app's own process (native ONNX Runtime)
+      // when that loads; otherwise, and in a browser, in onnxruntime-web as before.
+      const created = await createSession(inputs.modelBytes, ep, { native: true });
+      kept = { key: key ?? '', created, bytes: inputs.modelBytes.byteLength, timer: null };
+    }
+    const { session, provider, attempted, nativeError } = kept.created;
     const tLoad = performance.now();
 
     let modelMask: Bytes;
     let modelDims: [number, number, number];
 
-    // One session per run. Release it, and every tensor, before returning, so
-    // back-to-back runs (the Batch tool, Run on images: many cases, many models)
-    // do not pile up WebAssembly or GPU memory in this worker.
+    // Every tensor is disposed before returning, so back-to-back runs (the Batch tool, Run on
+    // images: many cases, many models) do not pile up WebAssembly or GPU memory in this
+    // worker. The session is released too, unless the caller asked to keep it and the run
+    // went well (SessionCache).
+    let ok = false;
     try {
       if (inputs.manifest.inference.type === 'whole') {
         const { ort } = await import('../lib/inference/ort-runtime');
@@ -151,17 +266,23 @@ const api: InferenceApi = {
         modelMask = sw.mask;
         modelDims = sw.dims;
       }
+      ok = true;
     } finally {
-      // A release that fails (already released, a lost GPU device) must not fail the run.
-      await session.release?.().catch(() => {});
+      if (ok && key) await cache.put(kept, sessions);
+      else await release(kept.created);
     }
 
-    return finish(inputs, modelMask, modelDims, onProgress, { provider, attempted, ...(nativeError ? { nativeError } : {}) }, {
+    const out = finish(inputs, modelMask, modelDims, onProgress, { provider, attempted, ...(nativeError ? { nativeError } : {}) }, {
       t0,
       preprocessMs: tPre - t0,
       loadMs: tLoad - tPre,
       inferStart: tLoad,
     });
+    return key ? { ...out, sessionReused } : out;
+  },
+
+  async releaseSessions() {
+    await cache.clear();
   },
 };
 
@@ -192,6 +313,7 @@ function finish(
     origin: inputs.origin,
     labelCounts: counts,
     elapsedMs: tEnd - t.t0,
+    ...(inputs.runId !== undefined ? { runId: inputs.runId } : {}),
     provider: session.provider,
     attempted: session.attempted,
     ...(session.nativeError ? { nativeError: session.nativeError } : {}),
