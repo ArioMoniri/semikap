@@ -20,6 +20,7 @@ import { ohifBridge } from './instance';
 import { preflightIdcSeries } from '../idc/dicomweb';
 import type { ScalarVolume } from './volume-readers';
 import type { ConvertModality } from './nifti-to-dicom';
+import { ORIENTATION_UNKNOWN_WARNING } from './orientation-note';
 
 interface OpenStudyInfo {
   name: string;
@@ -145,12 +146,20 @@ async function lostStudyCloses<T>(open: () => Promise<T>): Promise<T> {
 }
 
 async function openLocal(files: PickedFile[], modality?: ConvertModality): Promise<string[]> {
-  const { study } = await lostStudyCloses(() =>
-    ohifBridge.openLocal(
-      files.map((f) => ({ name: f.name, bytes: f.bytes })),
-      modality ? { modality } : {}
-    )
-  );
+  const store = useAppStore.getState();
+  const progress = (text: string | null) => store.setStudyProgress(text);
+  let study: LocalStudy;
+  try {
+    ({ study } = await lostStudyCloses(() =>
+      ohifBridge.openLocal(
+        files.map((f) => ({ name: f.name, bytes: f.bytes })),
+        { ...(modality ? { modality } : {}), onProgress: progress }
+      )
+    ));
+  } finally {
+    // Unless a newer open is running: that one owns the line now.
+    if (!ohifBridge.isOpening()) progress(null);
+  }
   const first = files[0]!;
   const fmt = detectSourceFormat(first.name);
   sourceVolumes = study.sourceVolumes;
@@ -384,6 +393,7 @@ export async function openIdcSeries(
 function setVolumeFrom(ds: OhifDisplaySet, meta: VolumeRecord['meta']): void {
   if (!current) return;
   const spacingWarning = ohifBridge.spacingWarningOf(ds);
+  const orientationUnknown = sourceVolumes[ds.SeriesInstanceUID]?.orientationUnknown;
   useAppStore.getState().setVolume({
     ...current,
     // Local DICOM: name the series on screen from its metadata.
@@ -393,6 +403,7 @@ function setVolumeFrom(ds: OhifDisplaySet, meta: VolumeRecord['meta']): void {
     displaySetInstanceUID: ds.displaySetInstanceUID,
     meta,
     ...(spacingWarning ? { spacingWarning } : {}),
+    ...(orientationUnknown ? { orientationWarning: ORIENTATION_UNKNOWN_WARNING } : {}),
   });
 }
 

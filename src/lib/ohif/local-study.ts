@@ -10,9 +10,12 @@
  * Nothing leaves the device: every instance URL is a same-origin blob: URL.
  */
 import { buildDicomJsonManifest, parseDicomPart10, type DicomJsonManifest, type ManifestInstance } from './dicom-json';
-import { displayReorders, guessModality, volumeToDicomSeries, type ConvertModality } from './nifti-to-dicom';
-import { readVolumeFile, type ScalarVolume } from './volume-readers';
-import { contentUids } from './uids';
+import type { ConvertModality } from './nifti-to-dicom';
+import type { ScalarVolume } from './volume-readers';
+import { convertVolumeFile, type ConvertedVolume } from './volume-convert';
+import { ConvertCancelled, convertInWorker } from './volume-convert-runner';
+
+export { ConvertCancelled };
 import { annotationSeriesLabel, dicomSeriesLabel } from './bridge-core';
 
 export interface LocalStudyFile {
@@ -50,6 +53,12 @@ export interface PrepareOptions {
   uid?: () => string;
   /** Modality NIfTI / NRRD files are converted as (default: guessed). */
   modality?: ConvertModality;
+  /** What is being done, for the screen (NIfTI / NRRD conversion progress). */
+  onProgress?: (text: string) => void;
+  /** Aborting stops a NIfTI / NRRD conversion; the open rejects with ConvertCancelled. */
+  signal?: AbortSignal;
+  /** The conversion worker; null converts in the page. For tests. */
+  makeWorker?: () => Worker | null;
 }
 
 const VOLUME_EXT = /\.(nii|nii\.gz|nrrd)$/i;
@@ -171,24 +180,25 @@ export async function prepareLocalStudy(files: LocalStudyFile[], opts: PrepareOp
   for (const file of files) {
     if (VOLUME_EXT.test(file.name)) {
       try {
-        const vol = await readVolumeFile(file.name, file.bytes);
-        const modality = opts.modality ?? guessModality(vol.voxels, file.name);
-        // Study, series and frame-of-reference UIDs, then one per slice.
-        let uid = opts.uid;
-        if (!uid) {
-          // Files whose voxels are reordered for display (issue #150) get
-          // UIDs that differ from those of earlier TAMIAS versions, which
-          // stored them in file order: a DICOM-SEG exported against the old
-          // pixel layout then no longer matches by UID, rather than loading
-          // mirrored. Files already in display order keep their UIDs.
-          const reordered = displayReorders(vol.affineRas);
-          const salt = reordered ? `${modality}:display-order` : modality;
-          const own = await contentUids(file.bytes, 3 + vol.dims[2], salt);
-          if (reordered) legacySeries.set((await contentUids(file.bytes, 2, modality))[1]!, file.name);
-          let next = 0;
-          uid = () => own[next++]!;
-        }
-        const series = volumeToDicomSeries(vol, { name: file.name, uid, modality });
+        // Off the main thread (issue #164), unless the caller supplies its
+        // own UIDs (tests), which cannot cross to a worker.
+        const onProgress = (done: number, total: number) =>
+          opts.onProgress?.(`Converting ${file.name}: slice ${done} of ${total}`);
+        opts.onProgress?.(`Reading ${file.name}`);
+        const out: ConvertedVolume = opts.uid
+          ? await convertVolumeFile(file.name, file.bytes, {
+              uid: opts.uid,
+              onProgress,
+              ...(opts.modality ? { modality: opts.modality } : {}),
+            })
+          : await convertInWorker(file.name, file.bytes, {
+              onProgress,
+              ...(opts.modality ? { modality: opts.modality } : {}),
+              ...(opts.signal ? { signal: opts.signal } : {}),
+              ...(opts.makeWorker ? { makeWorker: opts.makeWorker } : {}),
+            });
+        const { volume: vol, series } = out;
+        if (out.legacySeriesUID) legacySeries.set(out.legacySeriesUID, file.name);
         sourceVolumes[series.seriesInstanceUID] = vol;
         const seriesUrls: string[] = [];
         for (const inst of series.instances) {
@@ -201,6 +211,7 @@ export async function prepareLocalStudy(files: LocalStudyFile[], opts: PrepareOp
         imageSeries.add(series.seriesInstanceUID);
         converted += 1;
       } catch (e) {
+        if (e instanceof ConvertCancelled) throw e;
         warnings.push(`${file.name}: ${(e as Error).message}`);
       }
       continue;

@@ -4,7 +4,8 @@ import { gunzipSync } from 'node:zlib';
 import * as dcmjsNs from 'dcmjs';
 import { axisCodes } from '../src/lib/inference/orientation';
 import { readNifti } from '../src/lib/ohif/volume-readers';
-import { ORIENTATION_UNKNOWN_WARNING, volumeToDicomSeries } from '../src/lib/ohif/nifti-to-dicom';
+import { volumeToDicomSeries } from '../src/lib/ohif/nifti-to-dicom';
+import { ORIENTATION_UNKNOWN_WARNING } from '../src/lib/ohif/orientation-note';
 import type { Affine } from '../src/lib/ohif/geometry';
 
 /**

@@ -25,6 +25,7 @@
 
 import * as dcmjsNs from 'dcmjs';
 import { randomUid } from './uids';
+import { ORIENTATION_UNKNOWN_WARNING } from './orientation-note';
 import { affineRasToLps, cross, dot, normalize, sliceGeometry, type Affine } from './geometry';
 import type { ScalarVolume, ScalarVoxels } from './volume-readers';
 import { axisCodes, reorientVolume, type AxisCode } from '../inference/orientation';
@@ -45,12 +46,6 @@ const EXPLICIT_VR_LE = '1.2.840.10008.1.2.1';
 const IMPLEMENTATION_CLASS_UID = '2.25.80302813137786398554742050926734630921';
 
 export type ConvertModality = 'CT' | 'MR';
-
-/**
- * Shown on a study, and written into the series and exports made from it,
- * when the file does not say how it is oriented (issue #176).
- */
-export const ORIENTATION_UNKNOWN_WARNING = 'This file does not say how it is oriented. Left and right may be swapped.';
 
 export interface StorageChoice {
   signed: boolean;
@@ -146,6 +141,8 @@ export interface ConvertOptions {
   uid?: () => string;
   /** DICOM DA (YYYYMMDD) of the acquisition, when known; empty by default. */
   date?: string;
+  /** Called after each slice is written: slices done, of all. */
+  onSlice?: (done: number, total: number) => void;
 }
 
 /** Naturalized DICOM attributes (dcmjs naming). */
@@ -283,6 +280,7 @@ export function volumeToDicomSeries(source: ScalarVolume, opts: ConvertOptions):
     });
     const bytes = new Uint8Array(dict.write());
     instances.push({ metadata, bytes });
+    opts.onSlice?.(k + 1, nz);
   }
   return { studyInstanceUID, seriesInstanceUID, frameOfReferenceUID, instances };
 }

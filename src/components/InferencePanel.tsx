@@ -475,6 +475,11 @@ export function InferencePanel({ onOpenData }: Props = {}) {
           {volume.spacingWarning}
         </InlineMessage>
       )}
+      {volume?.orientationWarning && (
+        <InlineMessage tone="warning" role="note">
+          {volume.orientationWarning}
+        </InlineMessage>
+      )}
     </Section>
   );
 }

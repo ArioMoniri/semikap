@@ -32,9 +32,11 @@ export interface NiftiWriteParams {
   srowX?: [number, number, number, number];
   srowY?: [number, number, number, number];
   srowZ?: [number, number, number, number];
+  /** Header description (descrip, at most 80 ASCII characters); default "TAMIAS label mask". */
+  descrip?: string;
 }
 
-export function writeNifti1Uint8({ mask, dims, spacing, origin, srowX, srowY, srowZ }: NiftiWriteParams): Bytes {
+export function writeNifti1Uint8({ mask, dims, spacing, origin, srowX, srowY, srowZ, descrip }: NiftiWriteParams): Bytes {
   const [nx, ny, nz] = dims;
   const expectedVoxels = nx * ny * nz;
   if (mask.length !== expectedVoxels) {
@@ -85,7 +87,7 @@ export function writeNifti1Uint8({ mask, dims, spacing, origin, srowX, srowY, sr
   // cal_max/cal_min/slice_duration/toffset = 0
 
   // descrip[80] @ 148 — 80 bytes of plain ASCII
-  writeAscii(u8, 148, 'TAMIAS label mask', 80);
+  writeAscii(u8, 148, descrip ?? 'TAMIAS label mask', 80);
   // aux_file[24] @ 228
   writeAscii(u8, 228, '', 24);
 
