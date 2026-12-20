@@ -238,7 +238,11 @@ export interface OhifWindowLike {
   performance?: { timeOrigin: number; getEntriesByType?(type: string): unknown[] };
   /** Paused in a background tab, as cornerstone's drawing is. */
   requestAnimationFrame?(callback: () => void): unknown;
-  document?: { visibilityState?: string; readyState?: string; querySelector?(selector: string): unknown };
+  document?: {
+    visibilityState?: string;
+    readyState?: string;
+    querySelectorAll?(selector: string): ArrayLike<{ src?: string }>;
+  };
   focus?(): void;
   console?: { error(...args: unknown[]): void };
   PopStateEvent?: typeof PopStateEvent;
@@ -626,6 +630,21 @@ function nameSegDataset(dataset: Record<string, unknown>, label: string | undefi
 /** Where the viewer document lives (ohif/app-config.js routerBasename). */
 const OHIF_ROOT = '/ohif/';
 
+/**
+ * A part of the viewer loaded on demand is still arriving (#190). OHIF's
+ * webpack loader adds a script element for each part (`<name>.bundle.<hash>.js`,
+ * with only nonce and src: no data-webpack attribute) and removes it once the
+ * part has arrived or failed. The document's own scripts (tamias-boot.js,
+ * app-config.js, app.bundle) stay in the page and are not counted.
+ */
+function lazyPartPending(doc: { querySelectorAll?(selector: string): ArrayLike<{ src?: string }> } | undefined): boolean {
+  const scripts = Array.from(doc?.querySelectorAll?.('script[src]') ?? []);
+  return scripts.some((el) => {
+    const src = el.src ?? '';
+    return src.includes(OHIF_ROOT) && /\/(?!app\.bundle\.)[\w-]+\.bundle\.\w+\.js(\?|$)/.test(src);
+  });
+}
+
 /** A wait for the viewer (Run, for one) while the viewer shows it did not start (#190). */
 export const VIEWER_DID_NOT_START = 'The viewer did not start. Press Try again in the viewer, then try once more.';
 
@@ -997,8 +1016,8 @@ export class OhifBridge {
   /**
    * Is the viewer document still getting its files (#190)? Loading: the
    * document at /ohif/ has not finished loading its scripts, or a part it
-   * loads on demand is on its way (webpack's script element is in the page
-   * until the part has arrived). Resources: how many files have arrived.
+   * loads on demand is on its way (see {@link lazyPartPending}). Resources:
+   * how many files have arrived.
    */
   startProgress(): ViewerStartProgress {
     try {
@@ -1006,8 +1025,7 @@ export class OhifBridge {
       if (!w) return { loading: false, resources: 0 };
       const atViewer = (w.location?.pathname ?? '').startsWith(OHIF_ROOT);
       const doc = w.document;
-      const loading =
-        atViewer && (doc?.readyState !== 'complete' || !!doc?.querySelector?.('script[data-webpack]'));
+      const loading = atViewer && (doc?.readyState !== 'complete' || lazyPartPending(doc));
       const resources = w.performance?.getEntriesByType?.('resource').length ?? 0;
       return { loading, resources };
     } catch {

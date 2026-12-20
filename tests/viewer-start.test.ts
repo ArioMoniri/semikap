@@ -52,7 +52,16 @@ function harness(opts: { startsOnLoad?: (n: number) => boolean } = {}) {
       get readyState() {
         return doc.loading ? 'interactive' : 'complete';
       },
-      querySelector: (sel: string) => (sel.includes('data-webpack') && doc.chunkPending ? {} : null),
+      // OHIF's webpack loader adds a script element per lazily loaded part and removes it once the
+      // part has arrived; it sets no data-webpack attribute (only nonce and src).
+      querySelectorAll: (sel: string) =>
+        sel.startsWith('script')
+          ? [
+              { src: 'http://app.test/ohif/tamias-boot.js' },
+              { src: 'http://app.test/ohif/app.bundle.2ebc6810b560fb2f.js' },
+              ...(doc.chunkPending ? [{ src: 'http://app.test/ohif/341.bundle.c13e4033ee4e5718.js' }] : []),
+            ]
+          : [],
     },
     performance: { getEntriesByType: () => new Array(doc.resources) },
   };
