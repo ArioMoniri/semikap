@@ -21,6 +21,17 @@ import { PathologyError } from './PathologyError';
 import { slideProblem, type SlideProblem } from './slide-problem';
 import { PathologyTools } from './PathologyTools';
 import { PathologyInferencePanel, type PathologyInferenceHandle } from './PathologyInferencePanel';
+import { slideOpenFailed, slideOpened, slideOpening } from './run-state';
+import { PATHOLOGY_WORK, bufferSignature, registerWorkProbe, type WorkPart } from '../../lib/state/unsaved-work';
+
+/** A number for each slide, result and mask, so a new one has a new signature. */
+const workIds = new WeakMap<object, number>();
+let nextWorkId = 1;
+function workId(o: object): number {
+  let id = workIds.get(o);
+  if (id === undefined) workIds.set(o, (id = nextWorkId++));
+  return id;
+}
 import { PathologyExportPanel, type SamMaskRecord } from './PathologyExportPanel';
 import { PathologySamPanel, type SamMode } from './PathologySamPanel';
 import { PathologySamOverlay } from './PathologySamOverlay';
@@ -140,13 +151,17 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
       setError(null);
       const handle = viewerRef.current;
       if (!handle) return false;
+      // While the next slide loads, a run on the open slide goes on; it stops once the next one is open (#178).
+      slideOpening(s);
       let v;
       try {
         v = await handle.loadSlide(s);
       } catch (e) {
+        slideOpenFailed(s);
         setError(slideProblem(s.name, (e as Error).message));
         return false;
       }
+      slideOpened(s);
       setSlide(s);
       setMeta({ ...v.meta });
       setDisplay(v.display ? { auto: v.display.auto, current: v.display.current() } : null);
@@ -250,6 +265,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
   );
 
   const handleResult = useCallback(
+    // Only a run on the slide open now gets here (run-state.ts).
     (output: PathologyRunOutput, record: PathologyModelRecord) => {
       setResult({ output, model: record });
       readyStep('export');
@@ -390,6 +406,21 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
     if (measurement || samMask) return slide.name;
     return viewer()?.getBrushBuffer().buffer.some((v) => v !== 0) ? slide.name : null;
   }, [slide, model, measurement, samMask, viewer]);
+  // Leaving or reloading asks first while the slide holds work not yet exported (#152).
+  useEffect(() => {
+    if (!slide) return;
+    return registerWorkProbe(() => {
+      const parts: WorkPart[] = [];
+      const on = workId(slide);
+      if (result) parts.push({ key: PATHOLOGY_WORK.result, signature: `${on}:${workId(result)}` });
+      if (measurement) parts.push({ key: PATHOLOGY_WORK.measurement, signature: `${on}:${JSON.stringify(measurement)}` });
+      if (samMask) parts.push({ key: PATHOLOGY_WORK.sam, signature: `${on}:${workId(samMask)}` });
+      const strokes = bufferSignature(viewer()?.getBrushBuffer().buffer ?? []);
+      if (strokes) parts.push({ key: PATHOLOGY_WORK.brush, signature: `${on}:${strokes}` });
+      return parts;
+    });
+  }, [slide, result, measurement, samMask, viewer]);
+
   // The update dialog says a reload loses this work only when there is some (N1).
   useEffect(() => {
     useNotices.setState({ slideWork: () => unsavedWorkOn() !== null });

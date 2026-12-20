@@ -1,7 +1,7 @@
-import { forwardRef, useCallback, useImperativeHandle, useState } from 'react';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useState } from 'react';
 import * as Comlink from 'comlink';
 import { Play, Loader2, ScanSearch } from 'lucide-react';
-import type { PathologyInferenceApi } from '../../workers/pathology-inference.worker';
+import type { PathologyInferenceApi, PathologyInferenceProgress } from '../../workers/pathology-inference.worker';
 import type {
   DisplayRange,
   PathologyROI,
@@ -18,7 +18,7 @@ import { appendAudit } from '../../lib/fs/audit';
 import { watchWorker } from '../../lib/diagnostics/crash-log';
 import { offlineExplanation } from '../../lib/offline/assets';
 import { InlineMessage } from '../ui/Panel';
-import { pathologyRun, pathologyRunError, setPathologyRun, usePathologyRun } from './run-state';
+import { pathologyRun, pathologyRunError, runOnSlide, setPathologyRun, usePathologyRun } from './run-state';
 
 interface Props {
   slide: PickedSlide | null;
@@ -30,6 +30,7 @@ interface Props {
   getVisibleRegion(): PathologyROI | null;
   /** Display window on screen, for slides with more than 8 bits per sample. */
   getDisplayRange(): DisplayRange | null;
+  /** Only for a run on the slide open now (run-state.ts drops any other). */
   onResult(out: PathologyRunOutput, model: PathologyModelRecord): void;
 }
 
@@ -52,6 +53,8 @@ export const PathologyInferencePanel = forwardRef<PathologyInferenceHandle, Prop
   // One run at a time, shared with the example's "Next step" (run-state.ts).
   const { active, error } = usePathologyRun();
   const [summary, setSummary] = useState<PathologySummary | null>(null);
+  // A summary is of the slide it was made on.
+  useEffect(() => setSummary(null), [slide]);
 
   const ready = !!slide && !!model && !!meta && !!mpp && !active;
   const reason = !slide
@@ -72,21 +75,40 @@ export const PathologyInferencePanel = forwardRef<PathologyInferenceHandle, Prop
       setPathologyRun({ active: true, progress: null, error: null });
       const worker = watchWorker(new Worker(new URL('../../workers/pathology-inference.worker.ts', import.meta.url), { type: 'module' }), 'pathology-inference');
       const api = Comlink.wrap<PathologyInferenceApi>(worker);
+      // Progress comes on a port of its own, closed when the run ends however it ends.
+      const progress = new MessageChannel();
       const startedAt = performance.now();
+      let stopped = false;
       try {
-        const out = await api.run(
-          {
-            slideBytes: slide.bytes,
-            slideName: slide.name,
-            ...(slide.files ? { slideFiles: slide.files } : {}),
-            modelBytes: model.bytes,
-            manifest: model.manifest,
-            roi,
-            ...(calibration.source !== 'file' ? { mppOverride: calibration.x } : {}),
-            ...(displayRange ? { displayRange } : {}),
+        // Stopped as soon as another slide is opened (run-state.ts): the worker ends with it.
+        const end = await runOnSlide(
+          slide,
+          (isLive) => {
+            progress.port1.onmessage = (e: MessageEvent<PathologyInferenceProgress>) => {
+              if (isLive()) setPathologyRun({ progress: e.data });
+            };
+            return api.run(
+              {
+                slideBytes: slide.bytes,
+                slideName: slide.name,
+                ...(slide.files ? { slideFiles: slide.files } : {}),
+                modelBytes: model.bytes,
+                manifest: model.manifest,
+                roi,
+                ...(calibration.source !== 'file' ? { mppOverride: calibration.x } : {}),
+                ...(displayRange ? { displayRange } : {}),
+              },
+              Comlink.transfer(progress.port2, [progress.port2])
+            );
           },
-          Comlink.proxy((progress) => setPathologyRun({ progress }))
+          () => worker.terminate(),
+          // Offline before the model runtime was downloaded: one plain sentence.
+          async (e) => pathologyRunError(await offlineExplanation(e), e)
         );
+        stopped = end.kind === 'stopped';
+        if (end.kind === 'failed') setPathologyRun({ error: end.message });
+        if (end.kind !== 'done') return;
+        const out = end.out;
         onResult({ ...out, calibration }, model);
         const o = model.manifest.output;
         setSummary(summarizePathologyRun(out, o.type === 'heatmap' ? o.label : o.labels));
@@ -105,10 +127,13 @@ export const PathologyInferencePanel = forwardRef<PathologyInferenceHandle, Prop
           },
         });
       } catch (e) {
-        // Offline before the model runtime was downloaded: one plain sentence.
-        setPathologyRun({ error: pathologyRunError(await offlineExplanation(e), e) });
+        // Drawing or recording the result went wrong (the run itself is answered above).
+        setPathologyRun({ error: pathologyRunError(null, e) });
       } finally {
-        setPathologyRun({ active: false });
+        progress.port1.onmessage = null;
+        progress.port1.close();
+        // A stopped run has already said it is over; a newer run may be going by now.
+        if (!stopped) setPathologyRun({ active: false });
         worker.terminate();
       }
     },

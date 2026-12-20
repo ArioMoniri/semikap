@@ -1,3 +1,4 @@
+import { markWorkSaved, segmentationKey } from '../lib/state/unsaved-work';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Copy, Download, FileJson } from 'lucide-react';
 import { useAppStore } from '../lib/state/store';
@@ -242,6 +243,7 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
       const suggested = maskExportName({ series: seriesNameOf(seg.seriesInstanceUID), model: modelOf(segmentationId), segmentation: segLabel, kind: 'nifti' });
       const ok = await saveBytes(bytes, suggested, 'NIfTI label mask', '.gz');
       if (ok) {
+        markWorkSaved(segmentationKey(segmentationId));
         await appendAudit({
           kind: 'export',
           message: `Exported mask ${suggested} (${meta.dims.join('×')}, ${(bytes.byteLength / 1024).toFixed(1)} KB)`,
@@ -355,6 +357,7 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
       const series = table?.id === segmentationId ? table.seriesInstanceUID : undefined;
       const suggested = maskExportName({ series: seriesNameOf(series), model: modelOf(segmentationId), segmentation: segLabel, kind: 'dicom-seg' });
       if (await saveBytes(bytes, suggested, 'DICOM Segmentation', '.dcm')) {
+        markWorkSaved(segmentationKey(segmentationId));
         await appendAudit({
           kind: 'export',
           message: `Exported DICOM-SEG ${suggested} for "${segLabel}"`,
