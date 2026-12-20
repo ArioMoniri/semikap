@@ -183,8 +183,57 @@ test('a mask drawn by hand is asked about until its DICOM-SEG is saved; the SEG 
   await expect.poll(() => viewportInk(frame), { timeout: 60_000 }).toBeGreaterThan(2000);
   await expect(frame.getByText('Lesion').first()).toBeVisible({ timeout: 120_000 });
   await page.waitForTimeout(3000);
+  expect(await wouldAsk(page)).toBe(false);
+
+  // The viewer announces the loaded SEG's labels as changed with nothing changed in them
+  // (as it may while it shows or converts a loaded SEG): still nothing to ask about.
+  await loadedSegEdit(frame, 'announce');
+  await page.waitForTimeout(500);
+  expect(await wouldAsk(page)).toBe(false);
+  // One voxel of it really changed: asked; changed back: not asked.
+  await loadedSegEdit(frame, 'paint');
+  await expect.poll(() => wouldAsk(page)).toBe(true);
+  await loadedSegEdit(frame, 'unpaint');
+  await expect.poll(() => wouldAsk(page)).toBe(false);
   await expectAsked(page, leave, false);
 });
+
+/**
+ * In the viewer, on the one segmentation it holds (the loaded SEG): announce
+ * its labels as changed, or set (and then clear) one voxel next to its labels
+ * and announce that, as a brush stroke would.
+ */
+async function loadedSegEdit(frame: Frame, what: 'announce' | 'paint' | 'unpaint'): Promise<void> {
+  await frame.evaluate((what) => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const w = window as any;
+    const segs = w.services.segmentationService.getSegmentations();
+    if (segs.length !== 1) throw new Error(`expected one segmentation, found ${segs.length}`);
+    const id: string = segs[0].segmentationId;
+    if (what !== 'announce') {
+      const lm = segs[0].representationData.Labelmap;
+      const marked = (w.__paintedAt ??= null) as { image: string; index: number } | null;
+      if (what === 'paint') {
+        for (const imageId of lm.imageIds as string[]) {
+          const img = w.cornerstone.cache.getImage(imageId);
+          const px = img?.voxelManager ? img.voxelManager.getScalarData() : img?.getPixelData();
+          if (!px) continue;
+          const at = (px as ArrayLike<number>).length ? Array.prototype.findIndex.call(px, (v: number) => v === 0) : -1;
+          if (at < 0) continue;
+          px[at] = 1;
+          w.__paintedAt = { image: imageId, index: at };
+          break;
+        }
+        if (!w.__paintedAt) throw new Error('no voxel to paint');
+      } else if (marked) {
+        const img = w.cornerstone.cache.getImage(marked.image);
+        const px = img.voxelManager ? img.voxelManager.getScalarData() : img.getPixelData();
+        px[marked.index] = 0;
+      }
+    }
+    w.cornerstoneTools.segmentation.triggerSegmentationEvents.triggerSegmentationDataModified(id);
+  }, what);
+}
 
 test('measurements are asked about until downloaded (JSON or CSV), and again after a label is changed', async ({
   page,
