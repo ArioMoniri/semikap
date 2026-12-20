@@ -21,7 +21,9 @@ test.beforeEach(async ({ page, baseURL }) => {
   rec = await recordIdc(page, baseURL!);
 });
 
-test.afterEach(() => {
+test.afterEach(async () => {
+  // Every answer the viewer asked for is recorded, so a replay asks for the same.
+  await rec.idle();
   expect(rec.refused).toEqual([]);
 });
 
@@ -197,6 +199,8 @@ test('a SEG of a study opened earlier, after another study replaced it, loads (#
   page.on('dialog', (d) => void d.accept());
   await open(row(lung1, 'CT'));
   await open(row(lung2, 'CT'));
+  // Let LUNG1-002 load whole before it is replaced (same requests on every run).
+  await rec.idle();
   await expect(page.getByRole('note', { name: 'Patient and study' })).toHaveAttribute('title', /^Patient LUNG1-002/);
   await open(row(lung1, 'SEG', SEG_EXPERT));
   await expect(studyErrors(page)).toHaveCount(0);

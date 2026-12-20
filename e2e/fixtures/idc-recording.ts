@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Page } from '@playwright/test';
+import type { Page, Route } from '@playwright/test';
 
 /**
  * Record-and-replay of the IDC archive (its API and DICOMweb proxy) for the
@@ -42,6 +42,12 @@ export interface IdcRecording {
   recorded: number;
   /** Requests to other hosts (refused) and IDC requests missing offline. */
   refused: string[];
+  /**
+   * Resolves once no IDC request has been on its way for `quietMs`. Await it
+   * before a step that would cancel the viewer's loading, and at the end of
+   * a test, so every run asks for (and records) the same answers.
+   */
+  idle(quietMs?: number, timeoutMs?: number): Promise<void>;
 }
 
 function idcCacheDir(): string {
@@ -53,8 +59,33 @@ export async function recordIdc(page: Page, baseURL: string): Promise<IdcRecordi
   const dir = idcCacheDir();
   mkdirSync(dir, { recursive: true });
   const offline = process.env.E2E_IDC_OFFLINE === '1';
-  const stats: IdcRecording = { replayed: 0, recorded: 0, refused: [] };
+  let inFlight = 0;
+  let lastAt = Date.now();
+  const stats: IdcRecording = {
+    replayed: 0,
+    recorded: 0,
+    refused: [],
+    async idle(quietMs = 2000, timeoutMs = 240_000) {
+      const t0 = Date.now();
+      while (inFlight > 0 || Date.now() - lastAt < quietMs) {
+        if (Date.now() - t0 > timeoutMs) throw new Error(`IDC requests still running after ${timeoutMs} ms`);
+        await new Promise((r) => setTimeout(r, 200));
+      }
+    },
+  };
   await page.context().route('**/*', async (route) => {
+    const req = route.request();
+    if (!IDC_HOSTS.has(new URL(req.url()).hostname)) return answer(route);
+    inFlight++;
+    lastAt = Date.now();
+    try {
+      return await answer(route);
+    } finally {
+      inFlight--;
+      lastAt = Date.now();
+    }
+  });
+  async function answer(route: Route): Promise<void> {
     const req = route.request();
     const url = new URL(req.url());
     if (!/^https?:$/.test(url.protocol) || url.origin === origin) return route.continue();
@@ -95,6 +126,6 @@ export async function recordIdc(page: Page, baseURL: string): Promise<IdcRecordi
       stats.recorded++;
     }
     return route.fulfill({ status: res.status(), headers: { ...headers, ...CORS }, body: bytes }).catch(() => undefined);
-  });
+  }
   return stats;
 }

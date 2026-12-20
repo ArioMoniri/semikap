@@ -17,7 +17,9 @@ let rec: IdcRecording;
 test.beforeEach(async ({ page, baseURL }) => {
   rec = await recordIdc(page, baseURL!);
 });
-test.afterEach(() => {
+test.afterEach(async () => {
+  // Every answer the viewer asked for is recorded, so a replay asks for the same.
+  await rec.idle();
   expect(rec.refused).toEqual([]);
 });
 
