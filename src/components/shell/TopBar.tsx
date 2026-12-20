@@ -13,12 +13,12 @@ import { WorkspacePicker } from '../WorkspacePicker';
 import { ReviewSwitch } from './ReviewSwitch';
 import { cn } from '../../lib/ui/cn';
 
-
 /** Study and series open in the viewer (centre of the top bar in Radiology). */
 export function StudyContext() {
   const volume = useAppStore((s) => s.volume);
   const ready = useAppStore((s) => s.viewerReady);
   const unavailable = useAppStore((s) => s.viewerUnavailable);
+  const startFailed = useAppStore((s) => s.viewerStartFailed);
   const pushError = useAppStore((s) => s.pushError);
   const meta = volume?.meta;
   // NIfTI / NRRD files carry no modality: the converter guesses CT or MR.
@@ -50,14 +50,23 @@ export function StudyContext() {
             </span>
             {isExampleStudy(volume) && <Tag className="shrink-0 self-center">Example</Tag>}
             {details && (
-              <span data-study-details="" className="whitespace-nowrap text-body-sm text-muted tabular-nums">
+              <span
+                data-study-details=""
+                className="whitespace-nowrap text-body-sm text-muted tabular-nums"
+              >
                 {details}
               </span>
             )}
           </>
         ) : (
           <span className="min-w-0 max-w-full truncate text-muted">
-            {ready ? 'No study open' : unavailable ? 'Viewer not available offline' : 'Starting viewer…'}
+            {ready
+              ? 'No study open'
+              : unavailable
+                ? 'Viewer not available offline'
+                : startFailed
+                  ? 'Viewer did not start'
+                  : 'Starting viewer…'}
           </span>
         )}
       </div>
@@ -71,7 +80,9 @@ export function StudyContext() {
             aria-label="Modality of the converted series"
             value={convertedAs}
             onChange={(e) => {
-              convertLocalStudyAs(e.target.value as 'CT' | 'MR').catch((err: Error) => pushError(`Viewer: ${err.message}`, { kind: 'study' }));
+              convertLocalStudyAs(e.target.value as 'CT' | 'MR').catch((err: Error) =>
+                pushError(`Viewer: ${err.message}`, { kind: 'study' })
+              );
             }}
             className="h-6 rounded-sm border border-line-control bg-raised px-1 text-body-sm text-fg"
           >

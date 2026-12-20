@@ -23,7 +23,12 @@ export interface ViewerStartDiagnostics {
   /** Did the viewer's first script (tamias-boot.js) run? */
   bootRan: boolean;
   /** Which of the globals the shell waits for exist. */
-  globals: { services: boolean; commandsManager: boolean; cornerstone: boolean; cornerstoneTools: boolean };
+  globals: {
+    services: boolean;
+    commandsManager: boolean;
+    cornerstone: boolean;
+    cornerstoneTools: boolean;
+  };
   /** How many of the viewer's scripts or stylesheets failed to load. */
   assetFailures: number;
   /** Did the document lose a WebGL context (as its boot script saw)? */
@@ -40,7 +45,10 @@ export interface ViewerStartDeps {
   /** Does this failure mean the viewer is not available offline? Then the offline message is shown instead. */
   offline(e: unknown): Promise<boolean>;
   diagnose(): ViewerStartDiagnostics;
-  onPhase(phase: ViewerStartPhase, detail?: { diagnostics: ViewerStartDiagnostics; autoReloaded: boolean }): void;
+  onPhase(
+    phase: ViewerStartPhase,
+    detail?: { diagnostics: ViewerStartDiagnostics; autoReloaded: boolean }
+  ): void;
   attemptMs?: number;
 }
 

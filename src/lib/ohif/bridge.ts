@@ -41,6 +41,7 @@ import { segDatasetToPart10 } from './dicom-seg';
 import { proxyFailure, type IdcProxyError } from '../idc/proxy-errors';
 import { watchWindow } from '../diagnostics/crash-log';
 import { OfflineAssetsError } from '../offline/assets';
+import type { ViewerStartDiagnostics } from './viewer-start';
 import { prepareLocalStudy, type LocalStudy, type LocalStudyFile } from './local-study';
 import type { ConvertModality } from './nifti-to-dicom';
 import {
@@ -241,6 +242,8 @@ export interface OhifWindowLike {
   __tamiasBoot?: boolean;
   /** Viewer scripts and stylesheets of this document that failed to load (ohif/tamias-boot.js). */
   __tamiasAssetFailures?: Array<{ url: string; at: number }>;
+  /** Set by tamias-boot.js when the document lost a WebGL context (#190 diagnostics). */
+  __tamiasWebglLost?: boolean;
   /**
    * Ids of the segmentations in this viewer document that are a tool's
    * working layer (see WriteLabelmapInput.scratch). Kept with the document,
@@ -797,6 +800,37 @@ export class OhifBridge {
     }
   }
 
+  /**
+   * What is cheap to know about a viewer document that did not start (#190):
+   * its state only, never a file name or an identifier.
+   */
+  startDiagnostics(): ViewerStartDiagnostics {
+    const none = { services: false, commandsManager: false, cornerstone: false, cornerstoneTools: false };
+    let w: OhifWindowLike | null;
+    try {
+      w = this.getWindow();
+      void w?.services;
+    } catch {
+      return { readyState: 'error-page', bootRan: false, globals: none, assetFailures: 0, webglContextLost: false };
+    }
+    try {
+      return {
+        readyState: w?.document?.readyState ?? 'none',
+        bootRan: !!w?.__tamiasBoot,
+        globals: {
+          services: !!w?.services,
+          commandsManager: !!w?.commandsManager,
+          cornerstone: !!w?.cornerstone,
+          cornerstoneTools: !!w?.cornerstoneTools,
+        },
+        assetFailures: w?.__tamiasAssetFailures?.length ?? 0,
+        webglContextLost: !!w?.__tamiasWebglLost,
+      };
+    } catch {
+      return { readyState: 'unknown', bootRan: false, globals: none, assetFailures: 0, webglContextLost: false };
+    }
+  }
+
   /** Set when /ohif/ cannot load, or cannot load what a study needs (offline, never downloaded). */
   private unavailable = false;
   private unavailableListeners = new Set<(on: boolean) => void>();
@@ -899,11 +933,30 @@ export class OhifBridge {
     }
   }
 
-  async waitForReady(timeoutMs = 60_000): Promise<void> {
-    const t0 = Date.now();
+  /**
+   * Set by the shell while it supervises the viewer's start (OhifViewer,
+   * viewer-start.ts): from the first start until the viewer is ready,
+   * including while it shows "did not start" and waits for "Try again".
+   * The start has its own bound then, so a study asked for meanwhile waits
+   * for it and opens after a successful retry instead of timing out (#190).
+   */
+  private startHeld = false;
+
+  holdStart(on: boolean): void {
+    this.startHeld = on;
+  }
+
+  /**
+   * Wait until the viewer is ready. `ownClock`: this wait times out after
+   * `timeoutMs` whatever the shell's start supervision says (the supervisor's
+   * own wait); otherwise the clock only runs while no start is held.
+   */
+  async waitForReady(timeoutMs = 60_000, opts: { ownClock?: boolean } = {}): Promise<void> {
+    let t0 = Date.now();
     let checked = t0;
     while (!this.isReady()) {
       if (this.unavailable) throw new OfflineAssetsError();
+      if (this.startHeld && !opts.ownClock) t0 = Date.now();
       if (Date.now() - t0 > timeoutMs) throw new Error('Timed out waiting for the OHIF viewer to start');
       this.watchErrors();
       // Offline while the viewer is still starting: fail once it shows it cannot start.

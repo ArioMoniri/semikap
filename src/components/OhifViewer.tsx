@@ -5,10 +5,17 @@ import { onViewerLoaded, syncActiveSeries, syncSegmentations } from '../lib/ohif
 import { pickFiles, readDroppedFiles, type PickedFile } from '../lib/fs/filesystem';
 import { Button } from './ui/Button';
 import { EmptyState } from './ui/EmptyState';
-import { offlineExplanation, viewerMissingOffline, viewerReloadDelayMs, watchViewerStart } from '../lib/offline/assets';
+import {
+  offlineExplanation,
+  viewerMissingOffline,
+  viewerReloadDelayMs,
+  watchViewerStart,
+} from '../lib/offline/assets';
 import { VIEWER_NOT_SAVED, VIEWER_OFFLINE_NOTE_ID } from '../lib/ui/example-copy';
 import { isTauri } from '../lib/desktop/updater';
 import { SHIPPED_EXAMPLE } from '../lib/fs/shipped-example';
+import { ViewerStart } from '../lib/ohif/viewer-start';
+import { recordCrash } from '../lib/diagnostics/crash-log';
 
 /** How long the viewer may take to start offline before the shell checks why. */
 const OFFLINE_START_CHECK_MS = 6_000;
@@ -39,13 +46,20 @@ const IMAGE_ACCEPT: Record<string, string[]> = {
  * uses for SAM prompts are added to that mode by ohif/app-config.js, so there
  * is no mode switch that could drop unsaved labelmaps.
  */
-export function OhifViewer({ onFilesDropped, onOpenExample, onMoreExamples, examplesListShown = false }: Props) {
+export function OhifViewer({
+  onFilesDropped,
+  onOpenExample,
+  onMoreExamples,
+  examplesListShown = false,
+}: Props) {
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const volume = useAppStore((s) => s.volume);
   const ready = useAppStore((s) => s.viewerReady);
   const setViewerReady = useAppStore((s) => s.setViewerReady);
   const unavailable = useAppStore((s) => s.viewerUnavailable);
   const pushError = useAppStore((s) => s.pushError);
+  const startFailed = useAppStore((s) => s.viewerStartFailed);
+  const tryAgainRef = useRef<HTMLButtonElement | null>(null);
   const [dragging, setDragging] = useState(false);
   const [loadKey, setLoadKey] = useState(0);
 
@@ -54,7 +68,10 @@ export function OhifViewer({ onFilesDropped, onOpenExample, onMoreExamples, exam
   // "Starting viewer…" forever or the browser's cross-origin error. The bridge
   // also marks the viewer unavailable when an open fails that way.
   const markUnavailable = useCallback((on: boolean) => ohifBridge.setUnavailable(on), []);
-  useEffect(() => ohifBridge.onUnavailableChange((on) => useAppStore.getState().setViewerUnavailable(on)), []);
+  useEffect(
+    () => ohifBridge.onUnavailableChange((on) => useAppStore.getState().setViewerUnavailable(on)),
+    []
+  );
   // Reloads of the viewer that failed since the last retry (null: no retry in progress).
   const reloadFailures = useRef<number | null>(null);
   const reloadTimer = useRef<number | undefined>(undefined);
@@ -83,39 +100,81 @@ export function OhifViewer({ onFilesDropped, onOpenExample, onMoreExamples, exam
     attachOhifFrame(el);
   }, []);
 
-  // Wait for OHIF's services after every (re)load of the iframe, then
-  // subscribe to the events the shell mirrors.
-  useEffect(() => {
-    let cancelled = false;
-    let off: (() => void) | undefined;
-    setViewerReady(false);
-    const started = ohifBridge.waitForReady(120_000);
-    started
-      .then(() => {
-        if (cancelled) return;
-        setViewerReady(true);
-        off = ohifBridge.subscribe((e) => {
-          if (e.type === 'segmentations-changed') syncSegmentations();
-          else if (e.type === 'active-display-set-changed' || e.type === 'display-sets-added') {
-            void syncActiveSeries();
-            syncSegmentations();
+  // The viewer's start has a bound (#190): a document that does not report
+  // ready in time is reloaded once on its own, and when that start fails too
+  // the viewer says it did not start and offers "Try again". Opens asked for
+  // meanwhile wait for the start (the bridge holds them) and go ahead after a
+  // successful retry.
+  const reloadRef = useRef(reload);
+  reloadRef.current = reload;
+  // Counts documents that reached ready; 0 while one is starting.
+  const [readyDoc, setReadyDoc] = useState(0);
+  const readyCount = useRef(0);
+  const [start] = useState(
+    () =>
+      new ViewerStart({
+        wait: (ms) => ohifBridge.waitForReady(ms, { ownClock: true }),
+        reload: () => reloadRef.current(),
+        offline: (e) => offlineExplanation(e as Error).then(Boolean),
+        diagnose: () => ohifBridge.startDiagnostics(),
+        onPhase: (phase, detail) => {
+          const store = useAppStore.getState();
+          if (phase === 'starting') {
+            ohifBridge.holdStart(true);
+            store.setViewerReady(false);
+            store.setViewerStartFailed(false);
+            setReadyDoc(0);
+          } else if (phase === 'ready') {
+            ohifBridge.holdStart(false);
+            store.setViewerStartFailed(false);
+            store.setViewerReady(true);
+            setReadyDoc(++readyCount.current);
+          } else if (phase === 'unavailable') {
+            ohifBridge.holdStart(false);
+            ohifBridge.setUnavailable(true);
+          } else {
+            // Kept held: a study asked for opens once "Try again" starts the viewer.
+            store.setViewerStartFailed(true);
+            const d = detail?.diagnostics;
+            const flat: Record<string, string | number | boolean> = d
+              ? {
+                  readyState: d.readyState,
+                  bootRan: d.bootRan,
+                  assetFailures: d.assetFailures,
+                  webglContextLost: d.webglContextLost,
+                  globals:
+                    Object.entries(d.globals)
+                      .filter(([, on]) => on)
+                      .map(([k]) => k)
+                      .join(',') || 'none',
+                }
+              : {};
+            console.warn('[TAMIAS] The viewer did not start after one automatic reload', flat);
+            recordCrash({
+              source: 'viewer',
+              message: 'The viewer did not start after one automatic reload.',
+              detail: flat,
+            });
           }
-        });
-        // After a reload OHIF rebuilds its display sets (new UIDs) and may
-        // have shown them before we subscribed: re-sync, or reopen the study.
-        return onViewerLoaded().then((msg) => {
-          if (msg && !cancelled) pushError(msg, { kind: 'study' });
-        });
+        },
       })
-      .catch(async (e: Error) => {
-        if (cancelled) return;
-        if (await offlineExplanation(e)) markUnavailable(true);
-        else pushError(`Viewer: ${e.message}`);
-      });
+  );
+  useEffect(
+    () => () => {
+      start.stop();
+      ohifBridge.holdStart(false);
+    },
+    [start]
+  );
+  const tryAgain = useCallback(() => void start.retry(), [start]);
+
+  // Every (re)load of the iframe is a start of a viewer document.
+  useEffect(() => {
+    const attempt = start.begin();
     // Only until this document has started: a restart for the next study is not a viewer that cannot start.
     const stopCheck = watchViewerStart({
       delayMs: OFFLINE_START_CHECK_MS,
-      started,
+      started: attempt.done,
       isReady: () => ohifBridge.isReady(),
       missing: viewerMissingOffline,
       document: () => {
@@ -128,11 +187,32 @@ export function OhifViewer({ onFilesDropped, onOpenExample, onMoreExamples, exam
       onCannotStart: () => markUnavailable(true),
     });
     return () => {
-      cancelled = true;
+      attempt.cancel();
       stopCheck();
-      off?.();
     };
-  }, [loadKey, setViewerReady, pushError, markUnavailable]);
+  }, [loadKey, start, markUnavailable]);
+
+  // Once a document is ready: subscribe to the events the shell mirrors.
+  useEffect(() => {
+    if (!readyDoc) return;
+    let cancelled = false;
+    const off = ohifBridge.subscribe((e) => {
+      if (e.type === 'segmentations-changed') syncSegmentations();
+      else if (e.type === 'active-display-set-changed' || e.type === 'display-sets-added') {
+        void syncActiveSeries();
+        syncSegmentations();
+      }
+    });
+    // After a reload OHIF rebuilds its display sets (new UIDs) and may
+    // have shown them before we subscribed: re-sync, or reopen the study.
+    void onViewerLoaded().then((msg) => {
+      if (msg && !cancelled) pushError(msg, { kind: 'study' });
+    });
+    return () => {
+      cancelled = true;
+      off();
+    };
+  }, [readyDoc, pushError]);
 
   // Drag-and-drop: drops over the iframe land in OHIF's document, so watch
   // it for dragenter and raise a drop target above the iframe.
@@ -153,7 +233,8 @@ export function OhifViewer({ onFilesDropped, onOpenExample, onMoreExamples, exam
         return;
       }
       // Back online, but the reload did not get through yet: try again shortly.
-      const delay = reloadFailures.current === null ? null : viewerReloadDelayMs(++reloadFailures.current);
+      const delay =
+        reloadFailures.current === null ? null : viewerReloadDelayMs(++reloadFailures.current);
       if (delay !== null) reloadTimer.current = window.setTimeout(reload, delay);
       else {
         reloadFailures.current = null;
@@ -172,6 +253,11 @@ export function OhifViewer({ onFilesDropped, onOpenExample, onMoreExamples, exam
       /* cross-origin (should not happen): drop target still works from the shell */
     }
   }, [markUnavailable, pushError, reload, setViewerReady]);
+
+  // "Did not start": the one thing to do next gets the focus.
+  useEffect(() => {
+    if (startFailed) tryAgainRef.current?.focus();
+  }, [startFailed]);
 
   const chooseFiles = useCallback(async () => {
     const files = await pickFiles(IMAGE_ACCEPT, { anyFile: true });
@@ -196,55 +282,75 @@ export function OhifViewer({ onFilesDropped, onOpenExample, onMoreExamples, exam
           className="absolute inset-0 h-full w-full border-0"
           allow="fullscreen; clipboard-write"
         />
-        {!volume && (
+        {startFailed && !unavailable ? (
           // The viewer area stays dark in both themes, so this uses the dark tokens.
           <div className="dark absolute inset-0 grid place-items-center bg-viewer">
-            {unavailable ? (
-              // The one place that says so: the side panel only disables its Open buttons (and points here).
-              <EmptyState
-                title="Viewer not available offline"
-                actions={
-                  <Button variant="primary" onClick={retry}>
-                    Try again
-                  </Button>
-                }
-              >
-                <span id={VIEWER_OFFLINE_NOTE_ID}>{VIEWER_NOT_SAVED}</span>
-              </EmptyState>
-            ) : ready ? (
-              <EmptyState
-                title="No series open"
-                actions={
-                  <>
-                    <Button variant="primary" onClick={() => void chooseFiles()}>
-                      Choose files
-                    </Button>
-                    <Button onClick={onOpenExample} data-testid="viewer-open-example">
-                      Open the example
-                    </Button>
-                    <button
-                      type="button"
-                      onClick={onMoreExamples}
-                      className="h-7 rounded-sm px-1 text-body-sm text-accent underline-offset-2 hover:underline"
-                    >
-                      More examples
-                    </button>
-                  </>
-                }
-              >
-                Drop DICOM, NIfTI or NRRD files here, or choose Open in the side panel.
-                {/* The example is a CC BY image: its credit is shown where it is offered. While the
-                    examples list is shown beside the viewer, the list's first row carries it. */}
-                {!examplesListShown && (
-                  <span data-testid="viewer-example-credit" className="mt-2 block text-caption text-subtle">
-                    The example is a chest CT. Credit: {SHIPPED_EXAMPLE.shortCredit}
-                  </span>
-                )}
-              </EmptyState>
-            ) : (
-              <p className="text-body text-muted">Starting viewer…</p>
-            )}
+            <EmptyState
+              title="The viewer did not start"
+              actions={
+                <Button ref={tryAgainRef} variant="primary" onClick={tryAgain}>
+                  Try again
+                </Button>
+              }
+            >
+              It was restarted once and still did not start. If Try again does not help, reload the
+              page.
+            </EmptyState>
           </div>
+        ) : (
+          !volume && (
+            // The viewer area stays dark in both themes, so this uses the dark tokens.
+            <div className="dark absolute inset-0 grid place-items-center bg-viewer">
+              {unavailable ? (
+                // The one place that says so: the side panel only disables its Open buttons (and points here).
+                <EmptyState
+                  title="Viewer not available offline"
+                  actions={
+                    <Button variant="primary" onClick={retry}>
+                      Try again
+                    </Button>
+                  }
+                >
+                  <span id={VIEWER_OFFLINE_NOTE_ID}>{VIEWER_NOT_SAVED}</span>
+                </EmptyState>
+              ) : ready ? (
+                <EmptyState
+                  title="No series open"
+                  actions={
+                    <>
+                      <Button variant="primary" onClick={() => void chooseFiles()}>
+                        Choose files
+                      </Button>
+                      <Button onClick={onOpenExample} data-testid="viewer-open-example">
+                        Open the example
+                      </Button>
+                      <button
+                        type="button"
+                        onClick={onMoreExamples}
+                        className="h-7 rounded-sm px-1 text-body-sm text-accent underline-offset-2 hover:underline"
+                      >
+                        More examples
+                      </button>
+                    </>
+                  }
+                >
+                  Drop DICOM, NIfTI or NRRD files here, or choose Open in the side panel.
+                  {/* The example is a CC BY image: its credit is shown where it is offered. While the
+                    examples list is shown beside the viewer, the list's first row carries it. */}
+                  {!examplesListShown && (
+                    <span
+                      data-testid="viewer-example-credit"
+                      className="mt-2 block text-caption text-subtle"
+                    >
+                      The example is a chest CT. Credit: {SHIPPED_EXAMPLE.shortCredit}
+                    </span>
+                  )}
+                </EmptyState>
+              ) : (
+                <p className="text-body text-muted">Starting viewer…</p>
+              )}
+            </div>
+          )
         )}
         {dragging && (
           <div

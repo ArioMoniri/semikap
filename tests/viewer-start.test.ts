@@ -8,7 +8,11 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { OhifBridge, type TamiasOhifRegistry } from '../src/lib/ohif/bridge';
-import { ViewerStart, type ViewerStartDiagnostics, type ViewerStartPhase } from '../src/lib/ohif/viewer-start';
+import {
+  ViewerStart,
+  type ViewerStartDiagnostics,
+  type ViewerStartPhase,
+} from '../src/lib/ohif/viewer-start';
 
 afterEach(() => void vi.useRealTimers());
 
@@ -23,7 +27,13 @@ function harness(opts: { startsOnLoad: (n: number) => boolean }) {
     loads++;
     // A document that starts gets the globals the bridge waits for; one that does not stays empty.
     win = opts.startsOnLoad(loads)
-      ? { services: {}, commandsManager: {}, cornerstone: {}, cornerstoneTools: {}, __tamiasBoot: true }
+      ? {
+          services: {},
+          commandsManager: {},
+          cornerstone: {},
+          cornerstoneTools: {},
+          __tamiasBoot: true,
+        }
       : { document: { readyState: 'complete' } };
   };
   const bridge = new OhifBridge(() => win as never, registry, 'http://app.test');
@@ -66,7 +76,12 @@ describe('ViewerStart (#190)', () => {
     expect(h.failures[0]).toEqual({
       readyState: 'complete',
       bootRan: false,
-      globals: { services: false, commandsManager: false, cornerstone: false, cornerstoneTools: false },
+      globals: {
+        services: false,
+        commandsManager: false,
+        cornerstone: false,
+        cornerstoneTools: false,
+      },
       assetFailures: 0,
       webglContextLost: false,
     });

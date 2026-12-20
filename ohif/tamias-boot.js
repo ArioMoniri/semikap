@@ -59,6 +59,15 @@
       },
       true
     );
+    // A WebGL context the document lost (a canvas in it): recorded for the
+    // shell's "did not start" diagnostics (#190), nothing else.
+    window.addEventListener(
+      'webglcontextlost',
+      function () {
+        window.__tamiasWebglLost = true;
+      },
+      true
+    );
   }
 
   window.PUBLIC_URL = '/ohif/';
