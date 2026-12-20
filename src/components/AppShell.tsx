@@ -375,8 +375,20 @@ export function AppShell() {
       firstView.current = false;
       return;
     }
-    focusView(view);
-  }, [view, focusView]);
+    // A workspace shown for the first time loads its code first (#160): focus
+    // it once it is there, unless the view changed or focus moved meanwhile.
+    const from = document.activeElement;
+    let frame = 0;
+    const tryFocus = (left: number) => {
+      const el = document.querySelector<HTMLElement>(`main[data-view="${view}"]`);
+      if (el) el.focus({ preventScroll: true });
+      else if (left > 0 && navRef.current.view === view && document.activeElement === from) {
+        frame = requestAnimationFrame(() => tryFocus(left - 1));
+      }
+    };
+    tryFocus(300);
+    return () => cancelAnimationFrame(frame);
+  }, [view]);
 
   return (
     <div className="flex h-full w-full flex-col bg-canvas text-fg">

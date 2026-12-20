@@ -118,7 +118,12 @@ export function RadiologyWorkspace({
   // archive (IDC)" and `#/radiology/idc` show the IDC source. On a first visit
   // the request came before this mounted, so it is taken here.
   // Otherwise the source used last comes back (kept for the profile).
-  const [source, setSource] = useOpenSource(() => sourceFor(takeReopen(SOURCE_PICKERS) ?? pendingReopenPicker()));
+  // The initializer only reads the request: a render can be thrown away and
+  // run again (this workspace mounts lazily, #160), so it is taken after mount.
+  const [source, setSource] = useOpenSource(() => sourceFor(pendingReopenPicker()));
+  useEffect(() => {
+    takeReopen(SOURCE_PICKERS);
+  }, []);
   useEffect(() => {
     const onReopen = (e: Event) => {
       const s = sourceFor((e as CustomEvent<ReopenPicker>).detail);
