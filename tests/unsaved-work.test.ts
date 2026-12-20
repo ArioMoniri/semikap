@@ -98,7 +98,7 @@ describe('asking before leaving with unsaved work (#152)', () => {
   });
 
   it('measurements: drawn ones count until downloaded; a label changed afterwards counts again', () => {
-    const marks = [{ uid: 'a', label: '', text: '12 mm' }];
+    const marks = [{ uid: 'a', label: '', shape: '[[0,0],[12,0]]' }];
     m.registerWorkProbe(() => [m.measurementsPart(marks)].filter((p) => p !== null));
     expect(m.unsavedWork()).toEqual(['measurements']);
     m.markWorkSaved('measurements');
@@ -107,17 +107,17 @@ describe('asking before leaving with unsaved work (#152)', () => {
     expect(m.unsavedWork()).toEqual(['measurements']);
   });
 
-  it('measurements loaded from the study (SR) count as saved until they are changed', () => {
-    const marks: { uid: string; label: string; text: string; loaded?: boolean }[] = [
-      { uid: 'sr1', label: 'Lesion', text: '10 mm', loaded: true },
+  it('measurements loaded from the study (SR) count as saved until they are moved or renamed', () => {
+    const marks: { uid: string; label: string; shape: string; loaded?: boolean }[] = [
+      { uid: 'sr1', label: 'Lesion', shape: '[[0,0],[10,0]]', loaded: true },
     ];
     m.registerWorkProbe(() => [m.measurementsPart(marks)].filter((p) => p !== null));
     expect(m.unsavedWork()).toEqual([]);
-    marks[0]!.text = '14 mm';
+    marks[0]!.shape = '[[0,0],[14,0]]';
     expect(m.unsavedWork()).toEqual(['measurements']);
-    marks[0]!.text = '10 mm';
+    marks[0]!.shape = '[[0,0],[10,0]]';
     expect(m.unsavedWork()).toEqual([]);
-    marks.push({ uid: 'new', label: '', text: '3 mm' });
+    marks.push({ uid: 'new', label: '', shape: '[[1,1],[4,1]]' });
     expect(m.unsavedWork()).toEqual(['measurements']);
   });
 

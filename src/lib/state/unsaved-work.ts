@@ -83,24 +83,67 @@ export const PATHOLOGY_WORK = {
 
 // ------------------------------------------------- radiology segmentations
 
-/** Edits seen on each segmentation of the open study, and on all of them at once (no id given). */
+/** Edits seen on each segmentation of the open study since it was made or loaded. */
 const segEdits = new Map<string, number>();
-let segEpoch = 0;
 
-/** The viewer reported changed labels (a brush stroke, an undo, a model result written). */
-export function noteSegmentationEdited(segmentationId?: string): void {
-  if (segmentationId === undefined) segEpoch++;
-  else segEdits.set(segmentationId, (segEdits.get(segmentationId) ?? 0) + 1);
+/** The viewer reported changed labels in a segmentation (a brush stroke, an undo, a model result written). */
+export function noteSegmentationEdited(segmentationId: string): void {
+  segEdits.set(segmentationId, (segEdits.get(segmentationId) ?? 0) + 1);
+}
+
+/** A change that named no segmentation: any of these (the ones open then) may have changed. */
+export function noteSegmentationsEdited(segmentationIds: readonly string[]): void {
+  for (const id of segmentationIds) noteSegmentationEdited(id);
+}
+
+/**
+ * A segmentation that came with the study (a DICOM-SEG or RTSTRUCT) finished
+ * loading: as it is now, it is already saved, and only later edits count.
+ */
+export function noteSegmentationLoaded(segmentationId: string): void {
+  segEdits.delete(segmentationId);
 }
 
 /** A segmentation's part, or null while nothing has been drawn or written in it. */
 export function segmentationPart(segmentationId: string): WorkPart | null {
   const n = segEdits.get(segmentationId) ?? 0;
-  if (n === 0 && segEpoch === 0) return null;
-  return { key: segmentationKey(segmentationId), signature: `${n}.${segEpoch}` };
+  if (n === 0) return null;
+  return { key: segmentationKey(segmentationId), signature: String(n) };
 }
 
 export const segmentationKey = (segmentationId: string): string => `segmentation:${segmentationId}`;
+
+/** One measurement, as the work check reads it. */
+export interface MarkForWork {
+  uid: string;
+  label: string;
+  /** Where it is drawn (its points): moving it changes this. */
+  shape: string;
+  /** It came with the study (a structured report read into the viewer). */
+  loaded?: boolean;
+}
+
+/** How each measurement that came with the study looked when it was first seen. */
+const loadedMarks = new Map<string, string>();
+
+/**
+ * The measurements' part: those drawn here, and those that came with the
+ * study once they differ from how they came (the first call that sees one
+ * keeps how it came: the viewer reports each as it is added). Null when
+ * there is none.
+ */
+export function measurementsPart(marks: readonly MarkForWork[]): WorkPart | null {
+  const changed: string[] = [];
+  for (const m of marks) {
+    const sig = `${m.uid}\u0000${m.label}\u0000${m.shape}`;
+    if (m.loaded) {
+      const first = loadedMarks.get(m.uid);
+      if (first === undefined) loadedMarks.set(m.uid, sig);
+      else if (first !== sig) changed.push(sig);
+    } else changed.push(sig);
+  }
+  return changed.length ? { key: 'measurements', signature: changed.join('\u0001') } : null;
+}
 
 /** Simple checksum of a buffer (brush strokes): changes when any value changes, in practice. */
 export function bufferSignature(buf: ArrayLike<number>): string | null {

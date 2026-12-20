@@ -15,7 +15,13 @@
  *     are then filled and announced with triggerSegmentationDataModified.
  */
 
-import { noteSegmentationEdited } from '../state/unsaved-work';
+import {
+  measurementsPart,
+  noteSegmentationEdited,
+  noteSegmentationLoaded,
+  noteSegmentationsEdited,
+  type MarkForWork,
+} from '../state/unsaved-work';
 import {
   manifestUrlFor,
   annotationSeriesLabel,
@@ -2201,11 +2207,25 @@ export class OhifBridge {
    * change marks the segmentation as possibly edited (the export then checks
    * which segments really changed); a removed segmentation is forgotten.
    */
+  /** The measurements as the leave-the-page check reads them (lib/state/unsaved-work.ts). */
+  marksForWork(): MarkForWork[] {
+    const m = this.getWindow()?.services?.measurementService;
+    if (!m) return [];
+    return m.getMeasurements().map((x) => ({
+      uid: String(x.uid ?? ''),
+      label: String(x.label ?? ''),
+      shape: JSON.stringify(x.points ?? null),
+      // Read in from a structured report: OHIF keeps the image it came from.
+      ...(x.predecessorImageId ? { loaded: true } : {}),
+    }));
+  }
+
   private trackEdits(): void {
     const w = this.getWindow();
     const svc = w?.services?.segmentationService;
-    if (!w || !svc || this.editWatched.has(w)) return;
-    this.editWatched.add(w);
+    // Keyed by the service: OHIF may make its services again in the same document.
+    if (!w || !svc || this.editWatched.has(svc)) return;
+    this.editWatched.add(svc);
     // A new viewer document: what was kept about the old one's segmentations is of no use.
     this.addedSegments.clear();
     this.recentWrites.clear();
@@ -2220,7 +2240,9 @@ export class OhifBridge {
         const id = idOf(p);
         this.provenance.markModified(id);
         // Changed labels are work a reload would lose until they are exported (#152).
-        noteSegmentationEdited(id);
+        // A segmentation of the study's own is set back to saved when it has loaded (below).
+        if (id === undefined) noteSegmentationsEdited(this.listSegmentations().map((x) => x.segmentationId));
+        else noteSegmentationEdited(id);
         // Labels changed by somebody else (a brush, undo): what follows is no longer only the echo of a bridge write.
         if (this.quiet === 0) {
           if (id) this.recentWrites.delete(id);
@@ -2228,6 +2250,19 @@ export class OhifBridge {
         }
       });
     }
+    // A DICOM-SEG or RTSTRUCT of the study has been read in: as it is, it is saved work.
+    const loaded = svc.EVENTS?.SEGMENTATION_LOADING_COMPLETE;
+    if (loaded) {
+      svc.subscribe(loaded, (p) => {
+        const id = idOf(p);
+        if (!id) return;
+        noteSegmentationLoaded(id);
+      });
+    }
+    // A measurement as it came from the study (a structured report) is saved work too.
+    const marks = w.services?.measurementService;
+    const added = marks?.EVENTS?.MEASUREMENT_ADDED;
+    if (marks && added) marks.subscribe(added, () => void measurementsPart(this.marksForWork()));
     const removed = svc.EVENTS?.SEGMENTATION_REMOVED;
     if (removed) {
       svc.subscribe(removed, (p) => {
@@ -3138,6 +3173,8 @@ export class OhifBridge {
     const w = this.getWindow();
     const s = w?.services;
     if (!w || !s) return () => undefined;
+    // Edits made in the viewer itself (its brush) are followed from the start, not only after a bridge write (#152).
+    this.trackEdits();
     const subs: Array<{ unsubscribe(): void }> = [];
     const on = (svc: PubSub | undefined, names: string[], ev: BridgeEvent, then?: () => void) => {
       if (!svc) return;

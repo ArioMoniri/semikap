@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAppStore } from '../lib/state/store';
-import { askBeforeLeaving, registerWorkProbe, segmentationPart, type WorkPart } from '../lib/state/unsaved-work';
+import { askBeforeLeaving, measurementsPart, registerWorkProbe, segmentationPart, type WorkPart } from '../lib/state/unsaved-work';
 import { ohifBridge } from '../lib/ohif/instance';
 import { detectBackend } from '../lib/diagnostics/gpu';
 import { appendAudit } from '../lib/fs/audit';
@@ -102,14 +102,14 @@ function highlightRow(el: HTMLElement): void {
 /**
  * The open study's work a reload would lose: each segmentation with labels
  * drawn or written in it (a model result is one), and its measurements
- * (saved by Measurements › Download).
+ * (saved by Measurements › Download). What came with the study is saved.
  */
 function radiologyWork(): WorkPart[] {
   const s = useAppStore.getState();
   if (!s.volume) return [];
   const parts = s.segmentations.map((g) => segmentationPart(g.segmentationId)).filter((p) => p !== null);
-  const marks = ohifBridge.listMeasurements();
-  if (marks.length) parts.push({ key: 'measurements', signature: marks.map((m) => `${m.uid}:${m.text}`).join('|') });
+  const marks = measurementsPart(ohifBridge.marksForWork());
+  if (marks) parts.push(marks);
   return parts;
 }
 
