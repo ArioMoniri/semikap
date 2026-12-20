@@ -184,16 +184,8 @@ export const SETTINGS = [
     label: 'Files',
     page: 'storage',
     section: 'Storage',
-    description: 'Open files and cached model weights.',
-    keywords: ['recent files', 'cached weights', 'browser storage', 'storage', 'sam weights'],
-  },
-  {
-    id: 'kept-work',
-    label: 'Unsaved masks',
-    page: 'storage',
-    section: 'Storage',
-    description: 'Masks not yet exported, kept on this computer so a reload or a crash does not lose them.',
-    keywords: ['restore', 'restore your work', 'unsaved', 'autosave', 'recover', 'reload', 'masks', 'segmentations'],
+    description: 'Open files, cached model weights, and masks not yet exported kept for Restore your work.',
+    keywords: ['recent files', 'cached weights', 'browser storage', 'storage', 'sam weights', 'unsaved masks', 'restore your work', 'autosave', 'recover'],
   },
   {
     id: 'offline',

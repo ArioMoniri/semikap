@@ -1,4 +1,3 @@
-import { KeptWorkSection } from './KeptWorkSection';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
 import { ArrowLeft, Keyboard } from 'lucide-react';
 import { useAppStore } from '../lib/state/store';
@@ -311,9 +310,6 @@ function ComputerScreen() {
         </Row>
         <Row id="files">
           <FilesBrowserSection />
-        </Row>
-        <Row id="kept-work">
-          <KeptWorkSection />
         </Row>
         <Row id="offline">
           <OfflineAvailabilitySection />

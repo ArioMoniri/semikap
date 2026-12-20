@@ -172,3 +172,15 @@ test('work that was exported is not offered after a reload', async ({ page }) =>
   await page.waitForTimeout(3000);
   await expect(offer(page)).toHaveCount(0);
 });
+
+test('Settings › Storage › Files shows the kept copy and removes it', async ({ page }) => {
+  await drawOnExample(page);
+  await page.goto('/#/settings/storage');
+  const files = page.locator('#setting-files');
+  await expect(files.getByTestId('files-summary')).toContainText('1 unsaved mask kept');
+  await files.getByRole('button', { name: 'Show' }).click();
+  await expect(files.getByTestId('kept-work')).toContainText(`1 mask on ${EXAMPLE_CT.fileName}, not exported`);
+  await files.getByRole('button', { name: 'Remove' }).click();
+  await expect.poll(() => keptFiles(page)).toEqual([]);
+  await expect(files.getByTestId('kept-work')).toHaveCount(0);
+});
