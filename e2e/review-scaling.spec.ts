@@ -121,6 +121,8 @@ async function openChestCtWithResult(page: Page): Promise<Frame> {
   await run.click();
   // The result is listed in the viewer's own segmentation panel, which opens for it.
   await expect(frame.getByText('bright_voxels').first()).toBeVisible({ timeout: 120_000 });
+  // A model name cut short in the narrow Run panel is whole in its tooltip (#157, F-26).
+  await expect(page.getByTestId('run-picker-model').first()).toHaveAttribute('title', new RegExp(`^${manifest.name} `));
   return frame;
 }
 
