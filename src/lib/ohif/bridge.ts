@@ -796,7 +796,11 @@ export class OhifBridge {
    */
   private seriesByDisplaySet = new Map<string, string>();
   private revokeUrl: (url: string) => void = (u) => URL.revokeObjectURL(u);
-  /** OHIF documents whose errors are recorded. */
+  /**
+   * Viewer documents whose errors are recorded. Keyed on the document: the
+   * frame's window object stays the same when the frame reloads, the
+   * document (and the listeners on its window) does not (#220).
+   */
   private watched = new WeakSet<object>();
   /** Errors the OHIF document reported since the current open started. */
   private viewerErrors: string[] = [];
@@ -1126,13 +1130,16 @@ export class OhifBridge {
    */
   private watchErrors(): void {
     let w: OhifWindowLike | null;
+    let doc: object;
     try {
       w = this.getWindow();
-      if (!w?.addEventListener || this.watched.has(w)) return;
+      if (!w?.addEventListener) return;
+      doc = w.document ?? w;
+      if (this.watched.has(doc)) return;
     } catch {
       return; // The browser's error page (another origin): nothing to watch.
     }
-    this.watched.add(w);
+    this.watched.add(doc);
     // Also into the crash log (Settings, Crash reports), scrubbed.
     watchWindow(w as unknown as Window, 'viewer');
     const add = (msg: string) => {
@@ -2218,6 +2225,7 @@ export class OhifBridge {
 
   /** The last active viewport OHIF announced (it applies a change a moment before announcing it). */
   private announcedActive: string | undefined;
+  /** Viewport grid services whose active-viewport announcements are followed: a reload of the frame makes a new one (#220). */
   private activeWatched = new WeakSet<object>();
 
   /**
@@ -2236,8 +2244,10 @@ export class OhifBridge {
     }
     const w = this.win();
     const grid = s.viewportGridService;
-    if (!this.activeWatched.has(w)) {
-      this.activeWatched.add(w);
+    if (!this.activeWatched.has(grid)) {
+      this.activeWatched.add(grid);
+      // What the previous viewer document announced says nothing about this one.
+      this.announcedActive = undefined;
       const changed = grid.EVENTS?.ACTIVE_VIEWPORT_ID_CHANGED;
       if (changed) grid.subscribe(changed, (p) => (this.announcedActive = (p as { viewportId?: string } | undefined)?.viewportId));
       const layout = grid.EVENTS?.GRID_STATE_CHANGED;
