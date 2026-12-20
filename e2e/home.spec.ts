@@ -649,3 +649,18 @@ test('Home is short: four tasks, one "More tasks" disclosure, paths on hover or 
   // Screen readers get the path whether it shows or not.
   await expect(card(page, 'Compare two models')).toHaveAccessibleDescription(/Opens Evaluate › New comparison/);
 });
+
+test('the top bar fits a 414 px phone; the brand mark shows next to TAMIAS from 640 px up', async ({ page }) => {
+  const header = page.locator('header').first();
+  const mark = page.getByRole('button', { name: 'TAMIAS Home' }).locator('svg[aria-hidden="true"]');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await gotoHome(page);
+  await expect(mark).toBeVisible();
+
+  await page.setViewportSize({ width: 414, height: 896 });
+  await expect(mark).toBeHidden();
+  const last = header.getByRole('button').last();
+  await expect(last).toBeVisible();
+  const box = (await last.boundingBox())!;
+  expect(box.x + box.width, 'right edge of the last top-bar control').toBeLessThanOrEqual(414);
+});

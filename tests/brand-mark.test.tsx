@@ -38,6 +38,17 @@ describe('brand mark (Split T)', () => {
     for (const f of ['pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png']) expect(vite).toContain(f);
   });
 
+  it('the favicon is blue on light tabs and light blue on dark ones', () => {
+    const favicon = readFileSync(join(root, 'public/favicon.svg'), 'utf8');
+    const style = /<style>([\s\S]*?)<\/style>/.exec(favicon)?.[1] ?? '';
+    const dark = /@media\s*\(\s*prefers-color-scheme\s*:\s*dark\s*\)\s*\{([\s\S]*)\}\s*$/.exec(style);
+    expect(dark, 'a prefers-color-scheme: dark rule').not.toBeNull();
+    const light = style.slice(0, dark!.index);
+    expect(light).toMatch(/path\s*\{\s*fill\s*:\s*#2F6FD6\s*;?\s*\}/i);
+    expect(dark![1]).toMatch(/path\s*\{\s*fill\s*:\s*#4B9BFF\s*;?\s*\}/i);
+    expect(favicon).not.toMatch(/prefers-color-scheme\s*:\s*light/);
+  });
+
   it('replaced the old live-text "T" desktop icon master', () => {
     const svg = readFileSync(join(root, 'src-tauri/icons/icon.svg'), 'utf8');
     expect(svg).not.toContain('<text');
