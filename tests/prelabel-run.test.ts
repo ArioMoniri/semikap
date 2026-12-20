@@ -407,6 +407,26 @@ describe('one case, alone', () => {
     const descrip = gunzipSync(Buffer.from(r.maskFile)).subarray(148, 228).toString('latin1').replace(/\0+$/, '');
     expect(descrip).toBe('TAMIAS label mask; model Threshold 150 HU (test) 1.0.0');
   }, 300_000);
+
+  it('a file with no orientation gets a mask with none either, and the note in its description (#176 review)', async () => {
+    const raw = gunzipSync(chestBytes);
+    raw.writeInt16LE(0, 252);
+    raw.writeInt16LE(0, 254);
+    const r = await labelCase(new Uint8Array(gzipSync(raw)), thresholdModel(), null, infer, 'test');
+    const mask = gunzipSync(Buffer.from(r.maskFile));
+    expect([mask.readInt16LE(252), mask.readInt16LE(254)]).toEqual([0, 0]);
+    expect([42, 44, 46].map((o) => mask.readInt16LE(o))).toEqual([42, 44, 46].map((o) => raw.readInt16LE(o)));
+    expect([80, 84, 88].map((o) => mask.readFloatLE(o))).toEqual([80, 84, 88].map((o) => Math.abs(raw.readFloatLE(o))));
+    const descrip = mask.subarray(148, 228).toString('latin1').replace(/\0+$/, '');
+    expect(descrip.startsWith('TAMIAS label mask; model Threshold')).toBe(true);
+    expect(descrip.endsWith('; no orientation, read as FSL/nibabel do')).toBe(true);
+    expect(descrip.length).toBeLessThanOrEqual(79);
+    // Read back, it lies where the image does.
+    const image = await readNifti(new Uint8Array(gzipSync(raw)));
+    const back = await readNifti(new Uint8Array(r.maskFile));
+    expect(back.orientationUnknown).toBe(true);
+    expect(back.affineRas).toEqual(image.affineRas);
+  }, 300_000);
 });
 
 /**

@@ -47,3 +47,27 @@ export function segReferenceProblem(bytes: Uint8Array, open: OpenSeries): string
   }
   return null;
 }
+
+type Grid = { dims: readonly number[]; affineRas: number[][]; orientationUnknown?: true };
+
+/**
+ * A NIfTI mask picked as an Evaluate reference for an image with no
+ * orientation (sform and qform codes 0, #176), saved by an earlier TAMIAS
+ * version: those wrote the old guess for such an image (RAS, origin at the
+ * first voxel) as the mask's sform, while the image now opens the way FSL
+ * and nibabel read it, so the mask would be scored mirrored against it. A
+ * plain message then, else null.
+ */
+export function legacyNoOrientationMaskProblem(mask: Grid, image: Grid | null): string | null {
+  if (!image?.orientationUnknown || mask.orientationUnknown) return null;
+  if (!mask.dims.every((d, i) => d === image.dims[i])) return null;
+  const a = image.affineRas;
+  const spacing = [0, 1, 2].map((c) => Math.hypot(a[0]![c]!, a[1]![c]!, a[2]![c]!));
+  const tol = 1e-4 * Math.max(1, ...spacing);
+  const oldGuess = [0, 1, 2].every((r) => [0, 1, 2, 3].every((c) => Math.abs(mask.affineRas[r]![c]! - (r === c ? spacing[r]! : 0)) <= tol));
+  if (!oldGuess) return null;
+  return (
+    'This mask was saved by an earlier version of TAMIAS from a file with no orientation and may be mirrored against it, so it was not used. ' +
+    'Make the mask again in this version.'
+  );
+}

@@ -22,6 +22,7 @@ import { useBenchmarkStore, type ReferenceSnapshot } from '../lib/state/benchmar
 import { ohifBridge } from '../lib/ohif/instance';
 import { resampleLabelsToGeometry } from '../lib/ohif/bridge-core';
 import { readVolumeFile } from '../lib/ohif/volume-readers';
+import { sourceVolumeFor } from '../lib/ohif/session';
 import { useRegistry } from '../lib/registry/useRegistry';
 import { scoreSegmentation, type ScoreInputs } from '../lib/metrics/score';
 import type { MultiLabelResult } from '../lib/metrics/segmentation';
@@ -38,7 +39,7 @@ import { alignToPrediction } from '../lib/metrics/align';
 import { diffVolume, maxDisagreementSlice, type DiffSlice } from '../lib/metrics/mask-diff';
 import { isDicomSeg, readDicomSeg } from '../lib/datasets/dicom-seg-import';
 import { readRtStruct } from '../lib/datasets/rtstruct-import';
-import { segReferenceProblem } from '../lib/datasets/seg-reference';
+import { legacyNoOrientationMaskProblem, segReferenceProblem } from '../lib/datasets/seg-reference';
 import { isRoutePanel, navToHash, selectRoute, type NavState, type PanelId } from '../lib/ui/workspace';
 import { comparisonPath, parseComparisonPath, parseSetupPath, setupPath, type SetupStep } from '../lib/ui/evaluate-route';
 import { useComparisonStore } from '../lib/state/comparisonStore';
@@ -910,6 +911,12 @@ export function BenchmarkWorkspace({
         // (OHIF slice order), so it lines up voxel-for-voxel with masks read
         // from the viewer.
         const src = await readVolumeFile(file.name, bytes);
+        // A mask an earlier version saved from a file with no orientation is not scored mirrored (#176).
+        const legacy = legacyNoOrientationMaskProblem(src, sourceVolumeFor(volume.seriesInstanceUID));
+        if (legacy) {
+          setError(legacy);
+          return;
+        }
         const labels = new Uint16Array(src.voxels.length);
         for (let i = 0; i < labels.length; i++) labels[i] = Math.max(0, Math.round(src.voxels[i] as number));
         const ds = ohifBridge.tryActiveDisplaySet();

@@ -235,8 +235,11 @@ export async function labelCase(
     srowX: row(0),
     srowY: row(1),
     srowZ: row(2),
+    // Where it came from; for an image with no orientation also that, with
+    // the mask's header as the image's (#176).
+    descrip: maskDescription(manifest),
+    ...(image.orientationUnknown ? { orientationUnknown: true } : {}),
   });
-  nifti.set(maskDescription(manifest), DESCRIP_OFFSET);
   const maskFile = await gzipBytes(nifti);
   const algorithm = { name: manifest.name, version: manifest.version };
   const origins = new Map<number, SegmentOrigin>(stats.map((st) => [st.index, { type: 'AUTOMATIC', algorithm }]));
@@ -253,8 +256,7 @@ export async function labelCase(
 /** Hand the page back between the long steps of a case (each a pass over every voxel), so it stays responsive. */
 const breathe = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
-/** NIfTI-1 `descrip`: 80 bytes at offset 148. */
-const DESCRIP_OFFSET = 148;
+/** NIfTI-1 `descrip`: 80 bytes, the last a closing zero. */
 const DESCRIP_BYTES = 80;
 
 /**
@@ -262,11 +264,8 @@ const DESCRIP_BYTES = 80;
  * "TAMIAS label mask; model <name> <version>", printable ASCII, cut to fit
  * (79 bytes and a closing zero). The model's name only: nothing of the image.
  */
-function maskDescription(manifest: Pick<ModelManifest, 'name' | 'version'>): Uint8Array {
-  const text = `TAMIAS label mask; model ${manifest.name} ${manifest.version}`.replace(/[^\x20-\x7e]/g, '?').trim().slice(0, DESCRIP_BYTES - 1);
-  const out = new Uint8Array(DESCRIP_BYTES);
-  for (let i = 0; i < text.length; i++) out[i] = text.charCodeAt(i);
-  return out;
+function maskDescription(manifest: Pick<ModelManifest, 'name' | 'version'>): string {
+  return `TAMIAS label mask; model ${manifest.name} ${manifest.version}`.replace(/[^\x20-\x7e]/g, '?').trim().slice(0, DESCRIP_BYTES - 1);
 }
 
 function countValues(labels: ArrayLike<number>): Record<number, number> {

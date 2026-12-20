@@ -88,12 +88,12 @@ function breakable(name: string): ReactNode[] {
   return name.split(/(?<=[_\-/.])/).flatMap((part, i) => (i === 0 ? [part] : [<wbr key={i} />, part]));
 }
 
-/** Put text on the clipboard; the older command is the fallback where the clipboard API is refused. */
 /** The note exports of a series carry when its NIfTI file does not say how it is oriented (#176). */
 function orientationNoteFor(seriesInstanceUID: string | undefined): string | null {
   return seriesInstanceUID && sourceVolumeFor(seriesInstanceUID)?.orientationUnknown ? ORIENTATION_UNKNOWN_WARNING : null;
 }
 
+/** Put text on the clipboard; the older command is the fallback where the clipboard API is refused. */
 async function copyText(text: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text);
@@ -245,9 +245,10 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
       }
       const [srowX, srowY, srowZ] = out.affineRas.map((r) => [r[0]!, r[1]!, r[2]!, r[3]!] as [number, number, number, number]);
       const meta = { dims: out.dims, spacing: affineSpacing(out.affineRas) };
-      const note = orientationNoteFor(seg.seriesInstanceUID);
+      // A file with no orientation gets a mask with none either, read the same way by every tool (#176).
+      const orientationUnknown = !!orientationNoteFor(seg.seriesInstanceUID);
       const bytes = await gzipBytes(
-        writeNifti1Uint8({ mask: out.labels, dims: out.dims, spacing: meta.spacing, srowX: srowX!, srowY: srowY!, srowZ: srowZ!, ...(note ? { descrip: note } : {}) })
+        writeNifti1Uint8({ mask: out.labels, dims: out.dims, spacing: meta.spacing, srowX: srowX!, srowY: srowY!, srowZ: srowZ!, orientationUnknown })
       );
       const suggested = maskExportName({ series: seriesNameOf(seg.seriesInstanceUID), model: modelOf(segmentationId), segmentation: segLabel, kind: 'nifti' });
       const ok = await saveBytes(bytes, suggested, 'NIfTI label mask', '.gz');
