@@ -12,7 +12,11 @@ describe('a pathology run belongs to the slide it started on (#178)', () => {
     const first = { name: 'a' };
     const second = { name: 'b' };
     const stop = vi.fn();
-    setPathologyRun({ active: true, progress: { stage: 'inference', done: 3, total: 10 } as never, error: null });
+    setPathologyRun({
+      active: true,
+      progress: { stage: 'inference', done: 3, total: 10 } as never,
+      error: null,
+    });
     claimPathologyRun(first, stop);
 
     stopPathologyRunUnlessOn(first);

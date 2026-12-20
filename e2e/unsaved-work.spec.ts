@@ -49,7 +49,13 @@ async function noFilePickerApi(page: Page): Promise<void> {
 async function openOwnSlide(page: Page): Promise<void> {
   const chooser = page.waitForEvent('filechooser');
   await panel(page).getByRole('button', { name: 'Open slide' }).click();
-  await (await chooser).setFiles({ name: OWN, buffer: readFileSync(`examples/pathology/${SLIDE}`), mimeType: 'image/jpeg' });
+  await (
+    await chooser
+  ).setFiles({
+    name: OWN,
+    buffer: readFileSync(`examples/pathology/${SLIDE}`),
+    mimeType: 'image/jpeg',
+  });
   await expect(slideMeta(page)).toContainText(OWN);
 }
 
@@ -76,7 +82,9 @@ async function paintStroke(page: Page): Promise<void> {
   await expect.poll(() => paintedPixels(page)).toBeGreaterThan(100);
 }
 
-test('a slide: no question with nothing drawn; asked with strokes; not once they are exported', async ({ page }) => {
+test('a slide: no question with nothing drawn; asked with strokes; not once they are exported', async ({
+  page,
+}) => {
   await noFilePickerApi(page);
   const leave = answerLeave(page);
   await page.goto('/#/review/pathology/open');
@@ -119,11 +127,14 @@ test('a CT with a model result: asked until its mask is saved', async ({ page })
   await home.getByTestId('home-example-ct').click();
   const run = page.getByRole('button', { name: 'Run the example model' });
   await expect(run).toBeFocused({ timeout: 60_000 });
-  // Nothing drawn yet: no question (checked by closing the question unasked below).
   await run.click();
-  await expect(page.getByRole('tab', { name: 'Export', selected: true })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole('tab', { name: 'Export', selected: true })).toBeVisible({
+    timeout: 60_000,
+  });
   const exportPanel = page.getByRole('tabpanel', { name: 'Export' });
-  await expect(exportPanel.getByRole('table').locator('tbody tr')).not.toHaveCount(0, { timeout: 60_000 });
+  await expect(exportPanel.getByRole('table').locator('tbody tr')).not.toHaveCount(0, {
+    timeout: 60_000,
+  });
 
   leave.stay = true;
   await pressReload(page);
@@ -138,15 +149,21 @@ test('a CT with a model result: asked until its mask is saved', async ({ page })
   expect(leave.asked).toEqual(['beforeunload']);
 });
 
-test('Home: a recent file of one\'s own says it has to be chosen again, and opens its picker', async ({ page }) => {
+test("Home: a recent file of one's own says it has to be chosen again, and opens its picker", async ({
+  page,
+}) => {
   await noFilePickerApi(page);
   await page.goto('/#/review/pathology/open');
   await expect(page.getByTestId('pathology-viewer')).toBeVisible();
   await openOwnSlide(page);
   await page.goto('/#/home');
   await page.reload();
-  const recent = page.getByRole('main', { name: 'Home' }).getByRole('region', { name: 'Continue where you left off' });
+  const recent = page
+    .getByRole('main', { name: 'Home' })
+    .getByRole('region', { name: 'Continue where you left off' });
   await recent.getByRole('button', { name: OWN, exact: true }).click();
-  await expect(page.getByText(`The browser no longer has access to ${OWN}. Choose it again to open it.`)).toBeVisible();
+  await expect(
+    page.getByText(`The browser no longer has access to ${OWN}. Choose it again to open it.`)
+  ).toBeVisible();
   await expect(page.locator('[data-reopen="pathology-slide"]')).toBeFocused();
 });

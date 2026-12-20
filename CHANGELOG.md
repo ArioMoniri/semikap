@@ -6,6 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- Reloading or closing the tab with masks, measurements or a slide's strokes or result not yet
+  exported asks first. Nothing unsaved, or everything exported: no question (#152).
+- Home › Continue where you left off: a file of your own says that the browser no longer has access
+  to it and opens the picker to choose it again (#152).
+
+### Fixed
+
+- Pathology: opening another slide while a whole-slide run is going stops the run. Its mask, Export
+  and Result JSON no longer appear on the new slide (#178).
+
 ## [0.18.0] — Model catalogue, public datasets and batch runs, native desktop runtime
 
 This release brings back the 0.16.x model catalogue, the public liver CT datasets with batch runs

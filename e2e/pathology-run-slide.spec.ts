@@ -45,7 +45,9 @@ async function cropOfExample(page: Page): Promise<Buffer> {
       const c = new OffscreenCanvas(size, size);
       // From the right half of the section, so the image differs from the example's own corner.
       c.getContext('2d')!.drawImage(img, img.width - size - 256, 256, size, size, 0, 0, size, size);
-      const png = new Uint8Array(await (await c.convertToBlob({ type: 'image/png' })).arrayBuffer());
+      const png = new Uint8Array(
+        await (await c.convertToBlob({ type: 'image/png' })).arrayBuffer()
+      );
       let s = '';
       for (const b of png) s += String.fromCharCode(b);
       return btoa(s);
@@ -61,7 +63,10 @@ async function saveDownload(page: Page, click: () => Promise<void>): Promise<Dow
   return download;
 }
 
-test('a whole-slide run started on the example stops when another slide is opened', async ({ page, context }) => {
+test('a whole-slide run started on the example stops when another slide is opened', async ({
+  page,
+  context,
+}) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   // Force the <input type=file> picker and the download fallback, which Playwright can drive.
@@ -86,9 +91,14 @@ test('a whole-slide run started on the example stops when another slide is opene
   await expect(page.getByTestId('pathology-viewer')).toBeVisible();
   const crop = await cropOfExample(page);
 
-  await page.getByRole('region', { name: 'Whole-slide viewer' }).getByRole('button', { name: 'Open the example' }).click();
+  await page
+    .getByRole('region', { name: 'Whole-slide viewer' })
+    .getByRole('button', { name: 'Open the example' })
+    .click();
   await expect(slideMeta(page)).toContainText(SLIDE);
-  const run = panel(page).getByTestId('example-row').getByRole('button', { name: 'Run on whole slide' });
+  const run = panel(page)
+    .getByTestId('example-row')
+    .getByRole('button', { name: 'Run on whole slide' });
   await expect(run).toBeFocused({ timeout: 10_000 });
   await run.click();
   await expect.poll(() => asked, { timeout: 30_000 }).toBeGreaterThan(0);
@@ -123,7 +133,9 @@ test('a whole-slide run started on the example stops when another slide is opene
   await panel(page).getByRole('button', { name: 'Run on whole slide' }).click();
   await expect.poll(() => greenPixels(page), { timeout: 60_000 }).toBeGreaterThan(100);
   await expect(panel(page).getByRole('tab', { name: 'Export', selected: true })).toBeVisible();
-  const json = await saveDownload(page, () => page.getByRole('button', { name: /Result JSON/ }).click());
+  const json = await saveDownload(page, () =>
+    page.getByRole('button', { name: /Result JSON/ }).click()
+  );
   const sidecar = JSON.parse(readFileSync(await json.path()).toString('utf8'));
   expect(sidecar.slide.mpp).toEqual({ x: 4, y: 4, source: 'manual' });
   expect(sidecar.result.roi).toEqual({ x: 0, y: 0, width: OWN_SIZE, height: OWN_SIZE });

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type * as UnsavedWork from '../src/lib/state/unsaved-work';
 
-type Mod = typeof import('../src/lib/state/unsaved-work');
+type Mod = typeof UnsavedWork;
 let m: Mod;
 
 beforeEach(async () => {
@@ -9,7 +10,10 @@ beforeEach(async () => {
 });
 
 function leave(): { asked: boolean } {
-  const e = { preventDefault: vi.fn(), returnValue: undefined as unknown } as unknown as BeforeUnloadEvent;
+  const e = {
+    preventDefault: vi.fn(),
+    returnValue: undefined as unknown,
+  } as unknown as BeforeUnloadEvent;
   m.askBeforeLeaving(e);
   return { asked: (e.preventDefault as ReturnType<typeof vi.fn>).mock.calls.length > 0 };
 }
@@ -60,7 +64,9 @@ describe('asking before leaving with unsaved work (#152)', () => {
     m.noteSegmentationEdited('s1');
     const part = m.segmentationPart('s1')!;
     expect(part.key).toBe('segmentation:s1');
-    m.registerWorkProbe(() => [m.segmentationPart('s1'), m.segmentationPart('s2')].filter((p) => p !== null));
+    m.registerWorkProbe(() =>
+      [m.segmentationPart('s1'), m.segmentationPart('s2')].filter((p) => p !== null)
+    );
     expect(m.unsavedWork()).toEqual(['segmentation:s1']);
     m.markWorkSaved(m.segmentationKey('s1'));
     expect(m.unsavedWork()).toEqual([]);
