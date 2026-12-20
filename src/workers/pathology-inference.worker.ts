@@ -22,58 +22,70 @@ export interface PathologyInferenceProgress {
 export interface PathologyInferenceApi {
   run(
     inputs: PathologyRunInputs,
-    onProgress: (e: PathologyInferenceProgress) => void
+    /** Progress reports go here; the worker closes it when the run ends. */
+    progress: MessagePort
   ): Promise<PathologyRunOutput>;
 }
 
 const api: PathologyInferenceApi = {
-  async run(inputs, onProgress) {
-    const manifest = validatePathologyRunInputs(inputs);
-    const t0 = performance.now();
-    onProgress({ stage: 'opening-slide', fraction: 0 });
-    const loader = await openSlide({
-      bytes: inputs.slideBytes,
-      filename: inputs.slideName,
-      ...(inputs.slideFiles ? { files: inputs.slideFiles } : {}),
-    });
+  async run(inputs, progress) {
     try {
-      if (inputs.displayRange && loader.display) loader.display.set(inputs.displayRange);
-      const slideMpp = loader.meta.mppX ?? inputs.mppOverride ?? null;
-      if (slideMpp === null) {
-        throw new Error(
-          'The slide has no scan resolution (µm/px). Enter it in the Inference panel before running a model.'
-        );
-      }
-      onProgress({ stage: 'loading-model', fraction: 0 });
-      const { session, provider, attempted } = await createSession(
-        inputs.modelBytes,
-        manifest.preferredEP ?? 'auto'
-      );
-      const inputName = session.inputNames[0]!;
-      const outputName = session.outputNames[0]!;
-      const result = await runTileInference({
-        loader,
-        manifest,
-        roi: inputs.roi,
-        slideMpp,
-        async runPatch(input, dims) {
-          const out = await session.run({ [inputName]: new ort.Tensor('float32', input, dims) });
-          const t = out[outputName]!;
-          return { data: t.data as Float32Array, dims: t.dims };
-        },
-        onProgress: (done, total) => onProgress({ stage: 'inference', fraction: done / total }),
-      });
-      onProgress({ stage: 'done', fraction: 1 });
-      return {
-        ...result,
-        provider,
-        attempted: attempted as Provider[],
-        durationMs: performance.now() - t0,
-      };
+      return await runOnce(inputs, (e) => progress.postMessage(e));
     } finally {
-      loader.dispose();
+      progress.close();
     }
   },
 };
+
+async function runOnce(
+  inputs: PathologyRunInputs,
+  onProgress: (e: PathologyInferenceProgress) => void
+): Promise<PathologyRunOutput> {
+  const manifest = validatePathologyRunInputs(inputs);
+  const t0 = performance.now();
+  onProgress({ stage: 'opening-slide', fraction: 0 });
+  const loader = await openSlide({
+    bytes: inputs.slideBytes,
+    filename: inputs.slideName,
+    ...(inputs.slideFiles ? { files: inputs.slideFiles } : {}),
+  });
+  try {
+    if (inputs.displayRange && loader.display) loader.display.set(inputs.displayRange);
+    const slideMpp = loader.meta.mppX ?? inputs.mppOverride ?? null;
+    if (slideMpp === null) {
+      throw new Error(
+        'The slide has no scan resolution (µm/px). Enter it in the Inference panel before running a model.'
+      );
+    }
+    onProgress({ stage: 'loading-model', fraction: 0 });
+    const { session, provider, attempted } = await createSession(
+      inputs.modelBytes,
+      manifest.preferredEP ?? 'auto'
+    );
+    const inputName = session.inputNames[0]!;
+    const outputName = session.outputNames[0]!;
+    const result = await runTileInference({
+      loader,
+      manifest,
+      roi: inputs.roi,
+      slideMpp,
+      async runPatch(input, dims) {
+        const out = await session.run({ [inputName]: new ort.Tensor('float32', input, dims) });
+        const t = out[outputName]!;
+        return { data: t.data as Float32Array, dims: t.dims };
+      },
+      onProgress: (done, total) => onProgress({ stage: 'inference', fraction: done / total }),
+    });
+    onProgress({ stage: 'done', fraction: 1 });
+    return {
+      ...result,
+      provider,
+      attempted: attempted as Provider[],
+      durationMs: performance.now() - t0,
+    };
+  } finally {
+    loader.dispose();
+  }
+}
 
 Comlink.expose(api);

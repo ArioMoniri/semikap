@@ -411,7 +411,7 @@ test('recent files reopen where they came from, with local relative times', asyn
   // A model no longer in browser storage: say so, and focus its file picker.
   await gotoHome(page);
   await row('unet.onnx').click();
-  await expect(page.getByText('That model is no longer in browser storage. Choose its files again.')).toBeVisible();
+  await expect(page.getByText('The browser no longer has access to unet.onnx. Choose it again to open it.')).toBeVisible();
   await expect(selectedTab(page, 'Radiology steps')).toHaveText('Run');
   await expect(page.locator('[data-reopen="radiology-model"]')).toBeFocused();
 });
