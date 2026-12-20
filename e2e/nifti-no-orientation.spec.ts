@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { expect, test } from '@playwright/test';
-import { dropFiles, ohifFrame, viewportInk, waitForViewer } from './fixtures/ohif';
+import { addModelInReview, captureSaves, dropFiles, example, ohifFrame, savedFile, viewportInk, waitForViewer } from './fixtures/ohif';
 
 /**
  * Issue #176: a NIfTI file whose header has no orientation (sform_code and
@@ -80,4 +80,38 @@ test('a NIfTI with no orientation in its header opens with a lasting note', asyn
   ]);
   await expect(page.getByRole('status', { name: 'Study' })).toContainText('chest_ct.nii.gz', { timeout: 120_000 });
   await expect(page.getByRole('note', { name: NOTE })).toHaveCount(0);
+});
+
+test('masks saved from it have no orientation either and carry the note (NIfTI and DICOM-SEG, #176 review)', async ({ page }) => {
+  page.on('dialog', (d) => void d.accept());
+  await captureSaves(page);
+  const source = gunzipSync(Buffer.from(withoutOrientation(), 'base64'));
+  await page.goto('/#/radiology');
+  await waitForViewer(page);
+  await dropFiles(page.getByTestId('image-dropzone'), [{ name: 'no_orientation.nii.gz', base64: withoutOrientation() }]);
+  await expect(page.getByRole('status', { name: 'Study' })).toContainText('no_orientation.nii.gz', { timeout: 120_000 });
+  const frame = await ohifFrame(page);
+  await expect.poll(() => viewportInk(frame), { timeout: 60_000 }).toBeGreaterThan(2000);
+
+  // The example threshold model gives a segmentation to save.
+  await page.getByRole('tab', { name: 'Run' }).click();
+  await addModelInReview(page, [example('threshold_seg.onnx'), example('threshold_seg.json')]);
+  const run = page.getByRole('button', { name: 'Run model on this series' });
+  await expect(run).toBeEnabled({ timeout: 30_000 });
+  await run.click();
+  await expect(frame.getByText('bright_voxels').first()).toBeVisible({ timeout: 120_000 });
+
+  await page.getByRole('tab', { name: 'Export' }).click();
+  await page.getByRole('button', { name: /Save NIfTI/ }).click();
+  const mask = gunzipSync(await savedFile(page, /_seg\.nii\.gz$/));
+  // Codes 0 and the image's size and voxel size: read the same way round as the image by every tool.
+  expect([mask.readInt16LE(252), mask.readInt16LE(254)]).toEqual([0, 0]);
+  expect([42, 44, 46].map((o) => mask.readInt16LE(o))).toEqual([42, 44, 46].map((o) => source.readInt16LE(o)));
+  expect([80, 84, 88].map((o) => mask.readFloatLE(o))).toEqual([80, 84, 88].map((o) => Math.abs(source.readFloatLE(o))));
+  expect(mask.subarray(148, 228).toString('latin1').replace(/\0+$/, '')).toBe('TAMIAS label mask; no orientation, read as FSL/nibabel do');
+
+  await page.getByRole('button', { name: /DICOM-SEG/ }).click();
+  const seg = await savedFile(page, /_seg\.dcm$/);
+  // ImageComments carries the note in full.
+  expect(seg.includes(Buffer.from(NOTE, 'latin1'))).toBe(true);
 });
