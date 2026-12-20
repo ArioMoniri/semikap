@@ -32,6 +32,7 @@ import {
   type KeyShape,
 } from '../plots/ChartParts';
 import { useChartWidth, useMeasure } from '../plots/useMarks';
+import { maxOf } from '../../lib/stats/extent';
 
 export interface BinRow {
   id: string;
@@ -63,8 +64,8 @@ function layOut(
   t: { valueTitle: string; spreadTitle: string; outlierTitle: string; ringCap: number }
 ) {
   const counted = rows.map((r) => `${r.values.length.toLocaleString('en-US')} cases`);
-  const labelW = Math.round(Math.min(150, Math.max(40, ...rows.map((r) => measure(r.label, LABEL))) + 16, Math.max(64, room * 0.3)));
-  const countW = Math.ceil(Math.max(0, ...counted.map((c) => measure(c, TICK)))) + 10;
+  const labelW = Math.round(Math.min(150, Math.max(40, maxOf(rows.map((r) => measure(r.label, LABEL)))) + 16, Math.max(64, room * 0.3)));
+  const countW = Math.ceil(Math.max(0, maxOf(counted.map((c) => measure(c, TICK))))) + 10;
   const [x0, x1] = [labelW, Math.max(labelW + 120, room - countW)];
   const width = x1 + countW;
   let [lo, hi] = [Infinity, -Infinity];
@@ -94,7 +95,7 @@ function layOut(
       }
       n[Math.min(bins - 1, Math.max(0, Math.floor((Math.log10(v) - a) / (b - a || 1) * bins)))]!++;
     }
-    const most = Math.max(1, ...n);
+    const most = Math.max(1, maxOf(n));
     const y = TOP + k * ROW_H;
     const bars: { x: number; h: number }[] = [];
     n.forEach((c, i) => {
@@ -132,7 +133,7 @@ function layOut(
     KEY_GAP
   );
   const key: KeyEntry[] = titled.map((s, i) => ({ ...s, ...places[i]! }));
-  const keyLines = Math.max(...key.map((k) => k.line)) + 1;
+  const keyLines = maxOf(key.map((k) => k.line)) + 1;
   const said = [
     `Each bar counts the cases whose volume falls in its bin. The table lists every case.`,
     ...(offScale ? [`${offScale} ${offScale === 1 ? 'value is' : 'values are'} not above 0 and not drawn.`] : []),

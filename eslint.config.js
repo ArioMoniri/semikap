@@ -29,5 +29,18 @@ export default tseslint.config(
       ],
       '@typescript-eslint/consistent-type-imports': 'error',
     },
+  },
+  {
+    // #184: a spread call overflows the stack on a long array; use minOf / maxOf from src/lib/stats/extent.ts.
+    files: ['src/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: "CallExpression[callee.object.name='Math'][callee.property.name=/^(min|max)$/] > SpreadElement",
+          message: 'Math.min / Math.max with a spread overflows the stack on a long array. Use minOf / maxOf from src/lib/stats/extent.',
+        },
+      ],
+    },
   }
 );

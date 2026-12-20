@@ -15,6 +15,7 @@ import { retrievalFromEmbeddings, type RetrievalResult } from './retrieval';
 import { closedVqaSummary, exactMatch, tokenF1 } from './text';
 import type { ChairResult } from './chair';
 import type { PopeScores, PopeStrategy } from './pope';
+import { minOf } from '../../stats/extent';
 
 export interface VqaPromptConfig {
   closedSuffix?: string;
@@ -90,7 +91,7 @@ export interface EncoderMetrics {
 export function evaluateEncoder(emb: Embeddings, labels: readonly number[], opts: EncoderBenchmarkOptions): EncoderMetrics {
   const counts = new Map<number, number>();
   for (const l of labels) counts.set(l, (counts.get(l) ?? 0) + 1);
-  const smallest = Math.min(...counts.values());
+  const smallest = minOf(counts.values());
   if (counts.size < 2) throw new Error('A benchmark needs at least two classes.');
   if (smallest < 2) throw new Error('Every class needs at least two images (one class has fewer).');
   const folds = Math.min(opts.folds, smallest);

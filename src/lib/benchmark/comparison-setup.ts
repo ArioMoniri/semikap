@@ -28,6 +28,7 @@ import { SETUP_STEPS, type SetupStep } from '../ui/evaluate-route';
 import { profileScope, type KVStore } from '../workspace/profiles';
 import { currentVersion, shortVersion, type DatasetEntry } from '../datasets/store';
 import { readsLabel, readsSourceLabel, type ReadsTable } from './reads';
+import { maxOf } from '../stats/extent';
 
 // ---------------------------------------------------------------- types offered
 
@@ -551,7 +552,7 @@ export function modelOptions(d: SetupDraft, ctx: SetupContext): ModelOption[] {
   const byModel = casesByModel(d, ctx);
   const ids = [...byModel.keys()].sort();
   const nameOf = displayNames(ids);
-  const most = Math.max(0, ...[...byModel.values()].map((s) => s.size));
+  const most = Math.max(0, maxOf([...byModel.values()].map((s) => s.size)));
   return ids.map((id) => {
     const n = byModel.get(id)!.size;
     const checks: ModelCheck[] = [];

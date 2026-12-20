@@ -22,6 +22,7 @@ import {
   singularValues,
   type Embeddings,
 } from './linalg';
+import { minOf } from '../../stats/extent';
 
 export function rankMe(emb: Embeddings, eps = 1e-7): number {
   const s = singularValues(emb);
@@ -109,7 +110,7 @@ export function pairedCosine(a: Embeddings, b: Embeddings): PairedCosineResult {
   }
   return {
     mean: perItem.reduce((x, y) => x + y, 0) / Math.max(1, perItem.length),
-    min: Math.min(...perItem),
+    min: minOf(perItem),
     perItem,
   };
 }
