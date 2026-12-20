@@ -6,6 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Fixed
+
+- Public archive: a segmentation of the study already open (CT, then its SEG, or a second SEG) is
+  added to it instead of failing with "The viewer did not load the annotation series". Earlier
+  segmentations, the slice and the window stay, and nothing asks to close the study (#151).
+- Public archive panel: rows show the whole patient ID and series description (they wrap instead
+  of being cut), the fields fit the panel, and the search and its results are kept when you switch
+  the data source or the workspace. The top bar shows the patient ID, study and series
+  description of the open study, on screen only ("not in the file" for NIfTI / NRRD) (#154).
+
 ## [0.18.0] — Model catalogue, public datasets and batch runs, native desktop runtime
 
 This release brings back the 0.16.x model catalogue, the public liver CT datasets with batch runs

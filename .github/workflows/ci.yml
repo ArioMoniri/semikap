@@ -89,11 +89,21 @@ jobs:
           path: .cache/e2e-examples
           key: e2e-examples-cfa3081e28fdcd6392d9c63de44851769983df26c931434529ae735c36eab0b3-dbbd4542823c1e2b12265c9b7e3cf959ee02ff7829bbf05cdcfbecc0013a00fa
 
+      # The public archive specs (e2e/idc-seg.spec.ts, e2e/idc-panel.spec.ts) answer IDC requests
+      # from this folder (e2e/fixtures/idc-recording.ts): real NSCLC-Radiomics data, fetched once,
+      # too large for the repository. Later runs need no network for them.
+      - name: Cache the recorded public archive (IDC) answers
+        uses: actions/cache@v4
+        with:
+          path: .cache/e2e-idc
+          key: e2e-idc-${{ hashFiles('e2e/idc-seg.spec.ts', 'e2e/idc-panel.spec.ts', 'e2e/fixtures/idc-recording.ts') }}
+
       - name: End-to-end tests (Playwright)
         run: npx playwright test --trace off --reporter=list,html
         env:
           PLAYWRIGHT_HTML_OPEN: never
           E2E_EXAMPLE_CACHE: .cache/e2e-examples
+          E2E_IDC_CACHE: .cache/e2e-idc
 
       - name: Upload Playwright report
         if: failure()

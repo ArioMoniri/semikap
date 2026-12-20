@@ -28,6 +28,11 @@ const fake = vi.hoisted(() => {
     /** Called while showAnnotationSeries swaps the viewport. */
     duringAnnotation: null as null | (() => Promise<void>),
     jumps: 0,
+    /** The viewer shows the open IDC study (series can be added to it). */
+    idcShown: false,
+    added: [] as string[][],
+    layers: [] as string[],
+    imageShown: [] as string[],
   };
   const geometry = { dims: [2, 2, 2], spacing: [1, 1, 1], origin: [0, 0, 0], direction: [1, 0, 0, 0, 1, 0, 0, 0, 1] };
   const show = () => {
@@ -67,6 +72,14 @@ const fake = vi.hoisted(() => {
       if (state.duringAnnotation) await state.duringAnnotation();
       if (state.annotationError) throw new Error(state.annotationError);
     },
+    showsIdcStudy: (study: string) => state.idcShown && state.shown?.StudyInstanceUID === study,
+    async addIdcSeries(_study: string, series: string[]) {
+      state.added.push(series);
+    },
+    async addAnnotationLayer(uid: string) {
+      state.layers.push(uid);
+    },
+    showImageSeries: (uid: string) => void state.imageShown.push(uid),
     clearViewer: () => void state.viewerCleared++,
     tryActiveDisplaySet: () => (state.shown ? { ...state.shown, imageIds: ['a', 'b'] } : null),
     findDisplaySetForSeries: (se: string) =>
@@ -247,6 +260,52 @@ describe('OHIF session recovery', () => {
     await expect(session.openIdcSeries('ST', 'SEG1', 'Nodule 1', [studySeries[1]!])).rejects.toThrow(
       /Nodule 1 is a SEG series and its study has no image series to show it on/
     );
+  });
+
+  it('adds a SEG of the IDC study on screen to it: no reopen, no question, the name says what is shown (#151)', async () => {
+    const studySeries = [
+      { SeriesInstanceUID: 'CT1', Modality: 'CT', name: 'CT (133 images)' },
+      { SeriesInstanceUID: 'SEG1', Modality: 'SEG', name: 'Segmentation (1 image)' },
+      { SeriesInstanceUID: 'SEG2', Modality: 'SEG', name: 'nnU-Net (1 image)' },
+    ];
+    fake.state.idcOpens = [];
+    fake.state.annotations = [];
+    fake.state.added = [];
+    fake.state.layers = [];
+    fake.state.imageShown = [];
+    fake.state.series = 'CT1';
+    fake.state.idcShown = false;
+    await session.openIdcSeries('ST', 'CT1', 'CT (133 images)', studySeries);
+    expect(fake.state.idcOpens).toEqual([['CT1']]);
+    fake.state.idcShown = true;
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal('window', { confirm });
+    try {
+      await session.openIdcSeries('ST', 'SEG1', 'Segmentation (1 image)', studySeries);
+      expect(fake.state.idcOpens).toHaveLength(1);
+      expect(fake.state.added).toEqual([['CT1', 'SEG1']]);
+      expect(fake.state.layers).toEqual(['SEG1']);
+      expect(useAppStore.getState().volume?.name).toBe('CT (133 images) + Segmentation (1 image)');
+      await session.openIdcSeries('ST', 'SEG2', 'nnU-Net (1 image)', studySeries);
+      expect(fake.state.layers).toEqual(['SEG1', 'SEG2']);
+      expect(useAppStore.getState().volume?.name).toBe('CT (133 images) + 2 segmentations');
+      // The CT of the same study: shown, the segmentations stay.
+      await session.openIdcSeries('ST', 'CT1', 'CT (133 images)', studySeries);
+      expect(fake.state.imageShown).toEqual(['CT1']);
+      expect(fake.state.idcOpens).toHaveLength(1);
+      expect(useAppStore.getState().volume?.name).toBe('CT (133 images) + 2 segmentations');
+      expect(confirm).not.toHaveBeenCalled();
+      // Reopened after OHIF lost it: the CT and both SEGs come back.
+      fake.state.idcShown = false;
+      fake.state.shown = null;
+      await session.ensureStudyDisplayed();
+      expect(fake.state.idcOpens.at(-1)).toEqual(['CT1', 'SEG1', 'SEG2']);
+      expect(fake.state.annotations.at(-1)).toBe('SEG1');
+      expect(fake.state.layers.at(-1)).toBe('SEG2');
+    } finally {
+      vi.unstubAllGlobals();
+      fake.state.idcShown = false;
+    }
   });
 
   it('passes on why the viewer did not show an IDC study', async () => {

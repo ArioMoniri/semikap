@@ -213,12 +213,13 @@ test.describe('DICOM-SEG in OHIF', () => {
       .locator('li li') // series rows sit inside the study row
       .filter({ has: page.getByRole('button', { name: 'Open' }) })
       .filter({ hasText: 'Segmentation of Nodule 1 - Annotation Nodule 001' });
-    // The four SEG rows differ only at the end of their description: that
-    // end stays on screen however narrow the panel is.
-    const tail = segRow.getByText('Nodule 001', { exact: true });
-    await expect(tail).toBeVisible({ timeout: 60_000 });
-    const [tailBox, rowBox] = [await tail.boundingBox(), await segRow.boundingBox()];
-    expect(tailBox!.x + tailBox!.width).toBeLessThanOrEqual(rowBox!.x + rowBox!.width);
+    // The four SEG rows differ only at the end of their description: the
+    // whole description is on screen (it wraps, #154), never cut.
+    const desc = segRow.getByText('Segmentation of Nodule 1 - Annotation Nodule 001', { exact: true });
+    await expect(desc).toBeVisible({ timeout: 60_000 });
+    const [descBox, rowBox] = [await desc.boundingBox(), await segRow.boundingBox()];
+    expect(descBox!.x + descBox!.width).toBeLessThanOrEqual(rowBox!.x + rowBox!.width);
+    expect(await desc.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
     await expect(study).toContainText('9 series · 141 images');
     await segRow.getByRole('button', { name: 'Open' }).click({ timeout: 60_000 });
     await expect(page.getByRole('status', { name: 'Study' })).toContainText(/512 × 512/, { timeout: 180_000 });
