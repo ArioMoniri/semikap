@@ -64,10 +64,11 @@ test('the precache holds the fonts and no compressed copies; Home keeps its type
 
 test('the shell is served compressed', async ({ page }) => {
   const responses: { path: string; encoding: string | undefined; vary: string | undefined }[] = [];
-  page.on('response', async (r) => {
+  // Read at once (not awaited): a listener still waiting when the test ends fails it.
+  page.on('response', (r) => {
     const path = new URL(r.url()).pathname;
     if (/\.(js|css|html)$|^\/$/.test(path) && !path.startsWith('/ohif/')) {
-      const h = await r.allHeaders();
+      const h = r.headers();
       responses.push({ path, encoding: h['content-encoding'], vary: h.vary });
     }
   });
