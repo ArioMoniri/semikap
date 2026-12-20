@@ -76,7 +76,7 @@ export function endReviewInference(): void {
 }
 
 /** Release the sessions Review's worker keeps (the model or the profile changed); the worker stays. */
-export function releaseReviewSessions(): void {
+function releaseReviewSessions(): void {
   void review?.api.releaseSessions().catch(() => endReviewInference());
 }
 
