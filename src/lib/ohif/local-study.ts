@@ -12,7 +12,7 @@
 import { buildDicomJsonManifest, parseDicomPart10, type DicomJsonManifest, type ManifestInstance } from './dicom-json';
 import type { ConvertModality } from './nifti-to-dicom';
 import type { ScalarVolume } from './volume-readers';
-import { convertVolumeFile, type ConvertedVolume } from './volume-convert';
+import { convertVolumeFile, type ConvertedForPage, type PageInstance } from './volume-convert';
 import { ConvertCancelled, convertInWorker } from './volume-convert-runner';
 
 export { ConvertCancelled };
@@ -212,31 +212,48 @@ export async function prepareLocalStudy(files: LocalStudyFile[], opts: PrepareOp
         const onProgress = (done: number, total: number) =>
           opts.onProgress?.(`Converting ${file.name}: slice ${done} of ${total}`);
         opts.onProgress?.(`Reading ${file.name}`);
-        const out: ConvertedVolume = opts.uid
-          ? await convertVolumeFile(file.name, file.bytes, {
-              uid: opts.uid,
-              onProgress,
-              ...(opts.modality ? { modality: opts.modality } : {}),
-            })
-          : await convertInWorker(file.name, file.bytes, {
-              onProgress,
-              ...(opts.modality ? { modality: opts.modality } : {}),
-              ...(opts.signal ? { signal: opts.signal } : {}),
-              ...(opts.makeWorker ? { makeWorker: opts.makeWorker } : {}),
-            });
-        const { volume: vol, series } = out;
-        if (out.legacySeriesUID) legacySeries.set(out.legacySeriesUID, file.name);
-        sourceVolumes[series.seriesInstanceUID] = vol;
+        let vol: ScalarVolume;
+        let seriesUID: string;
+        let instances: (PageInstance | { metadata: PageInstance['metadata']; bytes: Uint8Array })[];
+        if (opts.uid) {
+          const r = await convertVolumeFile(file.name, file.bytes, {
+            uid: opts.uid,
+            onProgress,
+            ...(opts.modality ? { modality: opts.modality } : {}),
+          });
+          vol = r.volume;
+          seriesUID = r.series.seriesInstanceUID;
+          instances = r.series.instances;
+        } else {
+          const r: ConvertedForPage = await convertInWorker(file.name, file.bytes, {
+            onProgress,
+            ...(opts.modality ? { modality: opts.modality } : {}),
+            ...(opts.signal ? { signal: opts.signal } : {}),
+            ...(opts.makeWorker ? { makeWorker: opts.makeWorker } : {}),
+          });
+          vol = r.volume;
+          seriesUID = r.seriesInstanceUID;
+          instances = r.instances;
+          if (r.legacySeriesUID) legacySeries.set(r.legacySeriesUID, file.name);
+        }
+        sourceVolumes[seriesUID] = vol;
         const seriesUrls: string[] = [];
-        for (const inst of series.instances) {
+        for (const inst of instances) {
           await pace();
-          const url = createUrl(inst.bytes);
+          // A Blob from the worker becomes a URL as it is; a caller's own
+          // createUrl (tests) gets the file bytes.
+          const url =
+            'bytes' in inst
+              ? createUrl(inst.bytes)
+              : opts.createUrl
+                ? opts.createUrl(new Uint8Array(await inst.blob.arrayBuffer()))
+                : URL.createObjectURL(inst.blob);
           urls.push(url);
           seriesUrls.push(url);
           entries.push({ metadata: inst.metadata, url });
         }
-        convertedSeries[series.seriesInstanceUID] = { name: file.name, urls: seriesUrls };
-        imageSeries.add(series.seriesInstanceUID);
+        convertedSeries[seriesUID] = { name: file.name, urls: seriesUrls };
+        imageSeries.add(seriesUID);
         converted += 1;
       } catch (e) {
         if (e instanceof ConvertCancelled) throw e;

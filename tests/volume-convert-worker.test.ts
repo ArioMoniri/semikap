@@ -86,7 +86,7 @@ function hashAll(list: Uint8Array[]): string {
 
 describe('conversion in a worker', () => {
   for (const [file, want] of Object.entries(BEFORE)) {
-    it(`${file}: the same DICOM bytes as before, moved (not copied) to the page`, async () => {
+    it(`${file}: the same DICOM bytes as before; the voxels moved (not copied), the files as Blobs`, async () => {
       const bytes = new Uint8Array(readFileSync(file));
       const fake = await fakeWorker();
       const made: Uint8Array[] = [];
@@ -105,11 +105,11 @@ describe('conversion in a worker', () => {
       expect(fake.terminated()).toBe(true);
       // The page keeps its own file bytes (to open the study again).
       expect(bytes.byteLength).toBeGreaterThan(0);
-      // The voxels and every DICOM file were moved: one buffer each, and the
-      // worker's side of each is detached.
+      // The voxels were moved: one buffer, detached on the worker's side.
       const vol = study.sourceVolumes[want.series]!;
-      expect(fake.moved.length).toBe(want.instances + 1);
-      expect(fake.moved.every((b) => b.byteLength === 0)).toBe(true);
+      expect(fake.moved.length).toBe(1);
+      expect(fake.moved[0]!.byteLength).toBe(0);
+      expect(vol.voxels.buffer.byteLength).toBe(vol.voxels.byteLength);
       expect(vol.voxels.length).toBe(vol.dims[0] * vol.dims[1] * vol.dims[2]);
       // Progress text, ending on the last slice.
       expect(progress[0]).toMatch(/^Reading /);

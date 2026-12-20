@@ -59,10 +59,37 @@ export async function convertVolumeFile(name: string, bytes: Uint8Array, opts: C
   return { volume: vol, series, ...(legacySeriesUID ? { legacySeriesUID } : {}) };
 }
 
+/** A converted instance as the page receives it from the worker: its file as a Blob. */
+export interface PageInstance {
+  metadata: ConvertedSeries['instances'][number]['metadata'];
+  blob: Blob;
+}
+
+/**
+ * The result as the worker sends it: the DICOM files become Blobs there, so
+ * their bytes are copied into the browser's blob store off the main thread
+ * (doing it in the page took ~100 ms for CT_AVM's 154 slices).
+ */
+export interface ConvertedForPage {
+  volume: ScalarVolume;
+  seriesInstanceUID: string;
+  instances: PageInstance[];
+  legacySeriesUID?: string;
+}
+
+export function forPage(r: ConvertedVolume): ConvertedForPage {
+  return {
+    volume: r.volume,
+    seriesInstanceUID: r.series.seriesInstanceUID,
+    instances: r.series.instances.map((inst) => ({ metadata: inst.metadata, blob: new Blob([inst.bytes], { type: 'application/dicom' }) })),
+    ...(r.legacySeriesUID ? { legacySeriesUID: r.legacySeriesUID } : {}),
+  };
+}
+
 /** Messages of the conversion worker. */
 export type ConvertMessage =
   | { type: 'progress'; done: number; total: number }
-  | { type: 'done'; result: ConvertedVolume }
+  | { type: 'done'; result: ConvertedForPage }
   | { type: 'error'; message: string };
 
 /** What the page sends the conversion worker. */
@@ -70,12 +97,4 @@ export interface ConvertRequest {
   name: string;
   bytes: Uint8Array;
   modality?: ConvertModality;
-}
-
-/** Buffers of a result that move to the page instead of being copied. */
-export function resultTransfers(r: ConvertedVolume): ArrayBuffer[] {
-  const out = new Set<ArrayBuffer>();
-  out.add(r.volume.voxels.buffer as ArrayBuffer);
-  for (const inst of r.series.instances) out.add(inst.bytes.buffer);
-  return [...out];
 }

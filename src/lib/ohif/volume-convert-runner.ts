@@ -4,7 +4,7 @@
  * worker, the unit tests in node) the same conversion runs in the page.
  */
 import { watchWorker } from '../diagnostics/crash-log';
-import { convertVolumeFile, type ConvertedVolume, type ConvertMessage, type ConvertRequest } from './volume-convert';
+import { convertVolumeFile, forPage, type ConvertedForPage, type ConvertMessage, type ConvertRequest } from './volume-convert';
 import type { ConvertModality } from './nifti-to-dicom';
 
 /** The conversion was cancelled (another study is being opened). */
@@ -30,7 +30,7 @@ function defaultWorker(): Worker | null {
   return watchWorker(new Worker(new URL('../../workers/volume-convert.worker.ts', import.meta.url), { type: 'module' }), 'volume-convert');
 }
 
-export function convertInWorker(name: string, bytes: Uint8Array, opts: ConvertRunOptions = {}): Promise<ConvertedVolume> {
+export function convertInWorker(name: string, bytes: Uint8Array, opts: ConvertRunOptions = {}): Promise<ConvertedForPage> {
   const { signal } = opts;
   if (signal?.aborted) return Promise.reject(new ConvertCancelled());
   const inPage = () =>
@@ -39,7 +39,7 @@ export function convertInWorker(name: string, bytes: Uint8Array, opts: ConvertRu
       ...(opts.onProgress ? { onProgress: opts.onProgress } : {}),
     }).then((r) => {
       if (signal?.aborted) throw new ConvertCancelled();
-      return r;
+      return forPage(r);
     });
   let worker: Worker | null = null;
   try {
@@ -49,7 +49,7 @@ export function convertInWorker(name: string, bytes: Uint8Array, opts: ConvertRu
   }
   if (!worker) return inPage();
   const w = worker;
-  return new Promise<ConvertedVolume>((resolve, reject) => {
+  return new Promise<ConvertedForPage>((resolve, reject) => {
     let heard = false;
     let settled = false;
     const finish = () => {
