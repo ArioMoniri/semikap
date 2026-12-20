@@ -5,7 +5,9 @@
  * written to storage, and a reload forgets them (the page then says so).
  * Masks are kept gzip-compressed; the image is the File the person picked
  * (a reference, not a copy). The oldest cases are let go past
- * {@link MAX_CASES}.
+ * {@link MAX_CASES} cases or {@link MAX_BYTES} of kept masks, and all of them
+ * when the profile changes ({@link clearCaseMasks}); a deleted comparison's
+ * cases go with it ({@link forgetCaseMasks}).
  */
 import type { Affine, Vec3 } from '../ohif/geometry';
 
@@ -28,11 +30,26 @@ export interface CaseMasks {
 }
 
 const MAX_CASES = 200;
+/** Compressed mask bytes kept at most, over all cases. */
+const MAX_BYTES = 256 * 1024 * 1024;
 const byRecord = new Map<string, CaseMasks>();
-const order: CaseMasks[] = [];
+let order: CaseMasks[] = [];
+let keptBytes = 0;
+
+const bytesOf = (e: CaseMasks) => e.models.reduce((n, m) => n + m.labels.byteLength, 0);
+
+function drop(e: CaseMasks): void {
+  const i = order.indexOf(e);
+  if (i < 0) return;
+  order.splice(i, 1);
+  keptBytes -= bytesOf(e);
+  for (const [id, x] of byRecord) if (x === e) byRecord.delete(id);
+}
 
 async function gzip(bytes: Uint8Array): Promise<Uint8Array<ArrayBuffer>> {
-  const stream = new Blob([bytes as Uint8Array<ArrayBuffer>]).stream().pipeThrough(new CompressionStream('gzip'));
+  const stream = new Blob([bytes as Uint8Array<ArrayBuffer>])
+    .stream()
+    .pipeThrough(new CompressionStream('gzip'));
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
@@ -42,10 +59,16 @@ export async function caseMaskLabels(m: CaseMaskModel): Promise<Uint8Array> {
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
-/** Keep a case under the ids of the records made from it. */
+/**
+ * Keep a case under the ids of the records made from it. `limits` replaces
+ * {@link MAX_CASES} and {@link MAX_BYTES} (tests).
+ */
 export async function keepCaseMasks(
   recordIds: readonly string[],
-  c: Omit<CaseMasks, 'models'> & { models: Array<Omit<CaseMaskModel, 'labels'> & { mask: Uint8Array }> }
+  c: Omit<CaseMasks, 'models'> & {
+    models: Array<Omit<CaseMaskModel, 'labels'> & { mask: Uint8Array }>;
+  },
+  limits: { cases?: number; bytes?: number } = {}
 ): Promise<void> {
   if (recordIds.length === 0) return;
   const entry: CaseMasks = {
@@ -53,14 +76,40 @@ export async function keepCaseMasks(
     image: c.image,
     dims: c.dims,
     affineRas: c.affineRas,
-    models: await Promise.all(c.models.map(async ({ mask, ...m }) => ({ ...m, labels: await gzip(mask) }))),
+    models: await Promise.all(
+      c.models.map(async ({ mask, ...m }) => ({ ...m, labels: await gzip(mask) }))
+    ),
   };
+  forgetCaseMasks(recordIds);
   for (const id of recordIds) byRecord.set(id, entry);
   order.push(entry);
-  while (order.length > MAX_CASES) {
-    const old = order.shift()!;
-    for (const [id, e] of byRecord) if (e === old) byRecord.delete(id);
+  keptBytes += bytesOf(entry);
+  const maxCases = limits.cases ?? MAX_CASES;
+  const maxBytes = limits.bytes ?? MAX_BYTES;
+  // The newest case stays even when it alone is over the byte limit.
+  while (order.length > 1 && (order.length > maxCases || keptBytes > maxBytes)) drop(order[0]!);
+}
+
+/** An entry no record points at any more is let go. */
+function forgetIfUnused(id: string, e: CaseMasks): void {
+  byRecord.delete(id);
+  for (const x of byRecord.values()) if (x === e) return;
+  drop(e);
+}
+
+/** Let go of the cases of these records (a deleted comparison's). */
+export function forgetCaseMasks(recordIds: readonly string[]): void {
+  for (const id of recordIds) {
+    const e = byRecord.get(id);
+    if (e) forgetIfUnused(id, e);
   }
+}
+
+/** Let go of every kept case (the profile changed). */
+export function clearCaseMasks(): void {
+  byRecord.clear();
+  order = [];
+  keptBytes = 0;
 }
 
 /** The kept case one of these records was made from, or null. */
