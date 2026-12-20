@@ -63,28 +63,21 @@ const api: InferenceApi = {
     onProgress({ stage: 'preprocessing', fraction: -1 });
     // A NaN or infinite voxel would poison the model's output around it, and the
     // normalisation of the whole image (#172). Only a float image can hold one.
-    // NaN is "no value" (#218): filled with 0 and left out of the volume's
-    // statistics, and the result says how many. +-Infinity, or an image almost
-    // all NaN, stops the run here, before anything runs.
-    let voxels = inputs.voxels;
+    // NaN is "no value" (#218): filled in place (this worker's own copy of the
+    // voxels) with the image's lowest value, and the result says how many.
+    // +-Infinity, or an image almost all NaN, stops the run here, before anything runs.
     let noValueVoxels = 0;
-    let noValue: Uint8Array | undefined;
     const v: unknown = inputs.voxels;
-    if (v instanceof Float32Array || v instanceof Float64Array) {
-      const img = imageForModel(v);
-      if ('noValue' in img) {
-        voxels = img.voxels;
-        noValueVoxels = img.noValueVoxels;
-        noValue = img.noValue;
-      }
-    }
+    if (v instanceof Float32Array || v instanceof Float64Array) noValueVoxels = imageForModel(v).noValueVoxels;
     const pre = preparePreprocessing(
-      voxels,
+      inputs.voxels,
       inputs.dims,
       inputs.spacing,
-      inputs.manifest,
-      noValue
+      inputs.manifest
     );
+    // The model runs on `pre` from here: let the image go. `inputs` is this worker's own
+    // copy (a structured clone), and Comlink keeps the message, so the field is emptied.
+    inputs.voxels = new Float32Array(0);
 
     const tPre = performance.now();
     if (inputs.manifest.ensemble) {

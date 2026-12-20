@@ -7,7 +7,7 @@ import { outsideBody } from './fixtures/nan-background';
 /**
  * An image whose background has no value (NaN), as body- and skull-stripping tools write it
  * (#218), in Review in the browser: it opens, the model runs, the Run panel says how many
- * voxels had no value, the saved mask is the threshold of the image with 0 in their place, and
+ * voxels had no value, the saved mask is the threshold of the image with the lowest value in their place, and
  * the run details keep the count.
  *
  * The image: examples/real/chest_ct.nii.gz (a chest CT from the public archive IDC, CC BY 4.0,
@@ -68,7 +68,7 @@ test('the real chest CT with NaN outside the body runs in Review, with the warni
   await expect(run).toBeEnabled({ timeout: 30_000 });
   await run.click();
   await expect(frame.getByText('bright_voxels').first()).toBeVisible({ timeout: 120_000 });
-  const warning = `${noValue.toLocaleString('en-US')} voxels had no value (NaN) and were treated as background.`;
+  const warning = `${noValue.toLocaleString('en-US')} voxels had no value (NaN) and were filled with the image's lowest value, as background.`;
   // On the result (Review opens Export after a run), and in the Run panel.
   await page.getByRole('tab', { name: 'Export' }).click();
   await expect(page.getByRole('note').filter({ hasText: 'had no value (NaN)' })).toHaveText(warning);
@@ -86,7 +86,7 @@ test('the real chest CT with NaN outside the body runs in Review, with the warni
   let marked = 0;
   for (let i = 0; i < count; i++) {
     const label = datatype === 2 ? mv.getUint8(off + i) : mv.getInt16(off + 2 * i, true);
-    // With 0 in place of NaN: over 150 HU inside the body, never outside.
+    // NaN filled with the image's lowest value (air): over 150 HU inside the body, never outside.
     const want = !outside[i] && hu[i]! > 150;
     if (label) marked++;
     if (!!label !== want) mismatches++;

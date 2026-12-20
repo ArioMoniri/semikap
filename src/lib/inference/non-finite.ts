@@ -6,7 +6,7 @@
  * inference worker, which every path that runs a model goes through (single
  * run, batch, Evaluate, pre-labelling), stops the run on the output's, and on
  * the image's +-Infinity, with one of these sentences. NaN in the image is
- * "no value" (#218): filled, left out of the statistics, and said on the result.
+ * "no value" (#218): filled with the image's lowest value, and said on the result.
  */
 
 /** How many values are NaN or infinite. */
@@ -52,29 +52,31 @@ export function countImageNonFinite(values: Float32Array | Float64Array): { nan:
 /**
  * NaN in an image means "no value here": SPM, AFNI and skull-stripping tools
  * write it outside the brain (#218). Such an image runs: each NaN is filled
- * with 0 before the image is resampled and normalised, and the voxels it held
- * are marked so normalisation statistics leave them out. +-Infinity points to
- * a damaged file or an overflow, and an image that is almost all NaN has
- * nothing to run on: both are refused, before the model runs.
+ * with the image's lowest finite value (about 0 for a skull-stripped MR, air
+ * for a CT), so the run is exactly the run of the same image with NaN already
+ * filled that way, whatever the normalisation. +-Infinity points to a damaged
+ * file or an overflow, and an image that is almost all NaN has nothing to run
+ * on: both are refused, before the model runs.
  *
- * A float image without NaN is returned as it is (the same array), so the run
- * stays bit-identical.
+ * The fill is IN PLACE: the inference worker owns its copy of the voxels (a
+ * structured clone), so no second copy and no mask are made. A float image
+ * without NaN is not touched, and the run stays bit-identical.
  */
-export function imageForModel<T extends Float32Array | Float64Array>(
-  values: T
-): { voxels: T; noValueVoxels: 0 } | { voxels: Float32Array; noValueVoxels: number; noValue: Uint8Array } {
+export function imageForModel<T extends Float32Array | Float64Array>(values: T): { voxels: T; noValueVoxels: number } {
   const { nan, infinite } = countImageNonFinite(values);
   if (infinite > 0) throw new Error(infiniteImageMessage(infinite));
   if (nan === 0) return { voxels: values, noValueVoxels: 0 };
-  if (nan > MAX_NO_VALUE_FRACTION * values.length) throw new Error(mostlyNoValueMessage(nan, values.length));
-  const filled = new Float32Array(values.length);
-  const noValue = new Uint8Array(values.length);
+  if (nan > MAX_NO_VALUE_FRACTION * values.length) throw new Error(mostlyNoValueMessage(nan));
+  let lowest = Infinity;
   for (let i = 0; i < values.length; i++) {
     const v = values[i]!;
-    if (v !== v) noValue[i] = 1;
-    else filled[i] = v;
+    if (v < lowest) lowest = v;
   }
-  return { voxels: filled, noValueVoxels: nan, noValue };
+  for (let i = 0; i < values.length; i++) {
+    const v = values[i]!;
+    if (v !== v) values[i] = lowest;
+  }
+  return { voxels: values, noValueVoxels: nan };
 }
 
 /** The image has +-Infinity: said before the model runs. */
@@ -82,15 +84,14 @@ export function infiniteImageMessage(n: number): string {
   return `The image has infinite values in ${voxels(n)}, so the model did not run. Check the image file.`;
 }
 
-/** Almost all of the image has no value (NaN): said before the model runs. */
-export function mostlyNoValueMessage(n: number, total: number): string {
-  const pct = Math.floor((100 * n) / Math.max(1, total));
-  return `${pct} % of the image (${voxels(n)}) has no value (NaN), so the model did not run. Check the image file.`;
+/** More than MAX_NO_VALUE_FRACTION of the image has no value (NaN): said before the model runs. */
+export function mostlyNoValueMessage(n: number): string {
+  return `More than ${Math.round(MAX_NO_VALUE_FRACTION * 100)} % of the image (${voxels(n)}) has no value (NaN), so the model did not run. Check the image file.`;
 }
 
 /** The warning on a result whose image had NaN voxels, filled as background (#218). */
 export function noValueWarning(n: number): string {
-  return `${voxels(n)} had no value (NaN) and ${n === 1 ? 'was' : 'were'} treated as background.`;
+  return `${voxels(n)} had no value (NaN) and ${n === 1 ? 'was' : 'were'} filled with the image's lowest value, as background.`;
 }
 
 /**
@@ -113,5 +114,5 @@ export function noValueCasesNote(records: readonly { case: { caseId: string }; n
   if (byCase.size === 0) return null;
   const total = [...byCase.values()].reduce((s, n) => s + n, 0);
   const cases = byCase.size === 1 ? 'In 1 case' : `In ${byCase.size.toLocaleString('en-US')} cases`;
-  return `${cases} the image had voxels with no value (NaN): ${voxels(total)} in all, treated as background.`;
+  return `${cases} the image had voxels with no value (NaN): ${voxels(total)} in all, filled with the image's lowest value, as background.`;
 }

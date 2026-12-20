@@ -194,7 +194,7 @@ export async function labelCase(
   if (v instanceof Float32Array || v instanceof Float64Array) {
     const { nan, infinite } = countImageNonFinite(v);
     if (infinite > 0) throw new Error(infiniteImageMessage(infinite));
-    if (nan > MAX_NO_VALUE_FRACTION * v.length) throw new Error(mostlyNoValueMessage(nan, v.length));
+    if (nan > MAX_NO_VALUE_FRACTION * v.length) throw new Error(mostlyNoValueMessage(nan));
   }
 
   const { manifest } = model;

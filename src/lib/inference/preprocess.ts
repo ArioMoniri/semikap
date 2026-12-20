@@ -80,13 +80,8 @@ function resampleTrilinear(
  *             (nnU-Net's ZScoreNormalization)
  *  - minmax:  (x - min) / (max - min)
  *  - none:    no-op
- *
- * `valid` (#218): 1 where the image had a value, 0 where it had NaN (filled
- * before this). The volume's statistics (zscore_volume) are then over the
- * voxels with a value only; every voxel is normalised with them. Without it,
- * over every voxel, as before.
  */
-export function normalize(data: Float32Array, spec: NormalizationSpec, valid?: Uint8Array): void {
+export function normalize(data: Float32Array, spec: NormalizationSpec): void {
   switch (spec.type) {
     case 'window': {
       const lo = spec.level - spec.width / 2;
@@ -109,24 +104,12 @@ export function normalize(data: Float32Array, spec: NormalizationSpec, valid?: U
         for (let i = 0; i < data.length; i++) data[i] = Math.min(hi, Math.max(lo, data[i]!));
       }
       // Sums in double precision: a CT has tens of millions of voxels.
-      let mean: number;
-      let std: number;
-      const n = valid ? valid.reduce((s, v) => s + v, 0) : 0;
-      if (valid && n > 0) {
-        let sum = 0;
-        for (let i = 0; i < data.length; i++) if (valid[i]) sum += data[i]!;
-        mean = sum / n;
-        let ss = 0;
-        for (let i = 0; i < data.length; i++) if (valid[i]) ss += (data[i]! - mean) ** 2;
-        std = Math.max(1e-8, Math.sqrt(ss / n));
-      } else {
-        let sum = 0;
-        for (let i = 0; i < data.length; i++) sum += data[i]!;
-        mean = sum / Math.max(1, data.length);
-        let ss = 0;
-        for (let i = 0; i < data.length; i++) ss += (data[i]! - mean) ** 2;
-        std = Math.max(1e-8, Math.sqrt(ss / Math.max(1, data.length)));
-      }
+      let sum = 0;
+      for (let i = 0; i < data.length; i++) sum += data[i]!;
+      const mean = sum / Math.max(1, data.length);
+      let ss = 0;
+      for (let i = 0; i < data.length; i++) ss += (data[i]! - mean) ** 2;
+      const std = Math.max(1e-8, Math.sqrt(ss / Math.max(1, data.length)));
       for (let i = 0; i < data.length; i++) data[i] = (data[i]! - mean) / std;
       break;
     }
@@ -161,33 +144,10 @@ export function preparePreprocessing(
   raw: Int16Array | Uint16Array | Int32Array | Uint8Array | Float32Array,
   dims: [number, number, number],
   spacing: [number, number, number],
-  manifest: ModelManifest,
-  /**
-   * 1 where the image had no value (NaN, filled already; #218), on the image's
-   * grid. Resampled with the image: a voxel of the model grid has a value when
-   * at least half its interpolation weight comes from voxels that had one.
-   */
-  noValue?: Uint8Array
+  manifest: ModelManifest
 ): ResampleResult {
   const f32 = toFloat32(raw);
   const resampled = resampleTrilinear(f32, dims, spacing, manifest.spacing);
-  // Only the volume's own statistics (zscore_volume) depend on which voxels had a value.
-  const valid = noValue && manifest.normalization.type === 'zscore_volume' ? validOnGrid(noValue, dims, spacing, manifest.spacing) : undefined;
-  normalize(resampled.data, manifest.normalization, valid);
+  normalize(resampled.data, manifest.normalization);
   return resampled;
-}
-
-/** Where the model grid has a value, from where the image grid had none (see preparePreprocessing). */
-function validOnGrid(
-  noValue: Uint8Array,
-  dims: readonly [number, number, number],
-  spacing: readonly [number, number, number],
-  target: readonly [number, number, number]
-): Uint8Array {
-  const has = new Float32Array(noValue.length);
-  for (let i = 0; i < noValue.length; i++) has[i] = noValue[i] ? 0 : 1;
-  const r = resampleTrilinear(has, dims, spacing, target).data;
-  const out = new Uint8Array(r.length);
-  for (let i = 0; i < r.length; i++) out[i] = r[i]! >= 0.5 ? 1 : 0;
-  return out;
 }

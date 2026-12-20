@@ -748,9 +748,9 @@ describe('the real chest CT with no value (NaN) outside the body (#218)', () => 
     };
     const folder = memoryFolder();
     const res = await runPrelabel({ cases: prelabelCases(Object.keys(all)), read: async (c) => all[c.imageName]!, model: thresholdModel(), mapping: null, labelList: null, infer, sink: folder.sink, appVersion: 'test' });
-    expect(res.entries.map((e) => [e.status, e.noValueVoxels])).toEqual([
-      ['done', n],
-      ['done', undefined],
+    expect(res.entries.map((e) => [e.case.imageName, e.status, e.noValueVoxels])).toEqual([
+      ['chest_low.nii.gz', 'done', undefined],
+      ['chest_nan.nii.gz', 'done', n],
     ]);
     const nanMask = readNodeNifti(folder.written.get('chest_nan.seg.nii.gz')!).values;
     const lowMask = readNodeNifti(folder.written.get('chest_low.seg.nii.gz')!).values;
@@ -759,7 +759,10 @@ describe('the real chest CT with no value (NaN) outside the body (#218)', () => 
     const low = { ...chest, values: Float64Array.from(chest.values, (x, i) => (outside[i] ? lowest : x)) };
     expect([...nanMask]).toEqual([...thresholdLabels(low, THRESHOLD)]);
     const record = JSON.parse(text(folder.written.get(PRELABEL_FILE)!)) as PrelabelRecord;
-    expect(record.cases.map((c) => c.noValueVoxels)).toEqual([n, undefined]);
+    expect(record.cases.map((c) => [c.image, c.noValueVoxels])).toEqual([
+      ['chest_low.nii.gz', undefined],
+      ['chest_nan.nii.gz', n],
+    ]);
   }, 300_000);
 
   it('an infinite value, or more than 90 % NaN, stops the case before the model is run', async () => {
