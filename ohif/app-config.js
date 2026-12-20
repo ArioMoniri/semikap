@@ -146,7 +146,8 @@ window.config = {
                 ['Soft tissue', 'Lung', 'Liver', 'Bone', 'Brain'].map((name, i) => ({
                   commandName: 'setWindowLevelPreset',
                   commandOptions: { presetIndex: i },
-                  label: 'CT window: ' + name,
+                  // By position in the series' own presets: CT's list here; PT has its own list.
+                  label: 'Window preset ' + (i + 1) + ' (CT: ' + name.toLowerCase() + ')',
                   keys: [String(i + 1)],
                 }))
               ),

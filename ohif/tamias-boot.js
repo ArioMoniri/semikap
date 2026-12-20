@@ -266,7 +266,7 @@
         presetHintShown[key] = true;
         s.uiNotificationService.show({
           title: 'Window presets',
-          message: 'Keys 1 to 5 set CT windows. On this ' + modality + ' series, drag on the image to change the window.',
+          message: 'Keys 1 to 5 set CT windows. On this ' + modality + ' series, use the Window/Level tool to change the window.',
           type: 'info',
         });
       } catch (err) {

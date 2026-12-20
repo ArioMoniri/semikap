@@ -314,8 +314,9 @@ miss ones it does not. Defaults are in `EMBEDDING_DRIFT_DEFAULTS`.
 
 All defaults are in `DRIFT_DEFAULTS` (`src/lib/monitor/drift.ts`) and are printed with every report.
 Choose your own h by simulation for your own exam volume and tolerable false-alarm rate. The panel
-lets you change three limits next to the baseline date: **CUSUM h**, **PSI alarm** and **alpha**.
-A value is used only when it is valid (h above 0, PSI alarm above 0, alpha between 0 and 0.5);
+lets you change three limits next to the baseline date: **Running-total limit (CUSUM h)**,
+**Mix-shift limit (PSI)** and **alpha**. A value is used only when it is valid (running-total limit
+above 0, mix-shift limit above 0, alpha between 0 and 0.5);
 each change is written to the audit log and kept for the profile (section 7).
 
 ## 4. Subgroups
@@ -564,7 +565,7 @@ are added to its end with their original times and written. A chain is never wri
 stored one that could not be read, and a stored log in a format this version does not know is
 never overwritten (that profile's log stays in memory for the session).
 
-The limits shown in the panel (CUSUM h, PSI alarm, alpha), the baseline end date, the minimum
+The limits shown in the panel (running-total limit, mix-shift limit, alpha), the baseline end date, the minimum
 subgroup n and the reference are kept per profile too (`tamias.data.monitorSettings.v1`), so the
 limits in force after a reload are the ones the log last recorded.
 

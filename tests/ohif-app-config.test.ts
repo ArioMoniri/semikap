@@ -94,7 +94,7 @@ describe('ohif/app-config.js segmentation-mode customization', () => {
     for (const [i, b] of presetKeys.entries()) {
       expect(b.keys).toEqual([String(i + 1)]);
       expect(b.commandOptions).toEqual({ presetIndex: i });
-      expect(b.label).toBe(`CT window: ${ct[i]!.description}`);
+      expect(b.label).toBe(`Window preset ${i + 1} (CT: ${ct[i]!.description.toLowerCase()})`);
     }
   });
 

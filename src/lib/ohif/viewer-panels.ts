@@ -11,6 +11,13 @@
  *    panel with its width in pixels (inline min-width); a style sheet in the
  *    viewer's document holds it at the width it last had while the frame
  *    kept its size, which is the width the reader chose.
+ *
+ *    This leans on how OHIF 3.13 (ViewerLayout's useResizablePanels and
+ *    react-resizable-panels) works: an open panel carries its width as inline
+ *    min-width and max-width, a drag of its handle clears them until the drag
+ *    ends, and the panels are found by their data-panel-id names below. Check
+ *    all three again on an OHIF upgrade (e2e/review-scaling.spec.ts fails if
+ *    the panel grows again).
  * 2. How much of the frame they take beside the image (`chrome`), so the
  *    shell can keep the image wide enough (lib/ui/review-layout.ts): the
  *    two collapsed strips and handles, and what an open panel adds.

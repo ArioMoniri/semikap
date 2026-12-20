@@ -87,7 +87,7 @@ test('keys 1 to 5 set the CT windows as the window menu lists them, and say why 
   await expect.poll(() => viewportInk(frame), { timeout: 60_000 }).toBeGreaterThan(2000);
   await frame.locator('.cornerstone-viewport-element').first().click();
   await page.keyboard.press('5');
-  await expect(frame.getByText('Keys 1 to 5 set CT windows. On this MR series, drag on the image to change the window.')).toBeVisible();
+  await expect(frame.getByText('Keys 1 to 5 set CT windows. On this MR series, use the Window/Level tool to change the window.')).toBeVisible();
 });
 
 test('Length is on the toolbar itself', async ({ page }) => {
