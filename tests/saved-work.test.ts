@@ -11,7 +11,7 @@ import {
   type WorkToKeep,
 } from '../src/lib/state/saved-work';
 import { readNifti } from '../src/lib/ohif/volume-readers';
-import type { Vec3 } from '../src/types';
+import type { Vec3 } from '../src/lib/ohif/geometry';
 
 /*
  * Masks kept on the device for "Restore your work" (#152). The mask is cut

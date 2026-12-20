@@ -16,7 +16,7 @@
  * the study again (lib/state/profile-data.ts).
  */
 
-import type { Vec3 } from '../../types';
+import type { Vec3 } from '../ohif/geometry';
 import { opfsDir } from '../fs/storage-probe';
 
 /** What opens the study again. Only studies the app can open by itself are kept. */

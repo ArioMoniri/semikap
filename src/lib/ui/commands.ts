@@ -188,6 +188,14 @@ export const SETTINGS = [
     keywords: ['recent files', 'cached weights', 'browser storage', 'storage', 'sam weights'],
   },
   {
+    id: 'kept-work',
+    label: 'Unsaved masks',
+    page: 'storage',
+    section: 'Storage',
+    description: 'Masks not yet exported, kept on this computer so a reload or a crash does not lose them.',
+    keywords: ['restore', 'restore your work', 'unsaved', 'autosave', 'recover', 'crash', 'reload', 'masks', 'segmentations'],
+  },
+  {
     id: 'offline',
     label: 'Offline use',
     page: 'storage',

@@ -57,9 +57,9 @@ export async function checkRestoreOffer(profileId: string | null = profile()): P
   useRestoreOffer.setState({ offer: usable, profileId, busy: false, error: null });
 }
 
-/** Discard: the kept copy is removed and not offered again. */
-export async function discardRestoreOffer(): Promise<void> {
-  const { profileId } = useRestoreOffer.getState();
+/** Discard (or Settings › Remove): the kept copy is removed and not offered again. */
+export async function discardRestoreOffer(opts: { profileId?: string | null } = {}): Promise<void> {
+  const profileId = opts.profileId !== undefined ? opts.profileId : useRestoreOffer.getState().profileId;
   useRestoreOffer.setState({ offer: null, error: null });
   await dropSavedWork(profileId).catch(() => undefined);
 }
