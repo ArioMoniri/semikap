@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { useAppStore } from '../lib/state/store';
 import { detectBackend } from '../lib/diagnostics/gpu';
 import { appendAudit } from '../lib/fs/audit';
@@ -33,6 +33,7 @@ import { useReviewLayout } from './shell/useReviewLayout';
 import { LAYOUT_NOTES } from '../lib/ui/review-layout';
 import { Toaster, toast } from './ui/Toast';
 import { useViewerPrewarm } from './shell/useViewerPrewarm';
+import { WorkspaceBoundary } from './shell/WorkspaceBoundary';
 
 /*
  * Each workspace is its own chunk (#160): Home, the page a first run lands
@@ -421,7 +422,7 @@ export function AppShell() {
         <div className="relative flex min-h-0 min-w-0 flex-1">
           {view === 'home' && <Home onRun={runCommand} />}
           {radiologyOn && (
-            <Suspense fallback={null}>
+            <WorkspaceBoundary view="radiology" label="Radiology" shown={view === 'radiology'}>
               <RadiologyWorkspace
                 nav={nav}
                 hidden={view !== 'radiology'}
@@ -435,11 +436,11 @@ export function AppShell() {
                 onOpenPanel={openRadiology}
                 onResultReady={onResultReady}
               />
-            </Suspense>
+            </WorkspaceBoundary>
           )}
-          {/* One boundary each: a workspace loading for the first time never hides another. */}
+          {/* One boundary each: a workspace loading for the first time, or failing to, never hides another. */}
           {shown('pathology') && (
-            <Suspense fallback={null}>
+            <WorkspaceBoundary view="pathology" label="Pathology" shown={view === 'pathology'}>
               <div hidden={view !== 'pathology'} className="flex min-h-0 min-w-0 flex-1">
                 <PathologyShell
                   step={nav.panel.pathology ?? 'open'}
@@ -451,10 +452,10 @@ export function AppShell() {
                   inspectorOpen={inspectorOpen}
                 />
               </div>
-            </Suspense>
+            </WorkspaceBoundary>
           )}
           {shown('evaluate') && (
-            <Suspense fallback={null}>
+            <WorkspaceBoundary view="evaluate" label="Evaluate" shown={view === 'evaluate'}>
               <BenchmarkWorkspace
                 nav={nav}
                 hidden={view !== 'evaluate'}
@@ -462,20 +463,20 @@ export function AppShell() {
                 onRoute={routeEvaluate}
                 onRemember={rememberEvaluate}
               />
-            </Suspense>
+            </WorkspaceBoundary>
           )}
           {shown('monitor') && (
-            <Suspense fallback={null}>
+            <WorkspaceBoundary view="monitor" label="Monitor" shown={view === 'monitor'}>
               <MonitorWorkspace nav={nav} hidden={view !== 'monitor'} onOpenPanel={openMonitor} />
-            </Suspense>
+            </WorkspaceBoundary>
           )}
           {shown('library') && (
-            <Suspense fallback={null}>
+            <WorkspaceBoundary view="library" label="Library" shown={view === 'library'}>
               <LibraryWorkspace nav={nav} hidden={view !== 'library'} onGo={go} />
-            </Suspense>
+            </WorkspaceBoundary>
           )}
           {view === 'settings' && (
-            <Suspense fallback={null}>
+            <WorkspaceBoundary view="settings" label="Settings" shown>
               <SettingsPage
                 place={nav.settings}
                 onPlace={openSettings}
@@ -483,7 +484,7 @@ export function AppShell() {
                 onShowShortcuts={showShortcuts}
                 onExit={exitSettings}
               />
-            </Suspense>
+            </WorkspaceBoundary>
           )}
         </div>
       </div>
