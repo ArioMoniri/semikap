@@ -1564,6 +1564,7 @@ export class OhifBridge {
         ...(opts.createUrl ? { createUrl: opts.createUrl } : {}),
         ...(opts.modality ? { modality: opts.modality } : {}),
         ...(opts.onProgress ? { onProgress: opts.onProgress } : {}),
+        revokeUrl: (u) => this.revokeUrl(u),
         signal: convert.signal,
       });
     } catch (e) {

@@ -3,7 +3,7 @@
  * progress and cancel. Where no worker starts (an old browser, a refused
  * worker, the unit tests in node) the same conversion runs in the page.
  */
-import { watchWorker } from '../diagnostics/crash-log';
+import { recordWorkerError } from '../diagnostics/crash-log';
 import { convertVolumeFile, forPage, type ConvertedForPage, type ConvertMessage, type ConvertRequest } from './volume-convert';
 import type { ConvertModality } from './nifti-to-dicom';
 
@@ -27,7 +27,8 @@ export interface ConvertRunOptions {
 
 function defaultWorker(): Worker | null {
   if (typeof Worker === 'undefined') return null;
-  return watchWorker(new Worker(new URL('../../workers/volume-convert.worker.ts', import.meta.url), { type: 'module' }), 'volume-convert');
+  // Its errors are recorded below: only those of a worker that had started.
+  return new Worker(new URL('../../workers/volume-convert.worker.ts', import.meta.url), { type: 'module' });
 }
 
 export function convertInWorker(name: string, bytes: Uint8Array, opts: ConvertRunOptions = {}): Promise<ConvertedForPage> {
@@ -67,6 +68,7 @@ export function convertInWorker(name: string, bytes: Uint8Array, opts: ConvertRu
       heard = true;
       if (settled) return;
       const m = e.data;
+      if (m.type === 'started') return;
       if (m.type === 'progress') {
         opts.onProgress?.(m.done, m.total);
         return;
@@ -75,12 +77,16 @@ export function convertInWorker(name: string, bytes: Uint8Array, opts: ConvertRu
       if (m.type === 'done') resolve(m.result);
       else reject(new Error(m.message));
     });
-    // A worker that fails before it says anything (it could not load): run in the page.
+    // A worker that fails before it says anything (it could not load, as in
+    // some desktop WebViews): run in the page, which is not a crash. One that
+    // fails once started is recorded as one.
     w.addEventListener('error', (ev) => {
       if (settled) return;
       finish();
-      if (heard) reject(new Error((ev as ErrorEvent).message || 'The conversion stopped.'));
-      else inPage().then(resolve, reject);
+      if (heard) {
+        recordWorkerError(ev, 'volume-convert');
+        reject(new Error((ev as ErrorEvent).message || 'The conversion stopped.'));
+      } else inPage().then(resolve, reject);
     });
     // One copy of the file goes to the worker (moved, not copied again); the
     // page keeps its own to open the study again later.

@@ -88,6 +88,8 @@ export function forPage(r: ConvertedVolume): ConvertedForPage {
 
 /** Messages of the conversion worker. */
 export type ConvertMessage =
+  /** The worker has loaded and has the file: an error from now on is a crash, not a worker that could not start. */
+  | { type: 'started' }
   | { type: 'progress'; done: number; total: number }
   | { type: 'done'; result: ConvertedForPage }
   | { type: 'error'; message: string };

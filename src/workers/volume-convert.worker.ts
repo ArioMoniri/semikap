@@ -13,6 +13,7 @@ const post = (m: ConvertMessage, transfer: Transferable[] = []) => scope.postMes
 
 scope.onmessage = async (e: MessageEvent<ConvertRequest>) => {
   const { name, bytes, modality } = e.data;
+  post({ type: 'started' });
   let last = 0;
   try {
     const result = await convertVolumeFile(name, bytes, {

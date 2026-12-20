@@ -59,6 +59,8 @@ export interface PrepareOptions {
   signal?: AbortSignal;
   /** The conversion worker; null converts in the page. For tests. */
   makeWorker?: () => Worker | null;
+  /** Frees a URL made by `createUrl` (default URL.revokeObjectURL): those of an open that fails or is cancelled. */
+  revokeUrl?: (url: string) => void;
 }
 
 const VOLUME_EXT = /\.(nii|nii\.gz|nrrd)$/i;
@@ -189,10 +191,22 @@ function defaultCreateUrl(bytes: Uint8Array): string {
 }
 
 export async function prepareLocalStudy(files: LocalStudyFile[], opts: PrepareOptions = {}): Promise<LocalStudy> {
+  const urls: string[] = [];
+  try {
+    return await prepare(files, opts, urls);
+  } catch (e) {
+    // Cancelled (another study is being opened) or failed: the URLs made so
+    // far go with it; nothing will show them.
+    const revoke = opts.revokeUrl ?? ((u: string) => URL.revokeObjectURL(u));
+    for (const u of urls) revoke(u);
+    throw e;
+  }
+}
+
+async function prepare(files: LocalStudyFile[], opts: PrepareOptions, urls: string[]): Promise<LocalStudy> {
   const createUrl = opts.createUrl ?? defaultCreateUrl;
   const pace = pacer();
   const entries: ManifestInstance[] = [];
-  const urls: string[] = [];
   const warnings: string[] = [];
   let converted = 0;
   const sourceVolumes: Record<string, ScalarVolume> = {};

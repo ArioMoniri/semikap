@@ -190,6 +190,28 @@ describe('a NIfTI file with no orientation in its header', async () => {
     );
   });
 
+  it('a negative sform or qform code is a transform to use (nibabel: any code but 0), not a missing one', async () => {
+    const codes = (q: number, sf: number) => {
+      const b = raw();
+      const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+      v.setInt16(252, q, true);
+      v.setInt16(254, sf, true);
+      return b;
+    };
+    const sform = await readNifti(codes(0, 1));
+    const sformNegative = await readNifti(codes(0, -1));
+    expect(sformNegative.orientationUnknown).toBeUndefined();
+    expect(sformNegative.affineRas).toEqual(sform.affineRas);
+    const qform = await readNifti(codes(1, 0));
+    const qformNegative = await readNifti(codes(-1, 0));
+    expect(qformNegative.orientationUnknown).toBeUndefined();
+    expect(qformNegative.affineRas).toEqual(qform.affineRas);
+    // Neither is the no-orientation guess.
+    const none = await readNifti(withoutOrientation());
+    expect(qformNegative.affineRas).not.toEqual(none.affineRas);
+    expect(sformNegative.affineRas).not.toEqual(none.affineRas);
+  });
+
   it('a file that says its orientation gets no such note', async () => {
     const series = volumeToDicomSeries(original, { name: 'chest.nii', uid: uidGen() });
     expect(series.instances[0]!.metadata.ImageComments).toBeUndefined();

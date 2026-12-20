@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { OhifBridge, type BridgeEvent, type HistoryMemoItem, type OhifWindowLike, type TamiasOhifRegistry } from '../src/lib/ohif/bridge';
 import type { DicomJsonManifest } from '../src/lib/ohif/dicom-json';
@@ -1102,6 +1103,24 @@ describe('OhifBridge', () => {
     await bridge.openIdcStudy('ST', ['SE']);
     expect(revoked.slice(6).sort()).toEqual([...shown.study.urls].sort());
   });
+
+  for (const next of ['a local study', 'an IDC study'] as const) {
+    it(`opening ${next} stops a NIfTI still converting for the open before it: no instances of it are made (#164 review)`, async () => {
+      const { win } = fakeOhif();
+      const { bridge } = bridgeWith(win);
+      let made = 0;
+      const nifti = [{ name: 'chest_ct.nii.gz', bytes: new Uint8Array(readFileSync('examples/real/chest_ct.nii.gz')) }];
+      const first = bridge.openLocal(nifti, { createUrl: () => `blob:http://app.test/nifti-${++made}`, revokeUrl: () => undefined });
+      const b = await localSeries(2);
+      const second =
+        next === 'a local study'
+          ? bridge.openLocal(b.files, { createUrl: () => 'blob:http://app.test/dicom', revokeUrl: () => undefined })
+          : bridge.openIdcStudy('ST', ['SE']);
+      await expect(first).rejects.toThrow(/superseded/);
+      await second;
+      expect(made).toBe(0);
+    });
+  }
 
   it('reports the slice index shown in the active viewport', () => {
     const { win } = fakeOhif();
