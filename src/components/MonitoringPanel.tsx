@@ -131,7 +131,7 @@ function kappaCi(k: { kappa: number; low: number; high: number }): string {
 type LimitKey = 'cusumH' | 'psiAlarm' | 'alpha';
 const LIMITS: { key: LimitKey; label: string; valid: (v: number) => boolean; hint: string }[] = [
   { key: 'cusumH', label: 'Running-total limit (CUSUM h)', valid: (v) => v > 0 && v <= 100, hint: 'above 0' },
-  { key: 'psiAlarm', label: 'PSI alarm', valid: (v) => v > 0 && v <= 10, hint: 'above 0' },
+  { key: 'psiAlarm', label: 'Mix-shift limit (PSI)', valid: (v) => v > 0 && v <= 10, hint: 'above 0' },
   { key: 'alpha', label: 'alpha', valid: (v) => v > 0 && v < 0.5, hint: 'between 0 and 0.5' },
 ];
 type Limits = Pick<DriftParameters, LimitKey>;
@@ -926,7 +926,7 @@ export function MonitoringPanel({
       {report.drift.windows.baselineEnd ? ` to ${report.drift.windows.baselineEnd.slice(0, 10)}` : ''}
       {baselineEnd ? '' : ' (earliest third)'}; monitoring {count(report.drift.windows.monitoring, 'exam')}. <Term id="cusum">Running-total limit</Term>{' '}
       {report.drift.parameters.cusumH}, shift ×{report.drift.parameters.shiftRatio}, one alarm per excursion; chi-square and KS at alpha{' '}
-      {report.drift.parameters.alpha} after Holm adjustment across fields; PSI alarm {report.drift.parameters.psiAlarm}. Change them under
+      {report.drift.parameters.alpha} after Holm adjustment across fields; <Term id="psi">mix-shift limit</Term> {report.drift.parameters.psiAlarm}. Change them under
       Agreement › Options.
     </div>
   );
@@ -945,7 +945,7 @@ export function MonitoringPanel({
         { label: 'Period', value: period, defaultValue: 'month', text: period === 'month' ? 'by month' : 'by ISO week' },
         { label: 'Baseline', value: baselineEnd, defaultValue: '', text: baselineEnd ? `baseline to ${baselineEnd}` : 'baseline: earliest third' },
         { label: 'Running-total limit', value: limits.cusumH, defaultValue: DEFAULT_LIMITS.cusumH, text: `running-total limit ${limits.cusumH}` },
-        { label: 'PSI alarm', value: limits.psiAlarm, defaultValue: DEFAULT_LIMITS.psiAlarm, text: `PSI alarm ${limits.psiAlarm}` },
+        { label: 'Mix-shift limit', value: limits.psiAlarm, defaultValue: DEFAULT_LIMITS.psiAlarm, text: `mix-shift limit ${limits.psiAlarm}` },
         { label: 'alpha', value: limits.alpha, defaultValue: DEFAULT_LIMITS.alpha, text: `α ${limits.alpha}` },
       ]}
     >

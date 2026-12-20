@@ -152,7 +152,9 @@ export function StatusBar() {
       {segmentation && (
         <Item title={segmentation.title}>
           <StatusDot status={segmentation.status} className="min-w-0">
-            <span className="truncate">{segmentation.label}</span>
+            <span className="truncate" title={segmentation.label}>
+              {segmentation.label}
+            </span>
           </StatusDot>
         </Item>
       )}

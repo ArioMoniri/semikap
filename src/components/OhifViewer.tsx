@@ -11,6 +11,7 @@ import { isTauri } from '../lib/desktop/updater';
 import { SHIPPED_EXAMPLE } from '../lib/fs/shipped-example';
 import { ViewerStart } from '../lib/ohif/viewer-start';
 import { recordCrash } from '../lib/diagnostics/crash-log';
+import { watchViewerPanels } from '../lib/ohif/viewer-panels';
 
 /** How long the viewer may take to start offline before the shell checks why. */
 const OFFLINE_START_CHECK_MS = 6_000;
@@ -211,6 +212,11 @@ export function OhifViewer({ onFilesDropped, onOpenExample, onMoreExamples, exam
   useEffect(() => {
     if (!readyDoc) return;
     let cancelled = false;
+    // The viewer's own panels keep their width, and the shell knows what they take (#158). Per
+    // ready document: a new start (reload, Try again, a new frame) stops it, the next ready
+    // document starts it on its own window.
+    const win = frameRef.current?.contentWindow;
+    const stopPanels = win ? watchViewerPanels(win) : undefined;
     const off = ohifBridge.subscribe((e) => {
       if (e.type === 'segmentations-changed') syncSegmentations();
       else if (e.type === 'active-display-set-changed' || e.type === 'display-sets-added') {
@@ -226,6 +232,7 @@ export function OhifViewer({ onFilesDropped, onOpenExample, onMoreExamples, exam
     return () => {
       cancelled = true;
       off();
+      stopPanels?.();
     };
   }, [readyDoc, pushError]);
 

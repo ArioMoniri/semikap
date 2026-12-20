@@ -997,7 +997,9 @@ function ReadyView(props: {
       <div className="flex items-center justify-between gap-2 rounded border border-line px-2 py-1">
         <div className="flex min-w-0 items-center gap-1.5 text-success">
           <Sparkles className="h-3 w-3 shrink-0" />
-          <span className="truncate text-caption">{modelName ?? 'Model loaded'}</span>
+          <span className="truncate text-caption" title={modelName ?? undefined}>
+            {modelName ?? 'Model loaded'}
+          </span>
           {encoded && (
             <Badge variant="ok" className="ml-1 text-caption">
               encoded
