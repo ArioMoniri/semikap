@@ -59,7 +59,10 @@ export interface PrepareOptions {
   signal?: AbortSignal;
   /** The conversion worker; null converts in the page. For tests. */
   makeWorker?: () => Worker | null;
-  /** Frees a URL made by `createUrl` (default URL.revokeObjectURL): those of an open that fails or is cancelled. */
+  /**
+   * Frees a URL made by `createUrl`: those of an open that fails or is cancelled.
+   * The viewer bridge owns its image URLs and passes its own; without it nothing is freed here.
+   */
   revokeUrl?: (url: string) => void;
 }
 
@@ -197,8 +200,7 @@ export async function prepareLocalStudy(files: LocalStudyFile[], opts: PrepareOp
   } catch (e) {
     // Cancelled (another study is being opened) or failed: the URLs made so
     // far go with it; nothing will show them.
-    const revoke = opts.revokeUrl ?? ((u: string) => URL.revokeObjectURL(u));
-    for (const u of urls) revoke(u);
+    if (opts.revokeUrl) for (const u of urls) opts.revokeUrl(u);
     throw e;
   }
 }
