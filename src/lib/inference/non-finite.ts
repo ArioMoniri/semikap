@@ -101,3 +101,17 @@ export function noValueWarning(n: number): string {
 export function nonFiniteOutputMessage(n: number): string {
   return `The model's output gave values that are not finite numbers (NaN or infinite) for ${voxels(n)}, so no mask was made: it would not be reliable there.`;
 }
+
+/**
+ * Over a comparison's results: the cases whose image had voxels with no value
+ * (NaN, filled as background; #218), in one sentence, or null when none had.
+ * Both models of a case ran on the same image, so a case counts once.
+ */
+export function noValueCasesNote(records: readonly { case: { caseId: string }; noValueVoxels?: number }[]): string | null {
+  const byCase = new Map<string, number>();
+  for (const r of records) if (r.noValueVoxels) byCase.set(r.case.caseId, Math.max(byCase.get(r.case.caseId) ?? 0, r.noValueVoxels));
+  if (byCase.size === 0) return null;
+  const total = [...byCase.values()].reduce((s, n) => s + n, 0);
+  const cases = byCase.size === 1 ? 'In 1 case' : `In ${byCase.size.toLocaleString('en-US')} cases`;
+  return `${cases} the image had voxels with no value (NaN): ${voxels(total)} in all, treated as background.`;
+}

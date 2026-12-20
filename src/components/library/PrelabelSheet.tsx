@@ -68,6 +68,7 @@ import { Progress } from '../ui/Progress';
 import { Sheet } from '../ui/Sheet';
 import { StatusDot } from '../ui/Tag';
 import { LabelMappingSheet } from './LabelMappingSheet';
+import { noValueWarning } from '../../lib/inference/non-finite';
 
 /** The images of the chosen folder: names, and how to read one when its case starts. */
 interface ChosenImages {
@@ -612,7 +613,7 @@ export function PrelabelSheet({ model: m, onClose }: { model: LibraryModel; onCl
           <CollapsibleSection key={phase} title={`Images (${entries.length})`} className="border-t" defaultOpen={phase === 'finished'}>
             <ul className="space-y-0.5" aria-label="Images" data-testid="prelabel-cases">
               {entries.map((e, i) => (
-                <li key={e.case.imageName} className="flex items-baseline justify-between gap-2 text-body-sm" data-status={e.status}>
+                <li key={e.case.imageName} className="flex flex-wrap items-baseline justify-between gap-x-2 text-body-sm" data-status={e.status}>
                   <span className="min-w-0 truncate text-fg">{e.case.imageName}</span>
                   <StatusDot status={e.status === 'done' ? 'success' : e.status === 'failed' ? 'danger' : progress?.current === i ? 'running' : 'neutral'}>
                     <span className="shrink-0 text-muted">
@@ -625,6 +626,7 @@ export function PrelabelSheet({ model: m, onClose }: { model: LibraryModel; onCl
                             : 'not started'}
                     </span>
                   </StatusDot>
+                  {e.status === 'done' && e.noValueVoxels ? <span className="basis-full text-caption text-warning">{noValueWarning(e.noValueVoxels)}</span> : null}
                 </li>
               ))}
             </ul>

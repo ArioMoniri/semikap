@@ -49,11 +49,11 @@ import { schemaSegments, type LabelSchema } from '../labels/schema';
 import type { SegmentLabelRef } from '../labels/dicom';
 import { gridOnSource, labelStats, measuredGrid, type LabelStat } from '../export/stats';
 import { gzipBytes, writeNifti1Uint8 } from '../export/nifti';
-import { count } from '../ui/format';
 import { buildLabelsSidecar, labelDetails, labelsSidecarJson } from '../export/labels-sidecar';
 import type { SegmentOrigin } from '../ohif/seg-provenance';
 import { modelRunInputs } from '../inference/run-inputs';
 import { maxOf } from '../stats/extent';
+import { countImageNonFinite, infiniteImageMessage, MAX_NO_VALUE_FRACTION, mostlyNoValueMessage } from '../inference/non-finite';
 
 /** The model of a run: its file and the manifest this profile added it with. */
 export interface PrelabelModel {
@@ -72,17 +72,11 @@ export interface PrelabelMapping {
 }
 
 /** The inference worker's `run`, without progress. */
-export type Infer = (inputs: InferenceInputs) => Promise<{ mask: Uint8Array; dims: Vec3 }>;
+export type Infer = (inputs: InferenceInputs) => Promise<{ mask: Uint8Array; dims: Vec3; noValueVoxels?: number }>;
 
 /** Highest label value a one-byte mask holds. */
 const MAX_LABEL = 255;
 
-/** Voxels that are NaN or ±Infinity. */
-function nonFiniteVoxels(voxels: ArrayLike<number>): number {
-  let n = 0;
-  for (let i = 0; i < voxels.length; i++) if (!Number.isFinite(voxels[i]!)) n++;
-  return n;
-}
 
 /** The plain reason a model cannot write a one-byte mask, or null. */
 export function modelLabelProblem(manifest: Pick<ModelManifest, 'output'>): string | null {
@@ -162,6 +156,8 @@ export interface CaseResult {
   stats: LabelStat[];
   /** Model labels the mapping left out, with their voxels. */
   leftOut: LeftOut[];
+  /** Voxels of the image that had no value (NaN) and were filled as background (#218); absent when none. */
+  noValueVoxels?: number;
   dims: Vec3;
   affineRas: Affine;
 }
@@ -192,8 +188,14 @@ export async function labelCase(
     throw new Error(`The file could not be read as a NIfTI image: ${why}.`);
   }
   await breathe();
-  const bad = nonFiniteVoxels(image.voxels);
-  if (bad > 0) throw new Error(`The image holds ${count(bad, 'voxel')} that ${bad === 1 ? 'is not a number' : 'are not numbers'}; it was not run.`);
+  // As the inference worker checks it, before the model is loaded: NaN is no value and runs
+  // (filled as background, #218); +-Infinity, or an image almost all NaN, stops the case.
+  const v: unknown = image.voxels;
+  if (v instanceof Float32Array || v instanceof Float64Array) {
+    const { nan, infinite } = countImageNonFinite(v);
+    if (infinite > 0) throw new Error(infiniteImageMessage(infinite));
+    if (nan > MAX_NO_VALUE_FRACTION * v.length) throw new Error(mostlyNoValueMessage(nan, v.length));
+  }
 
   const { manifest } = model;
   await breathe();
@@ -247,7 +249,7 @@ export async function labelCase(
     ...(manifest.output.colors ? { colors: manifest.output.colors } : {}),
   });
   const labelsFile = labelsSidecarJson(buildLabelsSidecar({ appVersion, grid, stats, mask: { dims: image.dims, stats: onMask }, origins, details }));
-  return { maskFile, labelsFile, stats, leftOut: mapped?.leftOut ?? [], dims: image.dims, affineRas: a };
+  return { maskFile, labelsFile, stats, leftOut: mapped?.leftOut ?? [], ...(res.noValueVoxels ? { noValueVoxels: res.noValueVoxels } : {}), dims: image.dims, affineRas: a };
 }
 
 /** Hand the page back between the long steps of a case (each a pass over every voxel), so it stays responsive. */

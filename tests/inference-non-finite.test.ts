@@ -23,7 +23,7 @@ import type { InferenceApi, InferenceInputs } from '../src/workers/inference.wor
 import type { ModelManifest } from '../src/types';
 import { slidingWindowInference } from '../src/lib/inference/sliding-window';
 import { wholeVolumeArgmax } from '../src/lib/inference/postprocess';
-import { countImageNonFinite, countNonFinite, imageForModel, infiniteImageMessage, mostlyNoValueMessage, noValueWarning, nonFiniteOutputMessage } from '../src/lib/inference/non-finite';
+import { countImageNonFinite, countNonFinite, imageForModel, infiniteImageMessage, mostlyNoValueMessage, noValueCasesNote, noValueWarning, nonFiniteOutputMessage } from '../src/lib/inference/non-finite';
 import { normalize } from '../src/lib/inference/preprocess';
 
 type Feeds = Record<string, { data: Float32Array; dims: readonly number[] }>;
@@ -152,6 +152,11 @@ describe('NaN in the image is no value (#218)', () => {
     const img = (nan: number) => Float32Array.from({ length: 100 }, (_, i) => (i < nan ? NaN : 1));
     expect(() => imageForModel(img(91))).toThrow(mostlyNoValueMessage(91, 100));
     expect(imageForModel(img(90)).noValueVoxels).toBe(90);
+  });
+  it('Evaluate says over a comparison which cases had voxels with no value, each case once', () => {
+    const r = (caseId: string, noValueVoxels?: number) => ({ case: { caseId }, ...(noValueVoxels ? { noValueVoxels } : {}) });
+    expect(noValueCasesNote([r('a'), r('b')])).toBeNull();
+    expect(noValueCasesNote([r('a', 10), r('a', 10), r('b', 5), r('c')])).toBe('In 2 cases the image had voxels with no value (NaN): 15 voxels in all, treated as background.');
   });
   it('the volume z-score leaves the voxels that had no value out of its mean and spread', () => {
     // Values 2 and 4 had a value (mean 3, population sd 1); the two 0s were NaN.

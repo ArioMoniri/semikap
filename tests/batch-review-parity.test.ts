@@ -77,7 +77,7 @@ const { writeNifti1Uint8 } = await import('../src/lib/export/nifti');
 const { runModelPair, scoringPrediction } = await import('../src/lib/benchmark/batch-pair');
 const { alignToLabelSchema } = await import('../src/lib/benchmark/label-names');
 const { scoreSegmentation } = await import('../src/lib/metrics/score');
-const { noValueWarning } = await import('../src/lib/inference/non-finite');
+const { noValueCasesNote, noValueWarning } = await import('../src/lib/inference/non-finite');
 const { outsideBody } = await import('./fixtures/nan-background');
 
 class FakeWorker {
@@ -504,5 +504,7 @@ describe('the real chest CT with no value (NaN) outside the body (#218)', () => 
     const rec = out.records.find((r) => r.model.name === m.manifest.name);
     expect(differing(rec)).toBe(0);
     expect(rec!.noValueVoxels).toBe(n);
+    // Evaluate's summary of a comparison made from these records: the case counts once, not once per model.
+    expect(noValueCasesNote(out.records)).toBe(`In 1 case the image had voxels with no value (NaN): ${n.toLocaleString('en-US')} voxels in all, treated as background.`);
   }, 300_000);
 });
