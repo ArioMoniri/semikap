@@ -213,12 +213,26 @@ async function openSection(page: Page): Promise<Locator> {
   return openFromSummary(page);
 }
 
+/**
+ * Open a collapsible section and wait for it to finish opening. While it
+ * grows, what is below its top is clipped: Playwright scrolls the clipped box
+ * to reach a control there, the growing box scrolls back, and a click pressed
+ * on the control is released somewhere else and lost.
+ */
+async function openFully(page: Page, trigger: Locator) {
+  await trigger.click();
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  await page
+    .locator(`[id="${await trigger.getAttribute('aria-controls')}"]`)
+    .evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+}
+
 async function openFromSummary(page: Page): Promise<Locator> {
   await page
     .getByRole('tablist', { name: 'Comparison' })
     .getByRole('tab', { name: /^Subgroups/ })
     .click();
-  await page.getByRole('button', { name: 'More analysis' }).click();
+  await openFully(page, page.getByRole('button', { name: 'More analysis' }));
   const section = page.getByTestId('label-insights-comparison');
   await expect(section).toBeVisible();
   return section;
@@ -252,7 +266,7 @@ test("real CT volumes: one row per label, outliers named and ringed, a model's o
     `${BANDS.length} labels; ${least.band.name} is in ${least.present} of ${data.cases.length} cases; ${outlierCases.size} outlier case${outlierCases.size === 1 ? '' : 's'}`
   );
   await expect(section.getByRole('table', { name: 'Labels in this set' })).toHaveCount(0);
-  await section.getByRole('button', { name: /^Labels in this set/ }).click();
+  await openFully(page, section.getByRole('button', { name: /^Labels in this set/ }));
 
   // One row per label, two models on each case counted once (13 cases, not 26).
   const table = section.getByRole('table', { name: 'Labels in this set' });
@@ -370,7 +384,7 @@ test('more than 12 labels: the ranked pairs replace the grid', async ({ page }) 
   const data = seed(NARROW_BANDS);
   await store(page, data, NARROW_BANDS);
   const section = await openSection(page);
-  await section.getByRole('button', { name: /^Labels in this set/ }).click();
+  await openFully(page, section.getByRole('button', { name: /^Labels in this set/ }));
   await expect(
     section.getByRole('table', { name: 'Labels in this set' }).locator('tbody tr')
   ).toHaveCount(13);
@@ -416,7 +430,7 @@ test('the bundled example results: one row per label, with no volumes stored', a
   await expect(section.getByTestId('label-insights-summary')).toHaveText(
     '1 label; no volumes stored'
   );
-  await section.getByRole('button', { name: /^Labels in this set/ }).click();
+  await openFully(page, section.getByRole('button', { name: /^Labels in this set/ }));
   const rows = section.getByRole('table', { name: 'Labels in this set' }).locator('tbody tr');
   await expect(rows).toHaveCount(1);
   // Corrected convention: a case with no stored volume is left out of the count, so no "0 of 24".
@@ -454,7 +468,7 @@ test('results with no segmentation show the empty state', async ({ page }) => {
   await page.reload();
   const section = page.getByTestId('label-insights-analysis');
   await expect(section.getByTestId('label-insights-summary')).toHaveText('No segmentation results');
-  await section.getByRole('button', { name: /^Labels in this set/ }).click();
+  await openFully(page, section.getByRole('button', { name: /^Labels in this set/ }));
   await expect(section).toContainText(
     'These results have no segmentation scores. Label statistics need per-label volumes.'
   );
@@ -471,7 +485,7 @@ test('a label with no mL is drawn in voxels and says sizes may not compare', asy
       }
   await store(page, data, BANDS);
   const section = await openSection(page);
-  await section.getByRole('button', { name: /^Labels in this set/ }).click();
+  await openFully(page, section.getByRole('button', { name: /^Labels in this set/ }));
   const bone = [...data.ref.get(5)!.values()].map((v) => Math.round(v / ct.voxelMl));
   const median = q7(bone, 0.5);
   const row = section.getByRole('table', { name: 'Labels in this set' }).locator('tbody tr').nth(4);
@@ -492,13 +506,13 @@ test('Analysis first, then a comparison: two sections, each its own, only the on
   const analysis = page.getByTestId('label-insights-analysis');
   // Pooled over every result set: the reference of the 13 slabs.
   await expect(analysis.getByTestId('label-insights-summary')).toContainText(`${BANDS.length} labels;`);
-  await analysis.getByRole('button', { name: /^Labels in this set/ }).click();
+  await openFully(page, analysis.getByRole('button', { name: /^Labels in this set/ }));
   await expect(analysis).toContainText('pooled over every result set on this page (labels matched by name)');
   await page.goto('/#/evaluate');
   const section = await openSection(page);
   await expect(page.getByTestId('label-insights-comparison')).toHaveCount(1);
   await expect(section.getByTestId('label-insights-summary')).toContainText(`${BANDS.length} labels;`);
-  await section.getByRole('button', { name: /^Labels in this set/ }).click();
+  await openFully(page, section.getByRole('button', { name: /^Labels in this set/ }));
   await expect(section.getByRole('table', { name: 'Labels in this set' })).toBeVisible();
   await expect(section).not.toContainText('pooled over');
   // Only the comparison's section is visible; a hidden Analysis page, if still mounted, has no second visible copy.
@@ -510,7 +524,7 @@ test('the summary table says when it scrolls sideways, and the outliers column i
   const data = seed(BANDS);
   await store(page, data, BANDS);
   const section = await openSection(page);
-  await section.getByRole('button', { name: /^Labels in this set/ }).click();
+  await openFully(page, section.getByRole('button', { name: /^Labels in this set/ }));
   const region = section.getByRole('region', { name: 'Each label, table' });
   // At 768 px the table's box is narrower than the table: the hint says it scrolls.
   const wide = await region.evaluate((el) =>
@@ -539,6 +553,6 @@ test('Labels in this set opens on the first click, even when More analysis is st
   const data = seed(BANDS);
   await store(page, data, BANDS);
   const section = await openSection(page);
-  await section.getByRole('button', { name: /^Labels in this set/ }).click();
+  await openFully(page, section.getByRole('button', { name: /^Labels in this set/ }));
   await expect(section.getByRole('table', { name: 'Labels in this set' }).locator('tbody tr')).toHaveCount(BANDS.length);
 });

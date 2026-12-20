@@ -16,6 +16,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- The Labels in this set end-to-end tests no longer lose a click now and then on a busy machine: they
+  wait for More analysis (and the section itself) to finish opening before clicking inside it.
+
 - **Review at 125-150 % display scaling (#158).** With a model result on screen the image no longer
   shrinks to a strip: Details, and in the narrowest windows the side panel, open over the viewer
   instead of squeezing it, the viewer's segmentation panel keeps the width it opened at instead of
