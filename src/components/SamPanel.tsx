@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import * as Comlink from 'comlink';
 import { Sparkles, Download, Trash2, X as XIcon, Wand2, Check, Undo2, Redo2 } from 'lucide-react';
 import { useAppStore } from '../lib/state/store';
@@ -8,7 +8,7 @@ import { Section } from './ui/Panel';
 import { Button } from './ui/Button';
 import { Badge } from './ui/Badge';
 import { Progress } from './ui/Progress';
-import type { SamPrompt, SamMaskResult, SamSliceEmbedding, SamManifest } from '../lib/sam/types';
+import type { SamPrompt, SamManifest } from '../lib/sam/types';
 import type { SamBusy } from '../lib/state/store';
 import type { SamApi } from '../workers/sam.worker';
 import { ExternalLink } from './ExternalLink';
@@ -24,15 +24,7 @@ import { appendAudit } from '../lib/fs/audit';
 import { ohifBridge } from '../lib/ohif/instance';
 import { ensureStudyDisplayed } from '../lib/ohif/session';
 import type { OhifVolume, SegmentSpec } from '../lib/ohif/bridge-core';
-import {
-  extractPlane,
-  insertPlane,
-  neighbourPlanes,
-  planeSize,
-  promptsOnPlane,
-  type PlanePrompt,
-  type ViewPlane,
-} from '../lib/ohif/planes';
+import type { ViewPlane } from '../lib/ohif/planes';
 import { watchWorker } from '../lib/diagnostics/crash-log';
 import { useLabelSchemaStore } from '../lib/labels/store';
 import { annotationList, chosenLabelValue, orderedLabels, segmentLabel } from '../lib/labels/lists';
@@ -42,32 +34,14 @@ import {
   formatMegabytes,
   labelIndexForKey,
   nextStructureValue,
-  previewColor,
   propagationText,
   structureColor,
   structureName,
 } from '../lib/sam/annotate';
-import { KEEP_MODE, keptMask } from '../lib/sam/overwrite';
+import { SamAnnotateSession } from '../lib/sam/annotate-session';
 import { TimeLeftTracker } from '../lib/ui/time-left';
 
 const SAM_DOC_URL = 'https://github.com/ArioMoniri/semikap/blob/main/docs/SAM.md';
-
-/** The name of the one segmentation SAM annotate keeps its structures in, per series. */
-const WORKING_NAME = 'SAM annotation';
-
-/** Wait after the last change of a prompt in the viewer before the preview is worked out again. */
-const PREVIEW_DEBOUNCE_MS = 250;
-
-/** One plane of a volume (voxel order), or null when it is outside the volume. */
-function planeSlice(vol: OhifVolume, plane: ViewPlane) {
-  if (plane.index < 0 || plane.index >= vol.dims[plane.axis]) return null;
-  return { ...extractPlane(vol, plane), index: plane.index };
-}
-
-/** The plane an embedding / preview was computed on. */
-function planeOf(p: { axis: ViewPlane['orientation']; voxelAxis?: ViewPlane['axis'] }, index: number): ViewPlane {
-  return { axis: p.voxelAxis ?? 2, index, orientation: p.axis };
-}
 
 const PLANE_NAME: Record<ViewPlane['orientation'], string> = { axial: 'Axial', coronal: 'Coronal', sagittal: 'Sagittal' };
 
@@ -419,69 +393,51 @@ export function SamPanel() {
    * an encode, on unload and when the panel goes away.
    * ------------------------------------------------------------------ */
   const workerRef = useRef<{ worker: Worker; api: Comlink.Remote<SamApi> } | null>(null);
-  const samApi = useCallback(() => {
-    if (!workerRef.current) {
-      const worker = watchWorker(new Worker(new URL('../workers/sam.worker.ts', import.meta.url), { type: 'module' }), 'sam');
-      workerRef.current = { worker, api: Comlink.wrap<SamApi>(worker) };
-    }
-    return workerRef.current.api;
-  }, []);
-  const stopWorker = useCallback(() => {
-    workerRef.current?.worker.terminate();
-    workerRef.current = null;
-  }, []);
-
-  /** The encode or propagation running now, so Cancel can stop it. */
-  const runRef = useRef<Run | null>(null);
-  const [note, setNote] = useState<string | null>(null);
-
-  /* ------------------------- Live preview (#127) ------------------------- */
-  /** The prompts on the started plane, with the ids of their marks in the viewer. */
-  const [planePrompts, setPlanePrompts] = useState<PlanePrompt[]>([]);
-  /** The preview layer in the viewer (a scratch segmentation) and the plane it shows. */
-  const previewRef = useRef<{ id: string; axis: number; index: number } | null>(null);
-  /** Prompts the preview on show was made from, so an unchanged set is not decoded again. */
-  const decodedKey = useRef<string | null>(null);
-  const decoding = useRef(false);
-  const decodeAgain = useRef(false);
-  const [updating, setUpdating] = useState(false);
 
   /* -------------------- The working segmentation (#153) ------------------- */
-  const workingRef = useRef<{ id: string; displaySetInstanceUID: string; listId: string | null } | null>(null);
-  /** Segments of the working segmentation, as the viewer lists them now. */
-  const [structures, setStructures] = useState<{ index: number; label: string }[]>([]);
   /** Without a label list: the structure Keep writes into, or 'new' for the next one. */
   const [chosenStructure, setChosenStructure] = useState<number | 'new'>('new');
   /** Without a label list: the name the next new structure takes. */
   const [newName, setNewName] = useState('');
-  /** The last mask kept, so Propagate can start from it after Keep. */
-  const [lastKept, setLastKept] = useState<KeptMask | null>(null);
-  const [kept, setKept] = useState(false);
   /** Read aloud when the label changes (keys 1 to 9). */
   const [announcement, setAnnouncement] = useState('');
 
-  const readStructures = useCallback(() => {
-    const w = workingRef.current;
-    const seg = w ? ohifBridge.listSegmentations().find((s) => s.segmentationId === w.id) : undefined;
-    if (w && !seg) workingRef.current = null;
-    setStructures(seg ? seg.segments : []);
-  }, []);
+  /** What the panel asks of the viewer and the worker (lib/sam/annotate-session.ts), read as it is when asked. */
+  const live = useRef({ target: null as SegmentSpec | null, usedColors: [] as string[], labelListId: null as string | null, pushError });
+  const [session] = useState(
+    () =>
+      new SamAnnotateSession({
+        bridge: ohifBridge,
+        api: () => {
+          if (!workerRef.current) {
+            const worker = watchWorker(new Worker(new URL('../workers/sam.worker.ts', import.meta.url), { type: 'module' }), 'sam');
+            workerRef.current = { worker, api: Comlink.wrap<SamApi>(worker) };
+          }
+          return workerRef.current.api;
+        },
+        stopWorker: () => {
+          workerRef.current?.worker.terminate();
+          workerRef.current = null;
+        },
+        loadVolume,
+        pushError: (m, d) => live.current.pushError(m, d),
+        audit: (message) => void appendAudit({ kind: 'export', message }),
+        target: () => live.current.target!,
+        usedColors: () => live.current.usedColors,
+        labelListId: () => live.current.labelListId,
+      })
+  );
+  const { updating, lastKept, kept, note, structures } = useSyncExternalStore(session.subscribe, session.getState);
+
   useEffect(() => {
-    readStructures();
-    if (!sam.modelLoaded) return;
-    return ohifBridge.subscribe((e) => {
-      if (e.type === 'segmentations-changed') readStructures();
-    });
-  }, [sam.modelLoaded, readStructures]);
-  // Another label list chosen in Segment: its values mean other labels, so a new working segmentation.
-  useEffect(() => {
-    if (workingRef.current && workingRef.current.listId !== (labelList?.id ?? null)) {
-      workingRef.current = null;
-      setStructures([]);
-      setLastKept(null);
-      setKept(false);
+    if (!sam.modelLoaded) {
+      session.readStructures();
+      return;
     }
-  }, [labelList?.id]);
+    return session.watchStructures();
+  }, [sam.modelLoaded, session]);
+  // Another label list chosen in Segment: its values mean other labels, so a new working segmentation.
+  useEffect(() => session.labelListChanged(labelList?.id ?? null), [labelList?.id, session]);
 
   const nextValue = nextStructureValue(structures);
   /** The segment Keep writes into: the chosen label of the list, or the chosen (or next) structure. */
@@ -500,505 +456,27 @@ export function SamPanel() {
     const list = labelList ? orderedLabels(labelList).map((l) => l.color) : structures.map((s) => structureColor(s.index));
     return [target.color ?? '', ...list];
   }, [labelList, structures, target.color]);
-  const usedColorsRef = useRef(usedColors);
-  usedColorsRef.current = usedColors;
-
-  const dropPreview = useCallback(() => {
-    const cur = previewRef.current;
-    previewRef.current = null;
-    decodedKey.current = null;
-    if (!cur) return;
-    try {
-      ohifBridge.removeSegmentation(cur.id);
-    } catch {
-      /* the viewer restarted: the layer went with it */
-    }
-  }, []);
-
-  /** Draw `mask` on `plane` as the preview layer: the same layer while the plane is the same. */
-  const showPreview = useCallback(async (vol: OhifVolume, plane: ViewPlane, mask: Uint8Array) => {
-    const cur = previewRef.current;
-    if (cur && cur.axis === plane.axis && cur.index === plane.index) {
-      try {
-        await ohifBridge.writePlaneIntoSegmentation({ segmentationId: cur.id, segmentValue: 1, plane, mask, mode: 'replace' });
-        return;
-      } catch {
-        /* removed in the viewer: drawn again below */
-      }
-    }
-    dropPreview();
-    const full = new Uint8Array(vol.dims[0] * vol.dims[1] * vol.dims[2]);
-    insertPlane(full, vol.dims, plane, mask);
-    const id = await ohifBridge.writeLabelmap({
-      labels: full,
-      dims: vol.dims,
-      name: 'Preview',
-      segments: [{ index: 1, label: 'Preview', color: previewColor(usedColorsRef.current) }],
-      scratch: true,
-      displaySetInstanceUID: vol.displaySetInstanceUID,
-    });
-    previewRef.current = { id, axis: plane.axis, index: plane.index };
-  }, [dropPreview]);
-
-  const updatePreview = useCallback(async () => {
-    const s = useAppStore.getState().sam;
-    const emb = s.embedding;
-    if (!emb || !s.manifest || !s.decoderBytes) return;
-    const plane = planeOf(emb, emb.index);
-    let vol: OhifVolume;
-    let on: PlanePrompt[];
-    try {
-      vol = await loadVolume();
-      on = promptsOnPlane(await ohifBridge.listPrompts(vol.displaySetInstanceUID), plane);
-    } catch {
-      return; // the viewer is restarting; the next change reads again
-    }
-    if (useAppStore.getState().sam.embedding !== emb) return;
-    setPlanePrompts(on);
-    setSam({ prompts: on.map((p) => p.prompt) });
-    // A box prompt is a prompt, not a measurement: no statistics over the image (F-36).
-    const boxes = on.filter((p) => p.kind === 'box').map((p) => p.uid);
-    if (boxes.length) ohifBridge.hideAnnotationText(boxes);
-    const key = JSON.stringify(on.map((p) => p.prompt));
-    if (key === decodedKey.current) return;
-    if (on.length === 0) {
-      dropPreview();
-      decodedKey.current = key;
-      setSam({ preview: null });
-      return;
-    }
-    const slice = planeSlice(vol, plane);
-    if (!slice) return;
-    try {
-      const res = (await samApi().decode({
-        kind: 'decode',
-        manifest: s.manifest,
-        decoderBytes: s.decoderBytes,
-        ...(s.decoderExternalData ? { decoderExternalData: s.decoderExternalData } : {}),
-        embedding: emb.bytes,
-        prompts: on.map((p) => p.prompt),
-        width: slice.width,
-        height: slice.height,
-      })) as SamMaskResult;
-      // Started again on another slice in the meantime: this mask is for the old one.
-      if (useAppStore.getState().sam.embedding !== emb) return;
-      await showPreview(vol, plane, res.mask);
-      decodedKey.current = key;
-      setSam({
-        preview: {
-          mask: res.mask,
-          width: res.width,
-          height: res.height,
-          score: res.score,
-          sliceIndex: slice.index,
-          voxelAxis: plane.axis,
-          orientation: plane.orientation,
-        },
-      });
-    } catch (e) {
-      const err = e as Error;
-      pushError(`SAM decode failed: ${err.message}`, err.stack ? { stack: err.stack } : undefined);
-    }
-  }, [loadVolume, samApi, setSam, pushError, dropPreview, showPreview]);
-
-  /**
-   * Read the prompts on the started plane from the viewer and, when they
-   * changed, decode them and draw the preview. Runs on every
-   * `measurements-changed` (debounced); a change during a decode runs once
-   * more after it.
-   */
-  const refreshPreview = useCallback(async () => {
-    if (decoding.current) {
-      decodeAgain.current = true;
-      return;
-    }
-    // Until the preview matches the prompts again, Keep waits (it would keep an older mask).
-    setUpdating(true);
-    decoding.current = true;
-    try {
-      await updatePreview();
-    } finally {
-      decoding.current = false;
-      if (decodeAgain.current) {
-        decodeAgain.current = false;
-        void refreshRef.current();
-      } else setUpdating(false);
-    }
-  }, [updatePreview]);
-  const refreshRef = useRef(refreshPreview);
-  refreshRef.current = refreshPreview;
-
+  live.current = { target, usedColors, labelListId: labelList?.id ?? null, pushError };
 
   // Once a slice is started: every change of a mark in the viewer updates the preview.
-  useEffect(() => {
-    if (!sam.embedding) return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const off = ohifBridge.subscribe((e) => {
-      if (e.type !== 'measurements-changed') return;
-      setUpdating(true);
-      clearTimeout(timer);
-      timer = setTimeout(() => void refreshRef.current(), PREVIEW_DEBOUNCE_MS);
-    });
-    void refreshRef.current();
-    return () => {
-      clearTimeout(timer);
-      off();
-    };
-  }, [sam.embedding]);
-
+  useEffect(() => (sam.embedding ? session.watchPrompts() : undefined), [sam.embedding, session]);
   // The preview layer and the worker go with the panel.
-  useEffect(
-    () => () => {
-      dropPreview();
-      stopWorker();
-    },
-    [dropPreview, stopWorker]
-  );
+  useEffect(() => () => session.dispose(), [session]);
 
-  const handleStart = useCallback(async () => {
-    if (!sam.modelLoaded || !sam.manifest || !sam.encoderBytes) return;
-    let slice: ReturnType<typeof planeSlice> = null;
-    let plane: ViewPlane;
-    try {
-      const vol = await loadVolume();
-      plane = await ohifBridge.getViewPlane(vol.displaySetInstanceUID);
-      slice = planeSlice(vol, plane);
-    } catch (e) {
-      pushError(`SAM: ${(e as Error).message}`);
-      return;
-    }
-    if (!slice) {
-      pushError('No slice is displayed in the viewer.');
-      return;
-    }
-    dropPreview();
-    setPlanePrompts([]);
-    setNote(null);
-    const run = newRun();
-    runRef.current = run;
-    setSam({
-      embedding: null,
-      preview: null,
-      prompts: [],
-      busy: { stage: 'encoding', label: `Encoding ${plane.orientation} slice ${slice.index + 1}…`, startedAt: Date.now() },
-    });
-    try {
-      const res = await Promise.race([
-        samApi().encode({
-          kind: 'encode',
-          manifest: sam.manifest,
-          encoderBytes: sam.encoderBytes,
-          ...(sam.encoderExternalData ? { encoderExternalData: sam.encoderExternalData } : {}),
-          // Raw values: the worker windows CT, MR and PET itself (1st to 99th percentile).
-          pixels: slice.pixels,
-          inputMode: 'gray',
-          width: slice.width,
-          height: slice.height,
-        }) as Promise<SamSliceEmbedding>,
-        run.stopped,
-      ]);
-      if (res === STOPPED) {
-        setNote('Stopped. Nothing was encoded.');
-        return;
-      }
-      setSam({ embedding: { axis: plane.orientation, voxelAxis: plane.axis, index: slice.index, bytes: res.embedding }, busy: null });
-      void appendAudit({ kind: 'export', message: `SAM encode: ${plane.orientation} slice in ${res.encodeMs.toFixed(0)}ms` });
-    } catch (e) {
-      const err = e as Error;
-      pushError(`SAM encode failed: ${err.message}`, err.stack ? { stack: err.stack } : undefined);
-    } finally {
-      if (runRef.current === run) runRef.current = null;
-      if (useAppStore.getState().sam.busy?.stage === 'encoding') setSam({ busy: null });
-    }
-  }, [sam, setSam, pushError, loadVolume, samApi, dropPreview]);
-
-  /** The working segmentation of the series (one for all structures), made on the first Keep. */
-  const ensureWorking = useCallback(async (vol: OhifVolume, spec: SegmentSpec): Promise<string> => {
-    const w = workingRef.current;
-    const listId = labelList?.id ?? null;
-    if (w && w.displaySetInstanceUID === vol.displaySetInstanceUID && w.listId === listId && ohifBridge.listSegmentations().some((s) => s.segmentationId === w.id)) {
-      return w.id;
-    }
-    const id = await ohifBridge.writeLabelmap({
-      labels: new Uint8Array(vol.dims[0] * vol.dims[1] * vol.dims[2]),
-      dims: vol.dims,
-      name: WORKING_NAME,
-      segments: [spec],
-      ...(sam.manifest ? { algorithm: { name: sam.manifest.name, version: sam.manifest.version, type: 'SEMIAUTOMATIC' as const } } : {}),
-      displaySetInstanceUID: vol.displaySetInstanceUID,
-    });
-    workingRef.current = { id, displaySetInstanceUID: vol.displaySetInstanceUID, listId };
-    return id;
-  }, [labelList?.id, sam.manifest]);
-
-  /**
-   * Write masks into the target label of the working segmentation, as one
-   * step of the viewer's undo history. Voxels of another label are left as
-   * they are (overwrite.ts); returns how many were.
-   */
-  const keepPlanes = useCallback(async (vol: OhifVolume, spec: SegmentSpec, planes: { plane: ViewPlane; mask: Uint8Array }[]) => {
-    const id = await ensureWorking(vol, spec);
-    let skipped = 0;
-    const masks = planes.map(({ plane, mask }) => {
-      const current = ohifBridge.readSegmentationPlane({ segmentationId: id, plane });
-      const k = keptMask(current, mask, spec.index);
-      skipped += k.skipped;
-      return { plane, mask: k.mask };
-    });
-    await ohifBridge.writePlanesIntoSegmentation({
-      segmentationId: id,
-      segmentValue: spec.index,
-      planes: masks,
-      mode: KEEP_MODE,
-      segment: spec,
-      origin: 'semiautomatic',
-      ...(sam.manifest ? { algorithm: { name: sam.manifest.name, version: sam.manifest.version } } : {}),
-    });
-    readStructures();
-    return skipped;
-  }, [ensureWorking, readStructures, sam.manifest]);
-
-  const handleKeep = useCallback(async () => {
-    const p = useAppStore.getState().sam.preview;
-    if (!p) return;
-    let vol: OhifVolume;
-    try {
-      vol = await loadVolume();
-    } catch (e) {
-      pushError(`SAM: ${(e as Error).message}`);
-      return;
-    }
-    const plane = planeOf({ axis: p.orientation ?? 'axial', voxelAxis: p.voxelAxis ?? 2 }, p.sliceIndex);
-    const { width: W, height: H } = planeSize(vol.dims, plane.axis);
-    if (p.width !== W || p.height !== H) {
-      pushError(`The preview (${p.width}×${p.height}) does not match the slice (${W}×${H}). Start on the slice again.`);
-      return;
-    }
-    const spec = target;
-    // The prompts are used up: their marks leave the viewer first, so undo takes back the mask before them.
-    ohifBridge.removeAnnotations(planePrompts.map((x) => x.uid));
-    let skipped: number;
-    try {
-      skipped = await keepPlanes(vol, spec, [{ plane, mask: p.mask }]);
-    } catch (e) {
-      pushError(`SAM: ${(e as Error).message}`);
-      return;
-    }
-    dropPreview();
-    setPlanePrompts([]);
-    setSam({ preview: null, prompts: [] });
-    setLastKept({ plane, mask: p.mask, width: p.width, height: p.height, spec });
-    setKept(true);
-    if (!labelList) {
+  /** After a Keep without a label list: the structure just made stays chosen, for the next slice. */
+  const keptInto = useCallback(
+    (spec: SegmentSpec | null) => {
+      if (!spec || labelList) return;
       setChosenStructure(spec.index);
       setNewName('');
-    }
-    setNote(
-      `Kept in ${spec.label} on ${plane.orientation} slice ${plane.index + 1}.` +
-        (skipped ? ` ${skipped} voxels of another label were left as they are.` : '')
-    );
-    void appendAudit({ kind: 'export', message: 'SAM mask kept in the working segmentation' });
-  }, [loadVolume, pushError, target, planePrompts, keepPlanes, dropPreview, setSam, labelList]);
-
-  const handleDiscard = useCallback(() => {
-    dropPreview();
-    // The same prompts would draw it again: Discard leaves them for an edit, and waits for one.
-    decodedKey.current = JSON.stringify(planePrompts.map((p) => p.prompt));
-    setSam({ preview: null });
-  }, [dropPreview, planePrompts, setSam]);
-
-  /** Clear: the prompts leave the viewer too, not only this list (F-09). */
-  const handleClear = useCallback(() => {
-    ohifBridge.removeAnnotations(planePrompts.map((p) => p.uid));
-    setPlanePrompts([]);
-    dropPreview();
-    setSam({ prompts: [], preview: null });
-  }, [planePrompts, dropPreview, setSam]);
-
-  const handleRemovePrompt = useCallback(
-    (i: number) => {
-      const p = planePrompts[i];
-      if (p) ohifBridge.removeAnnotations([p.uid]);
     },
-    [planePrompts]
+    [labelList]
   );
-
-  const handleUndo = useCallback(() => {
-    if (!ohifBridge.undo()) setNote('Nothing to undo.');
-    else {
-      setLastKept(null);
-      setNote(null);
-    }
-  }, []);
-  const handleRedo = useCallback(() => {
-    if (!ohifBridge.redo()) setNote('Nothing to redo.');
-    else setNote(null);
-  }, []);
-
-  /**
-   * Carry a mask to the neighbouring slices of its plane: each slice is
-   * encoded and decoded with the previous slice's mask outline as a box
-   * prompt, and stops in a direction once the mask is empty. Starts from
-   * the preview (kept with it) or from the last mask kept. Shows slices done
-   * of the total and the time left; Cancel stops after the slice under way
-   * and keeps what is done. Written into the same label, as one undo step.
-   */
-  const handlePropagate = useCallback(
-    async (radius: number) => {
-      const s = useAppStore.getState().sam;
-      if (!s.modelLoaded || !s.manifest || !s.encoderBytes || !s.decoderBytes) {
-        pushError('Load a SAM model first.');
-        return;
-      }
-      const fromPreview = s.preview
-        ? {
-            plane: planeOf({ axis: s.preview.orientation ?? 'axial', voxelAxis: s.preview.voxelAxis ?? 2 }, s.preview.sliceIndex),
-            mask: s.preview.mask,
-            width: s.preview.width,
-            height: s.preview.height,
-            spec: target,
-          }
-        : null;
-      const start = fromPreview ?? lastKept;
-      if (!start) {
-        pushError('Keep a mask first.');
-        return;
-      }
-      let vol: OhifVolume;
-      try {
-        vol = await loadVolume();
-      } catch (e) {
-        pushError(`SAM: ${(e as Error).message}`);
-        return;
-      }
-      const initialBox = bboxOfMask(start.mask, start.width, start.height);
-      if (!initialBox) {
-        pushError('The mask is empty: nothing to carry to the next slices.');
-        return;
-      }
-      if (fromPreview) {
-        ohifBridge.removeAnnotations(planePrompts.map((x) => x.uid));
-        dropPreview();
-        setPlanePrompts([]);
-        setSam({ preview: null, prompts: [] });
-      }
-      const order = neighbourPlanes(vol.dims, start.plane, radius);
-      const planes: { plane: ViewPlane; mask: Uint8Array }[] = fromPreview ? [{ plane: start.plane, mask: start.mask }] : [];
-      const run = newRun();
-      runRef.current = run;
-      const startedAt = Date.now();
-      const label = 'Carrying the mask to the next slices';
-      setNote(null);
-      setSam({ busy: { stage: 'encoding', label, done: 0, total: order.length, startedAt } });
-      // Each direction goes on from its own last mask, and stops at its own end.
-      const boxes = new Map<number, Box | null>([
-        [1, initialBox],
-        [-1, initialBox],
-      ]);
-      let done = 0;
-      let failed: string | null = null;
-      try {
-        const api = samApi();
-        for (const z of order) {
-          if (run.cancelled) break;
-          const dir = z > start.plane.index ? 1 : -1;
-          const box = boxes.get(dir);
-          if (box) {
-            const slice = planeSlice(vol, { ...start.plane, index: z });
-            if (slice) {
-              const enc = await api.encode({
-                kind: 'encode',
-                manifest: s.manifest,
-                encoderBytes: s.encoderBytes,
-                ...(s.encoderExternalData ? { encoderExternalData: s.encoderExternalData } : {}),
-                pixels: slice.pixels,
-                inputMode: 'gray',
-                width: slice.width,
-                height: slice.height,
-              });
-              const dec = await api.decode({
-                kind: 'decode',
-                manifest: s.manifest,
-                decoderBytes: s.decoderBytes,
-                ...(s.decoderExternalData ? { decoderExternalData: s.decoderExternalData } : {}),
-                embedding: enc.embedding,
-                prompts: [{ kind: 'box', xyxy: [box.x0, box.y0, box.x1, box.y1] }],
-                width: slice.width,
-                height: slice.height,
-              });
-              const next = bboxOfMask(dec.mask, dec.width, dec.height);
-              boxes.set(dir, next);
-              if (next) planes.push({ plane: { ...start.plane, index: z }, mask: dec.mask });
-            }
-          }
-          done++;
-          setSam({ busy: { stage: 'encoding', label, done, total: order.length, startedAt } });
-        }
-      } catch (e) {
-        failed = (e as Error).message;
-      } finally {
-        if (runRef.current === run) runRef.current = null;
-      }
-      let skipped = 0;
-      try {
-        if (planes.length) skipped = await keepPlanes(vol, start.spec, planes);
-      } catch (e) {
-        failed = failed ?? (e as Error).message;
-      }
-      setSam({ busy: null });
-      if (fromPreview) {
-        setLastKept(start);
-        setKept(true);
-        if (!labelList) setChosenStructure(start.spec.index);
-      }
-      if (planes.length) setKept(true);
-      const what = `${planes.length} ${planes.length === 1 ? 'slice' : 'slices'} kept in ${start.spec.label}`;
-      const extra = skipped ? ` ${skipped} voxels of another label were left as they are.` : '';
-      if (failed) pushError(`Carrying the mask stopped: ${failed}`);
-      setNote(
-        run.cancelled
-          ? `Stopped after ${done} of ${order.length} slices. ${what}.${extra}`
-          : `${what} (${done} of ${order.length} slices looked at).${extra}`
-      );
-      void appendAudit({ kind: 'export', message: `SAM mask carried to ${planes.length} slices` });
-    },
-    [target, lastKept, loadVolume, pushError, planePrompts, dropPreview, setSam, samApi, keepPlanes, labelList]
-  );
-
-  const handleCancel = useCallback(() => {
-    const run = runRef.current;
-    if (!run) return;
-    run.cancel();
-    // An encode is one long call into the worker: stop the worker. A propagation stops after its slice.
-    const busy = useAppStore.getState().sam.busy;
-    if (busy?.stage === 'encoding' && busy.total === undefined) {
-      stopWorker();
-      setSam({ busy: null });
-    }
-  }, [stopWorker, setSam]);
-
-  const handleForget = useCallback(() => {
-    runRef.current?.cancel();
-    dropPreview();
-    stopWorker();
-    setPlanePrompts([]);
-    setLastKept(null);
-    setKept(false);
-    setNote(null);
-    setSam({
-      modelLoaded: false,
-      modelName: null,
-      manifest: null,
-      encoderBytes: null,
-      decoderBytes: null,
-      encoderExternalData: null,
-      decoderExternalData: null,
-      embedding: null,
-      preview: null,
-      prompts: [],
-      busy: null,
-    });
-  }, [setSam, dropPreview, stopWorker]);
+  const handleStart = useCallback(() => void session.start(), [session]);
+  const handleKeep = useCallback(async () => keptInto(await session.keep()), [session, keptInto]);
+  const handlePropagate = useCallback(async (radius: number) => keptInto(await session.propagate(radius)), [session, keptInto]);
+  const handleUndo = useCallback(() => session.undo(), [session]);
+  const handleRedo = useCallback(() => session.redo(), [session]);
 
   /** The labels keys 1 to 9 choose: the list's, or the structures made so far. */
   const choices = useMemo(
@@ -1061,7 +539,7 @@ export function SamPanel() {
             finish in under 100 ms, so BusyView only shows after 150 ms and
             then stays at least 400 ms.
           */}
-          <ThrottledSamBusyView busy={sam.busy} onCancel={handleCancel} />
+          <ThrottledSamBusyView busy={sam.busy} onCancel={() => session.cancel()} />
 
           {!sam.modelLoaded && !sam.busy && (
             <>
@@ -1109,13 +587,13 @@ export function SamPanel() {
           {sam.modelLoaded && !sam.busy && (
             <ReadyView
               modelName={sam.modelName}
-              forget={handleForget}
+              forget={() => session.forget()}
               volumeLoaded={volumeLoaded}
               started={sam.embedding ? { plane: PLANE_NAME[sam.embedding.axis], index: sam.embedding.index } : null}
               onStart={handleStart}
               prompts={sam.prompts}
-              onRemovePrompt={handleRemovePrompt}
-              onClear={handleClear}
+              onRemovePrompt={(i) => session.removePrompt(i)}
+              onClear={() => session.clear()}
               labels={labelList ? orderedLabels(labelList) : null}
               labelValue={labelValue}
               structures={structures}
@@ -1123,17 +601,14 @@ export function SamPanel() {
               nextStructure={structureName(nextValue)}
               newName={newName}
               setNewName={setNewName}
-              onRename={(index, name) => {
-                const w = workingRef.current;
-                if (w && ohifBridge.renameSegment(w.id, index, name)) readStructures();
-              }}
+              onRename={(index, name) => session.rename(index, name)}
               onChoose={chooseValue}
               target={target}
               hasPreview={!!sam.preview}
               previewScore={sam.preview?.score ?? null}
               updating={updating}
               onKeep={handleKeep}
-              onDiscard={handleDiscard}
+              onDiscard={() => session.discard()}
               canPropagate={!!sam.preview || !!lastKept}
               onPropagate={handlePropagate}
               kept={kept}
@@ -1159,39 +634,6 @@ export function SamPanel() {
       </Section>
     </>
   );
-}
-
-/** A mask kept on a plane, and the segment it went into. */
-interface KeptMask {
-  plane: ViewPlane;
-  mask: Uint8Array;
-  width: number;
-  height: number;
-  spec: SegmentSpec;
-}
-
-type Box = { x0: number; y0: number; x1: number; y1: number };
-
-const STOPPED = Symbol('stopped');
-
-/** A long run Cancel can stop: `stopped` settles at once on cancel, `cancelled` is read between steps. */
-interface Run {
-  cancelled: boolean;
-  stopped: Promise<typeof STOPPED>;
-  cancel(): void;
-}
-
-function newRun(): Run {
-  let settle: (v: typeof STOPPED) => void = () => undefined;
-  const run: Run = {
-    cancelled: false,
-    stopped: new Promise((r) => (settle = r)),
-    cancel() {
-      run.cancelled = true;
-      settle(STOPPED);
-    },
-  };
-  return run;
 }
 
 /**
@@ -1601,26 +1043,6 @@ export function PropagateControls({ onPropagate, disabledReason }: { onPropagate
       {disabledReason && <div className="text-caption text-subtle">{disabledReason}</div>}
     </div>
   );
-}
-
-function bboxOfMask(mask: Uint8Array, width: number, height: number): Box | null {
-  let minX = width;
-  let minY = height;
-  let maxX = -1;
-  let maxY = -1;
-  for (let y = 0; y < height; y++) {
-    const row = y * width;
-    for (let x = 0; x < width; x++) {
-      if (mask[row + x] !== 0) {
-        if (x < minX) minX = x;
-        if (x > maxX) maxX = x;
-        if (y < minY) minY = y;
-        if (y > maxY) maxY = y;
-      }
-    }
-  }
-  if (maxX < 0) return null;
-  return { x0: minX, y0: minY, x1: maxX, y1: maxY };
 }
 
 function summarisePrompt(p: SamPrompt): string {
