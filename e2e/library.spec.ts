@@ -125,10 +125,13 @@ test.describe('with no third-party hosts', () => {
 
     // Library, filtered to foundation models (Home's "Try a foundation model").
     await page.goto('/#/library/models?kind=foundation');
-    await expect(library(page).getByRole('button', { name: /^Encoders/, pressed: true })).toBeVisible();
+    await expect(page).toHaveURL(/#\/library\/models\?kind=foundation$/);
+    // An empty Library shows no filter (only while it reads the models did it, briefly):
+    // the filter is checked once the models are there.
     await library(page).getByRole('button', { name: 'Add the example models' }).click();
     const toy = library(page).getByTestId('library-row').filter({ hasText: 'Toy encoder A (toy demo)' });
     await expect(toy).toHaveCount(1);
+    await expect(library(page).getByRole('button', { name: /^Encoders/, pressed: true })).toBeVisible();
     // The filter keeps task models out of the list.
     await expect(library(page).getByTestId('library-row').filter({ hasText: 'Threshold' })).toHaveCount(0);
     await toy.getByRole('button', { name: 'Toy encoder A (toy demo)' }).click();
