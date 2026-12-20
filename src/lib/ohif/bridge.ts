@@ -2331,15 +2331,9 @@ export class OhifBridge {
         }
       });
     }
-    // A DICOM-SEG or RTSTRUCT of the study: how it looks when it is added, and
-    // again when it has finished loading, is how it came (saved work).
-    const addedSeg = svc.EVENTS?.SEGMENTATION_ADDED;
-    if (addedSeg) {
-      svc.subscribe(addedSeg, (p) => {
-        const id = idOf(p);
-        if (id) this.noteAsLoaded(id);
-      });
-    }
+    // A DICOM-SEG or RTSTRUCT of the study: how it looks when it has finished
+    // loading is how it came (saved work). One that loaded before this was
+    // listening was noted above.
     const loaded = svc.EVENTS?.SEGMENTATION_LOADING_COMPLETE;
     if (loaded) {
       svc.subscribe(loaded, (p) => {
