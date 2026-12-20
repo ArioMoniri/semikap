@@ -21,6 +21,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - A workspace whose code cannot be loaded (an out-of-date tab) says so in its own area, with Reload; the other workspaces and an open study stay. A workspace that takes a moment to load says "Loading …" (#160).
 - With the browser's Data Saver on, Settings › Storage says when the viewer is saved for offline use: with Make available offline, or the first time Review is opened online (#160).
 - The bundled server answers a malformed address with 400 instead of stopping (#163).
+- A NIfTI file whose header does not say how it is oriented now opens the way nibabel and most tools show it (left and right as in the old Analyze format, centred), and the study says "This file does not say how it is oriented. Left and right may be swapped." in the top bar and the side panels. The note is also written into the converted DICOM series, the NIfTI mask and the DICOM-SEG saved from it (#176).
+- Files tilted more than 40 degrees from the patient axes are stored in the same slice layout nibabel picks (`io_orientation`); positions were already exact (#176).
+- Opening a NIfTI or NRRD file converts it in the background: the page stays responsive, the top bar shows the slice being converted, and opening another study stops the conversion (#164).
 - The Labels in this set end-to-end tests no longer lose a click now and then on a busy machine: they
   wait for More analysis (and the section itself) to finish opening before clicking inside it.
 
