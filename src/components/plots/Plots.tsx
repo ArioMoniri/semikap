@@ -10,6 +10,7 @@
  */
 import type { ReactNode } from 'react';
 import { cn } from '../../lib/ui/cn';
+import { maxOf, minOf } from '../../lib/stats/extent';
 
 interface Pt {
   x: number;
@@ -300,6 +301,31 @@ export function ConfusionMatrix({ tp, fp, fn, tn }: { tp: number; fp: number; fn
   );
 }
 
+/** Above this many points a scatter draws one path per colour instead of one element per point (#184). */
+export const SCATTER_DOT_LIMIT = 2000;
+
+/**
+ * Every point of a large scatter, as one path per colour. Points that land on the
+ * same half pixel are drawn once: they would cover each other anyway, so the
+ * picture is the same and the page stays quick with tens of thousands of records.
+ */
+function scatterLayers(points: Pt[], sx: (x: number) => number, sy: (y: number) => number): { color: SeriesColor; d: string }[] {
+  const byColor = new Map<SeriesColor, { seen: Set<string>; parts: string[] }>();
+  for (const p of points) {
+    const color = p.color ?? 1;
+    let layer = byColor.get(color);
+    if (!layer) byColor.set(color, (layer = { seen: new Set(), parts: [] }));
+    const x = Math.round(sx(p.x) * 2) / 2;
+    const y = Math.round(sy(p.y) * 2) / 2;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+    const key = `${x},${y}`;
+    if (layer.seen.has(key)) continue;
+    layer.seen.add(key);
+    layer.parts.push(`M${x - 2.5},${y}a2.5,2.5 0 1,0 5,0a2.5,2.5 0 1,0 -5,0`);
+  }
+  return [...byColor].map(([color, l]) => ({ color, d: l.parts.join('') }));
+}
+
 /** Scatter with optional horizontal reference lines (Bland-Altman bias/LoA). */
 export function Scatter({
   points,
@@ -321,10 +347,10 @@ export function Scatter({
 }) {
   const xs = points.map((p) => p.x);
   const ys = points.map((p) => p.y).concat(refLines.map((r) => r.y));
-  const xMin = Math.min(...xs, 0);
-  const xMax = Math.max(...xs, 1);
-  const yMin = Math.min(...ys, 0);
-  const yMax = Math.max(...ys, 0);
+  const xMin = Math.min(minOf(xs), 0);
+  const xMax = Math.max(maxOf(xs), 1);
+  const yMin = Math.min(minOf(ys), 0);
+  const yMax = Math.max(maxOf(ys), 0);
   const xT = niceTicks(xMin, xMax);
   const yT = niceTicks(yMin, yMax);
   const [ax0, ax1] = [Math.min(xMin, xT[0]!), Math.max(xMax, xT[xT.length - 1]!)];
@@ -348,9 +374,13 @@ export function Scatter({
             style={{ stroke: colorVar(r.color) }}
           />
         ))}
-        {points.map((p, i) => (
-          <circle key={i} cx={sx(p.x)} cy={sy(p.y)} r={2.5} opacity={0.75} style={{ fill: colorVar(p.color ?? 1) }} />
-        ))}
+        {points.length <= SCATTER_DOT_LIMIT
+          ? points.map((p, i) => (
+              <circle key={i} cx={sx(p.x)} cy={sy(p.y)} r={2.5} opacity={0.75} style={{ fill: colorVar(p.color ?? 1) }} />
+            ))
+          : scatterLayers(points, sx, sy).map((l) => (
+              <path key={String(l.color)} data-testid="scatter-dots" d={l.d} fillOpacity={0.75} style={{ fill: colorVar(l.color) }} />
+            ))}
       </ChartSvg>
       {labelled.length + groups.length > 0 && (
         <Legend
@@ -366,7 +396,7 @@ export function Scatter({
 
 /** Horizontal bar chart (the runtime histogram). */
 export function BarChart({ bars, width = 360 }: { bars: { label: string; value: number }[]; width?: number }) {
-  const max = Math.max(...bars.map((b) => b.value), 1);
+  const max = Math.max(maxOf(bars.map((b) => b.value)), 1);
   return (
     <div className="w-full space-y-1" style={{ maxWidth: width }}>
       {bars.map((b) => (
@@ -391,8 +421,8 @@ export function ForestPlot({
   size?: number;
 }) {
   const all = rows.flatMap((r) => [r.low, r.high, r.value]).filter((v) => Number.isFinite(v));
-  const lo = Math.min(...all, 0);
-  const hi = Math.max(...all, 1);
+  const lo = Math.min(minOf(all), 0);
+  const hi = Math.max(maxOf(all), 1);
   const sx = (x: number) => 4 + ((x - lo) / (hi - lo || 1)) * (size - 8);
   return (
     <div className="space-y-1">

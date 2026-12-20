@@ -16,6 +16,7 @@
  * something. Pure.
  */
 import { confusionCounts } from '../metrics/segmentation';
+import { maxOf, minOf } from '../stats/extent';
 
 export interface PairGrid {
   dims: readonly [number, number, number];
@@ -102,7 +103,7 @@ export interface SegmentationAgreement {
 export function spread(values: readonly number[]): Spread {
   const v = values.filter(Number.isFinite);
   if (v.length === 0) return { mean: NaN, min: NaN, max: NaN, n: 0 };
-  return { mean: v.reduce((s, x) => s + x, 0) / v.length, min: Math.min(...v), max: Math.max(...v), n: v.length };
+  return { mean: v.reduce((s, x) => s + x, 0) / v.length, min: minOf(v), max: maxOf(v), n: v.length };
 }
 
 /** Every label value any reader used, sorted. */
