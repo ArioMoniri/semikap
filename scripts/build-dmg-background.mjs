@@ -25,7 +25,14 @@ async function renderPngs() {
   const { chromium } = await import('@playwright/test');
   const svg = readFileSync(join(dir, 'background.svg'), 'utf8');
   const font = pathToFileURL(
-    join(root, 'node_modules', '@fontsource-variable', 'inter', 'files', 'inter-latin-wght-normal.woff2'),
+    join(
+      root,
+      'node_modules',
+      '@fontsource-variable',
+      'inter',
+      'files',
+      'inter-latin-wght-normal.woff2'
+    )
   ).href;
   const html = `<!doctype html><style>
     @font-face { font-family: 'Inter Variable'; src: url('${font}') format('woff2'); font-weight: 100 900; }

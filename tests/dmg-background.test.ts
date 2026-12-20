@@ -56,13 +56,19 @@ function decodePng(buf: Buffer) {
       else if (f === 3) v = x + ((a + b) >> 1);
       else if (f === 4) {
         const p = a + b - c;
-        const pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
+        const pa = Math.abs(p - a),
+          pb = Math.abs(p - b),
+          pc = Math.abs(p - c);
         v = x + (pa <= pb && pa <= pc ? a : pb <= pc ? b : c);
       }
       out[y * stride + i] = v & 255;
     }
   }
-  return { width, height, rgb: (px: number, py: number) => [0, 1, 2].map((k) => out[py * stride + px * bpp + k]) };
+  return {
+    width,
+    height,
+    rgb: (px: number, py: number) => [0, 1, 2].map((k) => out[py * stride + px * bpp + k]),
+  };
 }
 
 /** Width, height and dpi of every page of a TIFF (either byte order). */
@@ -103,7 +109,12 @@ describe('macOS installer window', () => {
     expect(dmg).toBeDefined();
     expect(dmg.background).toBe('dmg/background.tiff');
     expect(dmg.windowSize).toEqual({ width: 660, height: 400 });
-    expect(Object.keys(dmg).sort()).toEqual(['appPosition', 'applicationFolderPosition', 'background', 'windowSize']);
+    expect(Object.keys(dmg).sort()).toEqual([
+      'appPosition',
+      'applicationFolderPosition',
+      'background',
+      'windowSize',
+    ]);
   });
 
   it('places both icons and their labels fully inside the window, side by side', () => {
@@ -142,7 +153,10 @@ describe('macOS installer window', () => {
 
   it('keeps the text clear of the icons and their labels', () => {
     const svg = art('background.svg').toString('utf8');
-    const ys = [...svg.matchAll(/<text x="\d+" y="(\d+)" font-size="(\d+)"/g)].map((m) => ({ y: Number(m[1]), size: Number(m[2]) }));
+    const ys = [...svg.matchAll(/<text x="\d+" y="(\d+)" font-size="(\d+)"/g)].map((m) => ({
+      y: Number(m[1]),
+      size: Number(m[2]),
+    }));
     expect(ys).toHaveLength(2);
     const iconTop = dmg.appPosition.y - ICON / 2;
     const labelBottom = dmg.appPosition.y + LABEL_BOTTOM;
@@ -201,9 +215,13 @@ describe('macOS installer window', () => {
   it('keeps its own white text at AA contrast against the background beside it', () => {
     const img = decodePng(art('background.png'));
     let worst = Infinity;
-    for (const [y0, y1] of [[46, 70], [326, 344]]) {
+    for (const [y0, y1] of [
+      [46, 70],
+      [326, 344],
+    ]) {
       for (let y = y0; y <= y1; y += 2) {
-        for (const x of [24, 100, 560, 636]) worst = Math.min(worst, contrast(luminance(img.rgb(x, y)), 1));
+        for (const x of [24, 100, 560, 636])
+          worst = Math.min(worst, contrast(luminance(img.rgb(x, y)), 1));
       }
     }
     expect(worst).toBeGreaterThanOrEqual(4.5);
