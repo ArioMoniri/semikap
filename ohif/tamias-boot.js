@@ -244,7 +244,7 @@
   //    set the CT windows (ohif/app-config.js); on an MR they did nothing and
   //    said nothing. Now the viewer says why, once per series.
   var presetHintShown = {};
-  window.addEventListener(
+  if (typeof window.addEventListener === 'function') window.addEventListener(
     'keydown',
     function (e) {
       try {
