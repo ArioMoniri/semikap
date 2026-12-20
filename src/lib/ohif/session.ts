@@ -145,9 +145,24 @@ async function lostStudyCloses<T>(open: () => Promise<T>): Promise<T> {
   }
 }
 
+/**
+ * The open that owns the top bar's progress line (#164): each open takes a
+ * new token, and only the holder writes or clears the line, so a replaced
+ * open neither leaves its text behind nor wipes that of the open after it.
+ */
+let progressToken = 0;
+
+/** Take the progress line for a new open, cleared; returns its writer. */
+function takeStudyProgress(): (text: string | null) => void {
+  const token = ++progressToken;
+  useAppStore.getState().setStudyProgress(null);
+  return (text) => {
+    if (token === progressToken) useAppStore.getState().setStudyProgress(text);
+  };
+}
+
 async function openLocal(files: PickedFile[], modality?: ConvertModality): Promise<string[]> {
-  const store = useAppStore.getState();
-  const progress = (text: string | null) => store.setStudyProgress(text);
+  const progress = takeStudyProgress();
   let study: LocalStudy;
   try {
     ({ study } = await lostStudyCloses(() =>
@@ -157,8 +172,8 @@ async function openLocal(files: PickedFile[], modality?: ConvertModality): Promi
       )
     ));
   } finally {
-    // Unless a newer open is running: that one owns the line now.
-    if (!ohifBridge.isOpening()) progress(null);
+    // A newer open has its own token: this clears only our own line.
+    progress(null);
   }
   const first = files[0]!;
   const fmt = detectSourceFormat(first.name);
@@ -186,6 +201,8 @@ async function openIdc(
   names?: Record<string, string>
 ): Promise<void> {
   onStage('Loading the images');
+  // A local conversion this replaces no longer owns the progress line.
+  takeStudyProgress();
   await lostStudyCloses(() =>
     ohifBridge.openIdcStudy(studyInstanceUID, seriesInstanceUIDs, annotations.length ? { jumpToMiddle: false } : {})
   );
