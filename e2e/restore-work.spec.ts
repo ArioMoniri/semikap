@@ -184,3 +184,25 @@ test('Settings › Storage › Files shows the kept copy and removes it', async 
   await expect.poll(() => keptFiles(page)).toEqual([]);
   await expect(files.getByTestId('kept-work')).toHaveCount(0);
 });
+
+test('a copy an earlier visit kept is never replaced by new work: the strip says the new masks are not kept', async ({ page }) => {
+  leaveWhenAsked(page);
+  await drawOnExample(page);
+  const kept = await keptFiles(page);
+  await page.reload();
+  await waitForViewer(page);
+  await expect(offer(page)).toBeVisible();
+  // The same study opened by hand, and new masks drawn, without Restore.
+  await openShippedExample(page);
+  const frame = await ohifFrame(page);
+  await drawByHand(frame, 'Second', [BOXES[1]!]);
+  await expect(offer(page)).toContainText('New masks are not kept on this computer until the earlier work is restored or discarded.', {
+    timeout: 30_000,
+  });
+  expect(await keptFiles(page)).toEqual(kept);
+  // Discard: the earlier copy goes and the new masks are kept from then on.
+  await offer(page).getByRole('button', { name: 'Discard' }).click();
+  await expect.poll(async () => (await keptFiles(page)).filter((f) => f.endsWith('.bin')).length, { timeout: 30_000 }).toBe(1);
+  expect(await keptFiles(page)).not.toEqual(kept);
+  await expect(page.locator('[data-notice="keep-work"]')).toHaveCount(0);
+});

@@ -57,7 +57,7 @@ interface RestoreOfferState {
 export const useRestoreOffer = create<RestoreOfferState>(() => ({ offer: null, profileId: null, busy: false, error: null, note: null }));
 
 /** What the strip says when the masks could not be kept. No identifiers: it may be read out or logged. */
-export const KEEP_NOTES = {
+const KEEP_NOTES = {
   failed: 'Could not keep your masks on this computer.',
   pending: 'New masks are not kept on this computer until the earlier work is restored or discarded.',
   tooLarge: 'These masks are too large to keep on this computer.',

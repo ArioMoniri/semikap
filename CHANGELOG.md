@@ -38,9 +38,11 @@ device.
   the picker; a catalogue model no longer on the device says to download it again (#152).
 - Masks not yet exported on an example or a public archive study are kept on this computer as they
   change. After a reload or a crash the app offers "Restore your work on <study>": Restore opens the
-  study again with its masks, Discard removes the copy. Exported work is not offered. Settings ›
-  Storage › Unsaved masks shows the copy and can remove it. In the desktop app, closing the window
-  with work not exported asks first (#152).
+  study again with its masks (a model's segments still export as the model's), Discard removes the
+  copy. Exported work is not offered. The copy keeps the segment names as typed. While it waits,
+  new masks are not kept (the strip says so); it is never replaced. Settings › Files › Unsaved masks
+  shows the copy and can remove it; deleting a profile removes its copy. In the desktop app, closing
+  the window with work not exported asks first, in a dialog of the app (#152).
 
 ### Fixed
 
