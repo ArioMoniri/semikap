@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Fixed
+
+- Evaluate › Analysis no longer crashes with a large result set ("Maximum call stack size exceeded"). Smallest and largest values are found in a loop everywhere, and a scatter with more than 2,000 points draws all of them as one shape per colour, so 50,000 records stay quick (#184).
+- A model that returns values that are not numbers (NaN or infinite) no longer gives a mask that is partly background with no message: the run stops and says for how many voxels. An image with such values is refused before the model runs. This applies to every run: Review, Batch, Evaluate and pre-labelling (#172).
+- A whole-volume model with more than 256 classes is refused before any mask is written, as the sliding window already did, instead of having its labels wrapped (#179).
+
 ## [0.18.0] — Model catalogue, public datasets and batch runs, native desktop runtime
 
 This release brings back the 0.16.x model catalogue, the public liver CT datasets with batch runs

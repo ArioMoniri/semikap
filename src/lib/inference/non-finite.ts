@@ -8,11 +8,19 @@
  */
 
 /** How many values are NaN or infinite. */
-export function countNonFinite(values: ArrayLike<number>): number {
+export function countNonFinite(values: Float32Array): number {
+  // v - v is 0 for every finite v and NaN for NaN and for +-Infinity, so the
+  // sum stays 0 unless one is there: one quick pass without a branch, and a
+  // second, counting pass only then.
+  let probe = 0;
+  for (let i = 0; i < values.length; i++) {
+    const v = values[i]!;
+    probe += v - v;
+  }
+  if (probe === 0) return 0;
   let n = 0;
   for (let i = 0; i < values.length; i++) {
     const v = values[i]!;
-    // v - v is 0 for every finite v and NaN for NaN and for +-Infinity.
     if (v - v !== 0) n++;
   }
   return n;
