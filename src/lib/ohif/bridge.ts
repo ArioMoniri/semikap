@@ -59,6 +59,7 @@ import {
   type VoxelAxis,
 } from './planes';
 import { geometryFromImagePlanes, sliceSpacingWarning, type ImagePlane, type Vec3, type VolumeGeometry } from './geometry';
+import { resetToolsAfterMpr } from './mpr-tools';
 import { applySegmentOrigins, lo, SegmentProvenance, type SegmentAlgorithm, type SegmentOrigin } from './seg-provenance';
 import { applySchemaToSegDataset, type SegmentLabelRef } from '../labels/dicom';
 import type { LabelList } from '../labels/lists';
@@ -3204,6 +3205,7 @@ export class OhifBridge {
     const s = w?.services;
     if (!w || !s) return () => undefined;
     this.showMarkersOnMount(w);
+    resetToolsAfterMpr(w);
     const subs: Array<{ unsubscribe(): void }> = [];
     const on = (svc: PubSub | undefined, names: string[], ev: BridgeEvent, then?: () => void) => {
       if (!svc) return;

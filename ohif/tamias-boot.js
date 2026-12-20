@@ -38,6 +38,8 @@
  *    under load all of a new viewport's camera events can come before its
  *    marker overlay listens. Looks again on a schedule for two minutes, until
  *    the letters show.
+ * 8. Says, once per series, that the window keys 1 to 5 are for CT when the
+ *    series on screen has no window presets (an MR).
  */
 (function () {
   // 6. This script ran; viewer files that fail to load.
@@ -237,6 +239,40 @@
       true
     );
   }
+
+  // 8. The window keys on a series with no presets (#157, F-28): keys 1 to 5
+  //    set the CT windows (ohif/app-config.js); on an MR they did nothing and
+  //    said nothing. Now the viewer says why, once per series.
+  var presetHintShown = {};
+  window.addEventListener(
+    'keydown',
+    function (e) {
+      try {
+        if (e.ctrlKey || e.metaKey || e.altKey || !/^[1-5]$/.test(e.key)) return;
+        var t = e.target;
+        if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || ''))) return;
+        var s = window.services;
+        if (!s || !s.viewportGridService || !s.cornerstoneViewportService || !s.uiNotificationService) return;
+        var vp = s.cornerstoneViewportService.getCornerstoneViewport(s.viewportGridService.getActiveViewportId());
+        var data = vp && typeof vp.getImageData === 'function' ? vp.getImageData() : null;
+        var modality = data && data.metadata && data.metadata.Modality;
+        if (!modality) return;
+        var presets = s.customizationService && s.customizationService.getCustomization('cornerstone.windowLevelPresets');
+        if (presets && presets[modality]) return;
+        var key = viewportKey(vp) || modality;
+        if (presetHintShown[key]) return;
+        presetHintShown[key] = true;
+        s.uiNotificationService.show({
+          title: 'Window presets',
+          message: 'Keys 1 to 5 set CT windows. On this ' + modality + ' series, drag on the image to change the window.',
+          type: 'info',
+        });
+      } catch (err) {
+        /* never let this break the viewer's own keys */
+      }
+    },
+    true
+  );
 
   var originalFetch = window.fetch;
   if (typeof originalFetch !== 'function') return;

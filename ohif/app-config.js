@@ -131,10 +131,32 @@ window.config = {
           default: { $push: [{ $reference: 'cornerstone.annotationTools' }] },
           mpr: { $push: [{ $reference: 'cornerstone.annotationTools' }] },
         },
+        // Window presets (#157, F-28): the number keys follow the CT presets in the
+        // order the window menu lists them (OHIF's own keys skipped Liver, so 3 gave
+        // Liver while labelled Bone, 4 gave Bone, and 5, Brain, did nothing), and the
+        // menu shows each preset's key. ohif/tamias-boot.js says when a series has none.
+        'cornerstone.windowLevelPresets': {
+          CT: { $apply: (list) => list.map((p, i) => ({ ...p, description: p.description + ' (' + (i + 1) + ')' })) },
+        },
+        'ohif.hotkeyBindings': {
+          $apply: (list) =>
+            list
+              .filter((b) => b.commandName !== 'setWindowLevelPreset')
+              .concat(
+                ['Soft tissue', 'Lung', 'Liver', 'Bone', 'Brain'].map((name, i) => ({
+                  commandName: 'setWindowLevelPreset',
+                  commandOptions: { presetIndex: i },
+                  label: 'CT window: ' + name,
+                  keys: [String(i + 1)],
+                }))
+              ),
+        },
         toolbarSections: {
           $push: [
             {
+              // Length on the bar itself (#157): the measurement a reader uses most.
               primary: [
+                'Length',
                 'MeasurementTools',
                 'WindowLevel',
                 'Pan',
@@ -150,7 +172,6 @@ window.config = {
                 'RectangleROI',
                 'EllipticalROI',
                 'ArrowAnnotate',
-                'Length',
                 'Bidirectional',
                 'CircleROI',
               ],
