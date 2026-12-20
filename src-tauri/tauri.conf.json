@@ -45,6 +45,23 @@
     "category": "Medical",
     "shortDescription": "Transparent locAl Medical Image AnalysiS Tool",
     "longDescription": "Browser-only PWA for running ONNX medical-imaging models on local DICOM/NIfTI/NRRD files, packaged as a desktop application. No upload, no server-side inference, all processing runs on the user's device GPU via WebGPU.",
+    "macOS": {
+      "dmg": {
+        "background": "dmg/background.tiff",
+        "windowSize": {
+          "width": 660,
+          "height": 400
+        },
+        "appPosition": {
+          "x": 180,
+          "y": 190
+        },
+        "applicationFolderPosition": {
+          "x": 480,
+          "y": 190
+        }
+      }
+    },
     "createUpdaterArtifacts": false,
     "resources": {
       "licenses/ONNXRUNTIME-LICENSE.txt": "licenses/ONNXRUNTIME-LICENSE.txt",
