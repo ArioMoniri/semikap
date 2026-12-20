@@ -13,7 +13,6 @@
 import * as Comlink from 'comlink';
 import type { InferenceApi, InferenceInputs, InferenceProgressEvent } from '../../workers/inference.worker';
 import { watchWorker } from '../diagnostics/crash-log';
-import { SESSION_GONE } from './session-gone';
 
 /** The one sentence when a result does not belong to the run that waits for it. */
 export const OTHER_RUN_RESULT = 'A result came back for another run, so it was not used. Run the model again.';
@@ -23,19 +22,18 @@ export const REVIEW_IDLE_MS = 2 * 60 * 1000;
 
 type Run = InferenceApi['run'];
 type RunOutput = Awaited<ReturnType<Run>>;
-/** The worker as the runs here use it; `hasSession` lets a run skip copying the model again. */
-type RunApi = Pick<InferenceApi, 'run'> & Partial<Pick<InferenceApi, 'hasSession'>>;
+/** The worker as the runs here use it; `hasSession` and `runKept` let a run skip copying the model again. */
+export type RunApi = Pick<InferenceApi, 'run'> & Partial<Pick<InferenceApi, 'hasSession' | 'runKept'>>;
 
 let runs = 0;
-
-const isGone = (e: unknown) => e instanceof Error && e.message === SESSION_GONE;
 
 /**
  * The worker's `run`, keeping sessions for up to `sessions` models (2 when two models take
  * turns; 0 keeps none) and checking run ids. With `inputs.modelKey` and a session the worker
  * still keeps for it, the model bytes are not sent again; if that session is gone by the time
- * the run arrives, the run is sent once more with the bytes. `transferVoxels`: hand the voxel
- * buffer to the worker instead of copying it (the caller no longer needs it).
+ * the run arrives, the worker hands the voxels back and the run is sent once more with the
+ * bytes. `transferVoxels`: hand the voxel buffer to the worker instead of copying it (the
+ * caller no longer needs it), on both sends.
  */
 export function reusingRuns(api: RunApi, sessions = 1, opts: { transferVoxels?: boolean } = {}): Pick<InferenceApi, 'run'> {
   return {
@@ -45,93 +43,121 @@ export function reusingRuns(api: RunApi, sessions = 1, opts: { transferVoxels?: 
       const send = (i: InferenceInputs, transfer: boolean) =>
         api.run(transfer ? Comlink.transfer(i, [i.voxels.buffer as ArrayBuffer]) : i, onProgress);
       const key = inputs.modelKey;
+      const transfer = !!opts.transferVoxels;
+      const runKept = api.runKept;
       const skipBytes =
-        sessions > 0 && !!key && !inputs.manifest.ensemble && !!api.hasSession && (await api.hasSession(key, inputs.manifest.preferredEP ?? 'auto'));
+        sessions > 0 &&
+        !!key &&
+        !inputs.manifest.ensemble &&
+        !!runKept &&
+        !!api.hasSession &&
+        (await api.hasSession(key, inputs.manifest.preferredEP ?? 'auto'));
       let res: RunOutput;
       if (skipBytes) {
-        try {
-          // Copied, not handed over: the run may have to be sent again.
-          res = await send({ ...tagged, modelBytes: new Uint8Array(0) }, false);
-        } catch (e) {
-          if (!isGone(e)) throw e;
-          res = await send(tagged, !!opts.transferVoxels);
-        }
-      } else res = await send(tagged, !!opts.transferVoxels);
+        const lean: InferenceInputs = { ...tagged, modelBytes: new Uint8Array(0) };
+        const kept = await runKept(transfer ? Comlink.transfer(lean, [lean.voxels.buffer as ArrayBuffer]) : lean, onProgress);
+        // The session went before the run arrived: the worker gave the voxels back unread.
+        if ('sessionGone' in kept) res = await send({ ...tagged, voxels: transfer ? kept.voxels : inputs.voxels }, transfer);
+        else res = kept;
+      } else res = await send(tagged, transfer);
       if (res.runId !== runId) throw new Error(OTHER_RUN_RESULT);
       return res;
     },
   };
 }
 
+/** The worker ended while a run was under way on it (it crashed, or Review let it go). */
+export const REVIEW_WORKER_ENDED = 'The model stopped before the run finished. Run the model again.';
+
+/**
+ * Review's worker, and its runs: the run count, the idle timer and a leave asked for during
+ * a run belong to this worker, so a worker that ends (crashed, idle, left) takes them with it
+ * and the next one starts clean.
+ */
 interface ReviewWorker {
   worker: Worker;
   api: Comlink.Remote<InferenceApi>;
+  runs: number;
+  idleTimer: ReturnType<typeof setTimeout> | null;
+  /** Review was left during a run: the worker ends when the run does. */
+  endWhenIdle: boolean;
+  /** Rejects every run under way when the worker ends (a run on an ended worker never answers). */
+  ended: Promise<never>;
+  end: () => void;
 }
 
 let review: ReviewWorker | null = null;
-let reviewRuns = 0;
-let idleTimer: ReturnType<typeof setTimeout> | null = null;
-/** Review was left during a run: the worker ends when the run does. */
-let endWhenIdle = false;
 
-function stopIdleTimer(): void {
-  if (idleTimer) clearTimeout(idleTimer);
-  idleTimer = null;
+function stopIdleTimer(r: ReviewWorker): void {
+  if (r.idleTimer) clearTimeout(r.idleTimer);
+  r.idleTimer = null;
 }
 
 /** Review's inference worker, started on first use and kept for the next run. */
 function reviewInference(): ReviewWorker {
   if (review) return review;
   const worker = watchWorker(new Worker(new URL('../../workers/inference.worker.ts', import.meta.url), { type: 'module' }), 'inference');
-  const started: ReviewWorker = { worker, api: Comlink.wrap<InferenceApi>(worker) };
-  // A worker that crashed answers nothing more: the next run starts another.
-  worker.addEventListener('error', () => {
-    if (review === started) endReviewInference();
-  });
+  let end = () => {};
+  const ended = new Promise<never>((_, reject) => (end = () => reject(new Error(REVIEW_WORKER_ENDED))));
+  ended.catch(() => undefined);
+  const started: ReviewWorker = { worker, api: Comlink.wrap<InferenceApi>(worker), runs: 0, idleTimer: null, endWhenIdle: false, ended, end };
+  // A worker that crashed answers nothing more: the run under way fails, the next run starts another.
+  worker.addEventListener('error', () => endWorker(started));
   review = started;
   return started;
 }
 
+/** End this worker and what it holds; runs still waiting on it fail. */
+function endWorker(r: ReviewWorker): void {
+  stopIdleTimer(r);
+  r.endWhenIdle = false;
+  if (review === r) review = null;
+  r.worker.terminate();
+  r.end();
+}
+
 /**
  * One run in Review, on Review's worker (see the file comment). The idle period stops while
- * it runs and starts again when it ends.
+ * it runs and starts again when it ends. If the worker ends during the run, the run fails
+ * with {@link REVIEW_WORKER_ENDED}.
  */
 export async function reviewRun(inputs: InferenceInputs, onProgress: (e: InferenceProgressEvent) => void): Promise<RunOutput> {
-  stopIdleTimer();
-  endWhenIdle = false;
-  reviewRuns++;
+  const r = reviewInference();
+  stopIdleTimer(r);
+  r.endWhenIdle = false;
+  r.runs++;
   try {
-    return await reusingRuns(reviewInference().api).run(inputs, onProgress);
+    return await Promise.race([reusingRuns(r.api).run(inputs, onProgress), r.ended]);
   } finally {
-    reviewRuns--;
-    if (reviewRuns === 0) {
-      if (endWhenIdle) endReviewInference();
-      else if (review) idleTimer = setTimeout(endReviewInference, REVIEW_IDLE_MS);
+    r.runs--;
+    // Only the worker this run used, and only while it is still Review's.
+    if (r.runs === 0 && review === r) {
+      if (r.endWhenIdle) endWorker(r);
+      else r.idleTimer = setTimeout(() => endWorker(r), REVIEW_IDLE_MS);
     }
   }
 }
 
 /**
  * End Review's worker and everything it holds: after a run that failed (it may be out of
- * memory), after the idle period, and when Review is left. The next run starts a fresh one.
+ * memory), after the idle period, and when Review is left. A run under way on it fails. The
+ * next run starts a fresh one.
  */
 export function endReviewInference(): void {
-  stopIdleTimer();
-  endWhenIdle = false;
-  const r = review;
-  review = null;
-  r?.worker.terminate();
+  if (review) endWorker(review);
 }
 
 /** Review is no longer shown: its worker ends now, or when the run under way ends. */
 export function leaveReview(): void {
-  if (reviewRuns > 0) endWhenIdle = true;
-  else endReviewInference();
+  if (!review) return;
+  if (review.runs > 0) review.endWhenIdle = true;
+  else endWorker(review);
 }
 
 /** Release the sessions Review's worker keeps; the worker stays. */
 function releaseReviewSessions(): void {
-  void review?.api.releaseSessions().catch(() => endReviewInference());
+  const r = review;
+  void r?.api.releaseSessions().catch(() => endWorker(r));
 }
 
 let reviewModel: string | null = null;

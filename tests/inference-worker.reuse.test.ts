@@ -20,12 +20,24 @@ const h = vi.hoisted(() => ({
   gate: null as Promise<void> | null,
   /** The session whose next run fails once. */
   failOnce: null as string | null,
+  /** The model's output is checked and refused (not a number), after its run went well. */
+  badOutput: false,
+  /** The sliding window refuses the output (more than 256 classes), after the run went well. */
+  tooManyClasses: false,
+  preprocessed: 0,
+  transferred: [] as unknown[],
 }));
 
-vi.mock('comlink', () => ({ expose: (a: InferenceApi) => (h.api = a) }));
+vi.mock('comlink', () => ({
+  expose: (a: InferenceApi) => (h.api = a),
+  transfer: <T>(x: T, list: unknown[]) => (h.transferred.push(...list), x),
+}));
 
 vi.mock('../src/lib/inference/preprocess', () => ({
-  preparePreprocessing: (_v: unknown, dims: [number, number, number]) => ({ data: new Float32Array(dims[0] * dims[1] * dims[2]), dims, spacing: [1, 1, 1] }),
+  preparePreprocessing: (_v: unknown, dims: [number, number, number]) => {
+    h.preprocessed++;
+    return { data: new Float32Array(dims[0] * dims[1] * dims[2]), dims, spacing: [1, 1, 1] };
+  },
 }));
 
 vi.mock('../src/lib/inference/ort', () => ({
@@ -33,7 +45,21 @@ vi.mock('../src/lib/inference/ort', () => ({
     const id = `s${++h.sessions}`;
     h.log.push(`create ${id} model ${bytes[0]} ${provider}`);
     return {
-      session: { id, inputNames: ['x'], outputNames: ['y'], release: async () => void h.log.push(`release ${id}`) },
+      session: {
+        id,
+        inputNames: ['x'],
+        outputNames: ['y'],
+        // The session's own run: where a lost device (or any runtime failure) shows.
+        run: async () => {
+          if (h.failOnce === id) {
+            h.failOnce = null;
+            throw new Error('device lost');
+          }
+          if (h.swFail) throw new Error('boom');
+          return {};
+        },
+        release: async () => void h.log.push(`release ${id}`),
+      },
       provider: 'wasm',
       attempted: ['wasm'],
     };
@@ -42,15 +68,12 @@ vi.mock('../src/lib/inference/ort', () => ({
 
 vi.mock('../src/lib/inference/sliding-window', () => ({
   manifestWindowOptions: () => ({ patch: [2, 2, 2], overlap: 0.5 }),
-  slidingWindowInference: async (s: { id: string }, _d: Float32Array, dims: [number, number, number]) => {
+  slidingWindowInference: async (s: { id: string; run: (f: object) => Promise<object> }, _d: Float32Array, dims: [number, number, number]) => {
     h.log.push(`run ${s.id}`);
     if (h.gate) await h.gate;
-    if (h.failOnce === s.id) {
-      h.failOnce = null;
-      throw new Error('device lost');
-    }
-    if (h.swFail) throw new Error('boom');
-    return { mask: new Uint8Array(dims[0] * dims[1] * dims[2]), dims, numClasses: 2, nonFiniteVoxels: 0 };
+    await s.run({});
+    if (h.tooManyClasses) throw new Error('The model gives more than 256 classes.');
+    return { mask: new Uint8Array(dims[0] * dims[1] * dims[2]), dims, numClasses: 2, nonFiniteVoxels: h.badOutput ? 1 : 0 };
   },
   slidingWindowEnsembleInference: async (_m: unknown, _d: Float32Array, dims: [number, number, number]) => {
     h.log.push('run ensemble');
@@ -62,6 +85,9 @@ vi.mock('../src/lib/inference/sliding-window', () => ({
 
 const { SESSION_IDLE_MS, SESSION_KEEP_MAX_BYTES } = await import('../src/workers/inference.worker');
 const { SESSION_GONE } = await import('../src/lib/inference/session-gone');
+
+/** The Library's key of a model file: its SHA-256. */
+const keyOf = async (b: Uint8Array) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', b)), (x) => x.toString(16).padStart(2, '0')).join('');
 
 /** A model "file" told apart by its first byte. */
 const model = (n: number, size = 1) => {
@@ -91,6 +117,10 @@ describe('inference worker: a kept session for the next run of the same model', 
     h.sessions = 0;
     h.gate = null;
     h.failOnce = null;
+    h.badOutput = false;
+    h.tooManyClasses = false;
+    h.preprocessed = 0;
+    h.transferred.length = 0;
   });
   afterEach(() => vi.useRealTimers());
 
@@ -164,6 +194,19 @@ describe('inference worker: a kept session for the next run of the same model', 
     expect(h.log.at(-1)).toBe('run s2');
   });
 
+  for (const [what, refuse, message] of [
+    ['not a number', () => (h.badOutput = true), /not a number|NaN|infinite|finite/i],
+    ['more than 256 classes', () => (h.tooManyClasses = true), /more than 256 classes/],
+  ] as const) {
+    it(`an output its checks refuse (${what}) on a kept session is not tried again on a fresh one`, async () => {
+      await h.api.run(inputs(model(1), reuse), () => {});
+      refuse();
+      await expect(h.api.run(inputs(model(1), reuse), () => {})).rejects.toThrow(message);
+      // The model ran once for the run; its session is released, and no other is loaded.
+      expect(h.log).toEqual(['create s1 model 1 auto', 'run s1', 'run s1', 'release s1']);
+    });
+  }
+
   it('when the retry fails too, both sessions are released and the run fails', async () => {
     await h.api.run(inputs(model(1), reuse), () => {});
     h.swFail = true;
@@ -193,7 +236,8 @@ describe('inference worker: a kept session for the next run of the same model', 
   });
 
   it('a model larger than the limit is released after its run', async () => {
-    await h.api.run(inputs(model(1, SESSION_KEEP_MAX_BYTES + 1), { ...reuse, modelKey: 'big' }), () => {});
+    const big = model(1, SESSION_KEEP_MAX_BYTES + 1);
+    await h.api.run(inputs(big, { ...reuse, modelKey: await keyOf(big) }), () => {});
     expect(h.log).toEqual(['create s1 model 1 auto', 'run s1', 'release s1']);
   }, 60_000);
 
@@ -227,9 +271,10 @@ describe('inference worker: a kept session for the next run of the same model', 
 
   it('two models of 300 MB, two kept at most: the first is released before the second loads (512 MB in all)', async () => {
     const mb300 = 300 * 1024 * 1024;
-    // Keyed as the Library keys them, so the worker does not hash 300 MB.
-    await h.api.run(inputs(model(1, mb300), { reuse: { sessions: 2 }, modelKey: 'a' }), () => {});
-    await h.api.run(inputs(model(2, mb300), { reuse: { sessions: 2 }, modelKey: 'b' }), () => {});
+    // Keyed as the Library keys them.
+    const [a, b] = [model(1, mb300), model(2, mb300)];
+    await h.api.run(inputs(a, { reuse: { sessions: 2 }, modelKey: await keyOf(a) }), () => {});
+    await h.api.run(inputs(b, { reuse: { sessions: 2 }, modelKey: await keyOf(b) }), () => {});
     expect(h.log).toEqual(['create s1 model 1 auto', 'run s1', 'release s1', 'create s2 model 2 auto', 'run s2']);
   }, 60_000);
 
@@ -260,13 +305,16 @@ describe('inference worker: a kept session for the next run of the same model', 
     h.gate = new Promise((r) => (open = r));
     const b = h.api.run(inputs(model(2), two), () => {});
     await vi.waitFor(() => expect(h.log).toContain('run s2'));
-    const released = h.api.releaseSessions();
-    await released;
-    // Nothing is released while model 2 is inside its run.
+    let done = false;
+    const released = h.api.releaseSessions().then(() => (done = true));
+    await new Promise((r) => setTimeout(r, 20));
+    // Nothing is released while model 2 is inside its run, and the release has not answered.
     expect(h.log.filter((l) => l.startsWith('release'))).toEqual([]);
+    expect(done).toBe(false);
     open();
     h.gate = null;
     const rb = await b;
+    await released;
     expect(rb.labelCounts).toBeDefined();
     expect(h.log.filter((l) => l.startsWith('release')).sort()).toEqual(['release s1', 'release s2']);
     const r = await h.api.run(inputs(model(2), two), () => {});
@@ -274,18 +322,42 @@ describe('inference worker: a kept session for the next run of the same model', 
   });
 
   it('with the Library key, the worker keeps the session by key and runs without the model bytes', async () => {
-    const keyed = { ...reuse, modelKey: 'abc' };
+    const key = await keyOf(model(1));
+    const keyed = { ...reuse, modelKey: key };
     await h.api.run(inputs(model(1), keyed), () => {});
-    expect(await h.api.hasSession('abc', 'auto')).toBe(true);
-    expect(await h.api.hasSession('abc', 'wasm')).toBe(false);
+    expect(await h.api.hasSession(key, 'auto')).toBe(true);
+    expect(await h.api.hasSession(key, 'wasm')).toBe(false);
     const r = await h.api.run(inputs(new Uint8Array(0), keyed), () => {});
     expect(r.sessionReused).toBe(true);
     expect(h.log.filter((l) => l.startsWith('create'))).toHaveLength(1);
   });
 
-  it('a run without bytes whose session is gone fails with SESSION_GONE, loading nothing', async () => {
-    const keyed = { ...reuse, modelKey: 'abc' };
-    await expect(h.api.run(inputs(new Uint8Array(0), keyed), () => {})).rejects.toThrow(SESSION_GONE);
+  it('a run without bytes whose session is gone fails with SESSION_GONE before the image is read or prepared', async () => {
+    const keyed = { ...reuse, modelKey: await keyOf(model(1)) };
+    // A NaN voxel would fail the run with its own message if the image were read first.
+    const voxels = new Float32Array([Number.NaN, 0, 0, 0, 0, 0, 0, 0]);
+    await expect(h.api.run(inputs(new Uint8Array(0), { ...keyed, voxels }), () => {})).rejects.toThrow(SESSION_GONE);
+    expect(h.preprocessed).toBe(0);
+    expect(h.log).toEqual([]);
+  });
+
+  it('runKept: with its session gone, the voxels are handed back unread; with it kept, the run goes as run', async () => {
+    const m = model(1);
+    const keyed = { ...reuse, modelKey: await keyOf(m) };
+    const voxels = new Int16Array(8).fill(7);
+    const gone = await h.api.runKept(inputs(new Uint8Array(0), { ...keyed, voxels }), () => {});
+    expect(gone).toEqual({ sessionGone: true, voxels });
+    expect(h.transferred).toEqual([voxels.buffer]);
+    expect(h.preprocessed).toBe(0);
+    await h.api.run(inputs(m, keyed), () => {});
+    const r = await h.api.runKept(inputs(new Uint8Array(0), { ...keyed, runId: 'k' }), () => {});
+    expect(r).toMatchObject({ runId: 'k', sessionReused: true });
+  });
+
+  it('in development, a model key sent with another file\'s bytes is refused', async () => {
+    expect(import.meta.env.DEV).toBe(true);
+    const keyed = { ...reuse, modelKey: await keyOf(model(1)) };
+    await expect(h.api.run(inputs(model(2), keyed), () => {})).rejects.toThrow('does not match');
     expect(h.log).toEqual([]);
   });
 });

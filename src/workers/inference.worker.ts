@@ -85,6 +85,16 @@ export interface InferenceApi {
   /** Whether a session is kept for this model key and provider (the caller may then send no model bytes). */
   hasSession(modelKey: string, preferredEP: string): Promise<boolean>;
   /**
+   * `run` for a run sent without the model bytes (see `modelKey`), whose voxels the caller may
+   * have handed over: when the session is gone by the time the run arrives, the run stops
+   * before it reads the voxels and hands them back, so the caller can send the run again with
+   * the bytes without keeping a copy.
+   */
+  runKept(
+    inputs: InferenceInputs,
+    onProgress: (e: InferenceProgressEvent) => void
+  ): Promise<Awaited<ReturnType<InferenceApi['run']>> | { sessionGone: true; voxels: InferenceInputs['voxels'] }>;
+  /**
    * Release every kept session (the model was removed, the profile changed, memory is short).
    * During a run the release waits for the run to end, and that run's session is not kept.
    */
@@ -113,57 +123,50 @@ interface KeptSession {
  * are released after {@link SESSION_IDLE_MS} without a run, when their run fails (a session
  * whose run failed is never used again), when an ensemble runs, and on `releaseSessions()`.
  *
- * Runs in this worker go one at a time ({@link exclusive}), so no session is ever released
- * while another is inside `run` (the WASM runtime is shared): the idle period starts only
- * when no run is under way, and a `releaseSessions()` during a run waits for its end.
- * Tensors are still disposed after every run. Terminating the worker (a cancelled run) frees
- * everything; the desktop app's native sessions too (native-backend.ts releases a gone
- * worker's sessions).
+ * Runs in this worker go one at a time ({@link exclusive}), and so do the idle release and
+ * `releaseSessions()`: no session is ever released while another is inside `run` (the WASM
+ * runtime is shared), and a `releaseSessions()` during a run waits for its end. Tensors are
+ * still disposed after every run. Terminating the worker (a cancelled run) frees everything;
+ * the desktop app's native sessions too (native-backend.ts releases a gone worker's sessions).
  */
 class SessionCache {
   private kept: KeptSession[] = [];
-  private inFlight = 0;
-  /** Bumped by clear(): a session taken before it is not kept after its run. */
-  private generation = 0;
-  private clearPending = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
+  /** The idle period armed last; a run that starts after it cancels it, even once it has fired. */
+  private idle: object | null = null;
 
-  /** A run starts: the idle period stops. */
+  /** A run starts (inside exclusive): the idle period stops. */
   begin(): void {
-    this.inFlight++;
-    if (this.timer) clearTimeout(this.timer);
-    this.timer = null;
+    this.stopIdle();
   }
 
-  /** A run ended: a release asked for during it happens now; with nothing under way the idle period starts. */
-  async end(): Promise<void> {
-    this.inFlight--;
-    if (this.inFlight > 0) return;
-    if (this.clearPending) {
-      this.clearPending = false;
-      await this.releaseKept();
-    }
-    if (this.kept.length > 0) {
-      this.timer = setTimeout(() => {
-        this.timer = null;
-        void this.clear();
-      }, SESSION_IDLE_MS);
-    }
+  /** A run ended (inside exclusive): with sessions kept, the idle period starts. */
+  end(): void {
+    if (this.kept.length === 0) return;
+    const idle = {};
+    this.idle = idle;
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      void exclusive(async () => {
+        if (this.idle === idle) await this.clear();
+      });
+    }, SESSION_IDLE_MS);
+  }
+
+  private stopIdle(): void {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+    this.idle = null;
   }
 
   has(key: string): boolean {
     return this.kept.some((k) => k.key === key);
   }
 
-  /** The kept session for `key`, taken out of the cache for the caller's run, with the generation to give back to put(). */
-  take(key: string): { kept: KeptSession; generation: number } | null {
+  /** The kept session for `key`, taken out of the cache for the caller's run. */
+  take(key: string): KeptSession | null {
     const i = this.kept.findIndex((k) => k.key === key);
-    if (i < 0) return null;
-    return { kept: this.kept.splice(i, 1)[0]!, generation: this.generation };
-  }
-
-  get currentGeneration(): number {
-    return this.generation;
+    return i < 0 ? null : this.kept.splice(i, 1)[0]!;
   }
 
   /**
@@ -177,30 +180,19 @@ class SessionCache {
     }
   }
 
-  /** Keep `k` for the next run, if it fits and no release was asked for since it was taken; otherwise release it. */
-  async put(k: KeptSession, generation: number, sessions: number): Promise<void> {
-    if (generation !== this.generation || k.bytes > SESSION_KEEP_MAX_BYTES) return release(k.created);
+  /** Keep `k` for the next run, if it fits; otherwise release it. */
+  async put(k: KeptSession, sessions: number): Promise<void> {
+    if (k.bytes > SESSION_KEEP_MAX_BYTES) return release(k.created);
     await this.makeRoom(k.bytes, sessions);
     this.kept.push(k);
   }
 
-  /** Release every kept session now. Only inside a run (an ensemble) or with none under way. */
-  async releaseKept(): Promise<void> {
+  /** Release every kept session now. Only inside exclusive (a run, or a release queued as one). */
+  async clear(): Promise<void> {
+    this.stopIdle();
     const all = this.kept;
     this.kept = [];
     for (const k of all) await release(k.created);
-  }
-
-  /** Release every kept session: now, or when the run under way ends. */
-  async clear(): Promise<void> {
-    this.generation++;
-    if (this.timer) clearTimeout(this.timer);
-    this.timer = null;
-    if (this.inFlight > 0) {
-      this.clearPending = true;
-      return;
-    }
-    await this.releaseKept();
   }
 }
 
@@ -222,6 +214,31 @@ function exclusive<T>(fn: () => Promise<T>): Promise<T> {
 /** The kept-session key: the caller's model key (the Library's SHA-256 of the file), else the file's SHA-256, and the provider asked for. */
 async function sessionKey(inputs: InferenceInputs, ep: string): Promise<string> {
   return `${inputs.modelKey ?? (await sha256Hex(inputs.modelBytes))}|${ep}`;
+}
+
+/**
+ * The session, and whether its own `run` threw (a lost device), as opposed to a check of what
+ * it gave back (runModel retries only the first).
+ */
+function watchRuns(session: Ort.InferenceSession): { session: Ort.InferenceSession; runFailed: () => boolean } {
+  let failed = false;
+  const watched = new Proxy(session, {
+    get(target, prop) {
+      if (prop === 'run') {
+        return async (...args: Parameters<Ort.InferenceSession['run']>) => {
+          try {
+            return await target.run(...args);
+          } catch (e) {
+            failed = true;
+            throw e;
+          }
+        };
+      }
+      const v: unknown = Reflect.get(target, prop, target);
+      return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(target) : v;
+    },
+  });
+  return { session: watched, runFailed: () => failed };
 }
 
 /** The model's output on one session: the mask on the model grid. Every tensor is disposed before it returns. */
@@ -274,6 +291,17 @@ async function inferOn(
 
 async function runModel(inputs: InferenceInputs, onProgress: (e: InferenceProgressEvent) => void): Promise<RunOutput> {
   const t0 = performance.now();
+  const ep = inputs.manifest.preferredEP ?? 'auto';
+  const sessions = inputs.reuse && !inputs.manifest.ensemble ? Math.max(1, Math.min(SESSION_KEEP_MAX, inputs.reuse.sessions ?? 1)) : 0;
+  const noBytes = inputs.modelBytes.byteLength === 0;
+  if (import.meta.env.DEV && inputs.modelKey && !noBytes && (await sha256Hex(inputs.modelBytes)) !== inputs.modelKey) {
+    // A caller pairing a model key with another file's bytes would run the wrong kept model.
+    throw new Error('The model key does not match the model bytes sent with it.');
+  }
+  const key = sessions > 0 ? await sessionKey(inputs, ep) : null;
+  // Sent without the model and its session is gone: stop before the image is read, so the
+  // caller can send the run again with the bytes (runKept hands the voxels back).
+  if (noBytes && !inputs.manifest.ensemble && !(key && cache.has(key))) throw new Error(SESSION_GONE);
 
   onProgress({ stage: 'preprocessing', fraction: -1 });
   // A NaN or infinite voxel would poison the model's output around it, and the
@@ -289,7 +317,7 @@ async function runModel(inputs: InferenceInputs, onProgress: (e: InferenceProgre
   const tPre = performance.now();
   if (inputs.manifest.ensemble) {
     // An ensemble loads every member (up to 1 GB): no other model stays loaded beside it.
-    await cache.releaseKept();
+    await cache.clear();
     onProgress({ stage: 'inference', fraction: 0, message: 'Loading the ensemble…' });
     const ens = await runEnsemble(inputs, pre, (f) => onProgress({ stage: 'inference', fraction: f }));
     if (ens.nonFiniteVoxels > 0) throw new Error(nonFiniteOutputMessage(ens.nonFiniteVoxels));
@@ -301,19 +329,15 @@ async function runModel(inputs: InferenceInputs, onProgress: (e: InferenceProgre
     });
   }
   onProgress({ stage: 'inference', fraction: 0, message: 'Loading model…' });
-  const ep = inputs.manifest.preferredEP ?? 'auto';
-  const sessions = inputs.reuse ? Math.max(1, Math.min(SESSION_KEEP_MAX, inputs.reuse.sessions ?? 1)) : 0;
-  const key = sessions > 0 ? await sessionKey(inputs, ep) : null;
-  const noBytes = inputs.modelBytes.byteLength === 0;
 
-  const fresh = async (): Promise<{ kept: KeptSession; generation: number }> => {
+  const fresh = async (): Promise<KeptSession> => {
     if (noBytes) throw new Error(SESSION_GONE);
     // Another model, or the first run: the oldest kept model goes first, so memory holds no more than asked.
     if (key) await cache.makeRoom(inputs.modelBytes.byteLength, sessions);
     // In the desktop app the model runs in the app's own process (native ONNX Runtime)
     // when that loads; otherwise, and in a browser, in onnxruntime-web as before.
     const created = await createSession(inputs.modelBytes, ep, { native: true });
-    return { kept: { key: key ?? '', created, bytes: inputs.modelBytes.byteLength }, generation: cache.currentGeneration };
+    return { key: key ?? '', created, bytes: inputs.modelBytes.byteLength };
   };
 
   let got = key ? cache.take(key) : null;
@@ -326,26 +350,28 @@ async function runModel(inputs: InferenceInputs, onProgress: (e: InferenceProgre
   // worker. The session is released too, unless the caller asked to keep it and the run
   // went well (SessionCache).
   let out: { mask: Bytes; dims: [number, number, number] };
+  const first = watchRuns(got.created.session);
   try {
-    out = await inferOn(got.kept.created.session, inputs, pre, onProgress);
+    out = await inferOn(first.session, inputs, pre, onProgress);
   } catch (e) {
-    await release(got.kept.created);
-    // A kept session that fails (a lost GPU device) is never used again: the run is tried
-    // once more on a fresh session, and fails as it would have on a fresh one.
-    if (!sessionReused) throw e;
+    await release(got.created);
+    // A kept session whose run fails (a lost GPU device) is never used again: the run is tried
+    // once more on a fresh session, and fails as it would have on a fresh one. A check of the
+    // output that fails (not a number, too many classes) would fail the same again: no retry.
+    if (!sessionReused || !first.runFailed()) throw e;
     got = await fresh();
     tLoad = performance.now();
     try {
-      out = await inferOn(got.kept.created.session, inputs, pre, onProgress);
+      out = await inferOn(got.created.session, inputs, pre, onProgress);
     } catch (e2) {
-      await release(got.kept.created);
+      await release(got.created);
       throw e2;
     }
   }
-  if (key) await cache.put(got.kept, got.generation, sessions);
-  else await release(got.kept.created);
+  if (key) await cache.put(got, sessions);
+  else await release(got.created);
 
-  const { provider, attempted, nativeError } = got.kept.created;
+  const { provider, attempted, nativeError } = got.created;
   const result = finish(inputs, out.mask, out.dims, onProgress, { provider, attempted, ...(nativeError ? { nativeError } : {}) }, {
     t0,
     preprocessMs: tPre - t0,
@@ -362,17 +388,26 @@ const api: InferenceApi = {
       try {
         return await runModel(inputs, onProgress);
       } finally {
-        await cache.end();
+        cache.end();
       }
     });
+  },
+
+  async runKept(inputs, onProgress) {
+    try {
+      return await api.run(inputs, onProgress);
+    } catch (e) {
+      if (!(e instanceof Error && e.message === SESSION_GONE)) throw e;
+      return Comlink.transfer({ sessionGone: true as const, voxels: inputs.voxels }, [inputs.voxels.buffer as ArrayBuffer]);
+    }
   },
 
   async hasSession(modelKey, preferredEP) {
     return cache.has(`${modelKey}|${preferredEP}`);
   },
 
-  async releaseSessions() {
-    await cache.clear();
+  releaseSessions() {
+    return exclusive(() => cache.clear());
   },
 };
 

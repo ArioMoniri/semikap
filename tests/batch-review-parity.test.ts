@@ -101,11 +101,15 @@ interface TestModel {
 }
 const json = (f: string) => JSON.parse(readFileSync(f, 'utf8')) as Record<string, unknown>;
 function model(onnxFile: string, manifest: Record<string, unknown>): TestModel {
-  const bytes = new Uint8Array(readFileSync(onnxFile));
+  // The Library keys a model by its file's SHA-256, and the worker keeps sessions by that key
+  // (#162). Two manifests of one network are two Library entries here, so each gets its own
+  // file: the network as read, with the manifest's digest in a field ONNX does not use (field
+  // 99, which ONNX Runtime skips), so the network and its output are unchanged.
+  const net = new Uint8Array(readFileSync(onnxFile));
+  const tag = new TextEncoder().encode(createHash('sha256').update(JSON.stringify(manifest)).digest('hex'));
+  const bytes = new Uint8Array([...net, 0x9a, 0x06, tag.length, ...tag]);
   const sha256 = createHash('sha256').update(bytes).digest('hex');
-  // Two manifests of one file are two Library entries: the hash keeps them apart here.
-  const hash = createHash('sha256').update(sha256).update(JSON.stringify(manifest)).digest('hex');
-  return { hash, bytes, manifest: parseManifest({ ...manifest, sha256 }) };
+  return { hash: sha256, bytes, manifest: parseManifest({ ...manifest, sha256 }) };
 }
 
 /** The stand-in that depends on voxel order, asking for `orientation`, on the image's own voxel size. */
@@ -124,7 +128,7 @@ const rising = (orientation: string, spacing: Vec3) =>
 const threshold = (spacing: Vec3) =>
   model('examples/threshold_seg.onnx', { ...json('examples/threshold_seg.json'), name: 'Threshold, RAS input', orientation: 'RAS', spacing, normalization: { type: 'window', level: 150, width: 100 } });
 /** Model B of each pair: cheap and orientation-free; its own record is not looked at. */
-const partner = (spacing: Vec3) => ({ ...rising('native', spacing), hash: 'f'.repeat(64) });
+const partner = (spacing: Vec3) => rising('native', spacing);
 
 /** The viewer's grid for a converted file: its slices' planes in instance order. */
 function displayGeometry(vol: ScalarVolume): VolumeGeometry {

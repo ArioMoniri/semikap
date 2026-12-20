@@ -32,6 +32,7 @@ const exposed: { api: InferenceApi | null } = { api: null };
 vi.mock('comlink', () => ({
   expose: (api: InferenceApi) => void (exposed.api = api),
   proxy: <T>(x: T) => x,
+  transfer: <T>(x: T) => x,
   wrap: () => ({ run: (inputs: InferenceInputs, p: (e: InferenceProgressEvent) => void) => exposed.api!.run(inputs, p) }),
 }));
 vi.mock('../src/lib/inference/ort', () => ({
@@ -95,9 +96,13 @@ const record = (hash: string): ModelRecord => ({
   manifest: manifests[hash]!,
   ...(hash === ENS ? { members: folds as ModelRecord['bytes'][] } : {}),
 });
-const SINGLE2 = sha('band-two');
+// A second real model file, with the same input and classes: its key is its own SHA-256, as in the Library.
+const second = new Uint8Array(readFileSync('examples/avm_vessel_bandpass.onnx'));
+const SINGLE2 = sha(second);
 const loadWithSecond = async (hash: string): Promise<ModelLoad<ModelRecord>> =>
-  hash === SINGLE2 ? { kind: 'loaded', model: { ...record(SINGLE), hash: SINGLE2, manifest: { ...manifests[SINGLE]!, name: 'Band model two' } } } : loadModel(hash);
+  hash === SINGLE2
+    ? { kind: 'loaded', model: { ...record(SINGLE), hash: SINGLE2, bytes: second as ModelRecord['bytes'], manifest: { ...manifests[SINGLE]!, name: 'Band model two' } } }
+    : loadModel(hash);
 const loadModel = async (hash: string): Promise<ModelLoad<ModelRecord>> => (manifests[hash] ? { kind: 'loaded', model: record(hash) } : { kind: 'missing' });
 
 const regions = (v: ScalarVolume, lo: number, hi: number, tlo: number, thi: number) => {
@@ -138,14 +143,22 @@ const workers = () => {
   const made: Array<{ terminated: boolean }> = [];
   /** What each run asked the worker to keep (#162). */
   const reuse: Array<InferenceInputs['reuse']> = [];
+  /** The model bytes each run sent, and whether it went as a run on a kept session. */
+  const sent: Array<{ bytes: number; kept: boolean }> = [];
   return {
     made,
     reuse,
+    sent,
     create: () => {
       const w = { terminated: false };
       made.push(w);
+      const api = exposed.api!;
       return {
-        api: { run: (i: InferenceInputs, p: (e: InferenceProgressEvent) => void) => (reuse.push(i.reuse), exposed.api!.run(i, p)) } as InferenceApi,
+        api: {
+          run: (i: InferenceInputs, p: (e: InferenceProgressEvent) => void) => (reuse.push(i.reuse), sent.push({ bytes: i.modelBytes.byteLength, kept: false }), api.run(i, p)),
+          runKept: (i: InferenceInputs, p: (e: InferenceProgressEvent) => void) => (reuse.push(i.reuse), sent.push({ bytes: i.modelBytes.byteLength, kept: true }), api.runKept(i, p)),
+          hasSession: (k: string, ep: string) => api.hasSession(k, ep),
+        } as InferenceApi,
         terminate: () => void (w.terminated = true),
       };
     },
@@ -218,6 +231,8 @@ describe('runCatalogueBatch', () => {
   }, 300_000);
 
   it('goes on after a case that fails, naming it by its number', async () => {
+    // The worker module is shared by this file's tests: no session is kept from an earlier one.
+    await exposed.api!.releaseSessions();
     const loader = caseLoader([2]);
     const w = workers();
     const r = await runCatalogueBatch({ ...base({ cases: [1, 2, 3], models: [SINGLE], surface: false }), loadCase: loader.load, createWorker: w.create });
@@ -225,8 +240,12 @@ describe('runCatalogueBatch', () => {
     expect(r.failures).toEqual([{ caseIndex: 2, message: 'Case 2: A download from the Imaging Data Commons bucket failed (HTTP 503).' }]);
     expect(r.records.map((x) => x.case.caseId)).toEqual(['hcc-tace-seg-001', 'hcc-tace-seg-003']);
     expect(w.made.every((x) => x.terminated)).toBe(true);
-    // One model: it keeps its session from case to case (#162).
+    // One model: it keeps its session from case to case (#162), and the second case sends no model bytes.
     expect(w.reuse).toEqual([{ sessions: 1 }, { sessions: 1 }]);
+    expect(w.sent).toEqual([
+      { bytes: single.byteLength, kept: false },
+      { bytes: 0, kept: true },
+    ]);
   }, 300_000);
 
   it('a model that cannot be scored or loaded fails on its own; the others still run', async () => {

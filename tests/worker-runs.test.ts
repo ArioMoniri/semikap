@@ -19,18 +19,17 @@ const h = vi.hoisted(() => ({
   gate: null as Promise<void> | null,
 }));
 
-vi.mock('comlink', () => ({
-  transfer: <T extends object>(x: T) => (h.transfers.add(x), x),
-  wrap: (w: (typeof h.workers)[number]) => ({
-    run: async (inputs: InferenceInputs) => {
+vi.mock('comlink', () => {
+  const wrap = (w: (typeof h.workers)[number]) => {
+    const run = async (inputs: InferenceInputs) => {
       w.sent.push({ inputs, transferred: h.transfers.has(inputs) });
       if (h.gate) await h.gate;
       return { runId: inputs.runId, labelCounts: {} };
-    },
-    hasSession: async () => true,
-    releaseSessions: async () => void w.released++,
-  }),
-}));
+    };
+    return { run, runKept: run, hasSession: async () => true, releaseSessions: async () => void w.released++ };
+  };
+  return { transfer: <T extends object>(x: T) => (h.transfers.add(x), x), wrap };
+});
 vi.mock('../src/lib/diagnostics/crash-log', () => ({ watchWorker: <W>(w: W) => w }));
 
 class FakeWorker {
@@ -50,29 +49,40 @@ class FakeWorker {
 }
 vi.stubGlobal('Worker', FakeWorker);
 
-const { reusingRuns, reviewRun, endReviewInference, leaveReview, noteReviewModel, OTHER_RUN_RESULT, REVIEW_IDLE_MS } = await import('../src/lib/inference/worker-runs');
-const { SESSION_GONE } = await import('../src/lib/inference/session-gone');
+const { reusingRuns, reviewRun, endReviewInference, leaveReview, noteReviewModel, OTHER_RUN_RESULT, REVIEW_IDLE_MS, REVIEW_WORKER_ENDED } = await import(
+  '../src/lib/inference/worker-runs'
+);
 
 const inputs = (extra: Partial<InferenceInputs> = {}): InferenceInputs =>
   ({ voxels: new Int16Array(4), modelBytes: new Uint8Array(3), manifest: {}, ...extra }) as unknown as InferenceInputs;
 type Out = Awaited<ReturnType<ReturnType<typeof reusingRuns>['run']>>;
 
-/** A worker api stand-in recording what it is sent. */
+/**
+ * A worker api stand-in recording what it is sent. `gone`: that many runs sent without the
+ * model find their session gone, and get their voxels back (as the worker's runKept does).
+ */
 function standIn(opts: { has?: boolean; gone?: number } = {}) {
   const sent: Sent[] = [];
+  const asked: Array<[string, string]> = [];
   let gone = opts.gone ?? 0;
+  const run = async (i: InferenceInputs) => {
+    sent.push({ inputs: i, transferred: h.transfers.has(i) });
+    return { runId: i.runId } as Out;
+  };
   return {
     sent,
+    asked,
     api: {
-      run: async (i: InferenceInputs) => {
-        sent.push({ inputs: i, transferred: h.transfers.has(i) });
-        if (i.modelBytes.byteLength === 0 && gone > 0) {
+      run,
+      runKept: async (i: InferenceInputs) => {
+        if (gone > 0) {
           gone--;
-          throw new Error(SESSION_GONE);
+          sent.push({ inputs: i, transferred: h.transfers.has(i) });
+          return { sessionGone: true as const, voxels: new Int16Array(4) };
         }
-        return { runId: i.runId } as Out;
+        return run(i);
       },
-      hasSession: async () => opts.has ?? false,
+      hasSession: async (key: string, ep: string) => (asked.push([key, ep]), opts.has ?? false),
     },
   };
 }
@@ -104,21 +114,42 @@ describe('worker runs: run ids and kept sessions', () => {
     await expect(api.run(inputs(), () => {})).rejects.toThrow(OTHER_RUN_RESULT);
   });
 
-  it('with a kept session for the model key, the model bytes are not sent again', async () => {
+  it('with a kept session for the model key, the model bytes are not sent again; the voxels are still handed over', async () => {
     const s = standIn({ has: true });
     await reusingRuns(s.api, 1, { transferVoxels: true }).run(inputs({ modelKey: 'k' }), () => {});
     expect(s.sent).toHaveLength(1);
     expect(s.sent[0]!.inputs.modelBytes.byteLength).toBe(0);
-    // Copied, not handed over: the run may have to be sent again.
-    expect(s.sent[0]!.transferred).toBe(false);
+    expect(s.sent[0]!.transferred).toBe(true);
   });
 
-  it('a session gone by the time the run arrives: the run is sent once more, with the bytes', async () => {
+  it('the kept session is asked for on the provider the model asks for', async () => {
+    const s = standIn({ has: true });
+    await reusingRuns(s.api).run(inputs({ modelKey: 'k', manifest: { preferredEP: 'wasm' } as InferenceInputs['manifest'] }), () => {});
+    await reusingRuns(s.api).run(inputs({ modelKey: 'k' }), () => {});
+    expect(s.asked).toEqual([
+      ['k', 'wasm'],
+      ['k', 'auto'],
+    ]);
+  });
+
+  it('a session gone by the time the run arrives: the run is sent once more, with the bytes and the voxels the worker gave back', async () => {
     const s = standIn({ has: true, gone: 1 });
     const r = await reusingRuns(s.api, 1, { transferVoxels: true }).run(inputs({ modelKey: 'k' }), () => {});
     expect(s.sent.map((x) => x.inputs.modelBytes.byteLength)).toEqual([0, 3]);
-    expect(s.sent[1]!.transferred).toBe(true);
+    expect(s.sent.map((x) => x.transferred)).toEqual([true, true]);
+    // Handed over the first time, so the caller's buffer is gone: the second send uses the one given back.
+    expect(s.sent[1]!.inputs.voxels).not.toBe(s.sent[0]!.inputs.voxels);
     expect(r.runId).toBe(s.sent[1]!.inputs.runId);
+  });
+
+  it('without handing the voxels over, both sends copy the caller\'s voxels', async () => {
+    const s = standIn({ has: true, gone: 1 });
+    const i = inputs({ modelKey: 'k' });
+    await reusingRuns(s.api).run(i, () => {});
+    expect(s.sent.map((x) => [x.inputs.modelBytes.byteLength, x.transferred, x.inputs.voxels === i.voxels])).toEqual([
+      [0, false, true],
+      [3, false, true],
+    ]);
   });
 
   it('bytes are always sent without a key, without reuse, for an ensemble, or with no kept session', async () => {
@@ -205,6 +236,36 @@ describe('Review keeps one worker between runs', () => {
     expect(h.workers[0]!.terminated).toBe(true);
     await reviewRun(inputs(), () => {});
     expect(h.workers).toHaveLength(2);
+  });
+
+  it('a worker that crashes during a run: the run fails, and the next worker still ends when idle and when Review is left', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let open = () => {};
+    h.gate = new Promise((r) => (open = r));
+    const running = reviewRun(inputs(), () => {});
+    await vi.waitFor(() => expect(h.workers[0]?.sent).toHaveLength(1));
+    for (const f of h.workers[0]!.listeners.error ?? []) f(new Event('error'));
+    // The crashed worker never answers the run: it fails rather than waiting for ever.
+    await expect(running).rejects.toThrow(REVIEW_WORKER_ENDED);
+    expect(h.workers[0]!.terminated).toBe(true);
+    h.gate = null;
+    await reviewRun(inputs(), () => {});
+    expect(h.workers).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(REVIEW_IDLE_MS * 2);
+    expect(h.workers[1]!.terminated).toBe(true);
+
+    await reviewRun(inputs(), () => {});
+    leaveReview();
+    expect(h.workers[2]!.terminated).toBe(true);
+    open();
+  });
+
+  it('ending the worker during a run fails the run', async () => {
+    h.gate = new Promise(() => {});
+    const running = reviewRun(inputs(), () => {});
+    await vi.waitFor(() => expect(h.workers[0]?.sent).toHaveLength(1));
+    endReviewInference();
+    await expect(running).rejects.toThrow(REVIEW_WORKER_ENDED);
   });
 
   it('another model or profile releases the kept sessions; the same one again does not', async () => {

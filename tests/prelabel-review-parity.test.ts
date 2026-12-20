@@ -167,7 +167,8 @@ describe.each(Object.entries(IMAGES))('%s', (_, file) => {
 
 describe('a model whose answer depends on the voxel order (catches the batch gap of #167)', () => {
   const rising = (): PrelabelModel => ({
-    hash: 'rising',
+    // The Library's key: the file's SHA-256.
+    hash: createHash('sha256').update(new TextEncoder().encode(RISING)).digest('hex'),
     bytes: new TextEncoder().encode(RISING) as PrelabelModel['bytes'],
     manifest: parseManifest({
       ...json('examples/threshold_seg.json'),
