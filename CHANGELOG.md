@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Fixed
+
+- **"Starting viewer…" no longer lasts for ever (#190).** When the viewer has not started after
+  45 s it is reloaded once on its own. If it still does not start, the viewer says so and offers
+  **Try again**; a study asked for meanwhile opens once the viewer starts.
+- **A release that fails to load shows a message instead of a blank page (#185).** The page says
+  TAMIAS did not start and offers **Reload app**, which moves to a fixed version when one is
+  published. A fixed version that is already waiting takes over on its own, once.
+
 ## [0.18.0] — Model catalogue, public datasets and batch runs, native desktop runtime
 
 This release brings back the 0.16.x model catalogue, the public liver CT datasets with batch runs
