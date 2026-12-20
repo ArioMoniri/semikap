@@ -376,11 +376,14 @@ test('Details closed for a result comes back once there is room, unless the read
     // At once, not when the note's own 10 s run out.
     await expect.poll(shownWidth, { timeout: 2_000 }).toBeLessThan(2);
   } catch (e) {
-    await page.waitForTimeout(11_000);
+    // A page already closed must not hide the assertion that failed.
+    await page.waitForTimeout(11_000).catch(() => undefined);
     const text = await timeline.dump();
     console.log(`[review-scaling] layout timeline after the window got wider again (#222):\n${text}`);
     await testInfo.attach('layout-timeline.txt', { body: text, contentType: 'text/plain' });
     throw e;
+  } finally {
+    await timeline.stop();
   }
   // Closed by the shell again, then opened and closed by the reader: it stays closed.
   await page.setViewportSize({ width: 1152, height: 720 });

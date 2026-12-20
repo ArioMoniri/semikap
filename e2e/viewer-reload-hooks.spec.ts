@@ -1,6 +1,6 @@
 import { expect, test, type Frame, type Page } from '@playwright/test';
 import { build } from 'vite';
-import { drawByHand, ohifFrame, openCtAvm, waitForViewer } from './fixtures/ohif';
+import { drawByHand, openCtAvm, reloadViewerFrame, waitForViewer } from './fixtures/ohif';
 
 /**
  * Issue #220: the bridge follows each new viewer document, not only the
@@ -22,17 +22,7 @@ test.setTimeout(300_000);
 
 /** Reload the viewer's frame and wait until the shell has the study on screen again in the new document. */
 async function reloadFrame(page: Page, frame: Frame): Promise<Frame> {
-  await frame.evaluate(() => {
-    (window as any).__oldDocument = true;
-    location.reload();
-  });
-  const again = await ohifFrame(page);
-  await expect
-    .poll(() => again.evaluate(() => !(window as any).__oldDocument && !!(window as any).services).catch(() => false), {
-      timeout: 90_000,
-      message: 'a new viewer document',
-    })
-    .toBe(true);
+  const again = await reloadViewerFrame(page, frame);
   // The study again in the new document (on whichever slice: the first one of this CT is nearly black).
   await expect
     .poll(

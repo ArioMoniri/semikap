@@ -62,13 +62,15 @@ export async function radiologyShown(page: Page): Promise<boolean> {
  * gives it). Details hidden then shown again is a close and a reopen by the
  * shell; a note that goes about 10 s after it came went by its own timer,
  * one that goes with Details coming back was dismissed by the shell.
+ * `stop()` ends the sampling once the part watched is over.
  */
-export async function recordLayout(page: Page, note: string): Promise<{ dump(): Promise<string> }> {
+export async function recordLayout(page: Page, note: string): Promise<{ dump(): Promise<string>; stop(): Promise<void> }> {
   await page.evaluate((said) => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const w = window as any;
     const t0 = performance.now();
     const log: string[] = (w.__layoutLog = []);
+    w.__layoutStop = false;
     const ids = new WeakMap<Element, number>();
     let nextId = 1;
     let last = '';
@@ -103,7 +105,7 @@ export async function recordLayout(page: Page, note: string): Promise<{ dump(): 
         log.push(`${Math.round(performance.now() - t0)} ms ${state}`);
         last = state;
       }
-      if (log.length < 5000) requestAnimationFrame(sample);
+      if (!w.__layoutStop && log.length < 5000) requestAnimationFrame(sample);
     };
     sample();
   }, note);
@@ -111,5 +113,10 @@ export async function recordLayout(page: Page, note: string): Promise<{ dump(): 
     dump: () =>
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       page.evaluate(() => ((window as any).__layoutLog as string[] | undefined)?.join('\n') ?? '(no timeline)').catch(() => '(page closed)'),
+    stop: () =>
+      page
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        .evaluate(() => void ((window as any).__layoutStop = true))
+        .catch(() => undefined),
   };
 }

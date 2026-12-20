@@ -798,12 +798,6 @@ export class OhifBridge {
    */
   private seriesByDisplaySet = new Map<string, string>();
   private revokeUrl: (url: string) => void = (u) => URL.revokeObjectURL(u);
-  /**
-   * Viewer documents whose errors are recorded. Keyed on the document: the
-   * frame's window object stays the same when the frame reloads, the
-   * document (and the listeners on its window) does not (#220).
-   */
-  private watched = new WeakSet<object>();
   /** Errors the OHIF document reported since the current open started. */
   private viewerErrors: string[] = [];
   /** What wrote each segmentation the bridge created, and whether a person may have edited it since. */
@@ -1132,16 +1126,16 @@ export class OhifBridge {
    */
   private watchErrors(): void {
     let w: OhifWindowLike | null;
-    let doc: object;
     try {
       w = this.getWindow();
-      if (!w?.addEventListener) return;
-      doc = w.document ?? w;
-      if (this.watched.has(doc)) return;
+      // Marked on the window that holds the listeners, not on the frame: a reload of the
+      // frame gives it a new window (unmarked, #220) behind the same object, while the
+      // first document, which replaces about:blank, keeps that one's window and listeners.
+      if (!w?.addEventListener || w.__tamiasErrorsWatched) return;
+      w.__tamiasErrorsWatched = true;
     } catch {
       return; // The browser's error page (another origin): nothing to watch.
     }
-    this.watched.add(doc);
     // Also into the crash log (Settings, Crash reports), scrubbed.
     watchWindow(w as unknown as Window, 'viewer');
     const add = (msg: string) => {
