@@ -1,0 +1,121 @@
+import { expect, test, type Frame, type Locator, type Page } from '@playwright/test';
+import { ohifFrame, waitForViewer } from './fixtures/ohif';
+import { recordIdc, type IdcRecording } from './fixtures/idc-recording';
+
+/**
+ * #151: a CT of the public archive, then a DICOM-SEG of the same study, then
+ * a second one. Real NSCLC-Radiomics data (LUNG1-001), answered from the IDC
+ * recording (fixtures/idc-recording.ts), so it runs without the network once
+ * recorded.
+ */
+
+test.use({ serviceWorkers: 'block' });
+test.describe.configure({ timeout: 360_000 });
+
+const SEG_EXPERT = 'Segmentation';
+const SEG_NNUNET = '3d_fullres-tta_nnU-Net_Segmentation';
+
+let rec: IdcRecording;
+
+test.beforeEach(async ({ page, baseURL }) => {
+  rec = await recordIdc(page, baseURL!);
+});
+
+test.afterEach(() => {
+  expect(rec.refused).toEqual([]);
+});
+
+/** Search LUNG1-001 and list its series. */
+async function listLung1(page: Page): Promise<Locator> {
+  await page.goto('/#/radiology');
+  await waitForViewer(page);
+  await page.getByRole('radio', { name: 'Public archive (IDC)' }).click();
+  await page.getByLabel('Patient ID').fill('LUNG1-001');
+  await page.getByRole('button', { name: /^Search$/ }).click();
+  const studies = page.getByRole('list', { name: 'Studies' });
+  await studies.getByRole('button', { name: /LUNG1-001/ }).first().click();
+  const rows = studies.getByRole('listitem').filter({ has: page.getByRole('button', { name: 'Open' }) });
+  await expect(rows.first()).toBeVisible({ timeout: 60_000 });
+  return rows;
+}
+
+/** The series row whose title is exactly `title` (and of `modality`). */
+function row(rows: Locator, modality: string, title?: string): Locator {
+  let r = rows.filter({ hasText: new RegExp(`^${modality}`) });
+  if (title) r = r.filter({ has: rows.page().getByTitle(title, { exact: true }) });
+  return r.first();
+}
+
+async function open(r: Locator): Promise<void> {
+  await r.getByRole('button', { name: 'Open' }).click();
+  await expect(r.getByRole('button', { name: 'Open' })).toBeEnabled({ timeout: 240_000 });
+}
+
+/** Segmentation labels OHIF holds (null while OHIF starts). */
+async function segmentations(frame: Frame): Promise<string[] | null> {
+  return frame
+    .evaluate(() => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const w = window as any;
+      if (!w.services) return null;
+      return (w.services.segmentationService.getSegmentations() as Array<{ label: string }>).map((s) => s.label).sort();
+    })
+    .catch(() => null);
+}
+
+/** Slice index and VOI window of the active viewport. */
+async function view(frame: Frame): Promise<{ slice: number; lower: number; upper: number } | null> {
+  return frame
+    .evaluate(() => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const s = (window as any).services;
+      const vp = s?.cornerstoneViewportService?.getCornerstoneViewport(s.viewportGridService.getActiveViewportId());
+      if (!vp?.getCurrentImageIdIndex) return null;
+      const voi = vp.getProperties?.()?.voiRange ?? { lower: NaN, upper: NaN };
+      return { slice: vp.getCurrentImageIdIndex(), lower: Math.round(voi.lower), upper: Math.round(voi.upper) };
+    })
+    .catch(() => null);
+}
+
+const studyErrors = (page: Page) => page.getByText(/Could not open the IDC series/);
+
+test('CT, then a SEG of the same study, then a second SEG: both are shown on the CT, slice and window kept', async ({ page }) => {
+  const rows = await listLung1(page);
+  let asked = 0;
+  page.on('dialog', (d) => {
+    asked++;
+    void d.accept();
+  });
+
+  await open(row(rows, 'CT'));
+  await expect(page.getByRole('status', { name: 'Study' })).toContainText('CT');
+  const frame = await ohifFrame(page);
+  await expect.poll(() => view(frame)).not.toBeNull();
+  const before = (await view(frame))!;
+
+  await open(row(rows, 'SEG', SEG_EXPERT));
+  await expect(studyErrors(page)).toHaveCount(0);
+  await expect.poll(async () => (await segmentations(frame))?.length ?? 0, { timeout: 120_000 }).toBe(1);
+  const after = (await view(frame))!;
+  expect(after).toEqual(before);
+
+  await open(row(rows, 'SEG', SEG_NNUNET));
+  await expect(studyErrors(page)).toHaveCount(0);
+  await expect.poll(async () => (await segmentations(frame))?.length ?? 0, { timeout: 120_000 }).toBe(2);
+  expect(await view(frame)).toEqual(before);
+  // Adding to the open study loses nothing: no "closes it" question.
+  expect(asked).toBe(0);
+  await expect(page.getByRole('status', { name: 'Study' })).toContainText('2 segmentations');
+});
+
+test('a SEG first, then the CT of the same study: the segmentation stays', async ({ page }) => {
+  const rows = await listLung1(page);
+  page.on('dialog', (d) => void d.accept());
+  await open(row(rows, 'SEG', SEG_EXPERT));
+  await expect(studyErrors(page)).toHaveCount(0);
+  const frame = await ohifFrame(page);
+  await expect.poll(async () => (await segmentations(frame))?.length ?? 0, { timeout: 120_000 }).toBe(1);
+  await open(row(rows, 'CT'));
+  await expect(studyErrors(page)).toHaveCount(0);
+  expect((await segmentations(frame))?.length).toBe(1);
+});
