@@ -21,6 +21,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - A workspace whose code cannot be loaded (an out-of-date tab) says so in its own area, with Reload; the other workspaces and an open study stay. A workspace that takes a moment to load says "Loading …" (#160).
 - With the browser's Data Saver on, Settings › Storage says when the viewer is saved for offline use: with Make available offline, or the first time Review is opened online (#160).
 - The bundled server answers a malformed address with 400 instead of stopping (#163).
+- The Labels in this set end-to-end tests no longer lose a click now and then on a busy machine: they
+  wait for More analysis (and the section itself) to finish opening before clicking inside it.
+
 - **Review at 125-150 % display scaling (#158).** With a model result on screen the image no longer
   shrinks to a strip: Details, and in the narrowest windows the side panel, open over the viewer
   instead of squeezing it, the viewer's segmentation panel keeps the width it opened at instead of
