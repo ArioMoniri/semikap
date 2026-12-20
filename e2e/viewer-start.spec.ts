@@ -153,4 +153,55 @@ test.describe('viewer start (#190)', () => {
     // Nothing lies over the button: a real click reaches it.
     await tryAgain.click({ trial: true, timeout: 5_000 });
   });
+
+  test('a part of the viewer loaded on demand that is still arriving is not reloaded either', async ({ page }) => {
+    test.setTimeout(180_000);
+    // The parts OHIF loads once its document has loaded (webpack chunks), held far past the bound.
+    let arrive: () => void = () => undefined;
+    const arrived = new Promise<void>((resolve) => (arrive = resolve));
+    let held = 0;
+    await page.route(/\/ohif\/(?!app\.bundle\.)[\w-]+\.bundle\.\w+\.js$/, async (route) => {
+      held++;
+      await arrived;
+      await route.continue();
+    });
+    const v = await radiology(page, (route) => route.continue());
+    await expect.poll(() => held, { timeout: 30_000 }).toBeGreaterThan(0);
+    await page.waitForTimeout(4 * BOUND_MS);
+    expect(v.documents()).toBe(1);
+    await expect(didNotStart(page)).toHaveCount(0);
+    arrive();
+    await waitForViewer(page);
+    expect(v.documents()).toBe(1);
+  });
+
+  test('Try again does not take the focus from a field the person is typing in', async ({ page }) => {
+    test.setTimeout(180_000);
+    const v = await radiology(page, () => undefined /* never answered */);
+    await expect(topBar(page)).toContainText('Starting viewer…');
+    // The command palette is open, its field has the focus, when the start fails.
+    await page.getByRole('button', { name: 'Search or run a command' }).click();
+    const field = page.getByRole('dialog').getByRole('combobox').or(page.getByRole('dialog').getByRole('textbox')).first();
+    await expect(field).toBeFocused();
+    await expect.poll(v.documents, { timeout: 30_000 }).toBe(2);
+    await expect(topBar(page)).toContainText('Viewer did not start', { timeout: 30_000 });
+    await page.waitForTimeout(500);
+    await expect(field).toBeFocused();
+  });
+
+  test('on a narrow screen the side panel gives way once; opened again by the reader, it stays open', async ({ page }) => {
+    test.setTimeout(180_000);
+    await page.setViewportSize({ width: 390, height: 844 });
+    const v = await radiology(page, () => undefined /* never answered */);
+    await expect.poll(v.documents, { timeout: 30_000 }).toBe(2);
+    const panel = page.getByRole('complementary', { name: 'Radiology panel' });
+    await expect(didNotStart(page)).toBeInViewport({ ratio: 1, timeout: 30_000 });
+    await expect(panel).toBeHidden();
+    // The reader opens the panel again (the rail's Review button): it stays open.
+    await page.getByRole('navigation', { name: 'Workspaces' }).getByRole('button', { name: 'Review' }).click();
+    await expect(panel).toBeVisible();
+    await page.waitForTimeout(2 * BOUND_MS);
+    await expect(panel).toBeVisible();
+  });
 });
+

@@ -249,6 +249,13 @@ test('a slow but healthy start is never replaced: the message does not come, or 
   await page.clock.fastForward(31_000);
   await page.waitForTimeout(500);
   await expect(fallback(page)).toBeHidden();
+  // An error from someone else's script (an extension) before the app mounted is not the app failing.
+  await page.evaluate(() =>
+    window.dispatchEvent(new ErrorEvent('error', { message: 'x', filename: 'chrome-extension://abc/content.js' }))
+  );
+  await page.clock.fastForward(1_500);
+  await page.waitForTimeout(300);
+  await expect(fallback(page)).toBeHidden();
   // One of the app's own scripts reports a non-fatal error meanwhile; the message may show...
   await page.evaluate(() =>
     window.dispatchEvent(new ErrorEvent('error', { message: 'x', filename: `${location.origin}/assets/other-chunk.js` }))
@@ -270,6 +277,43 @@ test('a slow but healthy start is never replaced: the message does not come, or 
   await expect(fallback(page)).toBeHidden();
   await context.close();
 });
+
+test('an entry download that hangs still ends: the message comes 3 minutes after the page started', async ({ browser }) => {
+  release = 0;
+  const context = await browser.newContext({ serviceWorkers: 'block' });
+  const page = await context.newPage();
+  await page.route(`${origin}${entry}`, () => undefined /* never answered */);
+  await page.clock.install();
+  await page.goto(`${origin}/#/home`, { waitUntil: 'commit' });
+  await expect(page.locator('#boot-fallback')).toBeAttached();
+  await page.clock.fastForward(170_000);
+  await page.waitForTimeout(300);
+  await expect(fallback(page)).toBeHidden();
+  await page.clock.fastForward(11_000);
+  await expect(fallback(page)).toBeVisible();
+  await context.close();
+});
+
+for (const size of [
+  { width: 1280, height: 800 },
+  { width: 390, height: 844 },
+]) {
+  test(`the message sits in view at ${size.width} × ${size.height}, without scrolling the page`, async ({ browser }) => {
+    release = 1;
+    broken = 'missing';
+    const context = await browser.newContext({ serviceWorkers: 'block', viewport: size });
+    const page = await context.newPage();
+    await page.goto(`${origin}/#/home`);
+    await expect(fallback(page)).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole('button', { name: 'Reload app' })).toBeFocused();
+    await expect(fallback(page)).toBeInViewport({ ratio: 1 });
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+    const box = (await fallback(page).boundingBox())!;
+    expect(box.y).toBeLessThan(size.height * 0.3);
+    await page.screenshot({ path: test.info().outputPath(`boot-fallback-${size.width}.png`) });
+    await context.close();
+  });
+}
 
 test('when every newer release is broken too, the page reloads on its own exactly once', async ({ browser }) => {
   test.setTimeout(180_000);

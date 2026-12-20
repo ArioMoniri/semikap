@@ -82,3 +82,29 @@ test('Stop gets the focus even when the demo list loads while the download is be
   await expect(stop).toBeFocused();
   await context.unrouteAll({ behavior: 'ignoreErrors' });
 });
+
+test('the focus stays on "Make available offline" when the demo list next to it arrives', async ({ page }) => {
+  // Hold the demo list (it reads the browser's private folder) until the button has the focus.
+  await page.addInitScript(() => {
+    const w = window as unknown as Record<string, unknown>;
+    let openDir: () => void = () => undefined;
+    w.__dirGate = new Promise<void>((r) => (openDir = r));
+    w.__openDir = () => openDir();
+    const proto = StorageManager.prototype as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>;
+    const getDirectory = proto.getDirectory!;
+    proto.getDirectory = async function (this: unknown, ...a: unknown[]) {
+      await (w.__dirGate as Promise<void>);
+      return getDirectory.apply(this, a);
+    };
+  });
+  await page.goto('/#/settings/storage');
+  await serviceWorkerInControl(page);
+  const row = page.locator('#setting-offline');
+  const start = row.getByRole('button', { name: 'Make available offline' });
+  await expect(start).toBeVisible();
+  await expect(row.getByTestId('demo-pack')).toHaveCount(0);
+  await start.focus();
+  await page.evaluate(() => ((window as unknown as Record<string, () => void>).__openDir)());
+  await expect(row.getByTestId('demo-pack')).toBeVisible();
+  await expect(start).toBeFocused();
+});

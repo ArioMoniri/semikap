@@ -9,7 +9,8 @@
 //  - the start failed when the app's module script cannot be fetched, when
 //    one of the app's own scripts throws and the app has not mounted a
 //    moment later, or when the app has not mounted BOOT_WAIT_MS after the
-//    page's modules ran (DOMContentLoaded: a slow download is not a failure);
+//    page's modules ran (DOMContentLoaded: a slow download is not a failure),
+//    or HARD_CAP_MS after this script started (a download that hangs);
 //  - then, once per tab (sessionStorage), a newer version the service worker
 //    has (waiting, or found by its own update check) takes over and the page
 //    reloads. No loop: a second failure only shows the message;
@@ -28,6 +29,8 @@
 (function () {
   var KEY = 'tamias.bootAutoReload';
   var BOOT_WAIT_MS = 15000;
+  // From this script's start, whatever else: an entry download that hangs has an end too.
+  var HARD_CAP_MS = 180000;
   var ERROR_GRACE_MS = 1000;
   var TAKE_OVER_MS = 2000;
   var FIND_MS = 2000;
@@ -190,6 +193,9 @@
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', arm, { once: true });
   else arm();
+  setTimeout(function () {
+    if (!root.firstChild) fail();
+  }, HARD_CAP_MS);
 
   button.addEventListener('click', function () {
     reloaded = false;
