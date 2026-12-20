@@ -28,8 +28,8 @@ test('a workspace whose code cannot be loaded says so in its own area; the open 
   // The rest of the app is still there, the viewer and its study included.
   await expect(page.getByRole('heading', { name: 'Something went wrong' })).toHaveCount(0);
   await expect(page.locator('iframe[title="OHIF viewer"]')).toHaveCount(1);
-  await expect(study(page)).toContainText(EXAMPLE_CT.fileName);
 
+  // Back in Review, the study is still open (the top bar names it there).
   await rail(page).getByRole('button', { name: 'Review', exact: true }).click();
   await expect(page.getByRole('main', { name: 'Radiology' })).toBeVisible();
   await expect(study(page)).toContainText(EXAMPLE_CT.fileName);
