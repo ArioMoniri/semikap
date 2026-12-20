@@ -239,6 +239,16 @@ describe('scripts/serve.mjs', () => {
     expect(server.exitCode).toBeNull();
   });
 
+  it('answers 500 to a request it cannot handle, and keeps serving', async () => {
+    // A Host header that is not a host: the URL cannot be built.
+    const bad = await get(port, '/assets/app-abc.js', { host: '[bad' });
+    expect(bad.status).toBe(500);
+    const ok = await get(port, '/assets/app-abc.js');
+    expect(ok.status).toBe(200);
+    expect(ok.body.toString()).toBe(text);
+    expect(server.exitCode).toBeNull();
+  });
+
   it('answers HEAD with the headers only', async () => {
     const r = await get(port, '/assets/app-abc.js', { 'accept-encoding': 'br' }, 'HEAD');
     expect(r.status).toBe(200);

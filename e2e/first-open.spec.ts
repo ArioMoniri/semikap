@@ -130,3 +130,12 @@ test('with Data Saver, Settings says when the viewer is saved, and after "Make a
     await context.setOffline(false);
   }
 });
+
+test('without Data Saver, Settings › Storage says nothing about it', async ({ page }) => {
+  await page.goto('/#/settings/storage');
+  const row = page.locator('#setting-offline');
+  await expect(row.getByTestId('offline-status')).toBeVisible();
+  await expect(row.getByRole('button', { name: 'Make available offline' })).toBeVisible();
+  await expect(row.getByTestId('offline-data-saver')).toHaveCount(0);
+  await expect(row).not.toContainText('Data Saver');
+});
