@@ -63,7 +63,7 @@ export function legacyNoOrientationMaskProblem(mask: Grid, image: Grid | null): 
   if (!mask.dims.every((d, i) => d === image.dims[i])) return null;
   const a = image.affineRas;
   const spacing = [0, 1, 2].map((c) => Math.hypot(a[0]![c]!, a[1]![c]!, a[2]![c]!));
-  const tol = 1e-4 * Math.max(1, ...spacing);
+  const tol = 1e-4 * Math.max(1, spacing[0]!, spacing[1]!, spacing[2]!);
   const oldGuess = [0, 1, 2].every((r) => [0, 1, 2, 3].every((c) => Math.abs(mask.affineRas[r]![c]! - (r === c ? spacing[r]! : 0)) <= tol));
   if (!oldGuess) return null;
   return (
