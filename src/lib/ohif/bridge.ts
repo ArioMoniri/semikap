@@ -185,6 +185,8 @@ export interface OhifWindowLike {
             getImageIds?(): string[];
             setImageIdIndex?(index: number): unknown;
             getCamera?(): { viewPlaneNormal?: number[]; focalPoint?: number[] };
+            setCamera?(camera: object): void;
+            render?(): void;
             /** The on-screen canvas cornerstone draws into. */
             canvas?: { width: number; height: number; getContext(type: '2d'): { getImageData(x: number, y: number, w: number, h: number): { data: ArrayLike<number> } } | null };
             /** The image the viewport has loaded for its current slice. */
@@ -702,6 +704,21 @@ function fittedCoverage(image: CsImage, canvas: { width: number; height: number 
 }
 
 /* --------------------------------- Bridge -------------------------------- */
+
+/**
+ * The orientation marker overlay of the viewport whose element is `el`: the
+ * closest ancestor that has one, while no other viewport is inside (as
+ * ohif/tamias-boot.js finds it).
+ */
+function markerBox(el: HTMLElement): Element | null {
+  let node: HTMLElement | null = el;
+  for (let i = 0; node && i < 8; i++, node = node.parentElement) {
+    if (node !== el && node.querySelectorAll('[data-viewport-uid]').length > 1) return null;
+    const box = node.querySelector('.ViewportOrientationMarkers');
+    if (box) return box;
+  }
+  return null;
+}
 
 export class OhifBridge {
   private manifestCounter = 0;
@@ -2195,6 +2212,57 @@ export class OhifBridge {
     return segmentationId;
   }
 
+  private markersWatched = new WeakSet<object>();
+  /**
+   * Orientation letters on a volume (MPR) viewport as soon as it is drawn
+   * (#175). OHIF 3.13 draws a viewport's letters after a camera change that
+   * its marker overlay hears; an MPR pane gets none once the overlay is
+   * mounted, so the letters stayed away until the reader scrolled or zoomed
+   * (ohif/tamias-boot.js looked again only 300 ms later). Once a viewport is
+   * mounted with its data, frame by frame for up to two seconds: as soon as
+   * the pane's marker overlay is there without letters, the camera is set
+   * to itself (the picture does not move), again every few frames until the
+   * letters show. Once per viewport and series. Stack viewports get their
+   * camera event as they open.
+   */
+  private showMarkersOnMount(w: OhifWindowLike): void {
+    const cvs = w.services?.cornerstoneViewportService;
+    const event = cvs?.EVENTS?.VIEWPORT_DATA_CHANGED;
+    if (!cvs?.subscribe || !event || this.markersWatched.has(w)) return;
+    this.markersWatched.add(w);
+    const done = new Set<string>();
+    const frame = (f: () => void) => (w.requestAnimationFrame ? w.requestAnimationFrame(f) : setTimeout(f, 16));
+    cvs.subscribe(event, (payload) => {
+      const p = (payload ?? {}) as { viewportId?: unknown; viewportData?: { data?: unknown } };
+      if (typeof p.viewportId !== 'string') return;
+      const viewportId = p.viewportId;
+      const data = p.viewportData?.data;
+      const shown = (Array.isArray(data) ? data : data ? [data] : []) as Array<{ displaySetInstanceUID?: unknown }>;
+      const key = `${viewportId}|${shown.map((d) => String(d?.displaySetInstanceUID ?? '')).join(',')}`;
+      if (done.has(key)) return;
+      done.add(key);
+      let frames = 0;
+      let wait = 0;
+      const look = () => {
+        try {
+          const vp = cvs.getCornerstoneViewport(viewportId);
+          if (!vp || vp.type === 'stack' || !vp.getCamera || !vp.setCamera || !vp.element?.isConnected) return;
+          const box = markerBox(vp.element);
+          if (box?.querySelector('.orientation-marker')) return; // letters shown
+          if (box && wait-- <= 0) {
+            vp.setCamera(vp.getCamera());
+            vp.render?.();
+            wait = 10;
+          }
+        } catch {
+          return; // the viewport went away in the meantime
+        }
+        if (++frames < 120) frame(look);
+      };
+      frame(look);
+    });
+  }
+
   /**
    * Follow OHIF's segmentation events in the current viewer document: a data
    * change marks the segmentation as possibly edited (the export then checks
@@ -3135,6 +3203,7 @@ export class OhifBridge {
     const w = this.getWindow();
     const s = w?.services;
     if (!w || !s) return () => undefined;
+    this.showMarkersOnMount(w);
     const subs: Array<{ unsubscribe(): void }> = [];
     const on = (svc: PubSub | undefined, names: string[], ev: BridgeEvent, then?: () => void) => {
       if (!svc) return;
