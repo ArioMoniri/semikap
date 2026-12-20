@@ -302,7 +302,17 @@ export type CommandAction =
    * is loaded from there; anything else has to be chosen again, since the
    * browser keeps no handle to it: its page opens with the file picker focused.
    */
-  | { kind: 'reopen'; to: NavTarget; picker: ReopenPicker; modelHash?: string };
+  | {
+      kind: 'reopen';
+      to: NavTarget;
+      picker: ReopenPicker;
+      modelHash?: string;
+      /**
+       * A file of one's own the browser keeps no access to: its name, so the
+       * page that opens can say why it has to be chosen again (#152).
+       */
+      chooseAgain?: string;
+    };
 
 /**
  * Dispatched on window (detail: the ReopenPicker) before a picker is focused,
@@ -1094,7 +1104,11 @@ export function recentEntries(files: readonly RecentFile[], opts: RecentOptions 
       group: 'recent',
       keywords: [f.kind],
       where: '',
-      action: { kind: 'reopen', ...target, ...(reload ? { modelHash: reload } : {}) },
+      action: {
+        kind: 'reopen',
+        ...target,
+        ...(reload ? { modelHash: reload } : f.path.startsWith('example:') ? {} : { chooseAgain: f.name }),
+      },
     };
     command.where = commandPath(command);
     return {
@@ -1107,6 +1121,11 @@ export function recentEntries(files: readonly RecentFile[], opts: RecentOptions 
       iso: f.loadedAt,
     };
   });
+}
+
+/** Why a recent file of one's own opens its picker instead of the file (#152). */
+export function chooseAgainText(name: string): string {
+  return `The browser no longer has access to ${name}. Choose it again to open it.`;
 }
 
 /** The profile's recent files as palette commands (see `recentEntries`). */

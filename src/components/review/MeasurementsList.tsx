@@ -1,3 +1,4 @@
+import { markWorkSaved } from '../../lib/state/unsaved-work';
 import { useEffect, useId, useState } from 'react';
 import { Copy, Download } from 'lucide-react';
 import { ohifBridge } from '../../lib/ohif/instance';
@@ -158,7 +159,10 @@ export function MeasurementsList() {
             </div>
           )}
           <div className="flex items-center gap-2">
-            <Button onClick={() => saveMeasurementsJson(entries, __APP_VERSION__)}>
+            <Button onClick={() => {
+                saveMeasurementsJson(entries, __APP_VERSION__);
+                markWorkSaved('measurements');
+              }}>
               <Download aria-hidden /> Download (JSON)
             </Button>
             <Button onClick={copy}>
@@ -169,7 +173,10 @@ export function MeasurementsList() {
               items={[
                 {
                   label: 'Download for spreadsheets (CSV)',
-                  onSelect: () => saveMeasurementsCsv(entries, __APP_VERSION__),
+                  onSelect: () => {
+                    saveMeasurementsCsv(entries, __APP_VERSION__);
+                    markWorkSaved('measurements');
+                  },
                 },
               ]}
             />

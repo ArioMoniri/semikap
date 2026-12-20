@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAppStore } from '../lib/state/store';
+import { askBeforeLeaving, registerWorkProbe, segmentationPart, type WorkPart } from '../lib/state/unsaved-work';
+import { ohifBridge } from '../lib/ohif/instance';
 import { detectBackend } from '../lib/diagnostics/gpu';
 import { appendAudit } from '../lib/fs/audit';
 import {
+  chooseAgainText,
   requestReopen,
   setting,
   settingAnchorId,
@@ -96,6 +99,20 @@ function highlightRow(el: HTMLElement): void {
   highlighted = { el, timer };
 }
 
+/**
+ * The open study's work a reload would lose: each segmentation with labels
+ * drawn or written in it (a model result is one), and its measurements
+ * (saved by Measurements › Download).
+ */
+function radiologyWork(): WorkPart[] {
+  const s = useAppStore.getState();
+  if (!s.volume) return [];
+  const parts = s.segmentations.map((g) => segmentationPart(g.segmentationId)).filter((p) => p !== null);
+  const marks = ohifBridge.listMeasurements();
+  if (marks.length) parts.push({ key: 'measurements', signature: marks.map((m) => `${m.uid}:${m.text}`).join('|') });
+  return parts;
+}
+
 /** Open the profile picker in the top bar (focus on its button, then its menu). */
 function openProfilePicker(): void {
   focusWhenReady('[data-profile-picker]', (el) => {
@@ -125,6 +142,8 @@ async function reopenRecent(
     requestAnimationFrame(() => focusWhenReady(`[data-reopen="${a.picker}"]`));
   };
   if (!a.modelHash) {
+    // A file of one's own: the browser gave TAMIAS no lasting access to it.
+    if (a.chooseAgain) toast(chooseAgainText(a.chooseAgain));
     focusPicker();
     return;
   }
@@ -188,6 +207,16 @@ export function AppShell() {
   useEffect(() => {
     setVisited((v) => (v.has(nav.view) ? v : new Set(v).add(nav.view)));
   }, [nav.view]);
+
+  // Leaving or reloading with masks or measurements not yet exported asks first (#152).
+  useEffect(() => {
+    const off = registerWorkProbe(radiologyWork);
+    window.addEventListener('beforeunload', askBeforeLeaving);
+    return () => {
+      off();
+      window.removeEventListener('beforeunload', askBeforeLeaving);
+    };
+  }, []);
 
   useEffect(() => {
     detectBackend()

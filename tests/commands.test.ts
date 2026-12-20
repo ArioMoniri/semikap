@@ -22,6 +22,7 @@ import {
   recentCommands,
   requestReopen,
   takeReopen,
+  chooseAgainText,
   recentEntries,
   scoreCommand,
   searchCommands,
@@ -268,6 +269,18 @@ describe('recent files', () => {
     expect(gone!.command.action).not.toHaveProperty('modelHash');
     expect(gone!.label).toBe('Open again…');
     expect(recentEntries([file()], { now })[0]!.label).toBe('Open again…');
+  });
+
+  it('a file of one\'s own says it has to be chosen again; an example or a cached model does not (#152)', () => {
+    const own = recentEntries([file({ name: 'CT_chest.nii.gz' })], { now })[0]!;
+    expect(own.command.action).toMatchObject({ kind: 'reopen', chooseAgain: 'CT_chest.nii.gz' });
+    expect(chooseAgainText('CT_chest.nii.gz')).toBe(
+      'The browser no longer has access to CT_chest.nii.gz. Choose it again to open it.'
+    );
+    const example = recentEntries([file({ name: 'CT_AVM.nii.gz', path: 'example:avm' })], { now })[0]!;
+    expect(example.command.action).not.toHaveProperty('chooseAgain');
+    const [cached] = recentEntries([file({ kind: 'model', hash: 'abc' })], { now, cachedModels: ['abc'] });
+    expect(cached!.command.action).not.toHaveProperty('chooseAgain');
   });
 
   it('gives the time relative and in full', () => {

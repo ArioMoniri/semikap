@@ -15,6 +15,7 @@
  *     are then filled and announced with triggerSegmentationDataModified.
  */
 
+import { noteSegmentationEdited } from '../state/unsaved-work';
 import {
   manifestUrlFor,
   annotationSeriesLabel,
@@ -2218,6 +2219,8 @@ export class OhifBridge {
       svc.subscribe(modified, (p) => {
         const id = idOf(p);
         this.provenance.markModified(id);
+        // Changed labels are work a reload would lose until they are exported (#152).
+        noteSegmentationEdited(id);
         // Labels changed by somebody else (a brush, undo): what follows is no longer only the echo of a bridge write.
         if (this.quiet === 0) {
           if (id) this.recentWrites.delete(id);

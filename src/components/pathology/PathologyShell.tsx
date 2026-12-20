@@ -22,6 +22,16 @@ import { slideProblem, type SlideProblem } from './slide-problem';
 import { PathologyTools } from './PathologyTools';
 import { PathologyInferencePanel, type PathologyInferenceHandle } from './PathologyInferencePanel';
 import { stopPathologyRunUnlessOn } from './run-state';
+import { PATHOLOGY_WORK, bufferSignature, registerWorkProbe, type WorkPart } from '../../lib/state/unsaved-work';
+
+/** A number for each slide, result and mask, so a new one has a new signature. */
+const workIds = new WeakMap<object, number>();
+let nextWorkId = 1;
+function workId(o: object): number {
+  let id = workIds.get(o);
+  if (id === undefined) workIds.set(o, (id = nextWorkId++));
+  return id;
+}
 import { PathologyExportPanel, type SamMaskRecord } from './PathologyExportPanel';
 import { PathologySamPanel, type SamMode } from './PathologySamPanel';
 import { PathologySamOverlay } from './PathologySamOverlay';
@@ -399,6 +409,21 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
     if (measurement || samMask) return slide.name;
     return viewer()?.getBrushBuffer().buffer.some((v) => v !== 0) ? slide.name : null;
   }, [slide, model, measurement, samMask, viewer]);
+  // Leaving or reloading asks first while the slide holds work not yet exported (#152).
+  useEffect(() => {
+    if (!slide) return;
+    return registerWorkProbe(() => {
+      const parts: WorkPart[] = [];
+      const on = workId(slide);
+      if (result) parts.push({ key: PATHOLOGY_WORK.result, signature: `${on}:${workId(result)}` });
+      if (measurement) parts.push({ key: PATHOLOGY_WORK.measurement, signature: `${on}:${JSON.stringify(measurement)}` });
+      if (samMask) parts.push({ key: PATHOLOGY_WORK.sam, signature: `${on}:${workId(samMask)}` });
+      const strokes = bufferSignature(viewer()?.getBrushBuffer().buffer ?? []);
+      if (strokes) parts.push({ key: PATHOLOGY_WORK.brush, signature: `${on}:${strokes}` });
+      return parts;
+    });
+  }, [slide, result, measurement, samMask, viewer]);
+
   // The update dialog says a reload loses this work only when there is some (N1).
   useEffect(() => {
     useNotices.setState({ slideWork: () => unsavedWorkOn() !== null });
