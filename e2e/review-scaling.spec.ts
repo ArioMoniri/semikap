@@ -254,3 +254,41 @@ test('with no result and the side panel docked, the toolbar buttons stay apart a
   }
   await context.close();
 });
+
+test('leaving Review and coming back keeps what was open beside a result (#158 review)', async ({ browser }) => {
+  test.setTimeout(300_000);
+  const context = await browser.newContext({ viewport: { width: 1152, height: 720 }, deviceScaleFactor: 1, serviceWorkers: 'block' });
+  const page = await context.newPage();
+  await page.goto('/#/review/radiology/open');
+  await waitForViewer(page);
+  await openChestCtWithResult(page);
+  const radiologyShownNow = () => page.locator('main[data-view="radiology"]').evaluate((m) => getComputedStyle(m).visibility === 'visible');
+  const away = async () => {
+    await page.getByRole('navigation', { name: 'Workspaces' }).getByRole('button', { name: 'Library', exact: true }).click();
+    await expect.poll(radiologyShownNow).toBe(false);
+    await page.waitForTimeout(500);
+    await page.keyboard.press('Alt+Shift+1');
+    await expect.poll(radiologyShownNow).toBe(true);
+    await frames(page);
+  };
+  // 1152 x 720: Details open over the viewer, beside the docked side panel.
+  if (!(await details(page).isVisible())) await detailsButton(page).click();
+  await expect(details(page)).toBeVisible();
+  const panelBefore = await sidePanel(page).isVisible();
+  await away();
+  await expect(details(page)).toBeVisible();
+  expect(await sidePanel(page).isVisible()).toBe(panelBefore);
+  await expect(page.getByTestId('layout-note')).toHaveText('');
+  // 960 x 600: the side panel open as a drawer over the viewer.
+  await detailsButton(page).click();
+  await page.setViewportSize({ width: 960, height: 600 });
+  await frames(page);
+  if (!(await sidePanel(page).isVisible())) await reviewButton(page).click();
+  await expect(sidePanel(page)).toBeVisible();
+  await expect(page.getByTestId('drawer-scrim')).toHaveCount(1);
+  await page.waitForTimeout(8500); // the earlier note has gone
+  await away();
+  await expect(sidePanel(page)).toBeVisible();
+  await expect(page.getByTestId('layout-note')).toHaveText('');
+  await context.close();
+});

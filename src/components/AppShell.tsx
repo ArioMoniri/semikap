@@ -265,10 +265,13 @@ export function AppShell() {
   // under a scrim, or squeeze the image (#158).
   const wasOver = useRef({ drawer: layout.drawer, panel: layout.panelDrawer, details: layout.detailsDrawer });
   useEffect(() => {
+    const n = navRef.current;
+    // Away from Radiology the layout is the other view's (no viewer panels): what is
+    // remembered stays Radiology's, so coming back is not taken for a change (#158 review).
+    if (n.view !== 'radiology') return;
     const prev = wasOver.current;
     wasOver.current = { drawer: layout.drawer, panel: layout.panelDrawer, details: layout.detailsDrawer };
-    const n = navRef.current;
-    if (n.view !== 'radiology' || !useAppStore.getState().volume) return;
+    if (!useAppStore.getState().volume) return;
     const panel = layout.panelDrawer && !prev.panel && !n.collapsed.radiology;
     const details = layout.detailsDrawer && !prev.details && inspectorOpen;
     if (!panel && !details) return;
