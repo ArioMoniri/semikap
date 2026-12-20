@@ -46,7 +46,7 @@ device.
 
 ### Fixed
 
-- A repeat run of the same model no longer loads the model again: Review keeps its model worker, and Batch, the catalogue batch and Pre-label keep the model loaded from case to case. At most two models stay loaded; one is let go when another model runs, after two minutes without a run, when a run fails, before an ensemble runs, and when the model or profile changes. Review's worker, and its memory, ends two minutes after the last run and when you leave Review. Each result is checked to belong to the run that asked for it (#162).
+- A repeat run of the same model no longer loads the model again: Review keeps its model worker, and Batch, the catalogue batch and Pre-label keep the model loaded from case to case. At most two models stay loaded; one is let go when another model runs, after two minutes without a run, when a run fails, before an ensemble runs, and when the model or profile changes. Review's worker, and its memory, ends two minutes after the last run and when you leave Review; if it stops during a run, the run says so instead of waiting. Each result is checked to belong to the run that asked for it (#162).
 - Home opens without starting the image viewer: each workspace loads when first opened, and the viewer starts once Home has loaded and the browser is idle. The first script is about a quarter of its old size (#160).
 - The app's files are sent compressed by the bundled server (`npm start`, Docker), and the interface font is kept for offline use (#163).
 - A workspace whose code cannot be loaded (an out-of-date tab) says so in its own area, with Reload; the other workspaces and an open study stay. A workspace that takes a moment to load says "Loading …" (#160).
