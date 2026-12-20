@@ -193,7 +193,7 @@ export const SETTINGS = [
     page: 'storage',
     section: 'Storage',
     description: 'Masks not yet exported, kept on this computer so a reload or a crash does not lose them.',
-    keywords: ['restore', 'restore your work', 'unsaved', 'autosave', 'recover', 'crash', 'reload', 'masks', 'segmentations'],
+    keywords: ['restore', 'restore your work', 'unsaved', 'autosave', 'recover', 'reload', 'masks', 'segmentations'],
   },
   {
     id: 'offline',

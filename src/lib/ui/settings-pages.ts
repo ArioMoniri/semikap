@@ -68,6 +68,7 @@ const ALIASES: Readonly<Record<string, SettingsPlace>> = {
   offline: 'storage',
   'model-download-folder': 'storage',
   'huggingface-token': 'storage',
+  'kept-work': 'storage',
   ohif: 'viewer',
   'viewer-tools': 'viewer',
   'ohif-ai-tools': 'viewer',

@@ -13,9 +13,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   came with the study (a DICOM-SEG, RTSTRUCT or report): no question (#152).
 - Home › Continue where you left off: a file of your own says it has to be chosen again and opens
   the picker; a catalogue model no longer on the device says to download it again (#152).
+- Masks not yet exported on an example or a public archive study are kept on this computer as they
+  change. After a reload or a crash the app offers "Restore your work on <study>": Restore opens the
+  study again with its masks, Discard removes the copy. Exported work is not offered. Settings ›
+  Storage › Unsaved masks shows the copy and can remove it. In the desktop app, closing the window
+  with work not exported asks first (#152).
 
 ### Fixed
 
+- After a reload the page no longer comes back on an empty Export step: Review opens on Open (#152).
 - Home opens without starting the image viewer: each workspace loads when first opened, and the viewer starts once Home has loaded and the browser is idle. The first script is about a quarter of its old size (#160).
 - The app's files are sent compressed by the bundled server (`npm start`, Docker), and the interface font is kept for offline use (#163).
 - A workspace whose code cannot be loaded (an out-of-date tab) says so in its own area, with Reload; the other workspaces and an open study stay. A workspace that takes a moment to load says "Loading …" (#160).
