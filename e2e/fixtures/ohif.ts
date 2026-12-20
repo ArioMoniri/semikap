@@ -166,3 +166,54 @@ export async function addModelInReview(page: Page, files: DropFile[]): Promise<v
   await page.getByTestId('radiology-run-picker').getByTestId('run-add-model').click();
   await addModelInSheet(page, files);
 }
+
+export interface Box {
+  index: number;
+  slices: number[];
+  x: [number, number];
+  y: [number, number];
+}
+
+/**
+ * A segmentation made in the viewer itself, as its brush does: OHIF creates
+ * the labelmap and the voxels are set in its slice images (as in
+ * e2e/label-volumes.spec.ts). TAMIAS writes nothing.
+ */
+export async function drawByHand(frame: Frame, name: string, boxes: Box[]): Promise<string> {
+  return frame.evaluate(
+    async ({ name, boxes }) => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const w = window as any;
+      const s = w.services;
+      const vpId = s.viewportGridService.getActiveViewportId();
+      const ds = s.displaySetService.getDisplaySetByUID(
+        s.viewportGridService.getDisplaySetsUIDsForViewport(vpId)[0]
+      );
+      const id: string = await s.segmentationService.createLabelmapForDisplaySet(ds, {
+        label: name,
+        segments: { 1: { label: 'Lesion', active: true } },
+      });
+      const lm = s.segmentationService.getSegmentation(id).representationData.Labelmap;
+      const refIndex = new Map<string, number>(
+        ds.imageIds.map((imageId: string, k: number) => [imageId, k])
+      );
+      lm.imageIds.forEach((segImageId: string, idx: number) => {
+        const ref = lm.referencedImageIds?.[idx];
+        const k = ref !== undefined ? (refIndex.get(ref) ?? -1) : idx;
+        const img = w.cornerstone.cache.getImage(segImageId);
+        if (!img || k < 0) return;
+        const px = img.voxelManager ? img.voxelManager.getScalarData() : img.getPixelData();
+        const cols: number = img.columns ?? img.width;
+        for (const b of boxes) {
+          if (!b.slices.includes(k)) continue;
+          for (let y = b.y[0]; y <= b.y[1]; y++)
+            for (let x = b.x[0]; x <= b.x[1]; x++) px[y * cols + x] = b.index;
+        }
+      });
+      w.cornerstoneTools.segmentation.triggerSegmentationEvents.triggerSegmentationDataModified(id);
+      await s.segmentationService.addSegmentationRepresentation(vpId, { segmentationId: id });
+      return id;
+    },
+    { name, boxes }
+  );
+}
