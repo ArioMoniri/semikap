@@ -12,6 +12,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   overlap) or label map (smaller, newer readers only), with a line on when to use each. After
   every save the step says "Saved <file name> (<size>)". A label map SEG now carries the frame
   positions readers such as highdicom need (#156).
+- An example comparison from real images, one click from Home and from step 1 of New comparison:
+  two test models run on the chest CT that comes with the app, both chosen, so the answer is one
+  more click (Run comparison). The reference is made by the app from the CT and says so (#155).
 - Reloading or closing the tab with masks (drawn by hand or by a model), measurements, or a slide's
   strokes or result not yet exported asks first. Nothing unsaved, everything exported, or only what
   came with the study (a DICOM-SEG, RTSTRUCT or report): no question (#152).
@@ -20,6 +23,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- Evaluate: "Open in Review" on a case of a comparison run on images opens that case with both
+  models' masks (two colours, named by model) and a "Back to comparison" link. Cases of imported
+  scores, or after a reload, say why they cannot be opened instead of opening an empty Review (#155).
 - Home opens without starting the image viewer: each workspace loads when first opened, and the viewer starts once Home has loaded and the browser is idle. The first script is about a quarter of its old size (#160).
 - The app's files are sent compressed by the bundled server (`npm start`, Docker), and the interface font is kept for offline use (#163).
 - A workspace whose code cannot be loaded (an out-of-date tab) says so in its own area, with Reload; the other workspaces and an open study stay. A workspace that takes a moment to load says "Loading …" (#160).
