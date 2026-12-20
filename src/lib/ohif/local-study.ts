@@ -158,12 +158,39 @@ function nameAnnotationSeries(manifest: DicomJsonManifest): void {
   }
 }
 
+/**
+ * Gives the page a turn between blob: URLs once ~25 ms have gone by: making
+ * a URL for each of a few hundred instances (a copy into a Blob, then the
+ * browser's registration) took ~300 ms in one go for the 154 slices of
+ * CT_AVM, a freeze even with the conversion in a worker (#164). A message
+ * channel, not a timer: timers are slowed to once a second in a background
+ * tab.
+ */
+function pacer(budgetMs = 25): () => Promise<void> {
+  let since = performance.now();
+  return async () => {
+    if (performance.now() - since < budgetMs) return;
+    if (typeof MessageChannel !== 'undefined') {
+      await new Promise<void>((resolve) => {
+        const ch = new MessageChannel();
+        ch.port1.onmessage = () => {
+          ch.port1.close();
+          resolve();
+        };
+        ch.port2.postMessage(null);
+      });
+    }
+    since = performance.now();
+  };
+}
+
 function defaultCreateUrl(bytes: Uint8Array): string {
   return URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/dicom' }));
 }
 
 export async function prepareLocalStudy(files: LocalStudyFile[], opts: PrepareOptions = {}): Promise<LocalStudy> {
   const createUrl = opts.createUrl ?? defaultCreateUrl;
+  const pace = pacer();
   const entries: ManifestInstance[] = [];
   const urls: string[] = [];
   const warnings: string[] = [];
@@ -202,6 +229,7 @@ export async function prepareLocalStudy(files: LocalStudyFile[], opts: PrepareOp
         sourceVolumes[series.seriesInstanceUID] = vol;
         const seriesUrls: string[] = [];
         for (const inst of series.instances) {
+          await pace();
           const url = createUrl(inst.bytes);
           urls.push(url);
           seriesUrls.push(url);
@@ -228,6 +256,7 @@ export async function prepareLocalStudy(files: LocalStudyFile[], opts: PrepareOp
       continue;
     }
     if (typeof metadata.SeriesInstanceUID === 'string') imageSeries.add(metadata.SeriesInstanceUID);
+    await pace();
     const url = createUrl(file.bytes);
     urls.push(url);
     entries.push({ metadata, url });

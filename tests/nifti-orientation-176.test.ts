@@ -170,7 +170,10 @@ describe('a NIfTI file with no orientation in its header', async () => {
     expect(axisCodes(vol.affineRas)).toBe('LAS');
     // Same voxels as the original file.
     expect(vol.dims).toEqual(original.dims);
-    expect(vol.voxels).toEqual(original.voxels);
+    expect(vol.voxels.length).toBe(original.voxels.length);
+    let differ = 0;
+    for (let i = 0; i < vol.voxels.length; i++) if (vol.voxels[i] !== original.voxels[i]) differ++;
+    expect(differ).toBe(0);
   });
 
   it('converts with every voxel where nibabel puts it, and the warning written into the series', async () => {

@@ -30,8 +30,10 @@ function header(path: string) {
   const dims = [v.getInt16(42, true), v.getInt16(44, true), v.getInt16(46, true)];
   const off = v.getFloat32(108, true);
   const srow = [0, 1, 2].map((r) => [0, 1, 2, 3].map((c) => v.getFloat32(280 + 16 * r + 4 * c, true)));
-  expect(v.getInt16(70, true)).toBe(2); // uint8, no scaling
-  return { dims, srow, value: (i: number) => v.getUint8(off + i) };
+  expect(v.getInt16(70, true)).toBe(2); // uint8, with a scale (scl_slope, scl_inter)
+  const slope = v.getFloat32(112, true) || 1;
+  const inter = v.getFloat32(116, true);
+  return { dims, srow, value: (i: number) => v.getUint8(off + i) * slope + inter };
 }
 
 async function shownSlice(frame: Frame) {
@@ -59,8 +61,9 @@ async function shownSlice(frame: Frame) {
       colSpacing: p.columnPixelSpacing as number,
       rows: p.rows as number,
       columns: p.columns as number,
-      slope: Number(m.rescaleSlope ?? 1),
-      intercept: Number(m.rescaleIntercept ?? 0),
+      // The viewer's pixel data are modality values already (rescale
+      // applied); the stored integers step by the rescale slope.
+      step: Number(m.rescaleSlope ?? 1),
       pixels: Array.from(px),
     };
   });
@@ -125,6 +128,7 @@ test('CT_AVM opens without long tasks on the page, the same way round, with the 
   // CT_AVM's affine is diagonal (RAS): ijk = (ras - t) / diag.
   expect(Math.abs(det - f.srow[0]![0]! * f.srow[1]![1]! * f.srow[2]![2]!)).toBeLessThan(1e-9);
   let mismatched = 0;
+  let offGrid = 0;
   let checked = 0;
   for (let r = 0; r < slice.rows; r++)
     for (let c = 0; c < slice.columns; c++) {
@@ -132,17 +136,18 @@ test('CT_AVM opens without long tasks on the page, the same way round, with the 
       const ras = [-lps[0]!, -lps[1]!, lps[2]!];
       const ijk = [0, 1, 2].map((a) => (ras[a]! - f.srow[a]![3]!) / f.srow[a]![a]!);
       const n = ijk.map(Math.round);
-      expect(ijk.every((x, a) => Math.abs(x - n[a]!) < 0.01)).toBe(true);
+      if (!ijk.every((x, a) => Math.abs(x - n[a]!) < 0.01)) offGrid++;
       const want = f.value(n[0]! + f.dims[0]! * (n[1]! + f.dims[1]! * n[2]!));
-      if (slice.pixels[r * slice.columns + c]! * slice.slope + slice.intercept !== want) mismatched++;
+      if (Math.abs(slice.pixels[r * slice.columns + c]! - want) > slice.step / 2 + 1e-3) mismatched++;
       checked++;
     }
   if (process.env.E2E_MEASURE_OUT) {
-    appendFileSync(process.env.E2E_MEASURE_OUT, `${JSON.stringify({ ...measure, markers: { top: slice.top, left: slice.left }, checked, mismatched })}\n`);
+    appendFileSync(process.env.E2E_MEASURE_OUT, `${JSON.stringify({ ...measure, markers: { top: slice.top, left: slice.left }, checked, offGrid, mismatched })}\n`);
   }
 
   expect({ top: slice.top, left: slice.left }).toEqual({ top: 'A', left: 'R' });
   expect(checked).toBe(256 * 242);
+  expect(offGrid).toBe(0);
   expect(mismatched).toBe(0);
   // What the page is doing is on screen while the file converts.
   expect(progress.some((t) => /^Converting CT_AVM\.nii\.gz: slice \d+ of 154$/.test(t))).toBe(true);
