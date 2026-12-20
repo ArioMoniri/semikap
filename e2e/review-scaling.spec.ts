@@ -357,10 +357,12 @@ test('Details closed for a result comes back once there is room, unless the read
   await detailsButton(page).click();
   await expect(details(page)).toBeVisible();
   await expect(page.getByTestId('drawer-scrim')).toHaveCount(0);
+  const said = 'Details closed to keep the image wide enough. The Details button opens it again.';
+  // Printed if the note stays (#222): a second close and reopen, or the note's own timer.
+  const timeline = await recordLayout(page, said);
   // 1152 x 720 (1440 at 125 %): docked, Details would squeeze the image beside the segmentation panel.
   await page.setViewportSize({ width: 1152, height: 720 });
   await expect(details(page)).toBeHidden();
-  const said = 'Details closed to keep the image wide enough. The Details button opens it again.';
   const shownWidth = async () => {
     let widest = 0;
     for (const el of await page.getByText(said, { exact: true }).all()) widest = Math.max(widest, (await el.boundingBox())?.width ?? 0);
@@ -368,8 +370,6 @@ test('Details closed for a result comes back once there is room, unless the read
   };
   await expect.poll(shownWidth).toBeGreaterThan(100);
   // Room again: Details comes back, the note goes.
-  // Printed if the note stays (#222): a second close and reopen, or the note's own timer.
-  const timeline = await recordLayout(page, said);
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
     await expect(details(page)).toBeVisible();
