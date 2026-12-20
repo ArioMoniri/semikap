@@ -23,7 +23,8 @@ import type { InferenceApi, InferenceInputs } from '../src/workers/inference.wor
 import type { ModelManifest } from '../src/types';
 import { slidingWindowInference } from '../src/lib/inference/sliding-window';
 import { wholeVolumeArgmax } from '../src/lib/inference/postprocess';
-import { countNonFinite, nonFiniteImageMessage, nonFiniteOutputMessage } from '../src/lib/inference/non-finite';
+import { countImageNonFinite, countNonFinite, imageForModel, infiniteImageMessage, mostlyNoValueMessage, noValueWarning, nonFiniteOutputMessage } from '../src/lib/inference/non-finite';
+import { normalize } from '../src/lib/inference/preprocess';
 
 type Feeds = Record<string, { data: Float32Array; dims: readonly number[] }>;
 type Output = { data: Float32Array; dims: number[] };
@@ -114,19 +115,63 @@ describe('countNonFinite and the sentences', () => {
     expect(countNonFinite(Float32Array.from([0, NaN, 1, Infinity, -Infinity, -0, 3e38]))).toBe(3);
     expect(countNonFinite(Float64Array.from([1e308, NaN, -Infinity]))).toBe(2);
   });
+  it('counts NaN and +-Infinity apart', () => {
+    expect(countImageNonFinite(Float32Array.from([0, NaN, 1, Infinity, -Infinity, NaN]))).toEqual({ nan: 2, infinite: 2 });
+    expect(countImageNonFinite(Float32Array.from([0, 1, 3e38]))).toEqual({ nan: 0, infinite: 0 });
+  });
   it('reads plainly', () => {
-    expect(nonFiniteImageMessage(1)).toBe('The image has values that are not finite numbers (NaN or infinite) in 1 voxel, so the model did not run. Check the image file.');
+    expect(infiniteImageMessage(1)).toBe('The image has infinite values in 1 voxel, so the model did not run. Check the image file.');
+    expect(mostlyNoValueMessage(95, 100)).toBe('95 % of the image (95 voxels) has no value (NaN), so the model did not run. Check the image file.');
+    expect(noValueWarning(1)).toBe('1 voxel had no value (NaN) and was treated as background.');
+    expect(noValueWarning(1_234_567)).toBe('1,234,567 voxels had no value (NaN) and were treated as background.');
     expect(nonFiniteOutputMessage(12345)).toBe(
       "The model's output gave values that are not finite numbers (NaN or infinite) for 12,345 voxels, so no mask was made: it would not be reliable there."
     );
   });
 });
 
+describe('NaN in the image is no value (#218)', () => {
+  it('a float image without NaN is given back as it is (the same array)', () => {
+    const a = Float32Array.from([1, 2, 3]);
+    const r = imageForModel(a);
+    expect(r.voxels).toBe(a);
+    expect(r.noValueVoxels).toBe(0);
+  });
+  it('NaN is filled with 0 and marked; the input is not changed', () => {
+    const a = Float64Array.from([NaN, 2, NaN, 4]);
+    const r = imageForModel(a);
+    expect([...r.voxels]).toEqual([0, 2, 0, 4]);
+    expect(r.noValueVoxels).toBe(2);
+    expect('noValue' in r && [...r.noValue]).toEqual([1, 0, 1, 0]);
+    expect(Number.isNaN(a[0])).toBe(true);
+  });
+  it.each([Infinity, -Infinity])('%s is refused, also next to NaN', (bad) => {
+    expect(() => imageForModel(Float32Array.from([NaN, bad, 1]))).toThrow(infiniteImageMessage(1));
+  });
+  it('more than 90 % NaN is refused; 90 % runs', () => {
+    const img = (nan: number) => Float32Array.from({ length: 100 }, (_, i) => (i < nan ? NaN : 1));
+    expect(() => imageForModel(img(91))).toThrow(mostlyNoValueMessage(91, 100));
+    expect(imageForModel(img(90)).noValueVoxels).toBe(90);
+  });
+  it('the volume z-score leaves the voxels that had no value out of its mean and spread', () => {
+    // Values 2 and 4 had a value (mean 3, population sd 1); the two 0s were NaN.
+    const data = Float32Array.from([0, 2, 0, 4]);
+    normalize(data, { type: 'zscore_volume' }, Uint8Array.from([0, 1, 0, 1]));
+    expect([...data]).toEqual([-3, -1, -3, 1]);
+    // Without the mark, as before: every voxel (mean 1.5).
+    const all = Float32Array.from([0, 2, 0, 4]);
+    normalize(all, { type: 'zscore_volume' });
+    expect(all[1]).toBeCloseTo(0.5 / Math.sqrt(2.75), 6);
+  });
+});
+
 // ---- The inference worker, with a stand-in session ----
 
-const state: { output: (n: number, dims: readonly number[]) => Output; created: number } = {
+const state: { output: (n: number, dims: readonly number[]) => Output; created: number; echo: boolean } = {
   output: () => ({ data: new Float32Array(), dims: [] }),
   created: 0,
+  // Answer class 0 = 1 - x and class 1 = x from the patch itself.
+  echo: false,
 };
 const exposed: { api: InferenceApi | null } = { api: null };
 
@@ -158,6 +203,14 @@ vi.mock('../src/lib/inference/ort', () => ({
         outputNames: ['seg'],
         async run(feeds: Feeds) {
           const { data, dims } = feeds.voxels!;
+          if (state.echo) {
+            const out = new Float32Array(2 * data.length);
+            data.forEach((x, i) => {
+              out[i] = 1 - x;
+              out[data.length + i] = x;
+            });
+            return { seg: { data: out, dims: [1, 2, dims[2]!, dims[3]!, dims[4]!] } };
+          }
           return { seg: state.output(data.length, dims) };
         },
       },
@@ -256,15 +309,39 @@ describe('the inference worker', () => {
     expect([...r.mask]).toEqual([1, 1, 1]);
   });
 
-  it('stops before the model runs when a float64 image has NaN', async () => {
+  it.each([
+    ['float32', Float32Array],
+    ['float64', Float64Array],
+  ] as const)('runs a %s image with NaN, fills it with 0 and says how many voxels (#218)', async (_name, T) => {
+    // Class 1 is the input, class 0 its complement: the filled voxel (0) is background.
+    state.output = (n, d) => ({ data: new Float32Array(2 * n), dims: [1, 2, d[2]!, d[3]!, d[4]!] });
+    state.echo = true;
+    try {
+      const r = await run(T.from([0.9, NaN, 0.8]), window);
+      expect([...r.mask]).toEqual([1, 0, 1]);
+      expect(r.noValueVoxels).toBe(1);
+      expect(state.created).toBe(1);
+    } finally {
+      state.echo = false;
+    }
+  });
+
+  it('a finite image: no count on the result', async () => {
     state.output = classes(2, 1);
-    await expect(run(Float64Array.from([0.1, NaN, 0.3]), window)).rejects.toThrow(nonFiniteImageMessage(1));
+    const r = await run(Float32Array.from([0.1, 0.2, 0.3]), window);
+    expect('noValueVoxels' in r).toBe(false);
+  });
+
+  it.each([Infinity, -Infinity])('stops before the model runs when the image has %s', async (bad) => {
+    state.output = classes(2, 1);
+    await expect(run(Float32Array.from([0.1, bad, 0.3]), window)).rejects.toThrow(infiniteImageMessage(1));
     expect(state.created).toBe(0);
   });
 
-  it.each([NaN, Infinity, -Infinity])('stops before the model runs when the image has %s', async (bad) => {
+  it('stops before the model runs when more than 90 % of the image is NaN', async () => {
     state.output = classes(2, 1);
-    await expect(run(Float32Array.from([0.1, bad, 0.3]), window)).rejects.toThrow(nonFiniteImageMessage(1));
+    const img = Float32Array.from({ length: 20 }, (_, i) => (i < 19 ? NaN : 1));
+    await expect(run(img, window)).rejects.toThrow(mostlyNoValueMessage(19, 20));
     expect(state.created).toBe(0);
   });
 

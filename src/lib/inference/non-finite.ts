@@ -3,8 +3,10 @@
  * or output (#172). Either one used to end as background, with no message: a
  * NaN in the image poisons the model's output around it, and a NaN in the
  * output poisons the blended sum, whose argmax then picks class 0. The
- * inference worker stops the run instead, in every path that runs a model
- * (single run, batch, Evaluate, pre-labelling), with one of these sentences.
+ * inference worker, which every path that runs a model goes through (single
+ * run, batch, Evaluate, pre-labelling), stops the run on the output's, and on
+ * the image's +-Infinity, with one of these sentences. NaN in the image is
+ * "no value" (#218): filled, left out of the statistics, and said on the result.
  */
 
 /** How many values are NaN or infinite. */
@@ -28,9 +30,67 @@ export function countNonFinite(values: Float32Array | Float64Array): number {
 
 const voxels = (n: number) => `${n.toLocaleString('en-US')} ${n === 1 ? 'voxel' : 'voxels'}`;
 
-/** The image has values that are not numbers: said before the model runs. */
-export function nonFiniteImageMessage(n: number): string {
-  return `The image has values that are not finite numbers (NaN or infinite) in ${voxels(n)}, so the model did not run. Check the image file.`;
+/**
+ * Most of the image has no value: past this share of NaN voxels the run is
+ * refused (#218). A skull-stripped MR keeps the brain, well under this.
+ */
+export const MAX_NO_VALUE_FRACTION = 0.9;
+
+/** What a float image holds that is not a number: NaN (no value) and +-Infinity, counted apart. */
+export function countImageNonFinite(values: Float32Array | Float64Array): { nan: number; infinite: number } {
+  if (countNonFinite(values) === 0) return { nan: 0, infinite: 0 };
+  let nan = 0;
+  let infinite = 0;
+  for (let i = 0; i < values.length; i++) {
+    const v = values[i]!;
+    if (v !== v) nan++;
+    else if (v - v !== 0) infinite++;
+  }
+  return { nan, infinite };
+}
+
+/**
+ * NaN in an image means "no value here": SPM, AFNI and skull-stripping tools
+ * write it outside the brain (#218). Such an image runs: each NaN is filled
+ * with 0 before the image is resampled and normalised, and the voxels it held
+ * are marked so normalisation statistics leave them out. +-Infinity points to
+ * a damaged file or an overflow, and an image that is almost all NaN has
+ * nothing to run on: both are refused, before the model runs.
+ *
+ * A float image without NaN is returned as it is (the same array), so the run
+ * stays bit-identical.
+ */
+export function imageForModel<T extends Float32Array | Float64Array>(
+  values: T
+): { voxels: T; noValueVoxels: 0 } | { voxels: Float32Array; noValueVoxels: number; noValue: Uint8Array } {
+  const { nan, infinite } = countImageNonFinite(values);
+  if (infinite > 0) throw new Error(infiniteImageMessage(infinite));
+  if (nan === 0) return { voxels: values, noValueVoxels: 0 };
+  if (nan > MAX_NO_VALUE_FRACTION * values.length) throw new Error(mostlyNoValueMessage(nan, values.length));
+  const filled = new Float32Array(values.length);
+  const noValue = new Uint8Array(values.length);
+  for (let i = 0; i < values.length; i++) {
+    const v = values[i]!;
+    if (v !== v) noValue[i] = 1;
+    else filled[i] = v;
+  }
+  return { voxels: filled, noValueVoxels: nan, noValue };
+}
+
+/** The image has +-Infinity: said before the model runs. */
+export function infiniteImageMessage(n: number): string {
+  return `The image has infinite values in ${voxels(n)}, so the model did not run. Check the image file.`;
+}
+
+/** Almost all of the image has no value (NaN): said before the model runs. */
+export function mostlyNoValueMessage(n: number, total: number): string {
+  const pct = Math.floor((100 * n) / Math.max(1, total));
+  return `${pct} % of the image (${voxels(n)}) has no value (NaN), so the model did not run. Check the image file.`;
+}
+
+/** The warning on a result whose image had NaN voxels, filled as background (#218). */
+export function noValueWarning(n: number): string {
+  return `${voxels(n)} had no value (NaN) and ${n === 1 ? 'was' : 'were'} treated as background.`;
 }
 
 /**
