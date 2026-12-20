@@ -14,6 +14,7 @@ name: Desktop build check
 # updater bundles and their .sig files have the names the release workflow expects.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'src-tauri/**'
       - '.github/workflows/desktop-build-check.yml'
@@ -35,6 +36,9 @@ concurrency:
 
 jobs:
   build:
+    # Draft PRs are not checked: work in progress is pushed early and often, and each
+    # failed run would email the owner. Marking the PR ready starts the checks.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     strategy:
       fail-fast: false
       matrix:
