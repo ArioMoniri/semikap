@@ -8,7 +8,7 @@ import {
   viewportInk,
   waitForViewer,
 } from './fixtures/ohif';
-import { settledPanels } from './fixtures/layout';
+import { recordLayout, settledPanels } from './fixtures/layout';
 
 /**
  * Issue #158: Review at 125 and 150 % display scaling, with a model result
@@ -345,7 +345,7 @@ test('a result that closes the side panel says so on screen, and the panel comes
   await context.close();
 });
 
-test('Details closed for a result comes back once there is room, unless the reader touched it (#158 re-review)', async ({ browser }) => {
+test('Details closed for a result comes back once there is room, unless the reader touched it (#158 re-review)', async ({ browser }, testInfo) => {
   test.setTimeout(300_000);
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, serviceWorkers: 'block' });
   const page = await context.newPage();
@@ -368,10 +368,20 @@ test('Details closed for a result comes back once there is room, unless the read
   };
   await expect.poll(shownWidth).toBeGreaterThan(100);
   // Room again: Details comes back, the note goes.
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await expect(details(page)).toBeVisible();
-  // At once, not when the note's own 10 s run out.
-  await expect.poll(shownWidth, { timeout: 2_000 }).toBeLessThan(2);
+  // Printed if the note stays (#222): a second close and reopen, or the note's own timer.
+  const timeline = await recordLayout(page, said);
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(details(page)).toBeVisible();
+    // At once, not when the note's own 10 s run out.
+    await expect.poll(shownWidth, { timeout: 2_000 }).toBeLessThan(2);
+  } catch (e) {
+    await page.waitForTimeout(11_000);
+    const text = await timeline.dump();
+    console.log(`[review-scaling] layout timeline after the window got wider again (#222):\n${text}`);
+    await testInfo.attach('layout-timeline.txt', { body: text, contentType: 'text/plain' });
+    throw e;
+  }
   // Closed by the shell again, then opened and closed by the reader: it stays closed.
   await page.setViewportSize({ width: 1152, height: 720 });
   await expect(details(page)).toBeHidden();
