@@ -5,12 +5,7 @@ import { onViewerLoaded, syncActiveSeries, syncSegmentations } from '../lib/ohif
 import { pickFiles, readDroppedFiles, type PickedFile } from '../lib/fs/filesystem';
 import { Button } from './ui/Button';
 import { EmptyState } from './ui/EmptyState';
-import {
-  offlineExplanation,
-  viewerMissingOffline,
-  viewerReloadDelayMs,
-  watchViewerStart,
-} from '../lib/offline/assets';
+import { offlineExplanation, viewerMissingOffline, viewerReloadDelayMs, watchViewerStart } from '../lib/offline/assets';
 import { VIEWER_NOT_SAVED, VIEWER_OFFLINE_NOTE_ID } from '../lib/ui/example-copy';
 import { isTauri } from '../lib/desktop/updater';
 import { SHIPPED_EXAMPLE } from '../lib/fs/shipped-example';
@@ -46,12 +41,7 @@ const IMAGE_ACCEPT: Record<string, string[]> = {
  * uses for SAM prompts are added to that mode by ohif/app-config.js, so there
  * is no mode switch that could drop unsaved labelmaps.
  */
-export function OhifViewer({
-  onFilesDropped,
-  onOpenExample,
-  onMoreExamples,
-  examplesListShown = false,
-}: Props) {
+export function OhifViewer({ onFilesDropped, onOpenExample, onMoreExamples, examplesListShown = false }: Props) {
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const volume = useAppStore((s) => s.volume);
   const ready = useAppStore((s) => s.viewerReady);
@@ -59,6 +49,8 @@ export function OhifViewer({
   const unavailable = useAppStore((s) => s.viewerUnavailable);
   const pushError = useAppStore((s) => s.pushError);
   const startFailed = useAppStore((s) => s.viewerStartFailed);
+  // "Did not start" is shown instead of everything else but the offline message.
+  const showStartFailed = startFailed && !unavailable;
   const tryAgainRef = useRef<HTMLButtonElement | null>(null);
   const [dragging, setDragging] = useState(false);
   const [loadKey, setLoadKey] = useState(0);
@@ -68,10 +60,7 @@ export function OhifViewer({
   // "Starting viewer…" forever or the browser's cross-origin error. The bridge
   // also marks the viewer unavailable when an open fails that way.
   const markUnavailable = useCallback((on: boolean) => ohifBridge.setUnavailable(on), []);
-  useEffect(
-    () => ohifBridge.onUnavailableChange((on) => useAppStore.getState().setViewerUnavailable(on)),
-    []
-  );
+  useEffect(() => ohifBridge.onUnavailableChange((on) => useAppStore.getState().setViewerUnavailable(on)), []);
   // Reloads of the viewer that failed since the last retry (null: no retry in progress).
   const reloadFailures = useRef<number | null>(null);
   const reloadTimer = useRef<number | undefined>(undefined);
@@ -233,8 +222,7 @@ export function OhifViewer({
         return;
       }
       // Back online, but the reload did not get through yet: try again shortly.
-      const delay =
-        reloadFailures.current === null ? null : viewerReloadDelayMs(++reloadFailures.current);
+      const delay = reloadFailures.current === null ? null : viewerReloadDelayMs(++reloadFailures.current);
       if (delay !== null) reloadTimer.current = window.setTimeout(reload, delay);
       else {
         reloadFailures.current = null;
@@ -256,8 +244,8 @@ export function OhifViewer({
 
   // "Did not start": the one thing to do next gets the focus.
   useEffect(() => {
-    if (startFailed) tryAgainRef.current?.focus();
-  }, [startFailed]);
+    if (showStartFailed) tryAgainRef.current?.focus();
+  }, [showStartFailed]);
 
   const chooseFiles = useCallback(async () => {
     const files = await pickFiles(IMAGE_ACCEPT, { anyFile: true });
@@ -282,8 +270,7 @@ export function OhifViewer({
           className="absolute inset-0 h-full w-full border-0"
           allow="fullscreen; clipboard-write"
         />
-        {startFailed && !unavailable ? (
-          // The viewer area stays dark in both themes, so this uses the dark tokens.
+        {showStartFailed && (
           <div className="dark absolute inset-0 grid place-items-center bg-viewer">
             <EmptyState
               title="The viewer did not start"
@@ -293,64 +280,59 @@ export function OhifViewer({
                 </Button>
               }
             >
-              It was restarted once and still did not start. If Try again does not help, reload the
-              page.
+              It was restarted once and still did not start. If Try again does not help, reload the page.
             </EmptyState>
           </div>
-        ) : (
-          !volume && (
-            // The viewer area stays dark in both themes, so this uses the dark tokens.
-            <div className="dark absolute inset-0 grid place-items-center bg-viewer">
-              {unavailable ? (
-                // The one place that says so: the side panel only disables its Open buttons (and points here).
-                <EmptyState
-                  title="Viewer not available offline"
-                  actions={
-                    <Button variant="primary" onClick={retry}>
-                      Try again
+        )}
+        {!volume && !showStartFailed && (
+          // The viewer area stays dark in both themes, so this uses the dark tokens.
+          <div className="dark absolute inset-0 grid place-items-center bg-viewer">
+            {unavailable ? (
+              // The one place that says so: the side panel only disables its Open buttons (and points here).
+              <EmptyState
+                title="Viewer not available offline"
+                actions={
+                  <Button variant="primary" onClick={retry}>
+                    Try again
+                  </Button>
+                }
+              >
+                <span id={VIEWER_OFFLINE_NOTE_ID}>{VIEWER_NOT_SAVED}</span>
+              </EmptyState>
+            ) : ready ? (
+              <EmptyState
+                title="No series open"
+                actions={
+                  <>
+                    <Button variant="primary" onClick={() => void chooseFiles()}>
+                      Choose files
                     </Button>
-                  }
-                >
-                  <span id={VIEWER_OFFLINE_NOTE_ID}>{VIEWER_NOT_SAVED}</span>
-                </EmptyState>
-              ) : ready ? (
-                <EmptyState
-                  title="No series open"
-                  actions={
-                    <>
-                      <Button variant="primary" onClick={() => void chooseFiles()}>
-                        Choose files
-                      </Button>
-                      <Button onClick={onOpenExample} data-testid="viewer-open-example">
-                        Open the example
-                      </Button>
-                      <button
-                        type="button"
-                        onClick={onMoreExamples}
-                        className="h-7 rounded-sm px-1 text-body-sm text-accent underline-offset-2 hover:underline"
-                      >
-                        More examples
-                      </button>
-                    </>
-                  }
-                >
-                  Drop DICOM, NIfTI or NRRD files here, or choose Open in the side panel.
-                  {/* The example is a CC BY image: its credit is shown where it is offered. While the
-                    examples list is shown beside the viewer, the list's first row carries it. */}
-                  {!examplesListShown && (
-                    <span
-                      data-testid="viewer-example-credit"
-                      className="mt-2 block text-caption text-subtle"
+                    <Button onClick={onOpenExample} data-testid="viewer-open-example">
+                      Open the example
+                    </Button>
+                    <button
+                      type="button"
+                      onClick={onMoreExamples}
+                      className="h-7 rounded-sm px-1 text-body-sm text-accent underline-offset-2 hover:underline"
                     >
-                      The example is a chest CT. Credit: {SHIPPED_EXAMPLE.shortCredit}
-                    </span>
-                  )}
-                </EmptyState>
-              ) : (
-                <p className="text-body text-muted">Starting viewer…</p>
-              )}
-            </div>
-          )
+                      More examples
+                    </button>
+                  </>
+                }
+              >
+                Drop DICOM, NIfTI or NRRD files here, or choose Open in the side panel.
+                {/* The example is a CC BY image: its credit is shown where it is offered. While the
+                    examples list is shown beside the viewer, the list's first row carries it. */}
+                {!examplesListShown && (
+                  <span data-testid="viewer-example-credit" className="mt-2 block text-caption text-subtle">
+                    The example is a chest CT. Credit: {SHIPPED_EXAMPLE.shortCredit}
+                  </span>
+                )}
+              </EmptyState>
+            ) : (
+              <p className="text-body text-muted">Starting viewer…</p>
+            )}
+          </div>
         )}
         {dragging && (
           <div

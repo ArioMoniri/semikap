@@ -13,6 +13,7 @@ import { WorkspacePicker } from '../WorkspacePicker';
 import { ReviewSwitch } from './ReviewSwitch';
 import { cn } from '../../lib/ui/cn';
 
+
 /** Study and series open in the viewer (centre of the top bar in Radiology). */
 export function StudyContext() {
   const volume = useAppStore((s) => s.volume);
@@ -50,10 +51,7 @@ export function StudyContext() {
             </span>
             {isExampleStudy(volume) && <Tag className="shrink-0 self-center">Example</Tag>}
             {details && (
-              <span
-                data-study-details=""
-                className="whitespace-nowrap text-body-sm text-muted tabular-nums"
-              >
+              <span data-study-details="" className="whitespace-nowrap text-body-sm text-muted tabular-nums">
                 {details}
               </span>
             )}
@@ -80,9 +78,7 @@ export function StudyContext() {
             aria-label="Modality of the converted series"
             value={convertedAs}
             onChange={(e) => {
-              convertLocalStudyAs(e.target.value as 'CT' | 'MR').catch((err: Error) =>
-                pushError(`Viewer: ${err.message}`, { kind: 'study' })
-              );
+              convertLocalStudyAs(e.target.value as 'CT' | 'MR').catch((err: Error) => pushError(`Viewer: ${err.message}`, { kind: 'study' }));
             }}
             className="h-6 rounded-sm border border-line-control bg-raised px-1 text-body-sm text-fg"
           >
