@@ -18,6 +18,12 @@ const ICON = 128;
 /** Finder's label sits under the icon: text size 16, one line, a few points of gap. */
 const LABEL_TOP = ICON / 2 + 4;
 const LABEL_BOTTOM = ICON / 2 + 30;
+/**
+ * Finder counts its title bar in the window size (a real capture from the desktop build
+ * check: a 660 x 400 window whose title bar is about 32 pt), so only the top part of the
+ * background shows.
+ */
+const TITLE_BAR = 32;
 
 function pngSize(buf: Buffer) {
   expect(buf.subarray(1, 4).toString('latin1')).toBe('PNG');
@@ -123,8 +129,7 @@ describe('macOS installer window', () => {
       expect(p.x - ICON / 2).toBeGreaterThanOrEqual(0);
       expect(p.x + ICON / 2).toBeLessThanOrEqual(width);
       expect(p.y - ICON / 2).toBeGreaterThanOrEqual(0);
-      // Keep clear of the bottom by a title bar's height, in case Finder counts it in the size.
-      expect(p.y + LABEL_BOTTOM).toBeLessThanOrEqual(height - 28);
+      expect(p.y + LABEL_BOTTOM).toBeLessThanOrEqual(height - TITLE_BAR - 40);
     }
     expect(dmg.appPosition.y).toBe(dmg.applicationFolderPosition.y);
     expect(dmg.appPosition.x + dmg.applicationFolderPosition.x).toBe(width);
@@ -162,7 +167,13 @@ describe('macOS installer window', () => {
     const labelBottom = dmg.appPosition.y + LABEL_BOTTOM;
     expect(ys[0].y).toBeLessThan(iconTop - 20);
     expect(ys[1].y - ys[1].size).toBeGreaterThan(labelBottom + 20);
-    expect(ys[1].y).toBeLessThanOrEqual(dmg.windowSize.height - 40);
+    // Centred in the part Finder shows: the space above the heading's capitals matches the
+    // space under the last line.
+    const visible = dmg.windowSize.height - TITLE_BAR;
+    const above = ys[0].y - ys[0].size * 0.73;
+    const below = visible - ys[1].y;
+    expect(below).toBeGreaterThanOrEqual(30);
+    expect(Math.abs(above - below)).toBeLessThanOrEqual(8);
     expect(svg).toContain('Drag TAMIAS to Applications');
     expect(svg).toContain('Not a medical device');
     // The app icon comes from the bundle at build time, never from the art.
@@ -216,8 +227,8 @@ describe('macOS installer window', () => {
     const img = decodePng(art('background.png'));
     let worst = Infinity;
     for (const [y0, y1] of [
-      [46, 70],
-      [326, 344],
+      [40, 64],
+      [312, 330],
     ]) {
       for (let y = y0; y <= y1; y += 2) {
         for (const x of [24, 100, 560, 636])
