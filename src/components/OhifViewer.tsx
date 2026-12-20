@@ -17,6 +17,18 @@ const OFFLINE_START_CHECK_MS = 6_000;
 
 const VIEWER_LOAD_FAILED = 'The viewer could not load. Check the connection, then reload the page.';
 
+/**
+ * Browser tests (e2e/viewer-start.spec.ts) shorten the start's bound by setting
+ * `window.__tamiasViewerStartMs` before the page loads, so they do not have to
+ * wait 45 s or fake the page's clock (a fake clock in the viewer's document
+ * changes how it draws). Only 1–45 s is taken; nothing else reads it.
+ */
+function testStartBound(): { attemptMs?: number; tickMs?: number } {
+  const ms = typeof window === 'undefined' ? undefined : (window as { __tamiasViewerStartMs?: unknown }).__tamiasViewerStartMs;
+  if (typeof ms !== 'number' || !(ms >= 1_000 && ms <= 45_000)) return {};
+  return { attemptMs: ms, tickMs: 250 };
+}
+
 interface Props {
   /** Files dropped anywhere on the viewer, or chosen from the empty state. */
   onFilesDropped(files: PickedFile[]): void;
@@ -108,6 +120,7 @@ export function OhifViewer({ onFilesDropped, onOpenExample, onMoreExamples, exam
   const [start] = useState(
     () =>
       new ViewerStart({
+        ...testStartBound(),
         wait: (signal) => ohifBridge.waitForReady(Number.POSITIVE_INFINITY, { ownClock: true, signal }),
         progress: () => ohifBridge.startProgress(),
         // A new frame, not a new src: setting the same src again is ignored while the frame
@@ -293,11 +306,12 @@ export function OhifViewer({ onFilesDropped, onOpenExample, onMoreExamples, exam
           allow="fullscreen; clipboard-write"
         />
         {showStartFailed && (
-          <div className="dark absolute inset-0 grid place-items-center bg-viewer">
+          // In a narrow window the side panel's drawer closes to show this (RadiologyWorkspace).
+          <div className="dark absolute inset-0 grid place-items-center overflow-auto bg-viewer p-4">
             <EmptyState
               title="The viewer did not start"
               actions={
-                <Button ref={tryAgainRef} variant="primary" onClick={tryAgain}>
+                <Button ref={tryAgainRef} variant="primary" onClick={tryAgain} data-viewer-try-again="">
                   Try again
                 </Button>
               }
