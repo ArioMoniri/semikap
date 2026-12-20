@@ -8,6 +8,9 @@
  * - Picks a default port (5180); if it's already in use, walks upward to the
  *   next free one and prints the chosen port to stdout.
  * - SPA fallback: any path that doesn't match a file falls back to index.html.
+ * - Sends the `.br` / `.gz` copy the build wrote beside a file when the
+ *   request's Accept-Encoding allows it (scripts/static-encoding.mjs), and
+ *   single byte ranges of the original file.
  *
  * Usage:
  *   node scripts/serve.mjs                # PORT=5180, HOST=0.0.0.0
@@ -19,13 +22,16 @@
  */
 
 import { createServer } from 'node:http';
-import { readFile, stat } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
+import { stat } from 'node:fs/promises';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ENCODINGS, isCompressible, parseRange, pickEncoding } from './static-encoding.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = resolve(__filename, '..');
-const ROOT = resolve(__dirname, '..', 'dist');
+// TAMIAS_DIST: another build folder (tests/static-encoding.test.ts serves a made-up one).
+const ROOT = resolve(process.env.TAMIAS_DIST ?? resolve(__dirname, '..', 'dist'));
 
 const HOST = process.env.HOST ?? '0.0.0.0';
 const DEFAULT_PORT = Number.parseInt(process.env.PORT ?? '5180', 10);
@@ -64,20 +70,74 @@ function setBaseHeaders(res) {
   res.setHeader('Permissions-Policy', 'interest-cohort=()');
 }
 
-async function tryServe(filePath, res) {
+/** The precompressed copies that exist beside a file: [{ name, path, size }]. */
+async function variantsOf(filePath) {
+  if (!isCompressible(filePath)) return [];
+  const out = [];
+  for (const { name, suffix } of ENCODINGS) {
+    try {
+      const s = await stat(filePath + suffix);
+      if (s.isFile()) out.push({ name, path: filePath + suffix, size: s.size });
+    } catch {
+      // no copy for this encoding
+    }
+  }
+  return out;
+}
+
+/** Send `path` (or its bytes start..end), or nothing for HEAD. */
+function send(req, res, path, range) {
+  if (req.method === 'HEAD') {
+    res.end();
+    return;
+  }
+  const stream = createReadStream(path, range ?? {});
+  stream.on('error', () => res.destroy());
+  stream.pipe(res);
+}
+
+async function tryServe(filePath, req, res) {
   try {
     const s = await stat(filePath);
     if (!s.isFile()) return false;
     const ext = extname(filePath).toLowerCase();
-    res.statusCode = 200;
     res.setHeader('Content-Type', MIME[ext] ?? 'application/octet-stream');
-    res.setHeader('Content-Length', s.size);
     if (ext === '.wasm' || ext === '.js' || ext === '.css') {
       res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
     } else if (ext === '.html' || ext === '.webmanifest') {
       res.setHeader('Cache-Control', 'no-cache');
     }
-    res.end(await readFile(filePath));
+    const variants = await variantsOf(filePath);
+    if (variants.length) res.setHeader('Vary', 'Accept-Encoding');
+    // A range is of the file itself, never of a compressed copy.
+    const rangeHeader = req.headers.range;
+    const encoding = rangeHeader ? null : pickEncoding(req.headers['accept-encoding'], variants.map((v) => v.name));
+    if (encoding) {
+      const v = variants.find((x) => x.name === encoding);
+      res.statusCode = 200;
+      res.setHeader('Content-Encoding', encoding);
+      res.setHeader('Content-Length', v.size);
+      send(req, res, v.path);
+      return true;
+    }
+    res.setHeader('Accept-Ranges', 'bytes');
+    const range = parseRange(rangeHeader, s.size);
+    if (range === 'unsatisfiable') {
+      res.statusCode = 416;
+      res.setHeader('Content-Range', `bytes */${s.size}`);
+      res.end();
+      return true;
+    }
+    if (range) {
+      res.statusCode = 206;
+      res.setHeader('Content-Range', `bytes ${range.start}-${range.end}/${s.size}`);
+      res.setHeader('Content-Length', range.end - range.start + 1);
+      send(req, res, filePath, range);
+      return true;
+    }
+    res.statusCode = 200;
+    res.setHeader('Content-Length', s.size);
+    send(req, res, filePath);
     return true;
   } catch {
     return false;
@@ -123,12 +183,12 @@ const server = createServer(async (req, res) => {
     res.end('Not found');
     return;
   }
-  if (await tryServe(candidate, res)) return;
-  if (await tryServe(join(candidate, 'index.html'), res)) return;
+  if (await tryServe(candidate, req, res)) return;
+  if (await tryServe(join(candidate, 'index.html'), req, res)) return;
   if (requested === '/ohif' || requested.startsWith('/ohif/')) {
-    if (await tryServe(join(ROOT, 'ohif', 'index.html'), res)) return;
+    if (await tryServe(join(ROOT, 'ohif', 'index.html'), req, res)) return;
   }
-  if (await tryServe(join(ROOT, 'index.html'), res)) return;
+  if (await tryServe(join(ROOT, 'index.html'), req, res)) return;
 
   res.statusCode = 404;
   res.end('Not found');

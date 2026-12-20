@@ -1,0 +1,81 @@
+import { expect, test, type Page } from '@playwright/test';
+
+/**
+ * The offline shell (#163): the service worker's precache holds the Inter
+ * font files, so Home keeps its typeface offline, and none of the `.br` /
+ * `.gz` copies the build writes for the server (the precache would double).
+ * Every file is served compressed where the browser accepts it.
+ */
+
+async function serviceWorkerInControl(page: Page): Promise<void> {
+  await expect
+    .poll(() => page.evaluate(() => navigator.serviceWorker.ready.then(() => !!navigator.serviceWorker.controller)), {
+      timeout: 60_000,
+    })
+    .toBe(true);
+}
+
+/** The paths in the service worker's precache. */
+const precached = (page: Page) =>
+  page.evaluate(async () => {
+    const out: string[] = [];
+    for (const name of await caches.keys()) {
+      if (!name.includes('precache')) continue;
+      for (const req of await (await caches.open(name)).keys()) out.push(new URL(req.url).pathname);
+    }
+    return out;
+  });
+
+test('the precache holds the fonts and no compressed copies; Home keeps its typeface offline', async ({ page, context }) => {
+  // Text of the latin subset, the one Home uses; the font loads on first use.
+  await page.goto('/');
+  await expect(page.getByRole('main', { name: 'Home' }).getByRole('heading', { level: 1 })).toBeVisible();
+  await serviceWorkerInControl(page);
+  await expect.poll(async () => (await precached(page)).filter((p) => p.endsWith('.woff2')).length, { timeout: 30_000 }).toBeGreaterThan(0);
+  const paths = await precached(page);
+  expect(paths.filter((p) => /\/inter-latin-wght-normal-[\w-]+\.woff2$/.test(p))).toHaveLength(1);
+  expect(paths.filter((p) => /\.(br|gz)$/.test(p) && !/\.nii-[\w-]+\.gz$/.test(p))).toEqual([]);
+
+  const outside: string[] = [];
+  const origin = new URL(page.url()).origin;
+  page.on('request', (r) => {
+    if (/^https?:/.test(r.url()) && new URL(r.url()).origin !== origin) outside.push(r.url());
+  });
+  await context.setOffline(true);
+  try {
+    await page.reload();
+    await expect(page.getByRole('main', { name: 'Home' }).getByRole('heading', { level: 1 })).toBeVisible();
+    await expect
+      .poll(() => page.evaluate(() => document.fonts.ready.then(() => document.fonts.check('16px "Inter Variable"', 'Home'))))
+      .toBe(true);
+    const loaded = await page.evaluate(() => {
+      let n = 0;
+      document.fonts.forEach((f) => {
+        if (f.family.includes('Inter') && f.status === 'loaded') n++;
+      });
+      return n;
+    });
+    expect(loaded).toBeGreaterThan(0);
+  } finally {
+    await context.setOffline(false);
+  }
+  expect(outside).toEqual([]);
+});
+
+test('the shell is served compressed', async ({ page }) => {
+  const responses: { path: string; encoding: string | undefined; vary: string | undefined }[] = [];
+  page.on('response', async (r) => {
+    const path = new URL(r.url()).pathname;
+    if (/\.(js|css|html)$|^\/$/.test(path) && !path.startsWith('/ohif/')) {
+      const h = await r.allHeaders();
+      responses.push({ path, encoding: h['content-encoding'], vary: h.vary });
+    }
+  });
+  await page.goto('/');
+  await expect(page.getByRole('main', { name: 'Home' }).getByRole('heading', { level: 1 })).toBeVisible();
+  const src = await page.evaluate(() => document.querySelector<HTMLScriptElement>('script[type="module"][src]')!.src);
+  const entry = responses.find((r) => r.path === new URL(src).pathname);
+  expect(entry?.encoding, 'the entry chunk').toBe('br');
+  expect(entry?.vary).toBe('Accept-Encoding');
+  expect(responses.find((r) => r.path === '/')?.encoding, 'the page').toBe('br');
+});
