@@ -160,7 +160,7 @@ describe('desktop window close (#152)', () => {
       '1 mask is not exported. It is kept on this computer for Restore your work. Measurements and slide work not exported are lost.'
     );
     expect(closeQuestion(['measurements'], true).description).toBe('Measurements or slide work are not exported. They are lost when Tamias closes.');
-    expect(closeQuestion(['segmentation:1'], true).confirmLabel).toBe('Close');
+    expect(closeQuestion(['segmentation:1'], true).confirmLabel).toBe('Close Tamias');
   });
 });
 

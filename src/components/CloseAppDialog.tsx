@@ -3,7 +3,7 @@ import { ConfirmDialog } from './ui/Dialog';
 
 /**
  * The desktop window's close question (lib/desktop/close-guard.ts), shown
- * in the app: Close closes the window, Cancel (or Esc) keeps it open.
+ * in the app: Close Tamias closes the window, Cancel (or Esc) keeps it open.
  */
 export function CloseAppDialog() {
   const question = useCloseAsk((s) => s.question);

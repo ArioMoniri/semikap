@@ -41,7 +41,7 @@ export function closeQuestion(pending: readonly string[], masksKept: boolean): C
   } else {
     said.push('Measurements or slide work are not exported. They are lost when Tamias closes.');
   }
-  return { title: 'Close Tamias?', description: said.join(' '), confirmLabel: 'Close' };
+  return { title: 'Close Tamias?', description: said.join(' '), confirmLabel: 'Close Tamias' };
 }
 
 /** The close-requested event: `preventDefault` keeps the window open. */
