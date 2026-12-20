@@ -9,6 +9,7 @@ import { offlineExplanation, viewerMissingOffline, viewerReloadDelayMs, watchVie
 import { VIEWER_NOT_SAVED, VIEWER_OFFLINE_NOTE_ID } from '../lib/ui/example-copy';
 import { isTauri } from '../lib/desktop/updater';
 import { SHIPPED_EXAMPLE } from '../lib/fs/shipped-example';
+import { watchViewerPanels } from '../lib/ohif/viewer-panels';
 
 /** How long the viewer may take to start offline before the shell checks why. */
 const OFFLINE_START_CHECK_MS = 6_000;
@@ -88,12 +89,16 @@ export function OhifViewer({ onFilesDropped, onOpenExample, onMoreExamples, exam
   useEffect(() => {
     let cancelled = false;
     let off: (() => void) | undefined;
+    let stopPanels: (() => void) | undefined;
     setViewerReady(false);
     const started = ohifBridge.waitForReady(120_000);
     started
       .then(() => {
         if (cancelled) return;
         setViewerReady(true);
+        // The viewer's own panels keep their width, and the shell knows what they take (#158).
+        const win = frameRef.current?.contentWindow;
+        if (win) stopPanels = watchViewerPanels(win);
         off = ohifBridge.subscribe((e) => {
           if (e.type === 'segmentations-changed') syncSegmentations();
           else if (e.type === 'active-display-set-changed' || e.type === 'display-sets-added') {
@@ -131,6 +136,7 @@ export function OhifViewer({ onFilesDropped, onOpenExample, onMoreExamples, exam
       cancelled = true;
       stopCheck();
       off?.();
+      stopPanels?.();
     };
   }, [loadKey, setViewerReady, pushError, markUnavailable]);
 

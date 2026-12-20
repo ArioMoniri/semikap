@@ -348,7 +348,13 @@ export const useAppStore = create<AppState>((set) => ({
       }));
       return;
     }
-    set({ volume: v, result: null });
+    // Another series: what the Run tab said about the last run (finished, failed) was about the
+    // series before (#157, F-33). A run under way keeps its progress.
+    set((s) =>
+      s.volume?.seriesInstanceUID === v.seriesInstanceUID || s.progress.active
+        ? { volume: v, result: null }
+        : { volume: v, result: null, runMeta: null, progress: { active: false, stage: 'idle', fraction: 0 } }
+    );
   },
 
   model: null,

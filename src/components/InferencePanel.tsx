@@ -455,7 +455,11 @@ export function InferencePanel({ onOpenData }: Props = {}) {
             {smoothed.hasDeterminate && <span className="tabular-nums">{pct}%</span>}
           </div>
           <Progress value={smoothed.hasDeterminate ? pct : undefined} />
-          {progress.message && <div className="truncate text-caption text-subtle">{progress.message}</div>}
+          {progress.message && (
+            <div className="truncate text-caption text-subtle" title={progress.message}>
+              {progress.message}
+            </div>
+          )}
         </div>
       )}
       {finished && (
