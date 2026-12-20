@@ -9,11 +9,11 @@ import { cn } from '../../lib/ui/cn';
 const LINK = 'text-accent underline-offset-2 hover:underline';
 
 /** Why a case cannot be opened, in a few words for the table and a sentence for its title. */
-export const NOT_KEPT = {
+const NOT_KEPT = {
   short: 'Not kept',
   long: 'The image and masks of a run on images are kept until the page is reloaded. Run the comparison on the images again to open this case.',
 };
-export const SCORES_ONLY = {
+const SCORES_ONLY = {
   short: 'Scores only',
   long: 'These scores were imported from a table: the app has no image or masks for this case.',
 };

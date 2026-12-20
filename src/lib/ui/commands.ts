@@ -708,8 +708,15 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
   {
     id: 'task:compare-examples',
     title: 'Compare the two example models',
-    description: 'Two segmentation models scored on 24 made-up cases; works offline',
-    keywords: ['example pair', 'example models', 'try', 'demo', 'offline'],
+    description: 'Two test models run on the chest CT that comes with the app; works offline',
+    keywords: ['example pair', 'example models', 'try', 'demo', 'offline', 'example comparison', 'chest ct'],
+    action: { kind: 'go', to: { view: 'evaluate', panel: 'new', sub: 'review?example=chest-ct' } },
+  },
+  {
+    id: 'task:compare-made-up',
+    title: 'Compare two models on made-up scores',
+    description: 'A table of made-up scores for 24 cases, with no images; enough cases for a verdict',
+    keywords: ['made-up', 'example results', 'example scores', 'demo table'],
     action: { kind: 'go', to: { view: 'evaluate', panel: 'new', sub: 'review?example=segmentation' } },
   },
   {

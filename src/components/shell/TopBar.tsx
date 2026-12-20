@@ -1,5 +1,5 @@
 import { useMemo, type ReactNode } from 'react';
-import { PanelRight, Search } from 'lucide-react';
+import { ArrowLeft, PanelRight, Search } from 'lucide-react';
 import { useAppStore } from '../../lib/state/store';
 import { convertLocalStudyAs } from '../../lib/ohif/session';
 import { ohifBridge } from '../../lib/ohif/instance';
@@ -22,6 +22,7 @@ export function StudyContext() {
   const unavailable = useAppStore((s) => s.viewerUnavailable);
   const startFailed = useAppStore((s) => s.viewerStartFailed);
   const pushError = useAppStore((s) => s.pushError);
+  const returnTo = useAppStore((s) => s.returnTo);
   const meta = volume?.meta;
   // NIfTI / NRRD files carry no modality: the converter guesses CT or MR.
   const convertedAs = meta?.modality === 'CT' || meta?.modality === 'MR' ? meta.modality : null;
@@ -45,6 +46,12 @@ export function StudyContext() {
   const patient = patientPart ? `${patientPart} · ${studyPart}` : '';
   return (
     <div className="flex min-w-0 items-center gap-3">
+      {returnTo && volume?.name === returnTo.study && (
+        <a href={returnTo.href} className="flex shrink-0 items-center gap-1 text-body-sm text-accent underline-offset-2 hover:underline">
+          <ArrowLeft aria-hidden="true" className="h-3.5 w-3.5" />
+          {returnTo.label}
+        </a>
+      )}
       {/*
         The file name comes first and is the last thing to be cut. The
         details sit on the same line while they fit whole; when they do not

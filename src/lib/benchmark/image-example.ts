@@ -25,6 +25,9 @@ import { validateOnnx } from '../registry/onnx-validate';
 import bandUrl from '../../../examples/liver_vessel_band.onnx?url&inline';
 import bandManifest from '../../../examples/offline/vessel_band_demo_chest.json';
 
+/** The address that opens it: `#/evaluate/new/review?example=chest-ct`. */
+export const IMAGE_EXAMPLE = 'chest-ct';
+
 /** The reference of the example: the voxels at or over this many HU. */
 export const REFERENCE_HU = 200;
 
