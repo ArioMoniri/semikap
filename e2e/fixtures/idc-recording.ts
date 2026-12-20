@@ -44,7 +44,7 @@ export interface IdcRecording {
   refused: string[];
 }
 
-export function idcCacheDir(): string {
+function idcCacheDir(): string {
   return process.env.E2E_IDC_CACHE ?? join(tmpdir(), 'tamias-e2e-idc');
 }
 

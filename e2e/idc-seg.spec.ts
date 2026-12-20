@@ -46,9 +46,14 @@ function row(rows: Locator, modality: string, title?: string): Locator {
   return r.first();
 }
 
+/** Open a series row and wait until the open has finished (every Open is disabled meanwhile). */
 async function open(r: Locator): Promise<void> {
-  await r.getByRole('button', { name: 'Open' }).click();
-  await expect(r.getByRole('button', { name: 'Open' })).toBeEnabled({ timeout: 240_000 });
+  const button = r.getByRole('button', { name: 'Open' });
+  await button.click();
+  // The open shows its stage until it ends (it can end before a check sees the button disabled).
+  await r.page().waitForTimeout(300);
+  await expect(r.page().getByRole('status').filter({ hasText: /^(Starting|Checking|Loading)/ })).toHaveCount(0, { timeout: 240_000 });
+  await expect(button).toBeEnabled();
 }
 
 /** Segmentation labels OHIF holds (null while OHIF starts). */
@@ -61,6 +66,29 @@ async function segmentations(frame: Frame): Promise<string[] | null> {
       return (w.services.segmentationService.getSegmentations() as Array<{ label: string }>).map((s) => s.label).sort();
     })
     .catch(() => null);
+}
+
+/** Segmentations drawn in the active viewport. */
+async function onViewport(frame: Frame): Promise<number> {
+  return frame
+    .evaluate(() => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const s = (window as any).services;
+      return s.segmentationService.getSegmentationRepresentations(s.viewportGridService.getActiveViewportId()).length as number;
+    })
+    .catch(() => 0);
+}
+
+/** What a reader does before adding a segmentation: scroll to slice 40 and set a lung window. */
+async function scrollAndWindow(frame: Frame): Promise<void> {
+  await frame.evaluate(async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const s = (window as any).services;
+    const vp = s.cornerstoneViewportService.getCornerstoneViewport(s.viewportGridService.getActiveViewportId());
+    await vp.setImageIdIndex(40);
+    vp.setProperties({ voiRange: { lower: -1350, upper: 150 } });
+    vp.render();
+  });
 }
 
 /** Slice index and VOI window of the active viewport. */
@@ -77,7 +105,8 @@ async function view(frame: Frame): Promise<{ slice: number; lower: number; upper
     .catch(() => null);
 }
 
-const studyErrors = (page: Page) => page.getByText(/Could not open the IDC series/);
+/** The status bar's problem count: a failed open is listed there. */
+const studyErrors = (page: Page) => page.getByRole('contentinfo', { name: 'Status' }).getByRole('button', { name: /problem/ });
 
 test('CT, then a SEG of the same study, then a second SEG: both are shown on the CT, slice and window kept', async ({ page }) => {
   const rows = await listLung1(page);
@@ -91,7 +120,9 @@ test('CT, then a SEG of the same study, then a second SEG: both are shown on the
   await expect(page.getByRole('status', { name: 'Study' })).toContainText('CT');
   const frame = await ohifFrame(page);
   await expect.poll(() => view(frame)).not.toBeNull();
+  await scrollAndWindow(frame);
   const before = (await view(frame))!;
+  expect(before).toEqual({ slice: 40, lower: -1350, upper: 150 });
 
   await open(row(rows, 'SEG', SEG_EXPERT));
   await expect(studyErrors(page)).toHaveCount(0);
@@ -103,6 +134,8 @@ test('CT, then a SEG of the same study, then a second SEG: both are shown on the
   await expect(studyErrors(page)).toHaveCount(0);
   await expect.poll(async () => (await segmentations(frame))?.length ?? 0, { timeout: 120_000 }).toBe(2);
   expect(await view(frame)).toEqual(before);
+  // Both are drawn on the CT at once.
+  expect(await onViewport(frame)).toBe(2);
   // Adding to the open study loses nothing: no "closes it" question.
   expect(asked).toBe(0);
   await expect(page.getByRole('status', { name: 'Study' })).toContainText('2 segmentations');
@@ -118,4 +151,26 @@ test('a SEG first, then the CT of the same study: the segmentation stays', async
   await open(row(rows, 'CT'));
   await expect(studyErrors(page)).toHaveCount(0);
   expect((await segmentations(frame))?.length).toBe(1);
+});
+
+test('a SEG, then a second SEG of the same study: the first stays, nothing is asked', async ({ page }) => {
+  const rows = await listLung1(page);
+  let asked = 0;
+  page.on('dialog', (d) => {
+    asked++;
+    void d.accept();
+  });
+  await open(row(rows, 'SEG', SEG_EXPERT));
+  await expect(studyErrors(page)).toHaveCount(0);
+  const frame = await ohifFrame(page);
+  await expect.poll(async () => (await segmentations(frame))?.length ?? 0, { timeout: 120_000 }).toBe(1);
+  await expect(page.getByRole('status', { name: 'Study' })).toContainText('+ Segmentation');
+  const before = (await view(frame))!;
+  await open(row(rows, 'SEG', SEG_NNUNET));
+  await expect(studyErrors(page)).toHaveCount(0);
+  await expect.poll(async () => (await segmentations(frame))?.length ?? 0, { timeout: 120_000 }).toBe(2);
+  expect(await onViewport(frame)).toBe(2);
+  expect(await view(frame)).toEqual(before);
+  expect(asked).toBe(0);
+  await expect(page.getByRole('status', { name: 'Study' })).toContainText('2 segmentations');
 });

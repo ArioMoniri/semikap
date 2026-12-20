@@ -124,6 +124,15 @@ interface CsImage {
   voxelManager?: { getScalarData(): { [i: number]: number; length: number } };
 }
 
+/** The part of OHIF's DICOMweb data source used to add series to an open study. */
+interface OhifDataSource {
+  retrieve?: {
+    series?: { metadata?(opts: { StudyInstanceUID: string; filters?: { seriesInstanceUID?: string[] } }): Promise<unknown> };
+  };
+  /** Forget the study's cached metadata request (OHIF keys it `<data source name>:<StudyInstanceUID>`). */
+  deleteStudyMetadataPromise?(key: string): void;
+}
+
 export interface OhifWindowLike {
   services?: {
     displaySetService: PubSub & {
@@ -145,6 +154,8 @@ export interface OhifWindowLike {
       addSegmentationRepresentation(viewportId: string, opts: { segmentationId: string }): Promise<void>;
       getSegmentation(id: string): OhifSegmentation | undefined;
       getSegmentations(): OhifSegmentation[];
+      /** The segmentations a viewport shows. */
+      getSegmentationRepresentations?(viewportId: string): Array<{ segmentationId: string }>;
       setSegmentColor(viewportId: string, segmentationId: string, index: number, color: number[]): void;
       setActiveSegmentation?(viewportId: string, segmentationId: string): void;
       /** The segmentation a viewport's brush paints into. */
@@ -190,12 +201,19 @@ export interface OhifWindowLike {
             /** The image the viewport has loaded for its current slice. */
             csImage?: CsImage & { imageId?: string; color?: boolean; rgba?: boolean };
             getProperties?(): { voiRange?: { lower: number; upper: number }; invert?: boolean };
+            setProperties?(props: { voiRange?: { lower: number; upper: number } }): void;
+            render?(): void;
           }
         | undefined;
     };
     uiNotificationService?: { show(opts: { title: string; message: string; type?: string }): void };
   };
   commandsManager?: { runCommand(name: string, args?: Record<string, unknown>): unknown };
+  /** OHIF's extension manager: the data source of the open route. */
+  extensionManager?: {
+    getActiveDataSource?(): Array<OhifDataSource | undefined> | undefined;
+    getDataSources?(name: string): Array<OhifDataSource | undefined> | undefined;
+  };
   cornerstone?: {
     metaData: { get(type: string, imageId: string): unknown };
     imageLoader: { loadAndCacheImage(imageId: string): Promise<CsImage> };
@@ -611,6 +629,8 @@ function nameSegDataset(dataset: Record<string, unknown>, label: string | undefi
 
 /** Where the viewer document lives (ohif/app-config.js routerBasename). */
 const OHIF_ROOT = '/ohif/';
+/** The data source of IDC studies (ohif/app-config.js). */
+const IDC_DATA_SOURCE = 'idc';
 
 /** A lazily loaded part of the viewer (webpack chunk) that could not be fetched. */
 const CHUNK_FAILED = /ChunkLoadError|Loading (CSS )?chunk \S+ failed/i;
@@ -1434,11 +1454,14 @@ export class OhifBridge {
           await this.waitForReady();
           await this.restartViewer(seq);
         }
+        // OHIF would answer this open with the series of an earlier open of
+        // the same study (#151).
+        this.forgetIdcMetadata(studyInstanceUID);
         const shown = await this.openPath(
           studyInstanceUID,
           seriesInstanceUIDs,
           (mode) =>
-            buildViewerPath({ mode, dataSource: 'idc', studyInstanceUIDs: [studyInstanceUID], seriesInstanceUIDs }),
+            buildViewerPath({ mode, dataSource: IDC_DATA_SOURCE, studyInstanceUIDs: [studyInstanceUID], seriesInstanceUIDs }),
           { ...opts, seq }
         );
         // The local study it replaced is gone from the viewer.
@@ -1453,6 +1476,156 @@ export class OhifBridge {
     }
     this.focusViewer();
     return ds;
+  }
+
+  /** The viewer's IDC data source, or null when this document has none. */
+  private idcDataSource(): OhifDataSource | null {
+    try {
+      const em = this.getWindow()?.extensionManager;
+      return em?.getDataSources?.(IDC_DATA_SOURCE)?.[0] ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * OHIF keeps one metadata request per study and answers every later
+   * request for that study with it, whatever series are asked for: a study
+   * opened with its CT, then opened again with the CT and a SEG, got the CT
+   * only, and the SEG never loaded (#151). Forget it before asking again.
+   */
+  private forgetIdcMetadata(studyInstanceUID: string): void {
+    const source = this.idcDataSource();
+    try {
+      source?.deleteStudyMetadataPromise?.(`${IDC_DATA_SOURCE}:${studyInstanceUID}`);
+      source?.deleteStudyMetadataPromise?.(studyInstanceUID);
+    } catch {
+      /* nothing cached */
+    }
+  }
+
+  /** True when the viewer shows `studyInstanceUID` from the IDC data source. */
+  showsIdcStudy(studyInstanceUID: string): boolean {
+    try {
+      const w = this.getWindow();
+      if (!w?.location.pathname.includes(`/${IDC_DATA_SOURCE}`) || !this.idcDataSource()) return false;
+      return this.tryActiveDisplaySet()?.StudyInstanceUID === studyInstanceUID;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Load more series of the IDC study on screen into the viewer, without
+   * opening it again: the view, its slice and window, and its segmentations
+   * stay as they are (opening the study again closed them, #151). Resolves
+   * once OHIF has a display set for each series.
+   */
+  async addIdcSeries(studyInstanceUID: string, seriesInstanceUIDs: string[], timeoutMs = 120_000): Promise<void> {
+    const seq = ++this.openSeq;
+    this.opening++;
+    try {
+      const has = (uid: string) => this.services().displaySetService.getActiveDisplaySets().some((d) => d.SeriesInstanceUID === uid);
+      const missing = seriesInstanceUIDs.filter((u) => !has(u));
+      if (missing.length === 0) return;
+      const source = this.idcDataSource();
+      const metadata = source?.retrieve?.series?.metadata;
+      if (!source || !metadata) throw new Error('The viewer cannot add series to this study. Open it again.');
+      const t0 = Date.now();
+      this.forgetIdcMetadata(studyInstanceUID);
+      try {
+        await metadata.call(source.retrieve!.series, { StudyInstanceUID: studyInstanceUID, filters: { seriesInstanceUID: missing } });
+      } catch (e) {
+        throw this.proxyFailureSince(t0) ?? new Error(`The viewer could not load the series: ${(e as Error).message}`);
+      } finally {
+        // A later open of the study must ask for all of its series again.
+        this.forgetIdcMetadata(studyInstanceUID);
+      }
+      for (;;) {
+        this.checkCurrent(seq);
+        if (missing.every(has)) return;
+        const failure = this.proxyFailureSince(t0);
+        if (failure) throw failure;
+        if (Date.now() - t0 > timeoutMs) throw new Error('The viewer did not load the series.');
+        await sleep(150);
+      }
+    } finally {
+      this.opening--;
+    }
+  }
+
+  /**
+   * Show a loaded image series of the open study in the active viewport.
+   * Nothing changes when it is shown already (with its segmentations).
+   */
+  showImageSeries(seriesUID: string): void {
+    const s = this.services();
+    const viewportId = s.viewportGridService.getActiveViewportId();
+    if (this.tryActiveDisplaySet()?.SeriesInstanceUID === seriesUID) return;
+    const ds = this.findDisplaySetForSeries(seriesUID);
+    if (!ds) throw new Error('The viewer did not load the series.');
+    s.viewportGridService.setDisplaySetsForViewport?.({ viewportId, displaySetInstanceUIDs: [ds.displaySetInstanceUID] });
+  }
+
+  /**
+   * Show a DICOM-SEG / RTSTRUCT the viewer has loaded on the image series
+   * in the active viewport, as one more layer: segmentations already shown
+   * stay, and the slice and window are kept. Falls back to
+   * {@link showAnnotationSeries} when the active viewport shows another
+   * series or this viewer has no layers.
+   */
+  async addAnnotationLayer(seriesUID: string, timeoutMs = 60_000): Promise<void> {
+    const s = this.services();
+    const ds = s.displaySetService.getActiveDisplaySets().find((d) => d.SeriesInstanceUID === seriesUID);
+    if (!ds) throw new Error('The viewer did not load the annotation series.');
+    const viewportId = s.viewportGridService.getActiveViewportId();
+    const shown = s.viewportGridService.getDisplaySetsUIDsForViewport(viewportId) ?? [];
+    const refUid = (ds as { referencedDisplaySetInstanceUID?: string }).referencedDisplaySetInstanceUID;
+    const cm = this.win().commandsManager;
+    if (shown.includes(ds.displaySetInstanceUID)) return;
+    if (!cm || !refUid || shown[0] !== refUid) return this.showAnnotationSeries(seriesUID, timeoutMs);
+    const better = annotationSeriesLabel({ ...(ds.instance ?? {}), Modality: ds.Modality, SeriesDescription: ds.SeriesDescription });
+    if (better) ds.SeriesDescription = better;
+    const vp = () => s.cornerstoneViewportService?.getCornerstoneViewport(viewportId);
+    const slice = vp()?.getCurrentImageIdIndex?.();
+    const voi = vp()?.getProperties?.()?.voiRange;
+    const known = new Set(s.segmentationService.getSegmentations().map((x) => x.segmentationId));
+    const represented = () => (s.segmentationService.getSegmentationRepresentations?.(viewportId) ?? []).map((r) => r.segmentationId);
+    const onView = represented();
+    const seq = this.openSeq;
+    this.viewerErrors = [];
+    this.watchErrors();
+    this.opening++;
+    try {
+      cm.runCommand('addDisplaySetAsLayer', { viewportId, displaySetInstanceUID: ds.displaySetInstanceUID });
+      const t0 = Date.now();
+      for (;;) {
+        this.checkCurrent(seq);
+        const loaded = s.segmentationService.getSegmentations().some((x) => !known.has(x.segmentationId));
+        // The viewport is mounted again with the layer: wait for its image.
+        if (loaded && vp()?.getCurrentImageId?.()) break;
+        const errors = [...new Set(this.viewerErrors)].slice(-3).join('; ');
+        if (errors && Date.now() - t0 > 2_000) throw new Error(`The viewer could not load the ${ds.Modality} series (${errors}).`);
+        if (Date.now() - t0 > timeoutMs) {
+          throw new Error(`The viewer did not load the ${ds.Modality} series within ${Math.round(timeoutMs / 1000)} s.`);
+        }
+        await sleep(150);
+      }
+      // Segmentations shown before stay shown.
+      const now = new Set(represented());
+      for (const id of onView) {
+        if (!now.has(id) && s.segmentationService.getSegmentation(id)) await s.segmentationService.addSegmentationRepresentation(viewportId, { segmentationId: id });
+      }
+      // OHIF keeps the position of the view; the window it resets.
+      const v = vp();
+      if (typeof slice === 'number' && v?.getCurrentImageIdIndex?.() !== slice) await this.scrollViewport(v, slice);
+      if (voi && v?.setProperties) {
+        v.setProperties({ voiRange: { lower: voi.lower, upper: voi.upper } });
+        v.render?.();
+      }
+    } finally {
+      this.opening--;
+    }
   }
 
   /**
