@@ -46,6 +46,12 @@ const IMPLEMENTATION_CLASS_UID = '2.25.80302813137786398554742050926734630921';
 
 export type ConvertModality = 'CT' | 'MR';
 
+/**
+ * Shown on a study, and written into the series and exports made from it,
+ * when the file does not say how it is oriented (issue #176).
+ */
+export const ORIENTATION_UNKNOWN_WARNING = 'This file does not say how it is oriented. Left and right may be swapped.';
+
 export interface StorageChoice {
   signed: boolean;
   slope: number;
@@ -226,6 +232,7 @@ export function volumeToDicomSeries(source: ScalarVolume, opts: ConvertOptions):
       Manufacturer: 'TAMIAS',
       ImageType: imageType,
       DerivationDescription: `Converted locally from ${opts.name} by TAMIAS`,
+      ...(source.orientationUnknown ? { ImageComments: ORIENTATION_UNKNOWN_WARNING } : {}),
       BurnedInAnnotation: 'NO',
       ImagePositionPatient: pos,
       ImageOrientationPatient: [...geo.rowCosines, ...geo.columnCosines].map(ds6),
