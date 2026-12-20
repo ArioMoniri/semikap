@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as Comlink from 'comlink';
 import { Play, Loader2 } from 'lucide-react';
 import { useAppStore } from '../lib/state/store';
-import type { InferenceApi, InferenceProgressEvent } from '../workers/inference.worker';
+import type { InferenceProgressEvent } from '../workers/inference.worker';
 import { Button } from './ui/Button';
 import { Progress } from './ui/Progress';
 import { EmptyState } from './ui/EmptyState';
@@ -14,7 +14,7 @@ import { resampleLabelsToGeometry, segmentSpecsFromManifest } from '../lib/ohif/
 import { geometryToAffine } from '../lib/ohif/geometry';
 import { ensureStudyDisplayed, sourceVolumeFor } from '../lib/ohif/session';
 import { lpsAffineToRas, modelInput } from '../lib/inference/orientation';
-import { watchWorker } from '../lib/diagnostics/crash-log';
+import { endReviewInference, noteReviewModel, reviewRun } from '../lib/inference/worker-runs';
 import { useLabelSchemaStore } from '../lib/labels/store';
 import { schemaSegments } from '../lib/labels/schema';
 import { activeList, type LabelList } from '../lib/labels/lists';
@@ -160,6 +160,10 @@ export function InferencePanel({ onOpenData }: Props = {}) {
     [modelLabels, mappingList, saved, mappingKey]
   );
 
+  // Another model or profile: the session kept for the last one is released (#162).
+  const modelHash = model?.hash ?? null;
+  useEffect(() => noteReviewModel(modelHash ? `${profileId ?? ''}|${modelHash}` : null), [modelHash, profileId]);
+
   const handleRun = useCallback(async (mapping: RunMapping | null = null) => {
     if (!volume || !model) return;
     setLeftOut('');
@@ -169,8 +173,6 @@ export function InferencePanel({ onOpenData }: Props = {}) {
     let readMs: number | undefined;
     setRunMeta(null);
     setProgress({ active: true, stage: 'starting', fraction: 0 });
-    const worker = watchWorker(new Worker(new URL('../workers/inference.worker.ts', import.meta.url), { type: 'module' }), 'inference');
-    const api = Comlink.wrap<InferenceApi>(worker);
     try {
       const onProgress = Comlink.proxy((e: InferenceProgressEvent) => {
         const p: { active: boolean; stage: string; fraction: number; message?: string } = {
@@ -192,7 +194,8 @@ export function InferencePanel({ onOpenData }: Props = {}) {
         model.manifest.orientation ?? 'native'
       );
       readMs = performance.now() - t0;
-      const res = await api.run(
+      // Review's one worker: a repeat run uses the session the last run of this model kept (#162).
+      const res = await reviewRun(
         {
           voxels: input.voxels,
           dims: input.dims,
@@ -288,8 +291,8 @@ export function InferencePanel({ onOpenData }: Props = {}) {
         message: `Inference failed: ${msg}`,
         details: { model: model.manifest.name, modelHash: model.hash, stack },
       });
-    } finally {
-      worker.terminate();
+      // The worker may be out of memory after a failed run: the next run starts a fresh one.
+      endReviewInference();
     }
   }, [volume, model, tta, setProgress, setResult, setRunMeta, pushError, backend, profileId]);
 

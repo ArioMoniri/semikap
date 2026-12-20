@@ -46,6 +46,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   icons only.
 - After a reload the page no longer comes back on an empty Export step: Review opens on Open (#152).
 - Images with no value (NaN) outside the brain or body, as SPM, AFNI and skull-stripping tools write them, run again: each NaN is filled with the image's lowest value (background), so the result is that of the image filled that way, and it says how many voxels had no value (Review, Batch rows, Evaluate's summary, pre-labelling, the run details). An image with infinite values, or more than 90 % NaN, is still refused (#218).
+- A repeat run of the same model no longer loads the model again: Review keeps its model worker, and Batch, the catalogue batch and Pre-label keep the model loaded from case to case. At most two models stay loaded; one is let go when another model runs, after two minutes without a run, when a run fails, before an ensemble runs, and when the model or profile changes. Review's worker, and its memory, ends two minutes after the last run and when you leave Review; if it stops during a run, the run says so instead of waiting. Each result is checked to belong to the run that asked for it (#162).
 - After the viewer reloads (offline recovery, a restart), errors inside it are still recorded and
   explained, and the slice tools still follow the viewport made active (#220).
 - The test for the "Details closed" note prints what the layout did when the note stays too long,

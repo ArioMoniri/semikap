@@ -32,6 +32,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import * as Comlink from 'comlink';
 import { FolderOpen, Play, Square, TriangleAlert } from 'lucide-react';
 import type { InferenceApi, InferenceInputs } from '../../workers/inference.worker';
+import { reusingRuns } from '../../lib/inference/worker-runs';
 import type { LibraryModel } from '../../lib/registry/library';
 import { loadTaskModel, type ModelLoad } from '../../lib/registry/library-actions';
 import type { ModelRecord } from '../../lib/state/store';
@@ -347,9 +348,11 @@ export function PrelabelSheet({ model: m, onClose }: { model: LibraryModel; onCl
       const v = inputs.voxels;
       // The voxels are not needed here once the worker has them: hand them over rather than copy.
       const own = v.byteOffset === 0 && v.byteLength === v.buffer.byteLength;
+      // The model keeps its session from case to case (#162); the result must be this case's.
+      const runs = reusingRuns(api!, 1, { transferVoxels: own });
       try {
         // Leaving the sheet does not wait for the model: the worker is stopped and the case dropped.
-        return await Promise.race([api!.run(own ? Comlink.transfer(inputs, [v.buffer as ArrayBuffer]) : inputs, quiet), stopped]);
+        return await Promise.race([runs.run(inputs, quiet), stopped]);
       } catch (e) {
         // A worker that failed may be out of memory: the next case gets a fresh one.
         worker?.terminate();

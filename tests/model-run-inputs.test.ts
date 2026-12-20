@@ -29,9 +29,11 @@ const spec = { members: nets.map((b, i) => ({ id: `m${i}`, sha256: sha(b) })), a
 const ens = { bytes: nets[0]!, members: nets, hash: sha(`${sha(nets[0]!)}\n${sha(nets[1]!)}\ntta=mirror`), manifest: parseManifest({ ...base, ensemble: spec }) };
 
 describe('modelRunInputs', () => {
-  it('one network: its bytes and manifest, nothing else', () => {
-    expect(modelRunInputs(single)).toEqual({ modelBytes: nets[0], manifest: single.manifest });
-    expect(modelRunInputs(single, { tta: false })).toEqual({ modelBytes: nets[0], manifest: single.manifest });
+  it('one network: its bytes, manifest and the Library hash as the key of its kept session (#162), nothing else', () => {
+    expect(modelRunInputs(single)).toEqual({ modelBytes: nets[0], manifest: single.manifest, modelKey: single.hash });
+    expect(modelRunInputs(single, { tta: false })).toEqual({ modelBytes: nets[0], manifest: single.manifest, modelKey: single.hash });
+    // Without a hash, no key: the worker hashes the bytes itself.
+    expect(modelRunInputs({ bytes: single.bytes, manifest: single.manifest })).toEqual({ modelBytes: nets[0], manifest: single.manifest });
   });
 
   it('an ensemble: its members, and the TTA choice when one is made', () => {
