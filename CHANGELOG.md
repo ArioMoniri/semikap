@@ -6,12 +6,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- Segment with SAM shows the proposed outline on the image as you place prompts, in a colour not
+  already in use, and Keep adds it to the chosen label of one segmentation per series (#127).
+
 ### Fixed
 
 - After the viewer reloads (offline recovery, a restart), errors inside it are still recorded and
   explained, and the slice tools still follow the viewport made active (#220).
 - The test for the "Details closed" note prints what the layout did when the note stays too long,
   to find the cause of a rare failure in CI (#222).
+- Segment with SAM: Clear removes the prompts from the viewer, Undo and Ctrl+Z take back a kept
+  mask, each structure is one named segment that can be renamed in place, propagation shows slices
+  done, time left and Cancel, and the panel fits a narrow sidebar without storage paths (#153).
 
 ## [0.19.0] — Steadier viewer start, warnings before you lose work, faster first load
 

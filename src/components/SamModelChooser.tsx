@@ -94,7 +94,8 @@ export function SamModelChooser({
             );
           })}
         </ul>
-        <Button variant="ghost" size="sm" className="mt-1" onClick={onCustomUrl}>
+        {/* Wraps in a narrow panel instead of running past its edge (#153 F-25). */}
+        <Button variant="ghost" size="sm" className="mt-1 h-auto min-h-7 max-w-full whitespace-normal py-1 text-left" onClick={onCustomUrl}>
           <LinkIcon /> Use your own encoder and decoder URLs
         </Button>
       </details>
