@@ -53,5 +53,10 @@ describe('brand mark (Split T)', () => {
     const svg = readFileSync(join(root, 'src-tauri/icons/icon.svg'), 'utf8');
     expect(svg).not.toContain('<text');
     expect(pngSize(join(root, 'src-tauri/icons/icon.png'))).toEqual([1024, 1024]);
+    // The Windows icon keeps every size Explorer and the taskbar ask for, 128 px included.
+    const ico = readFileSync(join(root, 'src-tauri/icons/icon.ico'));
+    expect(ico.readUInt16LE(2)).toBe(1);
+    const sizes = Array.from({ length: ico.readUInt16LE(4) }, (_, i) => ico[6 + 16 * i] || 256);
+    expect(sizes).toEqual([16, 24, 32, 48, 64, 128, 256]);
   });
 });

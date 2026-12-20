@@ -26,9 +26,14 @@ All masters are in [`kit/`](kit/). They are plain SVG paths: no live text, masks
 | `app-icon-1024.svg`, `app-icon-small-1024.svg` | App icon master on the macOS grid (824 px tile, 100 px inset) and its small cut |
 
 Generated from these: `src-tauri/icons/*` (`npx tauri icon` from a 1024 px render; the
-`.ico` and `32x32.png` use the small cut), and `public/favicon.svg`, `favicon.ico`,
+`32x32.png` uses the small cut), and `public/favicon.svg`, `favicon.ico`,
 `apple-touch-icon.png`, `pwa-192x192.png`, `pwa-512x512.png` and `pwa-maskable-512x512.png`.
 In the app the mark is `src/components/shell/BrandMark.tsx` (small cut, `currentColor`).
+
+`icon.ico` is built separately, because `tauri icon` leaves out the 128 px entry Windows
+uses for large icons in Explorer. It holds PNG entries at 16, 24, 32, 48, 64, 128 and 256 px,
+each rendered at its own size (Chromium, transparent background): 16 to 32 px from
+`app-icon-small-1024.svg`, 48 px and up from `app-icon-1024.svg`.
 
 ## Colours
 
@@ -38,6 +43,11 @@ In the app the mark is `src/components/shell/BrandMark.tsx` (small cut, `current
 | Blue | `#2F6FD6` | Symbol on light (4.8:1 on white) |
 | Light blue | `#4B9BFF` | Symbol on dark and on the app-icon tile (5.9:1 on navy, 7.1:1 on the app's dark canvas) |
 | White | `#FFFFFF` | Wordmark on dark |
+
+In the app the mark takes the theme's accent (`text-accent`, `src/index.css`): `#4B9BFF` in
+the dark theme, the same as the light blue above, and `#1F62D0` in the light theme, a shade
+darker than the brand blue `#2F6FD6` (it is the app's text accent, chosen for contrast on its
+panels). Outside the app, use the brand hex values.
 
 The symbol is always one colour. Don't paint the header and the body in different colours:
 the T then reads as a lid on a jar.
