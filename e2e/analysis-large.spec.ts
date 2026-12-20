@@ -66,12 +66,15 @@ test('Analysis opens with 50,000 records of 4 labels and draws the volume scatte
   await expect(page.getByRole('heading', { name: 'Analysis and governance', level: 1 })).toBeVisible({ timeout: 120_000 });
   const figure = page.locator('figure').filter({ hasText: 'Volume agreement (Bland-Altman)' });
   await expect(figure).toBeVisible({ timeout: 120_000 });
-  // Above 2,000 points the dots are one path per colour, holding every dot.
-  await expect(figure.getByTestId('scatter-dots')).toHaveCount(1);
-  const dots = await figure.getByTestId('scatter-dots').getAttribute('d');
-  expect(dots!.match(/M/g)!.length).toBeGreaterThan(2000);
+  // Above 2,000 points the dots are drawn as paths of 500 (overlaps between paths still darken).
+  const paths = figure.getByTestId('scatter-dots');
+  const ds = await paths.evaluateAll((els) => els.map((e) => e.getAttribute('d') ?? ''));
+  const dotCount = ds.reduce((n, d) => n + (d.match(/M/g)?.length ?? 0), 0);
+  expect(ds.length).toBe(Math.ceil(dotCount / 500));
+  expect(dotCount).toBeGreaterThan(2000);
+  await figure.screenshot({ path: test.info().outputPath('bland-altman-50000.png') });
 
   const longest = await page.evaluate(() => Math.max(0, ...(window as unknown as { __longTasks: number[] }).__longTasks));
-  console.log(`[#184] ${N} records x 4 labels: longest main-thread task while opening Analysis ${Math.round(longest)} ms; ${dots!.match(/M/g)!.length} dots drawn`);
+  console.log(`[#184] ${N} records x 4 labels: longest main-thread task while opening Analysis ${Math.round(longest)} ms; ${dotCount} dots drawn in ${ds.length} paths`);
   expect(errors).toEqual([]);
 });

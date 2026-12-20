@@ -304,25 +304,40 @@ export function ConfusionMatrix({ tp, fp, fn, tn }: { tp: number; fp: number; fn
 /** Above this many points a scatter draws one path per colour instead of one element per point (#184). */
 export const SCATTER_DOT_LIMIT = 2000;
 
+/** Dots per path in a large scatter: overlaps between paths darken, as overlapping circles do. */
+export const SCATTER_DOTS_PER_PATH = 500;
+
 /**
- * Every point of a large scatter, as one path per colour, in the order given:
- * the same dots as one circle each (radius 2.5, centre exactly where the circle
- * would be), in one element, so the page stays quick with tens of thousands of
- * records. A point off the chart (not a number) is left out, as a circle there
- * would not show.
+ * Every point of a large scatter as paths of up to {@link SCATTER_DOTS_PER_PATH}
+ * dots each: the same dots as one circle each (radius 2.5, centre exactly where
+ * the circle would be), in far fewer elements, so the page stays quick with tens
+ * of thousands of records. Each colour's points keep their order; the colours'
+ * paths take turns, so no colour is drawn wholly over another. Dots in one path
+ * cover each other without darkening, so a path is kept short: dots from
+ * different paths still build up where many fall together. A point off the chart
+ * (not a number) is left out, as a circle there would not show.
  */
-function scatterLayers(points: Pt[], sx: (x: number) => number, sy: (y: number) => number): { color: SeriesColor; d: string }[] {
-  const byColor = new Map<SeriesColor, string[]>();
+function scatterLayers(points: Pt[], sx: (x: number) => number, sy: (y: number) => number): { key: string; color: SeriesColor; d: string }[] {
+  const byColor = new Map<SeriesColor, string[][]>();
   for (const p of points) {
     const x = sx(p.x);
     const y = sy(p.y);
     if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
     const color = p.color ?? 1;
-    let parts = byColor.get(color);
-    if (!parts) byColor.set(color, (parts = []));
-    parts.push(`M${x},${y}${DOT}`);
+    let chunks = byColor.get(color);
+    if (!chunks) byColor.set(color, (chunks = []));
+    let last = chunks[chunks.length - 1];
+    if (!last || last.length === SCATTER_DOTS_PER_PATH) chunks.push((last = []));
+    last.push(`M${x},${y}${DOT}`);
   }
-  return [...byColor].map(([color, parts]) => ({ color, d: parts.join('') }));
+  const out: { key: string; color: SeriesColor; d: string }[] = [];
+  const most = Math.max(0, maxOf([...byColor.values()].map((c) => c.length)));
+  for (let k = 0; k < most; k++) {
+    for (const [color, chunks] of byColor) {
+      if (chunks[k]) out.push({ key: `${color}-${k}`, color, d: chunks[k]!.join('') });
+    }
+  }
+  return out;
 }
 
 /** A dot of radius 2.5 around the current point (the next dot starts with its own absolute move). */
@@ -381,7 +396,7 @@ export function Scatter({
               <circle key={i} cx={sx(p.x)} cy={sy(p.y)} r={2.5} opacity={0.75} style={{ fill: colorVar(p.color ?? 1) }} />
             ))
           : scatterLayers(points, sx, sy).map((l) => (
-              <path key={String(l.color)} data-testid="scatter-dots" d={l.d} fillOpacity={0.75} style={{ fill: colorVar(l.color) }} />
+              <path key={l.key} data-testid="scatter-dots" d={l.d} fillOpacity={0.75} style={{ fill: colorVar(l.color) }} />
             ))}
       </ChartSvg>
       {labelled.length + groups.length > 0 && (
