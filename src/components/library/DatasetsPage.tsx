@@ -15,7 +15,7 @@ import {
   datasetFacts,
   SOURCE_LABELS,
 } from '../../lib/datasets/store';
-import { REOPEN_EVENT, takeReopen } from '../../lib/ui/commands';
+import { takeReopen, watchReopen } from '../../lib/ui/commands';
 import { DATASET_MANIFEST_TEMPLATE } from '../../lib/ui/templates';
 import { downloadText } from '../../lib/ui/download';
 import { cn } from '../../lib/ui/cn';
@@ -58,14 +58,13 @@ export function DatasetsPage() {
   const empty = ready && list.length === 0;
 
   // "Add a dataset…" from the palette opens the sheet (now, or once the page mounts).
-  useEffect(() => {
-    const take = () => {
-      if (takeReopen(['library-dataset'])) setSheet({ kind: 'folder' });
-    };
-    take();
-    window.addEventListener(REOPEN_EVENT, take);
-    return () => window.removeEventListener(REOPEN_EVENT, take);
-  }, []);
+  useEffect(
+    () =>
+      watchReopen(() => {
+        if (takeReopen(['library-dataset'])) setSheet({ kind: 'folder' });
+      }),
+    []
+  );
 
   /** Esc closes Details and puts focus back on the row. */
   function onKey(e: KeyboardEvent<HTMLDivElement>) {

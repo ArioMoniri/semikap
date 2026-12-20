@@ -52,3 +52,49 @@ test('the rail shows Review, and the viewer starts then', async ({ page }) => {
   await expect(page.getByRole('main', { name: 'Radiology' })).toBeVisible();
   await expect(page.locator('iframe[title="OHIF viewer"]')).toHaveCount(1);
 });
+
+/**
+ * A command that lands while Radiology is mounting (CI on #216): its code
+ * has loaded and it has rendered, but its effects have not run yet. The
+ * request must still reach it. The pre-warm's chunk is held back, then
+ * released with the palette open; the moment Radiology is in the page, the
+ * command runs.
+ */
+for (const [command, query, source] of [
+  ['See all radiology examples', 'radiology examples', 'Examples'],
+  ['Search the public archive (IDC)', 'public archive', 'Public archive (IDC)'],
+] as const) {
+  test(`"${command}" from the palette while Radiology is mounting shows ${source}`, async ({ page }) => {
+    let release: () => void = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    await page.route(/\/assets\/RadiologyWorkspace-[\w-]+\.js$/, async (route) => {
+      await held;
+      await route.continue();
+    });
+    await page.goto('/#/evaluate/leaderboard');
+    await expect(page.getByRole('heading', { level: 1, name: 'Leaderboard' })).toBeVisible();
+    const palette = page.getByRole('dialog', { name: 'Command palette' });
+    const field = palette.getByRole('combobox', { name: 'Search or run a command' });
+    await expect(async () => {
+      if (!(await palette.isVisible())) await page.keyboard.press('Control+K');
+      await expect(field).toBeFocused({ timeout: 1000 });
+    }).toPass();
+    await field.fill(query);
+    await expect(palette.getByRole('option', { selected: true })).toContainText(command);
+    // Enter, run from the task that put Radiology in the page (before its effects).
+    await page.evaluate(() => {
+      const seen = new MutationObserver(() => {
+        if (!document.querySelector('main[data-view="radiology"]')) return;
+        seen.disconnect();
+        const input = document.querySelector<HTMLInputElement>('[role="dialog"] [role="combobox"]')!;
+        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+        (window as unknown as { __ranWhileMounting: boolean }).__ranWhileMounting = true;
+      });
+      seen.observe(document, { childList: true, subtree: true });
+    });
+    release();
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __ranWhileMounting?: boolean }).__ranWhileMounting)).toBe(true);
+    await expect(page.getByRole('main', { name: 'Radiology' })).toBeVisible();
+    await expect(page.getByRole('radio', { name: source })).toBeChecked();
+  });
+}

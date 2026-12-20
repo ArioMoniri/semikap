@@ -308,7 +308,7 @@ export type CommandAction =
  * Dispatched on window (detail: the ReopenPicker) before a picker is focused,
  * so a page can show the part that holds it (Radiology's Local data source).
  */
-export const REOPEN_EVENT = 'tamias:reopen';
+const REOPEN_EVENT = 'tamias:reopen';
 
 /** The last picker asked for, kept for a page that mounts after the event (first visit). */
 let pendingReopen: ReopenPicker | null = null;
@@ -317,6 +317,20 @@ let pendingReopen: ReopenPicker | null = null;
 export function requestReopen(picker: ReopenPicker): void {
   pendingReopen = picker;
   window.dispatchEvent(new CustomEvent(REOPEN_EVENT, { detail: picker }));
+}
+
+/**
+ * Deliver open requests to a page, from an effect: `take` is called now with
+ * the picker still pending (asked for before the page mounted, or between its
+ * render and its effects, which a lazily loaded workspace makes likely, #160)
+ * and then with every picker asked for later. `take` decides what it takes
+ * (takeReopen). Returns a stop function for the effect's cleanup.
+ */
+export function watchReopen(take: (picker: ReopenPicker | null) => void): () => void {
+  const onReopen = (e: Event) => take((e as CustomEvent<ReopenPicker>).detail);
+  take(pendingReopen);
+  window.addEventListener(REOPEN_EVENT, onReopen);
+  return () => window.removeEventListener(REOPEN_EVENT, onReopen);
 }
 
 /** The picker asked for, if it is one of `pickers`; it is then forgotten. */

@@ -6,7 +6,7 @@ import { KeyValue, Section } from '../ui/Panel';
 import { Segmented, Tabs, tabPanelProps } from '../ui/Tabs';
 import { LeftPanel } from '../shell/LeftPanel';
 import { InspectorFrame } from '../shell/Inspector';
-import { REOPEN_EVENT, panelNav, takeReopen, type ReopenPicker } from '../../lib/ui/commands';
+import { panelNav, takeReopen, watchReopen } from '../../lib/ui/commands';
 import type { PanelId } from '../../lib/ui/workspace';
 import { useAppStore } from '../../lib/state/store';
 import { PathologySlidePicker } from './PathologySlidePicker';
@@ -426,16 +426,14 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
   // the request was made (first visit).
   const requestExampleRef = useRef(requestExample);
   requestExampleRef.current = requestExample;
-  useEffect(() => {
-    const onReopen = (e: Event) => {
-      const picker = (e as CustomEvent<ReopenPicker>).detail;
-      if (picker === 'pathology-slide') setSource('local');
-      if (takeReopen(EXAMPLE_REQUEST)) requestExampleRef.current();
-    };
-    if (takeReopen(EXAMPLE_REQUEST)) requestExampleRef.current();
-    window.addEventListener(REOPEN_EVENT, onReopen);
-    return () => window.removeEventListener(REOPEN_EVENT, onReopen);
-  }, []);
+  useEffect(
+    () =>
+      watchReopen((picker) => {
+        if (picker === 'pathology-slide') setSource('local');
+        if (takeReopen(EXAMPLE_REQUEST)) requestExampleRef.current();
+      }),
+    []
+  );
 
   const exampleState: ExampleState = exampleOpening
     ? 'opening'
