@@ -75,7 +75,8 @@ describe('asking before leaving with unsaved work (#152)', () => {
   });
 
   it('a change that names no segmentation touches only the segmentations open then, and their export saves them', () => {
-    const probe = (ids: string[]) => () => ids.map((id) => m.segmentationPart(id)).filter((p) => p !== null);
+    const probe = (ids: string[]) => () =>
+      ids.map((id) => m.segmentationPart(id)).filter((p) => p !== null);
     const ids = ['s1', 's2'];
     m.registerWorkProbe(probe(ids));
     m.noteSegmentationsEdited(['s1', 's2']);

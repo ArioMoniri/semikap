@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAppStore } from '../lib/state/store';
+import { isTauri } from '../lib/desktop/updater';
 import { askBeforeLeaving, measurementsPart, registerWorkProbe, segmentationPart, type WorkPart } from '../lib/state/unsaved-work';
 import { ohifBridge } from '../lib/ohif/instance';
 import { detectBackend } from '../lib/diagnostics/gpu';
@@ -142,8 +143,8 @@ async function reopenRecent(
     requestAnimationFrame(() => focusWhenReady(`[data-reopen="${a.picker}"]`));
   };
   if (!a.modelHash) {
-    // A file of one's own: the browser gave TAMIAS no lasting access to it.
-    if (a.chooseAgain) toast(chooseAgainText(a.chooseAgain));
+    // A file of one's own the app has no lasting access to, or a catalogue model no longer stored.
+    if (a.chooseAgain) toast(chooseAgainText(a.chooseAgain, { desktop: isTauri() }));
     focusPicker();
     return;
   }

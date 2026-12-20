@@ -308,10 +308,10 @@ export type CommandAction =
       picker: ReopenPicker;
       modelHash?: string;
       /**
-       * A file of one's own the browser keeps no access to: its name, so the
-       * page that opens can say why it has to be chosen again (#152).
+       * Why the file is not opened at once (#152): a file of one's own the
+       * app keeps no access to, or a catalogue model no longer stored here.
        */
-      chooseAgain?: string;
+      chooseAgain?: ChooseAgain;
     };
 
 /**
@@ -1107,7 +1107,7 @@ export function recentEntries(files: readonly RecentFile[], opts: RecentOptions 
       action: {
         kind: 'reopen',
         ...target,
-        ...(reload ? { modelHash: reload } : f.path.startsWith('example:') ? {} : { chooseAgain: f.name }),
+        ...(reload ? { modelHash: reload } : f.path.startsWith('example:') ? {} : { chooseAgain: chooseAgainOf(f) }),
       },
     };
     command.where = commandPath(command);
@@ -1123,9 +1123,29 @@ export function recentEntries(files: readonly RecentFile[], opts: RecentOptions 
   });
 }
 
-/** Why a recent file of one's own opens its picker instead of the file (#152). */
-export function chooseAgainText(name: string): string {
-  return `The browser no longer has access to ${name}. Choose it again to open it.`;
+/** A recent file that is not opened at once, and why. */
+export interface ChooseAgain {
+  name: string;
+  /** A file of one's own, or a model downloaded from the catalogue. */
+  from: 'file' | 'catalogue';
+}
+
+/** Catalogue models are recorded as "<name> (catalogue)" from "huggingface.co · <repo>" (AddModelSheet). */
+const CATALOGUE_SUFFIX = ' (catalogue)';
+
+function chooseAgainOf(f: RecentFile): ChooseAgain {
+  if (f.kind === 'model' && f.name.endsWith(CATALOGUE_SUFFIX)) {
+    return { name: f.name.slice(0, -CATALOGUE_SUFFIX.length), from: 'catalogue' };
+  }
+  return { name: f.name, from: 'file' };
+}
+
+/** Why a recent file opens its picker instead of the file (#152). The desktop app is not a browser. */
+export function chooseAgainText(c: ChooseAgain, opts: { desktop: boolean }): string {
+  if (c.from === 'catalogue') return `${c.name} is no longer on this device. Download it again from Library › Add a model.`;
+  return opts.desktop
+    ? `Choose ${c.name} again to open it.`
+    : `The browser no longer has access to ${c.name}. Choose it again to open it.`;
 }
 
 /** The profile's recent files as palette commands (see `recentEntries`). */

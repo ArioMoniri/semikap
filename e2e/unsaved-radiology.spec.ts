@@ -1,5 +1,13 @@
 import { expect, test, type Frame, type Page } from '@playwright/test';
-import { captureSaves, dropFiles, ohifFrame, openCtAvm, savedFile, viewportInk, waitForViewer } from './fixtures/ohif';
+import {
+  captureSaves,
+  dropFiles,
+  ohifFrame,
+  openCtAvm,
+  savedFile,
+  viewportInk,
+  waitForViewer,
+} from './fixtures/ohif';
 
 /**
  * Reload with work on a CT (issue #152, review of PR #213). The browser asks
@@ -72,23 +80,28 @@ async function drawByHand(frame: Frame, name: string, boxes: Box[]): Promise<str
       const w = window as any;
       const s = w.services;
       const vpId = s.viewportGridService.getActiveViewportId();
-      const ds = s.displaySetService.getDisplaySetByUID(s.viewportGridService.getDisplaySetsUIDsForViewport(vpId)[0]);
+      const ds = s.displaySetService.getDisplaySetByUID(
+        s.viewportGridService.getDisplaySetsUIDsForViewport(vpId)[0]
+      );
       const id: string = await s.segmentationService.createLabelmapForDisplaySet(ds, {
         label: name,
         segments: { 1: { label: 'Lesion', active: true } },
       });
       const lm = s.segmentationService.getSegmentation(id).representationData.Labelmap;
-      const refIndex = new Map<string, number>(ds.imageIds.map((imageId: string, k: number) => [imageId, k]));
+      const refIndex = new Map<string, number>(
+        ds.imageIds.map((imageId: string, k: number) => [imageId, k])
+      );
       lm.imageIds.forEach((segImageId: string, idx: number) => {
         const ref = lm.referencedImageIds?.[idx];
-        const k = ref !== undefined ? refIndex.get(ref) ?? -1 : idx;
+        const k = ref !== undefined ? (refIndex.get(ref) ?? -1) : idx;
         const img = w.cornerstone.cache.getImage(segImageId);
         if (!img || k < 0) return;
         const px = img.voxelManager ? img.voxelManager.getScalarData() : img.getPixelData();
         const cols: number = img.columns ?? img.width;
         for (const b of boxes) {
           if (!b.slices.includes(k)) continue;
-          for (let y = b.y[0]; y <= b.y[1]; y++) for (let x = b.x[0]; x <= b.x[1]; x++) px[y * cols + x] = b.index;
+          for (let y = b.y[0]; y <= b.y[1]; y++)
+            for (let x = b.x[0]; x <= b.x[1]; x++) px[y * cols + x] = b.index;
         }
       });
       w.cornerstoneTools.segmentation.triggerSegmentationEvents.triggerSegmentationDataModified(id);
@@ -111,7 +124,10 @@ function unzipStored(zip: Buffer): { name: string; base64: string }[] {
     const extra = zip.readUInt16LE(off + 28);
     const name = zip.subarray(off + 30, off + 30 + nameLen).toString('utf8');
     const start = off + 30 + nameLen + extra;
-    out.push({ name: name.split('/').pop()!, base64: zip.subarray(start, start + size).toString('base64') });
+    out.push({
+      name: name.split('/').pop()!,
+      base64: zip.subarray(start, start + size).toString('base64'),
+    });
     off = start + size;
   }
   return out;
@@ -143,7 +159,9 @@ test('a mask drawn by hand is asked about until its DICOM-SEG is saved; the SEG 
   await openExport(page);
   await page.getByRole('button', { name: /DICOM-SEG/ }).click();
   const seg = await savedFile(page, /_seg\.dcm$/);
-  const segName = await page.evaluate(() => (window as unknown as { __tamiasLastSaved?: string }).__tamiasLastSaved ?? '');
+  const segName = await page.evaluate(
+    () => (window as unknown as { __tamiasLastSaved?: string }).__tamiasLastSaved ?? ''
+  );
   expect(await wouldAsk(page)).toBe(false);
   // A stroke after the save: asked again.
   await drawByHand(frame, 'Second', [{ ...BOX, slices: [60], index: 1 }]);
@@ -153,8 +171,14 @@ test('a mask drawn by hand is asked about until its DICOM-SEG is saved; the SEG 
   await page.getByRole('button', { name: /Converted DICOM series/ }).click();
   const series = unzipStored(await savedFile(page, /__dicom_series\.zip$/));
   await page.getByRole('tab', { name: 'Open' }).click();
-  await dropFiles(page.getByTestId('image-dropzone'), [...series, { name: segName, base64: seg.toString('base64') }]);
-  await expect(page.getByRole('status', { name: 'Study' })).toContainText('CT_AVM.nii.gz (CT, series 1)', { timeout: 120_000 });
+  await dropFiles(page.getByTestId('image-dropzone'), [
+    ...series,
+    { name: segName, base64: seg.toString('base64') },
+  ]);
+  await expect(page.getByRole('status', { name: 'Study' })).toContainText(
+    'CT_AVM.nii.gz (CT, series 1)',
+    { timeout: 120_000 }
+  );
   frame = await ohifFrame(page);
   await expect.poll(() => viewportInk(frame), { timeout: 60_000 }).toBeGreaterThan(2000);
   await expect(frame.getByText('Lesion').first()).toBeVisible({ timeout: 120_000 });
@@ -162,7 +186,9 @@ test('a mask drawn by hand is asked about until its DICOM-SEG is saved; the SEG 
   await expectAsked(page, leave, false);
 });
 
-test('measurements are asked about until downloaded (JSON or CSV), and again after a label is changed', async ({ page }) => {
+test('measurements are asked about until downloaded (JSON or CSV), and again after a label is changed', async ({
+  page,
+}) => {
   const leave = answerLeave(page);
   await page.goto('/#/radiology');
   await waitForViewer(page);
@@ -177,7 +203,9 @@ test('measurements are asked about until downloaded (JSON or CSV), and again aft
   });
   const outer = (await page.locator('iframe[title="OHIF viewer"]').boundingBox())!;
   const inner = await frame.evaluate(() => {
-    const c = Array.from(document.querySelectorAll('canvas')).find((x) => x.width > 64 && x.height > 64)!;
+    const c = Array.from(document.querySelectorAll('canvas')).find(
+      (x) => x.width > 64 && x.height > 64
+    )!;
     const r = c.getBoundingClientRect();
     return { x: r.x, y: r.y, w: r.width, h: r.height };
   });

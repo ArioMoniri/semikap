@@ -36,7 +36,11 @@ describe('a pathology run belongs to the slide it started on (#178)', () => {
   it('opening another slide stops the run: its worker ends, progress and error are cleared, nothing is given', async () => {
     const first = { name: 'a' };
     m.slideOpened(first);
-    m.setPathologyRun({ active: true, progress: { stage: 'inference', fraction: 0.3 }, error: null });
+    m.setPathologyRun({
+      active: true,
+      progress: { stage: 'inference', fraction: 0.3 },
+      error: null,
+    });
     const stopWorker = vi.fn();
     const run = m.runOnSlide(first, never, stopWorker);
     m.slideOpened(first);

@@ -8,15 +8,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
-- Reloading or closing the tab with masks, measurements or a slide's strokes or result not yet
-  exported asks first. Nothing unsaved, or everything exported: no question (#152).
-- Home › Continue where you left off: a file of your own says that the browser no longer has access
-  to it and opens the picker to choose it again (#152).
+- Reloading or closing the tab with masks (drawn by hand or by a model), measurements, or a slide's
+  strokes or result not yet exported asks first. Nothing unsaved, everything exported, or only what
+  came with the study (a DICOM-SEG, RTSTRUCT or report): no question (#152).
+- Home › Continue where you left off: a file of your own says it has to be chosen again and opens
+  the picker; a catalogue model no longer on the device says to download it again (#152).
 
 ### Fixed
 
-- Pathology: opening another slide while a whole-slide run is going stops the run. Its mask, Export
-  and Result JSON no longer appear on the new slide (#178).
+- Pathology: opening another slide while a whole-slide run is going stops the run, as soon as the
+  new slide starts loading. Its mask, Export and Result JSON no longer appear on the new slide (#178).
 
 ## [0.18.0] — Model catalogue, public datasets and batch runs, native desktop runtime
 

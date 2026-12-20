@@ -273,14 +273,29 @@ describe('recent files', () => {
 
   it('a file of one\'s own says it has to be chosen again; an example or a cached model does not (#152)', () => {
     const own = recentEntries([file({ name: 'CT_chest.nii.gz' })], { now })[0]!;
-    expect(own.command.action).toMatchObject({ kind: 'reopen', chooseAgain: 'CT_chest.nii.gz' });
-    expect(chooseAgainText('CT_chest.nii.gz')).toBe(
+    expect(own.command.action).toMatchObject({ kind: 'reopen', chooseAgain: { name: 'CT_chest.nii.gz', from: 'file' } });
+    expect(chooseAgainText({ name: 'CT_chest.nii.gz', from: 'file' }, { desktop: false })).toBe(
       'The browser no longer has access to CT_chest.nii.gz. Choose it again to open it.'
+    );
+    // The desktop app is not a browser.
+    expect(chooseAgainText({ name: 'CT_chest.nii.gz', from: 'file' }, { desktop: true })).toBe(
+      'Choose CT_chest.nii.gz again to open it.'
     );
     const example = recentEntries([file({ name: 'CT_AVM.nii.gz', path: 'example:avm' })], { now })[0]!;
     expect(example.command.action).not.toHaveProperty('chooseAgain');
     const [cached] = recentEntries([file({ kind: 'model', hash: 'abc' })], { now, cachedModels: ['abc'] });
     expect(cached!.command.action).not.toHaveProperty('chooseAgain');
+  });
+
+  it('a catalogue model no longer stored is downloaded again, not chosen from disk (#152)', () => {
+    const entry = file({ kind: 'model', name: 'TotalSegmentator lite (catalogue)', path: 'huggingface.co · org/model', hash: 'h1' });
+    const [gone] = recentEntries([entry], { now, cachedModels: [] });
+    expect(gone!.command.action).toMatchObject({ chooseAgain: { name: 'TotalSegmentator lite', from: 'catalogue' } });
+    for (const desktop of [false, true]) {
+      const text = chooseAgainText({ name: 'TotalSegmentator lite', from: 'catalogue' }, { desktop });
+      expect(text).toBe('TotalSegmentator lite is no longer on this device. Download it again from Library › Add a model.');
+      expect(text).not.toMatch(/browser|access/);
+    }
   });
 
   it('gives the time relative and in full', () => {

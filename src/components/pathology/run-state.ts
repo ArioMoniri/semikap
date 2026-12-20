@@ -8,7 +8,8 @@ import { CONNECT_ONCE } from '../../lib/offline/assets';
  * comes with the app (CONNECT_ONCE also names Radiology's viewer).
  */
 export function pathologyRunError(offline: string | null, e: unknown): string {
-  if (offline === CONNECT_ONCE) return 'Connect once to download the model runtime, then this works offline.';
+  if (offline === CONNECT_ONCE)
+    return 'Connect once to download the model runtime, then this works offline.';
   return offline ?? `Inference failed: ${e instanceof Error ? e.message : String(e)}`;
 }
 
