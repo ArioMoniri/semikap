@@ -8,6 +8,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- Export › DICOM-SEG type: classic binary (the default, read by most PACS and tools; segments may
+  overlap) or label map (smaller, newer readers only), with a line on when to use each. After
+  every save the step says "Saved <file name> (<size>)". A label map SEG now carries the frame
+  positions readers such as highdicom need (#156).
+- An example comparison from real images, one click from Home and from step 1 of New comparison:
+  two test models run on the chest CT that comes with the app, both chosen, so the answer is one
+  more click (Run comparison). The reference is made by the app from the CT and says so (#155).
 - Masks not yet exported on an example or a public archive study are kept on this computer as they
   change. After a reload or a crash the app offers "Restore your work on <study>": Restore opens the
   study again with its masks (a model's segments still export as the model's), Discard removes the
@@ -24,6 +31,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- Evaluate: "Open in Review" on a case of a comparison run on images opens that case with both
+  models' masks (two colours, named by model) and a "Back to comparison" link. Cases of imported
+  scores, or after a reload, say why they cannot be opened instead of opening an empty Review (#155).
+  Opening the case again never adds its masks twice, and keeping the open study adds nothing to it
+  (the status bar says the case was not opened). "Back to comparison" is the arrow alone in a narrow
+  window, and goes away when another study is opened. The example's result pages and its row in
+  Comparisons say its reference was made by the app, not drawn by a person (#155).
+- Export › DICOM-SEG: a segmentation whose segments overlap, saved as a label map, is written as
+  classic binary uncompressed (it was binary with RLE frames). The type is chosen above the
+  DICOM-SEG button, and the "Saved" line clears when another segmentation is chosen (#156).
+- A narrow window (390 px) fits the top bar: Search, the viewer switch and the profile show their
+  icons only.
 - After a reload the page no longer comes back on an empty Export step: Review opens on Open (#152).
 - Images with no value (NaN) outside the brain or body, as SPM, AFNI and skull-stripping tools write them, run again: each NaN is filled with the image's lowest value (background), so the result is that of the image filled that way, and it says how many voxels had no value (Review, Batch rows, Evaluate's summary, pre-labelling, the run details). An image with infinite values, or more than 90 % NaN, is still refused (#218).
 - After the viewer reloads (offline recovery, a restart), errors inside it are still recorded and
@@ -56,13 +75,6 @@ device.
 - Review keeps the image at least 480 px wide; the 55 % share asked for in #158 is not applied.
 ### Added
 
-- Export › DICOM-SEG type: classic binary (the default, read by most PACS and tools; segments may
-  overlap) or label map (smaller, newer readers only), with a line on when to use each. After
-  every save the step says "Saved <file name> (<size>)". A label map SEG now carries the frame
-  positions readers such as highdicom need (#156).
-- An example comparison from real images, one click from Home and from step 1 of New comparison:
-  two test models run on the chest CT that comes with the app, both chosen, so the answer is one
-  more click (Run comparison). The reference is made by the app from the CT and says so (#155).
 - Reloading or closing the tab with masks (drawn by hand or by a model), measurements, or a slide's
   strokes or result not yet exported asks first. Nothing unsaved, everything exported, or only what
   came with the study (a DICOM-SEG, RTSTRUCT or report): no question (#152).
@@ -71,18 +83,6 @@ device.
 
 ### Fixed
 
-- Evaluate: "Open in Review" on a case of a comparison run on images opens that case with both
-  models' masks (two colours, named by model) and a "Back to comparison" link. Cases of imported
-  scores, or after a reload, say why they cannot be opened instead of opening an empty Review (#155).
-  Opening the case again never adds its masks twice, and keeping the open study adds nothing to it
-  (the status bar says the case was not opened). "Back to comparison" is the arrow alone in a narrow
-  window, and goes away when another study is opened. The example's result pages and its row in
-  Comparisons say its reference was made by the app, not drawn by a person (#155).
-- Export › DICOM-SEG: a segmentation whose segments overlap, saved as a label map, is written as
-  classic binary uncompressed (it was binary with RLE frames). The type is chosen above the
-  DICOM-SEG button, and the "Saved" line clears when another segmentation is chosen (#156).
-- A narrow window (390 px) fits the top bar: Search, the viewer switch and the profile show their
-  icons only.
 - Home opens without starting the image viewer: each workspace loads when first opened, and the viewer starts once Home has loaded and the browser is idle. The first script is about a quarter of its old size (#160).
 - The app's files are sent compressed by the bundled server (`npm start`, Docker), and the interface font is kept for offline use (#163).
 - A workspace whose code cannot be loaded (an out-of-date tab) says so in its own area, with Reload; the other workspaces and an open study stay. A workspace that takes a moment to load says "Loading …" (#160).
