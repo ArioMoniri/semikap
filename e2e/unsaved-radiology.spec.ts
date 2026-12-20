@@ -218,7 +218,9 @@ async function loadedSegEdit(frame: Frame, what: 'announce' | 'paint' | 'unpaint
           const img = w.cornerstone.cache.getImage(imageId);
           const px = img?.voxelManager ? img.voxelManager.getScalarData() : img?.getPixelData();
           if (!px) continue;
-          const at = (px as ArrayLike<number>).length ? Array.prototype.findIndex.call(px, (v: number) => v === 0) : -1;
+          const at = (px as ArrayLike<number>).length
+            ? Array.prototype.findIndex.call(px, (v: number) => v === 0)
+            : -1;
           if (at < 0) continue;
           px[at] = 1;
           w.__paintedAt = { image: imageId, index: at };

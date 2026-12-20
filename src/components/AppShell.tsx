@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAppStore } from '../lib/state/store';
 import { isTauri } from '../lib/desktop/updater';
-import { askBeforeLeaving, measurementsPart, registerWorkProbe, segmentationPart, type WorkPart } from '../lib/state/unsaved-work';
+import { askBeforeLeaving, measurementsPart, registerWorkProbe, type WorkPart } from '../lib/state/unsaved-work';
 import { ohifBridge } from '../lib/ohif/instance';
 import { detectBackend } from '../lib/diagnostics/gpu';
 import { appendAudit } from '../lib/fs/audit';
@@ -108,7 +108,7 @@ function highlightRow(el: HTMLElement): void {
 function radiologyWork(): WorkPart[] {
   const s = useAppStore.getState();
   if (!s.volume) return [];
-  const parts = s.segmentations.map((g) => segmentationPart(g.segmentationId)).filter((p) => p !== null);
+  const parts = s.segmentations.map((g) => ohifBridge.segmentationWork(g.segmentationId)).filter((p) => p !== null);
   const marks = measurementsPart(ohifBridge.marksForWork());
   if (marks) parts.push(marks);
   return parts;
@@ -142,9 +142,12 @@ async function reopenRecent(
     requestReopen(a.picker);
     requestAnimationFrame(() => focusWhenReady(`[data-reopen="${a.picker}"]`));
   };
-  if (!a.modelHash) {
-    // A file of one's own the app has no lasting access to, or a catalogue model no longer stored.
+  // A file of one's own the app has no lasting access to, or a model no longer stored.
+  const sayWhy = () => {
     if (a.chooseAgain) toast(chooseAgainText(a.chooseAgain, { desktop: isTauri() }));
+  };
+  if (!a.modelHash) {
+    sayWhy();
     focusPicker();
     return;
   }
@@ -157,7 +160,7 @@ async function reopenRecent(
     return;
   }
   if (r?.kind !== 'loaded' || !profileId) {
-    toast('That model is no longer in browser storage. Choose its files again.');
+    sayWhy();
     focusPicker();
     return;
   }

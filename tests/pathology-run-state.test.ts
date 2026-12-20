@@ -148,7 +148,12 @@ describe('a pathology run belongs to the slide it started on (#178)', () => {
     m.slideOpened(first);
     const wording = deferred<string>();
     const failing = deferred<string>();
-    const run = m.runOnSlide(first, () => failing.promise, vi.fn(), () => wording.promise);
+    const run = m.runOnSlide(
+      first,
+      () => failing.promise,
+      vi.fn(),
+      () => wording.promise
+    );
     failing.reject(new Error('offline'));
     await settle();
     m.slideOpened({ name: 'b' });
@@ -161,7 +166,12 @@ describe('a pathology run belongs to the slide it started on (#178)', () => {
     m.slideOpened(first);
     const wording = deferred<string>();
     const failing = deferred<string>();
-    const run = m.runOnSlide(first, () => failing.promise, vi.fn(), () => wording.promise);
+    const run = m.runOnSlide(
+      first,
+      () => failing.promise,
+      vi.fn(),
+      () => wording.promise
+    );
     failing.reject(new Error('offline'));
     await settle();
     m.slideOpening({ name: 'b' });

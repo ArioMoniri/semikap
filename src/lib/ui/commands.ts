@@ -1108,7 +1108,9 @@ export function recentEntries(files: readonly RecentFile[], opts: RecentOptions 
       action: {
         kind: 'reopen',
         ...target,
-        ...(reload ? { modelHash: reload } : f.path.startsWith('example:') ? {} : { chooseAgain: chooseAgainOf(f) }),
+        ...(reload ? { modelHash: reload } : {}),
+        // Also for a model in storage: what to say should it have gone.
+        ...(f.path.startsWith('example:') ? {} : { chooseAgain: chooseAgainOf(f) }),
       },
     };
     command.where = commandPath(command);

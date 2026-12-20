@@ -271,7 +271,7 @@ describe('recent files', () => {
     expect(recentEntries([file()], { now })[0]!.label).toBe('Open again…');
   });
 
-  it('a file of one\'s own says it has to be chosen again; an example or a cached model does not (#152)', () => {
+  it('a file of one\'s own says it has to be chosen again; an example does not (#152)', () => {
     const own = recentEntries([file({ name: 'CT_chest.nii.gz' })], { now })[0]!;
     expect(own.command.action).toMatchObject({ kind: 'reopen', chooseAgain: { name: 'CT_chest.nii.gz', from: 'file' } });
     expect(chooseAgainText({ name: 'CT_chest.nii.gz', from: 'file' }, { desktop: false })).toBe(
@@ -283,8 +283,9 @@ describe('recent files', () => {
     );
     const example = recentEntries([file({ name: 'CT_AVM.nii.gz', path: 'example:avm' })], { now })[0]!;
     expect(example.command.action).not.toHaveProperty('chooseAgain');
-    const [cached] = recentEntries([file({ kind: 'model', hash: 'abc' })], { now, cachedModels: ['abc'] });
-    expect(cached!.command.action).not.toHaveProperty('chooseAgain');
+    // A model in storage loads at once; should it have gone, it says the same as any file of one's own.
+    const [cached] = recentEntries([file({ kind: 'model', name: 'unet.onnx', hash: 'abc' })], { now, cachedModels: ['abc'] });
+    expect(cached!.command.action).toMatchObject({ modelHash: 'abc', chooseAgain: { name: 'unet.onnx', from: 'file' } });
   });
 
   it('a catalogue model no longer stored is downloaded again, not chosen from disk (#152)', () => {

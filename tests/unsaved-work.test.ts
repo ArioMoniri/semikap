@@ -88,16 +88,6 @@ describe('asking before leaving with unsaved work (#152)', () => {
     expect(m.unsavedWork()).toEqual([]);
   });
 
-  it('a segmentation loaded from the study (DICOM-SEG, RTSTRUCT) counts as saved until it is edited', () => {
-    m.registerWorkProbe(() => [m.segmentationPart('seg-from-study')].filter((p) => p !== null));
-    // Filling it while it loads is not an edit.
-    m.noteSegmentationEdited('seg-from-study');
-    m.noteSegmentationLoaded('seg-from-study');
-    expect(m.unsavedWork()).toEqual([]);
-    m.noteSegmentationEdited('seg-from-study');
-    expect(m.unsavedWork()).toEqual(['segmentation:seg-from-study']);
-  });
-
   it('measurements: drawn ones count until downloaded; a label changed afterwards counts again', () => {
     const marks = [{ uid: 'a', label: '', shape: '[[0,0],[12,0]]' }];
     m.registerWorkProbe(() => [m.measurementsPart(marks)].filter((p) => p !== null));

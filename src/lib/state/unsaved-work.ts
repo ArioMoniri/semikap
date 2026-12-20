@@ -96,14 +96,6 @@ export function noteSegmentationsEdited(segmentationIds: readonly string[]): voi
   for (const id of segmentationIds) noteSegmentationEdited(id);
 }
 
-/**
- * A segmentation that came with the study (a DICOM-SEG or RTSTRUCT) finished
- * loading: as it is now, it is already saved, and only later edits count.
- */
-export function noteSegmentationLoaded(segmentationId: string): void {
-  segEdits.delete(segmentationId);
-}
-
 /** A segmentation's part, or null while nothing has been drawn or written in it. */
 export function segmentationPart(segmentationId: string): WorkPart | null {
   const n = segEdits.get(segmentationId) ?? 0;

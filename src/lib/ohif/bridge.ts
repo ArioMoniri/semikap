@@ -16,11 +16,14 @@
  */
 
 import {
+  bufferSignature,
   measurementsPart,
   noteSegmentationEdited,
-  noteSegmentationLoaded,
   noteSegmentationsEdited,
+  segmentationKey,
+  segmentationPart,
   type MarkForWork,
+  type WorkPart,
 } from '../state/unsaved-work';
 import {
   manifestUrlFor,
@@ -2203,11 +2206,6 @@ export class OhifBridge {
     return segmentationId;
   }
 
-  /**
-   * Follow OHIF's segmentation events in the current viewer document: a data
-   * change marks the segmentation as possibly edited (the export then checks
-   * which segments really changed); a removed segmentation is forgotten.
-   */
   /** The measurements as the leave-the-page check reads them (lib/state/unsaved-work.ts). */
   marksForWork(): MarkForWork[] {
     const m = this.getWindow()?.services?.measurementService;
@@ -2221,6 +2219,78 @@ export class OhifBridge {
     }));
   }
 
+  /**
+   * A segmentation that came with the study: OHIF made it from a DICOM-SEG or
+   * RTSTRUCT display set of the study (one it made for a new segmentation is
+   * marked `madeInClient`).
+   */
+  private fromStudy(segmentationId: string): boolean {
+    try {
+      const ds = this.getWindow()?.services?.displaySetService.getDisplaySetByUID(segmentationId) as
+        | (OhifDisplaySet & { madeInClient?: boolean })
+        | undefined;
+      return !!ds && (ds.Modality === 'SEG' || ds.Modality === 'RTSTRUCT') && !ds.madeInClient;
+    } catch {
+      return false;
+    }
+  }
+
+  /** A checksum of a labelmap's voxels, read where the viewer keeps them; null when it has none (contours). */
+  private labelChecksum(segmentationId: string): string | null {
+    const w = this.getWindow();
+    try {
+      const seg = w?.services?.segmentationService.getSegmentation(segmentationId) as
+        | { representationData?: { Labelmap?: { imageIds?: string[] } } }
+        | undefined;
+      const ids = seg?.representationData?.Labelmap?.imageIds;
+      const cache = (w?.cornerstone as { cache?: { getImage(id: string): unknown } } | undefined)?.cache;
+      if (!ids?.length || !cache) return null;
+      const parts: string[] = [];
+      for (const id of ids) {
+        const img = cache.getImage(id) as
+          | { voxelManager?: { getScalarData(): ArrayLike<number> }; getPixelData?(): ArrayLike<number> }
+          | undefined;
+        const px = img?.voxelManager ? img.voxelManager.getScalarData() : img?.getPixelData?.();
+        parts.push(px ? bufferSignature(px) ?? '0' : '-');
+      }
+      return parts.join('.');
+    } catch {
+      return null;
+    }
+  }
+
+  /** How each segmentation of the study's own looked when it came, by id. */
+  private studyLabels = new Map<string, string | null>();
+
+  /** Note how a segmentation of the study's own looks now, as it came (`force`: it has just finished loading). */
+  private noteAsLoaded(segmentationId: string, force = false): void {
+    if (!force && this.studyLabels.has(segmentationId)) return;
+    if (this.fromStudy(segmentationId)) this.studyLabels.set(segmentationId, this.labelChecksum(segmentationId));
+  }
+
+  /**
+   * A segmentation's part of the work a reload would lose (#152), or null.
+   * One made here counts once labels were drawn or written in it. One that
+   * came with the study (DICOM-SEG, RTSTRUCT) counts only once its voxels
+   * differ from how they came: the viewer may announce its labels as changed
+   * while it shows them, with nothing changed.
+   */
+  segmentationWork(segmentationId: string): WorkPart | null {
+    if (!this.fromStudy(segmentationId)) return segmentationPart(segmentationId);
+    if (!this.studyLabels.has(segmentationId)) {
+      this.noteAsLoaded(segmentationId);
+      return null;
+    }
+    const now = this.labelChecksum(segmentationId);
+    if (now === this.studyLabels.get(segmentationId)) return null;
+    return { key: segmentationKey(segmentationId), signature: now ?? 'changed' };
+  }
+
+  /**
+   * Follow OHIF's segmentation events in the current viewer document: a data
+   * change marks the segmentation as possibly edited (the export then checks
+   * which segments really changed); a removed segmentation is forgotten.
+   */
   private trackEdits(): void {
     const w = this.getWindow();
     const svc = w?.services?.segmentationService;
@@ -2231,6 +2301,13 @@ export class OhifBridge {
     this.addedSegments.clear();
     this.recentWrites.clear();
     this.watchRemovals(w);
+    // The study's own segmentations already here: as they are, they came with it.
+    try {
+      for (const x of svc.getSegmentations?.() ?? []) this.noteAsLoaded((x as { segmentationId: string }).segmentationId);
+      measurementsPart(this.marksForWork());
+    } catch {
+      /* the viewer document is going away */
+    }
     const idOf = (payload: unknown): string | undefined => {
       const id = (payload as { segmentationId?: unknown } | null)?.segmentationId;
       return typeof id === 'string' ? id : undefined;
@@ -2241,9 +2318,12 @@ export class OhifBridge {
         const id = idOf(p);
         this.provenance.markModified(id);
         // Changed labels are work a reload would lose until they are exported (#152).
-        // A segmentation of the study's own is set back to saved when it has loaded (below).
+        // The study's own segmentations are compared with how they came instead (segmentationWork).
         if (id === undefined) noteSegmentationsEdited(this.listSegmentations().map((x) => x.segmentationId));
-        else noteSegmentationEdited(id);
+        else {
+          this.noteAsLoaded(id);
+          noteSegmentationEdited(id);
+        }
         // Labels changed by somebody else (a brush, undo): what follows is no longer only the echo of a bridge write.
         if (this.quiet === 0) {
           if (id) this.recentWrites.delete(id);
@@ -2251,13 +2331,20 @@ export class OhifBridge {
         }
       });
     }
-    // A DICOM-SEG or RTSTRUCT of the study has been read in: as it is, it is saved work.
+    // A DICOM-SEG or RTSTRUCT of the study: how it looks when it is added, and
+    // again when it has finished loading, is how it came (saved work).
+    const addedSeg = svc.EVENTS?.SEGMENTATION_ADDED;
+    if (addedSeg) {
+      svc.subscribe(addedSeg, (p) => {
+        const id = idOf(p);
+        if (id) this.noteAsLoaded(id);
+      });
+    }
     const loaded = svc.EVENTS?.SEGMENTATION_LOADING_COMPLETE;
     if (loaded) {
       svc.subscribe(loaded, (p) => {
         const id = idOf(p);
-        if (!id) return;
-        noteSegmentationLoaded(id);
+        if (id) this.noteAsLoaded(id, true);
       });
     }
     // A measurement as it came from the study (a structured report) is saved work too.

@@ -256,7 +256,9 @@ test('a slide that cannot be opened leaves the run on the open slide going, and 
   await panel(page).getByRole('radio', { name: 'Local' }).click();
   const chooser = page.waitForEvent('filechooser');
   await panel(page).getByRole('button', { name: 'Open slide' }).click();
-  await (await chooser).setFiles({ name: 'damaged.png', buffer: Buffer.from('not an image'), mimeType: 'image/png' });
+  await (
+    await chooser
+  ).setFiles({ name: 'damaged.png', buffer: Buffer.from('not an image'), mimeType: 'image/png' });
   await expect(panel(page).getByRole('alert').first()).toContainText('damaged.png');
   await expect(slideMeta(page)).toContainText(SLIDE);
 
