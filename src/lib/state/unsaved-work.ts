@@ -20,6 +20,7 @@ type Probe = () => readonly WorkPart[];
 
 const probes = new Set<Probe>();
 const saved = new Map<string, string>();
+const savedListeners = new Set<() => void>();
 
 /** A page's work, read when the browser is about to leave. Returns the unregister function. */
 export function registerWorkProbe(probe: Probe): () => void {
@@ -45,6 +46,15 @@ function currentParts(): WorkPart[] {
 export function markWorkSaved(...keys: string[]): void {
   const wanted = new Set(keys);
   for (const part of currentParts()) if (wanted.has(part.key)) saved.set(part.key, part.signature);
+  for (const cb of savedListeners) cb();
+}
+
+/** Called after each export that marked work saved (the copy kept on the device follows it). */
+export function onWorkSaved(cb: () => void): () => void {
+  savedListeners.add(cb);
+  return () => {
+    savedListeners.delete(cb);
+  };
 }
 
 /** Keys of the parts that changed since they were last saved. */

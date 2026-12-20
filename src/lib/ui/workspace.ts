@@ -595,6 +595,17 @@ export function navFromHash(nav: NavState, hash: string): NavState {
 }
 
 /**
+ * The page as it comes back after a load: nothing is open yet, so a viewer
+ * that was on Export (the address, or the stored state) opens on Open
+ * instead of an empty Export step (#152). Anything else stays as it was.
+ */
+export function navAfterLoad(nav: NavState): NavState {
+  let next = nav;
+  for (const ws of REVIEW_MODES) if (next.panel[ws] === 'export') next = setPanel(next, ws, 'open');
+  return next;
+}
+
+/**
  * What to do with the browser history after navigation state changes:
  * - `push` when the view or panel changed, so Back returns to it;
  * - `replace` to normalise the address (first load, an alias, a bad hash)

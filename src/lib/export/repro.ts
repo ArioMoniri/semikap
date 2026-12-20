@@ -13,7 +13,8 @@ import { ensembleDigestInput, ensembleRunName } from '../inference/manifest';
  *    members' digest, with the TTA marker when mirror TTA ran), whether TTA
  *    ran and every member's SHA-256
  *  - inference parameters (resolved spacing, patch, overlap, blend, provider)
- *  - per-label voxel counts and resulting volumes (mL)
+ *  - per-label voxel counts and resulting volumes (mL), and how many voxels
+ *    of the image had no value (NaN) and were filled as background
  *  - timing
  *  - app version + build commit (from Vite define)
  *
@@ -65,6 +66,8 @@ export interface ReproResult {
   /** Voxel grid the result lives on. */
   dims: [number, number, number];
   spacing: [number, number, number];
+  /** Voxels of the image that had no value (NaN) and were filled as background (#218); absent when none. */
+  noValueVoxels?: number;
 }
 
 export interface ReproducibilityBundle {
@@ -142,6 +145,7 @@ export async function buildReproducibilityBundle(
       labelVolumesMl,
       dims: p.result.dims,
       spacing: p.result.spacing,
+      ...(p.result.noValueVoxels ? { noValueVoxels: p.result.noValueVoxels } : {}),
     },
   };
 }

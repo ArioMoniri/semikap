@@ -20,6 +20,7 @@ import { ohifBridge } from './instance';
 import { preflightIdcSeries } from '../idc/dicomweb';
 import type { ScalarVolume } from './volume-readers';
 import type { ConvertModality } from './nifti-to-dicom';
+import type { RestoreTarget } from '../state/saved-work';
 
 interface OpenStudyInfo {
   name: string;
@@ -489,6 +490,23 @@ export async function onViewerLoaded(opts: { waitMs?: number } = {}): Promise<st
     if (isSupersededOpen(e)) return null;
     return `The viewer was reloaded and ${v.name} could not be reopened (${(e as Error).message}). Open it again.`;
   }
+}
+
+/**
+ * What opens the open study again without the user choosing files (#152):
+ * an example (shipped, or downloaded and kept on this device), or a public
+ * archive study by its UIDs. Null for a file of one's own, and when nothing
+ * is open.
+ */
+export function restoreTargetOfOpenStudy(): RestoreTarget | null {
+  const r = lastOpen;
+  if (!r || !current) return null;
+  if (r.kind === 'idc') {
+    const images = r.seriesInstanceUIDs.filter((u) => !r.annotations.includes(u));
+    return { kind: 'idc', studyInstanceUID: r.studyInstanceUID, seriesInstanceUID: images[0] ?? null };
+  }
+  const hint = r.files.length === 1 ? r.files[0]!.hint : '';
+  return hint.startsWith('example:') ? { kind: 'example', exampleId: hint.slice('example:'.length) } : null;
 }
 
 /**

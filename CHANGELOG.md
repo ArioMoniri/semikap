@@ -8,11 +8,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- Masks not yet exported on an example or a public archive study are kept on this computer as they
+  change. After a reload or a crash the app offers "Restore your work on <study>": Restore opens the
+  study again with its masks (a model's segments still export as the model's), Discard removes the
+  copy. Exported work is not offered. The copy keeps the segment names as typed. While it waits,
+  new masks are not kept (the strip says so); it is never replaced. Settings › Files › Unsaved masks
+  shows the copy and can remove it; deleting a profile removes its copy. In the desktop app, closing
+  the window with work not exported asks first, in a dialog of the app (#152).
 - Segment with SAM shows the proposed outline on the image as you place prompts, in a colour not
   already in use, and Keep adds it to the chosen label of one segmentation per series (#127).
 
+### Changed
+
+- macOS installer: the DMG window now opens at 660 x 400 with a Tamias background, one arrow from
+  the app to Applications and a "Research use only" line, sharp on retina screens. Before, the
+  release build skipped this step on CI and the DMG opened as a plain folder.
+
 ### Fixed
 
+- After a reload the page no longer comes back on an empty Export step: Review opens on Open (#152).
+- Images with no value (NaN) outside the brain or body, as SPM, AFNI and skull-stripping tools write them, run again: each NaN is filled with the image's lowest value (background), so the result is that of the image filled that way, and it says how many voxels had no value (Review, Batch rows, Evaluate's summary, pre-labelling, the run details). An image with infinite values, or more than 90 % NaN, is still refused (#218).
 - After the viewer reloads (offline recovery, a restart), errors inside it are still recorded and
   explained, and the slice tools still follow the viewport made active (#220).
 - The test for the "Details closed" note prints what the layout did when the note stays too long,

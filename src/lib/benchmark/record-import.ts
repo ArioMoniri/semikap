@@ -106,6 +106,7 @@ export function isUsableRecord(v: unknown): v is BenchmarkRecord {
     optional(v.segmentation, (x) => Array.isArray(x) && x.every(isSegEntry)) &&
     optional(v.labelNames, (x) => isObject(x) && fields(x, isText)) &&
     optional(v.labelMapping, isLabelMapping) &&
+    optional(v.noValueVoxels, isStoredNumber) &&
     optional(v.postprocess, isTextList) &&
     optional(v.labelGroups, isText) &&
     optional(v.tumourInclusion, isStoredNumber) &&

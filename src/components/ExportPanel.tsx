@@ -38,6 +38,7 @@ import { isExampleStudy } from '../lib/fs/bundled-examples';
 import { EmptyState } from './ui/EmptyState';
 import { Field, Select } from './ui/Input';
 import { InlineMessage, Section } from './ui/Panel';
+import { noValueWarning } from '../lib/inference/non-finite';
 import { Term } from './ui/Term';
 import { Table, THead, Td, Th, Tr } from './ui/Table';
 import { Button } from './ui/Button';
@@ -522,6 +523,11 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
           <p className="text-body-sm text-muted">
             Finished in {(result.elapsedMs / 1000).toFixed(1)} s{runMeta ? ` on ${providerLabel(runMeta.provider)}` : ''}.
           </p>
+          {result.noValueVoxels ? (
+            <InlineMessage tone="warning" role="note">
+              {noValueWarning(result.noValueVoxels)}
+            </InlineMessage>
+          ) : null}
           {isExampleStudy(volume) && onOpenAnotherExample && (
             <Button size="sm" onClick={onOpenAnotherExample}>
               Open another example
