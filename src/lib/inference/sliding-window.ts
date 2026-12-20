@@ -1,5 +1,6 @@
 import type { ort as Ort } from './ort-runtime';
 import type { Bytes, EnsembleAggregation, PaddingSpec } from '../../types';
+import { MAX_CLASSES, tooManyClassesMessage } from './postprocess';
 
 type InferenceSession = Ort.InferenceSession;
 type Tensor = Ort.Tensor;
@@ -85,8 +86,6 @@ export interface SlidingWindowOptions {
   onProgress?: (fraction: number) => void;
 }
 
-/** Labels a one-byte mask holds: 0 to 255. */
-const MAX_CLASSES = 256;
 
 /**
  * The options a manifest's sliding-window settings give: its patch, overlap
@@ -105,6 +104,12 @@ export interface SlidingWindowResult {
   mask: Bytes;
   dims: [number, number, number];
   numClasses: number;
+  /**
+   * Voxels where the blended output of at least one class is not a number
+   * (NaN or infinite: the model returned one there, or its values overflowed).
+   * Their label is not reliable; the inference worker refuses the mask (#172).
+   */
+  nonFiniteVoxels: number;
 }
 
 /**
@@ -558,9 +563,7 @@ async function blendTiles(
             if (opts.numClasses !== undefined && C !== opts.numClasses) {
               throw new Error(`The model returns ${C} classes; ${opts.numClasses} were expected.`);
             }
-            if (C > maxClasses) {
-              throw new Error(`The model returns ${C} classes; a mask holds at most ${maxClasses} (labels 0 to ${maxClasses - 1}).`);
-            }
+            if (C > maxClasses) throw new Error(tooManyClassesMessage(C, maxClasses));
             numClasses = C;
           } else if (C !== numClasses) {
             throw new Error(`The model returned ${numClasses} classes for one patch and ${C} for another.`);
@@ -646,6 +649,10 @@ async function argmaxTiles(
   // Argmax per voxel, slab by slab as the window finishes them. Argmax over
   // (sum/weight) == argmax over sum because the divisor is the same for every
   // class. Voxels with zero weight stay 0.
+  // A NaN or infinite output stays NaN or infinite in the blended sum, so the
+  // sums are checked here, once per voxel and class, and the blending itself is
+  // untouched (the same float32 additions as before, so the same mask).
+  let nonFiniteVoxels = 0;
   const numClasses = await blendTiles(predict, volume, dims, opts, MAX_CLASSES, ({ zFrom, zTo, sums, weights, winVox, numClasses: C }) => {
     const end = (zTo - zFrom) * slabXY;
     const out = zFrom * slabXY;
@@ -653,18 +660,22 @@ async function argmaxTiles(
       if (weights[idx] === 0) continue;
       let best = 0;
       let bestVal = -Infinity;
+      let finite = true;
       for (let c = 0; c < C; c++) {
         const v = sums[c * winVox + idx]!;
+        // v - v is 0 for every finite v and NaN for NaN and for +-Infinity.
+        if (v - v !== 0) finite = false;
         if (v > bestVal) {
           bestVal = v;
           best = c;
         }
       }
+      if (!finite) nonFiniteVoxels++;
       mask[out + idx] = best;
     }
   });
 
-  return { mask, dims, numClasses };
+  return { mask, dims, numClasses, nonFiniteVoxels };
 }
 
 /**

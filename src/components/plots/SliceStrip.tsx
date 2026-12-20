@@ -126,6 +126,7 @@ import {
   type MarkBox,
 } from './ChartParts';
 import { markProps, useChartWidth, useMarks, useMeasure } from './useMarks';
+import { maxOf } from '../../lib/stats/extent';
 
 export interface SliceStripProps extends SliceStripTitles {
   /** The chart's accessible name: what it shows, in one sentence. */
@@ -229,12 +230,12 @@ function layOut(p: LayoutInput, room: number, measure: Measure) {
   const hasSwatch = rows.some((r) => r.swatch);
   const swatchW = hasSwatch ? 14 : 0;
 
-  const labelWant = Math.max(measure(indexTitle, TICK), ...rows.map((r) => measure(r.label, LABEL) + swatchW)) + 12;
+  const labelWant = Math.max(measure(indexTitle, TICK), maxOf(rows.map((r) => measure(r.label, LABEL) + swatchW))) + 12;
   const labelW = Math.round(Math.min(150, labelWant, Math.max(64, room * 0.3)));
   const refOff = hasValues && reference ? offAxis(reference.value) : 0;
   const refText = hasValues && reference ? (refOff ? `${reference.label}, ${p.offScaleTitle.toLowerCase()}` : reference.label) : '';
   // Notes at the end of a row get a capped column; a longer one is cut.
-  const noteWant = Math.max(0, ...[...rows.map((r) => r.note ?? ''), refText].map((n) => (n ? measure(n, TICK) : 0)));
+  const noteWant = Math.max(0, maxOf([...rows.map((r) => r.note ?? ''), refText].map((n) => (n ? measure(n, TICK) : 0))));
   const noteW = noteWant ? Math.ceil(Math.min(noteWant, Math.max(48, Math.min(120, room * 0.22)))) : 0;
   const valueAxisW = hasValues ? Math.ceil(Math.max(measure(format(v0), TICK), measure(format(v1), TICK))) + 8 : 0;
   const x0 = labelW + valueAxisW;
@@ -347,7 +348,7 @@ function layOut(p: LayoutInput, room: number, measure: Measure) {
     KEY_GAP
   );
   const key: KeyEntry[] = titled.map((t, i) => ({ ...t, ...places[i]! }));
-  const keyLines = key.length ? Math.max(...key.map((k) => k.line)) + 1 : 0;
+  const keyLines = key.length ? maxOf(key.map((k) => k.line)) + 1 : 0;
 
   const slots = sliceSlots(first, last, per);
   const said: string[] = [];

@@ -1,3 +1,4 @@
+import { maxOf, minOf } from '../stats/extent';
 /**
  * Chart kit, the pure part: the plain data shapes that HeatGrid, SliceStrip
  * and DotStrip draw, the table each one turns into (for ChartFrame's "Show as
@@ -547,7 +548,7 @@ export function axisTicks(kind: AxisScale, domain: readonly [number, number], co
 export function paddedDomain(values: readonly number[], kind: AxisScale): [number, number] {
   const finite = values.filter((v) => Number.isFinite(v) && (kind === 'linear' || v > 0));
   if (finite.length === 0) return kind === 'log' ? [1, 10] : [0, 1];
-  const [lo, hi] = [Math.min(...finite), Math.max(...finite)];
+  const [lo, hi] = [minOf(finite), maxOf(finite)];
   if (kind === 'log') return lo === hi ? [lo / 2, hi * 2] : [lo / 1.25, hi * 1.25];
   const pad = lo === hi ? Math.abs(lo) * 0.1 || 1 : (hi - lo) * 0.05;
   return [lo >= 0 && lo - pad < 0 ? 0 : lo - pad, hi + pad];

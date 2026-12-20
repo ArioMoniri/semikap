@@ -22,6 +22,7 @@ import { setAsideText, splitText } from './result-sets';
 import { casePairing } from '../eval/compare-records';
 import { comparedText, decisionLabel, type StopRuleEntry } from '../monitor/stop-rules';
 import { formatP } from '../ui/format';
+import { maxOf } from '../stats/extent';
 
 /** One row of the model-comparison table, pre-aggregated by the caller. */
 export interface ReportSummaryRow {
@@ -323,7 +324,7 @@ function monitoringHtml(m: MonitoringReport): string {
       ]),
       tr([
         'KS per principal component (smallest adjusted p)',
-        fmt(Math.max(...e.ks.components.map((c) => c.d)), 3),
+        fmt(maxOf(e.ks.components.map((c) => c.d)), 3),
         pv(e.ks.minPAdjusted),
         `${e.ks.components.length} components, Bonferroni`,
       ]),

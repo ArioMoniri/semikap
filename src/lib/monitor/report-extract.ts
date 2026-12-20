@@ -44,6 +44,7 @@
  */
 
 import { DEFAULT_LEXICON, type LabelValue, type Lexicon } from './report-lexicon';
+import { minOf } from '../stats/extent';
 
 /** Version of the rules; the lexicon id is recorded next to it. */
 export const EXTRACTOR_VERSION = 'tamias-report-rules/2';
@@ -594,7 +595,7 @@ const LABEL_RANK: Record<Mention['label'], number> = { positive: 0, uncertain: 1
 
 function decide(mentions: Mention[]): Mention | null {
   if (mentions.length === 0) return null;
-  const best = Math.min(...mentions.map((m) => SECTION_RANK[m.section]));
+  const best = minOf(mentions.map((m) => SECTION_RANK[m.section]));
   const inSection = mentions.filter((m) => SECTION_RANK[m.section] === best);
   const current = inSection.filter((m) => !m.historical);
   const pool = current.length > 0 ? current : inSection;
