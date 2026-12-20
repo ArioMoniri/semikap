@@ -53,9 +53,17 @@ test('four readers and an AI column: set up in four steps, placed on the readers
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto('/#/evaluate/new/type');
 
-  // 1. Readers vs AI is available.
-  await expect(setup(page)).not.toContainText('Not available yet');
-  await setup(page).getByRole('radio', { name: /^Readers vs AI/ }).check();
+  // 1. Readers vs AI is available: a choice of its own, not among the types
+  // listed under "Not available yet" (Detection is, for now). The old check, that
+  // the page had no "Not available yet" at all, only passed when it ran before
+  // the page was drawn.
+  const readers = setup(page).getByRole('radio', { name: /^Readers vs AI/ });
+  await expect(readers).toBeEnabled();
+  const notYet = setup(page).getByText('Not available yet', { exact: true });
+  await expect(notYet).toBeVisible();
+  await expect(notYet.locator('..')).toContainText('Detection');
+  await expect(notYet.locator('..')).not.toContainText('Readers vs AI');
+  await readers.check();
   await setup(page).getByRole('button', { name: /^Next: choose the cases/ }).click();
 
   // 2. A table of reads, from a local file.
