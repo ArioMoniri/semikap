@@ -171,6 +171,16 @@ describe('macOS installer window', () => {
     ]);
   });
 
+  it('runs the Finder layout step on CI, where the bundler skips it by default', () => {
+    // bundle_dmg.sh gets --skip-jenkins when CI=true, which drops the background and
+    // positions; TAURI_BUNDLER_DMG_IGNORE_CI keeps them.
+    for (const wf of ['tauri-release.yml', 'desktop-build-check.yml']) {
+      const text = readFileSync(join(root, '.github', 'workflows', wf), 'utf8');
+      expect(text, wf).toMatch(/TAURI_BUNDLER_DMG_IGNORE_CI: 'true'/);
+      expect(text, wf).toContain('node scripts/build-dmg-background.mjs --tiff');
+    }
+  });
+
   it('keeps Finder labels readable in light mode (black) and dark mode (white)', () => {
     const img = decodePng(art('background.png'));
     let worstBlack = Infinity;

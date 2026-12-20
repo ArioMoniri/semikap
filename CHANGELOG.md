@@ -13,6 +13,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   came with the study (a DICOM-SEG, RTSTRUCT or report): no question (#152).
 - Home › Continue where you left off: a file of your own says it has to be chosen again and opens
   the picker; a catalogue model no longer on the device says to download it again (#152).
+- macOS installer: the DMG window now opens at 660 x 400 with a TAMIAS background, one arrow from
+  the app to Applications and a "Research use only" line, sharp on retina screens. Before, the
+  release build skipped this step on CI and the DMG opened as a plain folder.
 
 ### Fixed
 

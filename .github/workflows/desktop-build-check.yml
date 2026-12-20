@@ -143,8 +143,14 @@ jobs:
             echo "KEY_EOF"
             echo "TAURI_SIGNING_PRIVATE_KEY_PASSWORD=throwaway"
           } >> "$GITHUB_ENV"
+      - name: Installer window background (macOS)
+        if: runner.os == 'macOS'
+        run: node scripts/build-dmg-background.mjs --tiff
       - name: Bundle as the release does (unsigned for Apple)
         shell: bash
+        # As in the release: run the DMG's Finder layout step, which the bundler skips on CI.
+        env:
+          TAURI_BUNDLER_DMG_IGNORE_CI: 'true'
         run: npx tauri build --target ${{ matrix.target }} --config src-tauri/tauri.updater.conf.json --features custom-protocol,ort-static -- --no-default-features
       # tauri-action later uploads the macOS bundle as <p>_aarch64 / <p>_x64.app.tar.gz;
       # the AppImage and NSIS names are uploaded as built.
@@ -163,3 +169,68 @@ jobs:
           [ -s "$F" ] || { echo "::error::missing updater bundle $F"; exit 1; }
           [ -s "$F.sig" ] || { echo "::error::missing signature $F.sig"; exit 1; }
           echo "ok: $F and $F.sig"
+      # A real Finder capture of the installer window, for the README
+      # (docs/assets/screenshots/readme-dmg.png), and the DMG itself to open on a Mac.
+      - name: Capture the installer window
+        id: dmgshot
+        if: matrix.target == 'aarch64-apple-darwin'
+        continue-on-error: true
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          DMG=$(ls src-tauri/target/$TARGET/release/bundle/dmg/*.dmg | head -1)
+          MNT=$(hdiutil attach "$DMG" -noautoopen | awk -F'\t' '/\/Volumes\//{print $NF}' | tail -1)
+          VOL=$(basename "$MNT")
+          echo "mounted $DMG at $MNT"
+          ls -la "$MNT" "$MNT/.background" || true
+          BOUNDS=$(osascript \
+            -e 'on run argv' \
+            -e 'tell application "Finder"' \
+            -e 'activate' \
+            -e 'open disk (item 1 of argv)' \
+            -e 'delay 3' \
+            -e 'set b to bounds of container window of disk (item 1 of argv)' \
+            -e 'return ((item 1 of b) as text) & "," & (item 2 of b) & "," & (item 3 of b) & "," & (item 4 of b)' \
+            -e 'end tell' \
+            -e 'end run' "$VOL")
+          echo "Finder window bounds: $BOUNDS"
+          sleep 2
+          cat > "$RUNNER_TEMP/winid.swift" <<'SWIFT'
+          import CoreGraphics
+          let name = CommandLine.arguments[1]
+          let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+          let finder = info.filter { ($0[kCGWindowOwnerName as String] as? String) == "Finder" && ($0[kCGWindowLayer as String] as? Int) == 0 }
+          let pick = finder.first { ($0[kCGWindowName as String] as? String) == name } ?? finder.first
+          if let id = pick?[kCGWindowNumber as String] as? Int { print(id) }
+          SWIFT
+          WID=$(swift "$RUNNER_TEMP/winid.swift" "$VOL" || true)
+          mkdir -p dmg-shot
+          if [ -n "$WID" ]; then
+            echo "capturing Finder window $WID"
+            screencapture -x -o -l"$WID" dmg-shot/readme-dmg.png
+          else
+            IFS=, read -r L T R B <<< "$BOUNDS"
+            echo "::warning::no window id; capturing the window bounds"
+            screencapture -x -R"$L,$T,$((R-L)),$((B-T))" dmg-shot/readme-dmg.png
+          fi
+          sips -g pixelWidth -g pixelHeight dmg-shot/readme-dmg.png
+          osascript -e 'tell application "Finder" to close every window' || true
+          hdiutil detach "$MNT" || hdiutil detach -force "$MNT" || true
+      - name: Upload the installer window capture
+        if: matrix.target == 'aarch64-apple-darwin'
+        uses: actions/upload-artifact@v4
+        with:
+          name: dmg-window-screenshot
+          path: dmg-shot/readme-dmg.png
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Upload the DMG
+        if: matrix.target == 'aarch64-apple-darwin'
+        uses: actions/upload-artifact@v4
+        with:
+          name: dmg-aarch64
+          path: src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
+          if-no-files-found: warn
+          retention-days: 7

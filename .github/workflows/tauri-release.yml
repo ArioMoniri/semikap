@@ -189,11 +189,22 @@ jobs:
       - name: Build frontend
         run: npm run build
 
+      # The installer window background (src-tauri/dmg/) as a retina TIFF, made with macOS's
+      # own tiffutil from the committed 1x and @2x PNGs.
+      - name: Installer window background (macOS)
+        if: runner.os == 'macOS'
+        run: node scripts/build-dmg-background.mjs --tiff
+
       - name: Tauri build (signed + notarised)
         # v0 = v0.6.2 when pinned. Pinned so a change in its asset naming cannot reach a release unseen.
         uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+          # On CI the DMG bundler skips the Finder step that sets the installer window's
+          # background, size and icon positions (CI=true), so the DMG opened as a plain
+          # folder. The macOS runners have a Finder session, so run it.
+          TAURI_BUNDLER_DMG_IGNORE_CI: 'true'
 
           # Tauri updater signing — the in-app auto-updater verifies each
           # bundle against the public key embedded in tauri.conf.json.
