@@ -40,7 +40,11 @@ async function keptFiles(page: Page): Promise<string[]> {
     type It = { entries(): AsyncIterable<[string, FileSystemHandle]> };
     for await (const [p, h] of (dir as unknown as It).entries()) {
       if (h.kind !== 'directory') continue;
-      for await (const [n] of (h as unknown as It).entries()) out.push(`${p}/${n}`);
+      try {
+        for await (const [n] of (h as unknown as It).entries()) out.push(`${p}/${n}`);
+      } catch {
+        // The profile's folder went with its last file (Discard) while it was read: nothing in it.
+      }
     }
     return out.sort();
   });
