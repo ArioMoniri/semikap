@@ -172,7 +172,7 @@ export interface BatchMapping {
 async function runOnImage(
   run: (inputs: Parameters<InferenceApi['run']>[0]) => ReturnType<InferenceApi['run']>,
   image: ScalarVolume,
-  model: Pick<LoadedModel, 'bytes' | 'manifest' | 'members'>,
+  model: Pick<LoadedModel, 'bytes' | 'manifest' | 'members' | 'hash'>,
   mapping: BatchMapping | null
 ): Promise<{ mask: Uint8Array; dims: Vec3; spacing: Vec3; result: Awaited<ReturnType<InferenceApi['run']>> }> {
   const asked = model.manifest.orientation ?? 'native';

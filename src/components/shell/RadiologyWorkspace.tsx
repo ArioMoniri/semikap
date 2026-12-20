@@ -26,6 +26,7 @@ import { SHIPPED_EXAMPLE } from '../../lib/fs/shipped-example';
 import type { OpenSource } from '../../lib/ui/open-source';
 import { useOpenSource } from './useOpenSource';
 import { cn } from '../../lib/ui/cn';
+import { leaveReview } from '../../lib/inference/worker-runs';
 import { LeftPanel } from './LeftPanel';
 import { RadiologyInspector } from './Inspector';
 
@@ -119,6 +120,10 @@ export function RadiologyWorkspace({
   const volume = useAppStore((s) => s.volume);
   const result = useAppStore((s) => s.result);
   const pushError = useAppStore((s) => s.pushError);
+  // Leaving Review ends its model worker, and the memory it holds (#162); the next run starts another.
+  useEffect(() => {
+    if (hidden) leaveReview();
+  }, [hidden]);
   // A recent image opened again from Home or the palette is chosen from Local;
   // an example (and "Open an example study") from Examples; "Search the public
   // archive (IDC)" and `#/radiology/idc` show the IDC source. On a first visit

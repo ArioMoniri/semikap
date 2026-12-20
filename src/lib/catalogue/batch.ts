@@ -44,7 +44,7 @@ import { buildCaseSlices, encodeRle, predictionTile, type CaseSlices, type Predi
 
 /** The inference worker, as the run uses it. */
 export interface BatchWorker {
-  api: Pick<InferenceApi, 'run'>;
+  api: Pick<InferenceApi, 'run'> & Partial<Pick<InferenceApi, 'hasSession'>>;
   terminate(): void;
 }
 
@@ -157,10 +157,15 @@ export async function runCatalogueBatch(opts: CatalogueBatchOptions): Promise<Ca
     rejectRun(cancelled());
   };
   signal?.addEventListener('abort', onAbort);
-  // Each model keeps its session from case to case (#162): two at most, the worker's limit.
+  // Each model keeps its session from case to case (#162) when there are at most two (the
+  // worker's limit); with more, each would release another's before every case: none is kept.
+  const hasSession = worker.api.hasSession?.bind(worker.api);
   const api = reusingRuns(
-    { run: (inputs: Parameters<InferenceApi['run']>[0], p: Parameters<InferenceApi['run']>[1]) => Promise.race([worker.api.run(inputs, p), stopped]) },
-    Math.min(opts.models.length, 2)
+    {
+      run: (inputs: Parameters<InferenceApi['run']>[0], p: Parameters<InferenceApi['run']>[1]) => Promise.race([worker.api.run(inputs, p), stopped]),
+      ...(hasSession ? { hasSession: (key: string, ep: string) => Promise.race([hasSession(key, ep), stopped]) } : {}),
+    },
+    opts.models.length <= 2 ? opts.models.length : 0
   );
 
   const loadCase = opts.loadCase ?? loadCatalogueCase;

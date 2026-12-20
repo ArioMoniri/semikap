@@ -13,6 +13,7 @@ import {
 } from '../lib/inference/sliding-window';
 import { countNonFinite, nonFiniteImageMessage, nonFiniteOutputMessage } from '../lib/inference/non-finite';
 import { createSession, type CreatedSession, type Provider } from '../lib/inference/ort';
+import { SESSION_GONE } from '../lib/inference/session-gone';
 import type { ort as Ort } from '../lib/inference/ort-runtime';
 
 export interface InferenceInputs {
@@ -96,11 +97,6 @@ export const SESSION_IDLE_MS = 2 * 60 * 1000;
 export const SESSION_KEEP_MAX_BYTES = 512 * 1024 * 1024;
 /** At most this many models stay loaded between runs, whatever a caller asks. */
 const SESSION_KEEP_MAX = 2;
-/**
- * The run sent no model bytes for a session that is no longer kept (released in between, or
- * its run failed): the caller sends the run again with the bytes.
- */
-export const SESSION_GONE = 'The kept model session is gone; send the model again.';
 
 interface KeptSession {
   key: string;

@@ -60,7 +60,8 @@ vi.mock('../src/lib/inference/sliding-window', () => ({
   sequentialMembers: () => [],
 }));
 
-const { SESSION_GONE, SESSION_IDLE_MS, SESSION_KEEP_MAX_BYTES } = await import('../src/workers/inference.worker');
+const { SESSION_IDLE_MS, SESSION_KEEP_MAX_BYTES } = await import('../src/workers/inference.worker');
+const { SESSION_GONE } = await import('../src/lib/inference/session-gone');
 
 /** A model "file" told apart by its first byte. */
 const model = (n: number, size = 1) => {

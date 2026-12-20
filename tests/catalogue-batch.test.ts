@@ -136,12 +136,18 @@ const caseLoader = (fail: number[] = []) => {
 };
 const workers = () => {
   const made: Array<{ terminated: boolean }> = [];
+  /** What each run asked the worker to keep (#162). */
+  const reuse: Array<InferenceInputs['reuse']> = [];
   return {
     made,
+    reuse,
     create: () => {
       const w = { terminated: false };
       made.push(w);
-      return { api: { run: (i: InferenceInputs, p: (e: InferenceProgressEvent) => void) => exposed.api!.run(i, p) } as InferenceApi, terminate: () => void (w.terminated = true) };
+      return {
+        api: { run: (i: InferenceInputs, p: (e: InferenceProgressEvent) => void) => (reuse.push(i.reuse), exposed.api!.run(i, p)) } as InferenceApi,
+        terminate: () => void (w.terminated = true),
+      };
     },
   };
 };
@@ -219,6 +225,8 @@ describe('runCatalogueBatch', () => {
     expect(r.failures).toEqual([{ caseIndex: 2, message: 'Case 2: A download from the Imaging Data Commons bucket failed (HTTP 503).' }]);
     expect(r.records.map((x) => x.case.caseId)).toEqual(['hcc-tace-seg-001', 'hcc-tace-seg-003']);
     expect(w.made.every((x) => x.terminated)).toBe(true);
+    // One model: it keeps its session from case to case (#162).
+    expect(w.reuse).toEqual([{ sessions: 1 }, { sessions: 1 }]);
   }, 300_000);
 
   it('a model that cannot be scored or loaded fails on its own; the others still run', async () => {
@@ -226,7 +234,11 @@ describe('runCatalogueBatch', () => {
     manifests[NO_LIVER] = { ...manifests[SINGLE]!, name: 'Vessels only', output: { type: 'segmentation', labels: { 0: 'background', 1: 'vessel' } } };
     const MISSING = sha('missing');
     try {
-      const r = await runCatalogueBatch({ ...base({ cases: [1, 3], models: [NO_LIVER, MISSING, SINGLE], surface: false }), loadCase: caseLoader().load, createWorker: workers().create });
+      const w = workers();
+      const r = await runCatalogueBatch({ ...base({ cases: [1, 3], models: [NO_LIVER, MISSING, SINGLE], surface: false }), loadCase: caseLoader().load, createWorker: w.create });
+      // Three models: more than the worker keeps, so no run asks to keep its session (#162).
+      expect(w.reuse.length).toBeGreaterThan(0);
+      expect(w.reuse.every((x) => x === undefined)).toBe(true);
       expect(r.records.map((x) => x.model.name)).toEqual(['Band model', 'Band model']);
       expect(r.failures.map((f) => [f.caseIndex, f.model])).toEqual([
         [1, 'Vessels only 1.0.0'],
