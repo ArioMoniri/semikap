@@ -52,3 +52,40 @@ test('a slow workspace says "Loading …" until it is there', async ({ page }) =
   await expect(page.getByRole('main', { name: 'Monitor' })).toBeFocused();
   await expect(page.getByText('Loading Monitor…')).toHaveCount(0);
 });
+
+test('a workspace that fails while drawing goes to the app\'s own error screen, crash log and audit log', async ({ page }) => {
+  // The Library chunk loads, but its page throws when drawn (a real bug, not an old tab).
+  await page.route(/\/assets\/LibraryWorkspace-[\w-]+\.js$/, async (route) => {
+    const res = await route.fetch();
+    const body = (await res.text()).replace(
+      /export\{(\w+) as LibraryWorkspace\}/,
+      'const __drawFails=()=>{throw new Error("Test: Library failed to draw")};export{__drawFails as LibraryWorkspace}'
+    );
+    expect(body).toContain('__drawFails');
+    await route.fulfill({ response: res, body });
+  });
+  await page.goto('/#/home');
+  await expect(page.getByRole('main', { name: 'Home' })).toBeVisible();
+  await rail(page).getByRole('button', { name: 'Library', exact: true }).click();
+
+  const screen = page.getByRole('alert').filter({ hasText: 'Something went wrong' });
+  await expect(screen).toContainText('Test: Library failed to draw');
+  await expect(screen.getByRole('button', { name: 'Dismiss' })).toBeVisible();
+  await expect(screen.getByRole('button', { name: 'Save crash report' })).toBeVisible();
+  await expect(page.getByText('Library could not be opened')).toHaveCount(0);
+  // Recorded once in the crash log, and in the audit log.
+  const crashes = await page.evaluate(() => JSON.parse(localStorage.getItem('tamias-crash-log') ?? '{"entries":[]}'));
+  expect(JSON.stringify(crashes).match(/Test: Library failed to draw/g)?.length).toBe(1);
+  await expect
+    .poll(() =>
+      page.evaluate(async () => {
+        try {
+          const dir = await navigator.storage.getDirectory();
+          return await (await (await dir.getFileHandle('tamias-audit.log')).getFile()).text();
+        } catch {
+          return '';
+        }
+      })
+    )
+    .toMatch(/app-error[^\n]*Test: Library failed to draw|Test: Library failed to draw[^\n]*app-error/);
+});

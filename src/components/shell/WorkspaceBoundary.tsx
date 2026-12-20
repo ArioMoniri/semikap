@@ -1,7 +1,7 @@
 import { Component, Suspense, useEffect, useState, type ErrorInfo, type ReactNode } from 'react';
 import { recordCrash } from '../../lib/diagnostics/crash-log';
 import { reloadApp, type ReloadState } from '../../lib/offline/app-updates';
-import { plainError } from '../../lib/ui/notices';
+import { OUT_OF_DATE, isOutOfDateError } from '../../lib/ui/notices';
 import type { View } from '../../lib/ui/workspace';
 
 interface Props {
@@ -53,9 +53,11 @@ interface State {
 /**
  * One workspace's own boundary (#160): it loads on first use, and if its code
  * cannot be loaded (this tab is on an old version, or the connection dropped)
- * or it fails to render, only its area says so, with Reload; the other
- * workspaces, and a study open in Review, stay as they are. There is no
- * "Dismiss": the workspace's code would fail the same way again.
+ * only its area says so, with Reload; the other workspaces, and a study open
+ * in Review, stay as they are. There is no "Dismiss": the workspace's code
+ * would fail the same way again. Any other error is not this boundary's: it
+ * is thrown on to the app's own ErrorBoundary (crash log, audit log, Save
+ * crash report, Dismiss).
  */
 class Boundary extends Component<Props, State> {
   state: State = { error: null, reload: 'idle' };
@@ -65,7 +67,7 @@ class Boundary extends Component<Props, State> {
   }
 
   componentDidCatch(error: Error, info: ErrorInfo): void {
-    recordCrash({ source: 'render', error, componentStack: info.componentStack ?? null });
+    if (isOutOfDateError(error.message)) recordCrash({ source: 'render', error, componentStack: info.componentStack ?? null });
   }
 
   private reload = (): void => {
@@ -76,12 +78,14 @@ class Boundary extends Component<Props, State> {
     const { error, reload } = this.state;
     const { view, label, shown, children } = this.props;
     if (!error) return children;
+    // Not a part of the app that could not be loaded: the app's own boundary handles it.
+    if (!isOutOfDateError(error.message)) throw error;
     if (!shown) return null;
     return (
       <Area view={view} label={label}>
         <div role="alert" className="max-w-md space-y-3 rounded-sm border border-line bg-raised p-4">
           <p className="text-body font-semibold text-fg">{label} could not be opened</p>
-          <p className="text-body-sm text-fg">{plainError(error.message)}</p>
+          <p className="text-body-sm text-fg">{OUT_OF_DATE}</p>
           <button
             type="button"
             onClick={this.reload}
@@ -90,7 +94,7 @@ class Boundary extends Component<Props, State> {
           >
             {reload === 'reloading' ? 'Reloading…' : 'Reload'}
           </button>
-          <p role="status" className="text-body-sm text-muted">
+          <p role="status" className={reload === 'failed' ? 'text-body-sm text-muted' : 'sr-only'}>
             {reload === 'failed' ? 'The app did not reload. Close this tab and open TAMIAS again.' : ''}
           </p>
         </div>
