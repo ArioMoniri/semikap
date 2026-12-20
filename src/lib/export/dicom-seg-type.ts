@@ -12,8 +12,8 @@
 
 export type DicomSegType = 'binary' | 'labelmap';
 
-export const BINARY_SEG_SOP_CLASS = '1.2.840.10008.5.1.4.1.1.66.4';
-export const LABELMAP_SEG_SOP_CLASS = '1.2.840.10008.5.1.4.1.1.66.7';
+const BINARY_SEG_SOP_CLASS = '1.2.840.10008.5.1.4.1.1.66.4';
+const LABELMAP_SEG_SOP_CLASS = '1.2.840.10008.5.1.4.1.1.66.7';
 const EXPLICIT_VR_LE = '1.2.840.10008.1.2.1';
 const RLE_LOSSLESS = '1.2.840.10008.1.2.5';
 

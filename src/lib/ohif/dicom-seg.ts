@@ -70,7 +70,7 @@ const tagOf = (v: unknown): string => {
  * frame gets Dimension Index Values: the rank of its position along the
  * slice normal, 1 for the first.
  */
-export function fixLabelmapDimensions(attrs: Record<string, unknown>): void {
+function fixLabelmapDimensions(attrs: Record<string, unknown>): void {
   if (attrs.SegmentationType !== 'LABELMAP') return;
   const dims = asItems(attrs.DimensionIndexSequence).filter((d) => tagOf(d.DimensionIndexPointer) === IMAGE_POSITION_TAG);
   if (dims.length === 0) return;

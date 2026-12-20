@@ -13,7 +13,7 @@ import { asBytes } from '../../types';
 import { caseMaskLabels, type CaseMasks } from './case-masks';
 
 /** One colour per model, A then B: apart from each other and from the CT's greys. */
-export const CASE_MODEL_COLORS = ['#2563eb', '#f97316'] as const;
+const CASE_MODEL_COLORS = ['#2563eb', '#f97316'] as const;
 
 /** Open the case in Review; false when it did not open (the person kept the study that was open). */
 export async function openCaseInReview(c: CaseMasks, back: { href: string; label: string }): Promise<boolean> {
