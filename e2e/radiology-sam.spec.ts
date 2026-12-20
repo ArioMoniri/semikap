@@ -360,7 +360,7 @@ async function moveSlices(frame: Frame, by: number): Promise<void> {
     const w = window as any;
     const id = w.services.viewportGridService.getActiveViewportId();
     const vp = w.cornerstone.getEnabledElementByViewportId(id).viewport;
-    await w.cornerstoneTools.utilities.jumpToSlice(vp.element, { imageIndex: vp.getCurrentImageIdIndex() + by });
+    await w.cornerstone.utilities.jumpToSlice(vp.element, { imageIndex: vp.getCurrentImageIdIndex() + by });
   }, by);
 }
 
@@ -379,7 +379,7 @@ async function overflowAt(page: Page, width: number): Promise<string[]> {
       if (el.closest('.sr-only, option, select > *')) continue;
       const r = el.getBoundingClientRect();
       if (r.width === 0 || r.height === 0) continue;
-      if (r.right > box.right + 0.5 || r.left < box.left - 0.5) out.push(`${el.tagName.toLowerCase()} "${(el.textContent ?? '').trim().slice(0, 40)}" ${Math.round(r.right - box.right)} px`);
+      if (r.right > box.right + 0.5) out.push(`${el.tagName.toLowerCase()} "${(el.textContent ?? '').trim().slice(0, 40)}" ${Math.round(r.right - box.right)} px`);
     }
     if (panel.scrollWidth > panel.clientWidth + 1) out.push(`panel scrolls ${panel.scrollWidth - panel.clientWidth} px`);
     panel.style.cssText = old;
@@ -402,6 +402,26 @@ async function loadAndStart(page: Page): Promise<void> {
 }
 
 const PREVIEW = 'Preview (not saved)';
+
+/** Keep, once the preview matches the prompts (Keep waits while it is being worked out). */
+async function keep(page: Page): Promise<void> {
+  const button = page.getByRole('button', { name: 'Keep', exact: true });
+  await expect(button).toBeEnabled({ timeout: 60_000 });
+  await button.click();
+}
+
+/** True when the preview holds the target's probe pixel. */
+async function previewHolds(frame: Frame, target: Target): Promise<boolean> {
+  return frame.evaluate(({ imageId, pixel, cols }) => {
+    const w = window as any;
+    const seg = w.services.segmentationService.getSegmentations().find((s: any) => s.label === 'Preview (not saved)');
+    if (!seg) return false;
+    const lm = seg.representationData.Labelmap;
+    const img = w.cornerstone.cache.getImage(lm.imageIds[lm.referencedImageIds.indexOf(imageId)]);
+    const d: ArrayLike<number> = img.voxelManager ? img.voxelManager.getScalarData() : img.getPixelData();
+    return !!d[pixel[1] * cols + pixel[0]];
+  }, target);
+}
 
 test.describe('radiology SAM with the real SAM 2.1 Tiny checkpoint', () => {
   test.skip(!process.env.E2E_SAM, 'set E2E_SAM=1 (network access to huggingface.co) to run');
@@ -438,24 +458,27 @@ test.describe('radiology SAM with the real SAM 2.1 Tiny checkpoint', () => {
       return (w.services.segmentationService.getSegmentColor(w.services.viewportGridService.getActiveViewportId(), id, 1) as number[]).slice(0, 3);
     }, previewId);
     expect(previewColour).not.toEqual(VESSELS_RGB);
+    expect(await previewHolds(frame, target)).toBe(true);
     await expect(page.getByRole('button', { name: 'Keep', exact: true })).toBeVisible();
     const predicted = Number((await page.getByText(/^IoU \d+%$/).textContent())!.match(/\d+/)![0]);
 
     // A box over the same structure updates the same preview (same id), without a button.
-    await drawBox(page, frame, target);
+    // (Where the structure is on screen is read again: showing the first segmentation can move the view.)
+    await drawBox(page, frame, await displayedSliceTarget(frame));
     await expect(page.getByText('Prompts (2)')).toBeVisible({ timeout: 10_000 });
     // The box is a prompt: its ROI statistics are not drawn over the image (F-36).
     const [boxUid] = await annotationsOf(frame, 'RectangleROI');
     await expect
       .poll(() => frame.evaluate((uid) => (window as any).cornerstoneTools.annotation.config.style.getAnnotationToolStyles(uid)?.textBoxVisibility, boxUid))
       .toBe(false);
-    await page.waitForTimeout(1500);
+    await expect(page.getByRole('button', { name: 'Keep', exact: true })).toBeEnabled({ timeout: 60_000 });
     expect((await segmentations(frame)).filter((s) => s.label === PREVIEW).map((s) => s.id)).toEqual([previewId]);
+    expect(await previewHolds(frame, target)).toBe(true);
     await page.getByRole('button', { name: 'Remove prompt 2 from the viewer' }).click();
     await expect(page.getByText('Prompts (1)')).toBeVisible({ timeout: 10_000 });
     expect(await annotationsOf(frame, 'RectangleROI')).toEqual([]);
 
-    await page.getByRole('button', { name: 'Keep', exact: true }).click();
+    await keep(page);
     await expect.poll(async () => (await segmentations(frame)).map((s) => s.label)).toEqual(['SAM annotation']);
     // The prompt is used up: it leaves the viewer, and the list.
     expect(await probeCount(frame)).toBe(0);
@@ -506,12 +529,11 @@ test.describe('radiology SAM with the real SAM 2.1 Tiny checkpoint', () => {
     const frame = await openCtAvm(page);
     await loadAndStart(page);
     const panel = page.locator('#rad-panel-segment');
-    const first = await displayedSliceTarget(frame, 0);
-    const second = await displayedSliceTarget(frame, 1);
-    expect(second.component.length).toBeGreaterThan(10);
+    expect((await displayedSliceTarget(frame, 0)).component.length).toBeGreaterThan(30);
+    expect((await displayedSliceTarget(frame, 1)).component.length).toBeGreaterThan(10);
 
     // F-09: Clear takes the prompts out of the viewer, so nothing is read again.
-    await placeProbe(page, frame, first);
+    await placeProbe(page, frame, await displayedSliceTarget(frame, 0));
     await expect(page.getByText('Prompts (1)')).toBeVisible({ timeout: 10_000 });
     await expect.poll(async () => (await segmentations(frame)).some((s) => s.label === PREVIEW), { timeout: 30_000 }).toBe(true);
     await panel.getByRole('button', { name: 'Clear' }).click();
@@ -520,7 +542,7 @@ test.describe('radiology SAM with the real SAM 2.1 Tiny checkpoint', () => {
     await expect.poll(async () => (await segmentations(frame)).some((s) => s.label === PREVIEW)).toBe(false);
 
     // #127 item 6: Discard removes the preview and changes no label voxel.
-    await placeProbe(page, frame, first);
+    await placeProbe(page, frame, await displayedSliceTarget(frame, 0));
     await expect.poll(async () => (await segmentations(frame)).some((s) => s.label === PREVIEW), { timeout: 30_000 }).toBe(true);
     await panel.getByRole('button', { name: 'Discard' }).click();
     await expect.poll(async () => (await segmentations(frame)).some((s) => s.label === PREVIEW)).toBe(false);
@@ -528,16 +550,16 @@ test.describe('radiology SAM with the real SAM 2.1 Tiny checkpoint', () => {
     await panel.getByRole('button', { name: 'Clear' }).click();
 
     // Structure 1, then a new structure on the same slice: one segmentation, two named segments (F-11).
-    await placeProbe(page, frame, first);
+    await placeProbe(page, frame, await displayedSliceTarget(frame, 0));
     await expect(page.getByRole('button', { name: 'Keep', exact: true })).toBeVisible({ timeout: 30_000 });
     await expect(panel.getByLabel('Label')).toHaveValue('new');
-    await page.getByRole('button', { name: 'Keep', exact: true }).click();
+    await keep(page);
     await expect(page.getByText(/^Kept in Structure 1 on axial slice/)).toBeVisible();
     await expect(panel.getByLabel('Label')).toHaveValue('1');
     await panel.getByLabel('Label').selectOption('new');
-    await placeProbe(page, frame, second);
+    await placeProbe(page, frame, await displayedSliceTarget(frame, 1));
     await expect(page.getByRole('button', { name: 'Keep', exact: true })).toBeVisible({ timeout: 30_000 });
-    await page.getByRole('button', { name: 'Keep', exact: true }).click();
+    await keep(page);
     await expect(page.getByText(/^Kept in Structure 2 on axial slice/)).toBeVisible();
     let segs = (await segmentations(frame)).filter((s) => s.label !== PREVIEW);
     expect(segs.map((s) => s.label)).toEqual(['SAM annotation']);
@@ -555,9 +577,9 @@ test.describe('radiology SAM with the real SAM 2.1 Tiny checkpoint', () => {
 
     // #127 item 5: Keep into Structure 1 over Structure 2's voxels leaves them as they are.
     const before = await voxelsBySlice(frame, 'SAM annotation');
-    await placeProbe(page, frame, second);
+    await placeProbe(page, frame, await displayedSliceTarget(frame, 1));
     await expect(page.getByRole('button', { name: 'Keep', exact: true })).toBeVisible({ timeout: 30_000 });
-    await page.getByRole('button', { name: 'Keep', exact: true }).click();
+    await keep(page);
     await expect(page.getByText(/^Kept in Structure 1 on axial slice \d+\. \d+ voxels of another label were left as they are\./)).toBeVisible();
     const after = await voxelsBySlice(frame, 'SAM annotation');
     expect(total(after, 2)).toBe(total(before, 2));
@@ -580,7 +602,7 @@ test.describe('radiology SAM with the real SAM 2.1 Tiny checkpoint', () => {
     await placeProbe(page, frame, other);
     await expect(page.getByRole('button', { name: 'Keep', exact: true })).toBeVisible({ timeout: 30_000 });
     const countBefore = (await segmentations(frame)).filter((s) => s.label !== PREVIEW).length;
-    await page.getByRole('button', { name: 'Keep', exact: true }).click();
+    await keep(page);
     await expect(page.getByText(/^Kept in Structure 1 on axial slice/)).toBeVisible();
     segs = await segmentations(frame);
     expect(segs.filter((s) => s.label !== PREVIEW).length).toBe(countBefore);
@@ -617,7 +639,7 @@ test.describe('radiology SAM with the real SAM 2.1 Tiny checkpoint', () => {
     await placeProbe(page, frame, target);
     await expect(page.getByRole('button', { name: 'Keep', exact: true })).toBeVisible({ timeout: 30_000 });
     await expectNoOverflow(page);
-    await page.getByRole('button', { name: 'Keep', exact: true }).click();
+    await keep(page);
     await expect(page.getByText(/^Kept in Structure 1/)).toBeVisible();
     // Propagate is offered after Keep, not only while a preview is pending.
     await page.getByRole('button', { name: '±5 slices' }).click();

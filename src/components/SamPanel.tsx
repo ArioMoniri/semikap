@@ -540,17 +540,7 @@ export function SamPanel() {
     previewRef.current = { id, axis: plane.axis, index: plane.index };
   }, [dropPreview]);
 
-  /**
-   * Read the prompts on the started plane from the viewer and, when they
-   * changed, decode them and draw the preview. Runs on every
-   * `measurements-changed` (debounced); a change during a decode runs once
-   * more after it.
-   */
-  const refreshPreview = useCallback(async () => {
-    if (decoding.current) {
-      decodeAgain.current = true;
-      return;
-    }
+  const updatePreview = useCallback(async () => {
     const s = useAppStore.getState().sam;
     const emb = s.embedding;
     if (!emb || !s.manifest || !s.decoderBytes) return;
@@ -579,8 +569,6 @@ export function SamPanel() {
     }
     const slice = planeSlice(vol, plane);
     if (!slice) return;
-    decoding.current = true;
-    setUpdating(true);
     try {
       const res = (await samApi().decode({
         kind: 'decode',
@@ -610,17 +598,36 @@ export function SamPanel() {
     } catch (e) {
       const err = e as Error;
       pushError(`SAM decode failed: ${err.message}`, err.stack ? { stack: err.stack } : undefined);
+    }
+  }, [loadVolume, samApi, setSam, pushError, dropPreview, showPreview]);
+
+  /**
+   * Read the prompts on the started plane from the viewer and, when they
+   * changed, decode them and draw the preview. Runs on every
+   * `measurements-changed` (debounced); a change during a decode runs once
+   * more after it.
+   */
+  const refreshPreview = useCallback(async () => {
+    if (decoding.current) {
+      decodeAgain.current = true;
+      return;
+    }
+    // Until the preview matches the prompts again, Keep waits (it would keep an older mask).
+    setUpdating(true);
+    decoding.current = true;
+    try {
+      await updatePreview();
     } finally {
       decoding.current = false;
-      setUpdating(false);
       if (decodeAgain.current) {
         decodeAgain.current = false;
         void refreshRef.current();
-      }
+      } else setUpdating(false);
     }
-  }, [loadVolume, samApi, setSam, pushError, dropPreview, showPreview]);
+  }, [updatePreview]);
   const refreshRef = useRef(refreshPreview);
   refreshRef.current = refreshPreview;
+
 
   // Once a slice is started: every change of a mark in the viewer updates the preview.
   useEffect(() => {
@@ -628,6 +635,7 @@ export function SamPanel() {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const off = ohifBridge.subscribe((e) => {
       if (e.type !== 'measurements-changed') return;
+      setUpdating(true);
       clearTimeout(timer);
       timer = setTimeout(() => void refreshRef.current(), PREVIEW_DEBOUNCE_MS);
     });
@@ -1042,7 +1050,8 @@ export function SamPanel() {
   return (
     <>
       <Section title="Segment with SAM">
-        <div className="space-y-2.5" onKeyDown={onKeyDown}>
+        {/* Focusable, so a click anywhere in the step gives it the keys (1 to 9, Ctrl+Z). */}
+        <div className="space-y-2.5 outline-none" tabIndex={-1} onKeyDown={onKeyDown}>
           <p className="text-body-sm text-muted">
             Place points or a box in the viewer and SAM draws the mask on that slice. Runs on this device.
           </p>
@@ -1469,7 +1478,14 @@ function ReadyView(props: {
                 )}
               </div>
               <div className="grid grid-cols-2 gap-1.5">
-                <Button size="sm" variant="primary" onClick={props.onKeep} className="min-w-0" title={`Add the preview to ${target.label}`}>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  onClick={props.onKeep}
+                  disabled={props.updating}
+                  className="min-w-0"
+                  title={props.updating ? 'Wait for the preview to match the prompts' : `Add the preview to ${target.label}`}
+                >
                   <Check className="h-3.5 w-3.5" /> Keep
                 </Button>
                 <Button size="sm" onClick={props.onDiscard} className="min-w-0">
