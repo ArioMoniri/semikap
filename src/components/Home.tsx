@@ -474,6 +474,7 @@ export function Home({ onRun }: { onRun(c: Command): void }) {
                 <TaskCard key={c.id} command={c} onRun={onRun} />
               ))}
             </ul>
+            <MoreTasks onRun={onRun} />
             <p className="mt-3 text-body-sm text-muted">
               New to comparing models?{' '}
               <button
@@ -489,7 +490,6 @@ export function Home({ onRun }: { onRun(c: Command): void }) {
                 {commandById('task:compare-examples')!.description}
               </span>
             </p>
-            <MoreTasks onRun={onRun} />
           </section>
 
           <section aria-labelledby="home-recent" className="mt-10">
