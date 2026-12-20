@@ -70,14 +70,15 @@ function setBaseHeaders(res) {
   res.setHeader('Permissions-Policy', 'interest-cohort=()');
 }
 
-/** The precompressed copies that exist beside a file: [{ name, path, size }]. */
-async function variantsOf(filePath) {
+/** The precompressed copies beside a file that are not older than it: [{ name, path, size }]. */
+async function variantsOf(filePath, sourceMtimeMs) {
   if (!isCompressible(filePath)) return [];
   const out = [];
   for (const { name, suffix } of ENCODINGS) {
     try {
       const s = await stat(filePath + suffix);
-      if (s.isFile()) out.push({ name, path: filePath + suffix, size: s.size });
+      // A copy older than its file is out of date (the file changed after the build).
+      if (s.isFile() && s.mtimeMs >= sourceMtimeMs) out.push({ name, path: filePath + suffix, size: s.size });
     } catch {
       // no copy for this encoding
     }
@@ -107,11 +108,13 @@ async function tryServe(filePath, req, res) {
     } else if (ext === '.html' || ext === '.webmanifest') {
       res.setHeader('Cache-Control', 'no-cache');
     }
-    const variants = await variantsOf(filePath);
+    const variants = await variantsOf(filePath, s.mtimeMs);
     if (variants.length) res.setHeader('Vary', 'Accept-Encoding');
-    // A range is of the file itself, never of a compressed copy.
-    const rangeHeader = req.headers.range;
-    const encoding = rangeHeader ? null : pickEncoding(req.headers['accept-encoding'], variants.map((v) => v.name));
+    // A range is of the file itself, never of a compressed copy. A Range
+    // header it cannot use (several ranges, another unit) is ignored: the
+    // whole response, compressed as usual.
+    const range = parseRange(req.headers.range, s.size);
+    const encoding = range ? null : pickEncoding(req.headers['accept-encoding'], variants.map((v) => v.name));
     if (encoding) {
       const v = variants.find((x) => x.name === encoding);
       res.statusCode = 200;
@@ -121,7 +124,6 @@ async function tryServe(filePath, req, res) {
       return true;
     }
     res.setHeader('Accept-Ranges', 'bytes');
-    const range = parseRange(rangeHeader, s.size);
     if (range === 'unsatisfiable') {
       res.statusCode = 416;
       res.setHeader('Content-Range', `bytes */${s.size}`);
@@ -144,7 +146,17 @@ async function tryServe(filePath, req, res) {
   }
 }
 
-const server = createServer(async (req, res) => {
+const server = createServer((req, res) => {
+  handle(req, res).catch(() => {
+    // Never let one request take the server down: answer 500 and go on.
+    if (!res.headersSent) {
+      res.statusCode = 500;
+      res.end('Internal server error');
+    } else res.destroy();
+  });
+});
+
+async function handle(req, res) {
   setBaseHeaders(res);
 
   const url = new URL(req.url ?? '/', `http://${req.headers.host ?? HOST}`);
@@ -163,7 +175,15 @@ const server = createServer(async (req, res) => {
 
   // Defend against path traversal: resolve and require the result to start
   // with the dist root + separator.
-  const requested = decodeURIComponent(url.pathname);
+  let requested;
+  try {
+    requested = decodeURIComponent(url.pathname);
+  } catch {
+    // Not valid percent-encoding (`/%E0%A4%A`): no file has that name.
+    res.statusCode = 400;
+    res.end('Bad request');
+    return;
+  }
   const safe = normalize(requested).replace(/^[\\/]+/, '');
   const candidate = resolve(ROOT, safe);
   if (!candidate.startsWith(ROOT + sep) && candidate !== ROOT) {
@@ -192,7 +212,7 @@ const server = createServer(async (req, res) => {
 
   res.statusCode = 404;
   res.end('Not found');
-});
+}
 
 function listenOn(port, attempts) {
   return new Promise((resolveListen, rejectListen) => {

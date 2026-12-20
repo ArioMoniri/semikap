@@ -7,7 +7,8 @@
  * output shapes (text, a .gz example, a PNG), made up here.
  */
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -73,6 +74,20 @@ function makeDist(): string {
 }
 
 describe('precompressDir', () => {
+  it('keeps no copy that is not at least 10% smaller (random WASM bytes)', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'tamias-dist-'));
+    writeFileSync(join(root, 'noise.wasm'), randomBytes(64 * 1024));
+    // Compresses by a few percent only: a third of it is one repeated byte.
+    writeFileSync(join(root, 'mostly-noise.wasm'), Buffer.concat([randomBytes(60 * 1024), Buffer.alloc(4 * 1024, 1)]));
+    writeFileSync(join(root, 'text.wasm'), Buffer.from(text));
+    await precompressDir(root);
+    for (const f of ['noise.wasm', 'mostly-noise.wasm']) {
+      expect(existsSync(join(root, `${f}.br`)), f).toBe(false);
+      expect(existsSync(join(root, `${f}.gz`)), f).toBe(false);
+    }
+    expect(existsSync(join(root, 'text.wasm.br'))).toBe(true);
+  });
+
   it('writes smaller copies of text files only', async () => {
     const root = makeDist();
     const t = await precompressDir(root);
@@ -109,9 +124,15 @@ function get(port: number, path: string, headers: Record<string, string> = {}, m
 describe('scripts/serve.mjs', () => {
   let server: ChildProcess;
   let port = 0;
+  let root = '';
   beforeAll(async () => {
-    const root = makeDist();
+    root = makeDist();
+    // A copy older than its file (the file changed after the build): never sent.
+    writeFileSync(join(root, 'assets', 'stale-abc.js'), text);
     await precompressDir(root);
+    writeFileSync(join(root, 'assets', 'stale-abc.js'), text.toUpperCase());
+    const later = new Date(Date.now() + 60_000);
+    utimesSync(join(root, 'assets', 'stale-abc.js'), later, later);
     server = spawn(process.execPath, ['scripts/serve.mjs'], {
       env: { ...process.env, TAMIAS_DIST: root, HOST: '127.0.0.1', PORT: String(20000 + Math.floor(Math.random() * 20000)) },
       stdio: ['ignore', 'pipe', 'inherit'],
@@ -189,6 +210,33 @@ describe('scripts/serve.mjs', () => {
     expect(png.headers['content-encoding']).toBeUndefined();
     expect(png.headers['content-type']).toBe('image/png');
     expect(security(png.headers)).toEqual(SECURITY);
+  });
+
+  it('sends the file itself when its copy is older than it', async () => {
+    const r = await get(port, '/assets/stale-abc.js', { 'accept-encoding': 'br, gzip' });
+    expect(r.headers['content-encoding']).toBeUndefined();
+    expect(r.body.toString()).toBe(text.toUpperCase());
+  });
+
+  it('still compresses when the Range header is one it does not use', async () => {
+    for (const range of ['bytes=0-1,5-6', 'items=0-1', 'bytes=9-1']) {
+      const r = await get(port, '/assets/app-abc.js', { 'accept-encoding': 'br', range });
+      expect(r.status, range).toBe(200);
+      expect(r.headers['content-encoding'], range).toBe('br');
+      expect(brotliDecompressSync(r.body).toString(), range).toBe(text);
+    }
+  });
+
+  it('answers 400 to a path that is not valid percent-encoding, and keeps serving', async () => {
+    for (const path of ['/%E0%A4%A', '/assets/%', '/%ZZ']) {
+      const bad = await get(port, path);
+      expect(bad.status, path).toBe(400);
+      expect(security(bad.headers), path).toEqual(SECURITY);
+    }
+    const ok = await get(port, '/assets/app-abc.js');
+    expect(ok.status).toBe(200);
+    expect(ok.body.toString()).toBe(text);
+    expect(server.exitCode).toBeNull();
   });
 
   it('answers HEAD with the headers only', async () => {
