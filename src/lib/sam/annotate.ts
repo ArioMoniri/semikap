@@ -41,6 +41,29 @@ export function labelIndexForKey(key: string, count: number): number | null {
   return i < count ? i : null;
 }
 
+/** What a key does in the Segment step: undo or redo in the viewer, or choose label `index` (keys 1 to 9). */
+export type StepKey = { kind: 'undo' } | { kind: 'redo' } | { kind: 'choose'; index: number } | null;
+
+/**
+ * Keys of the Segment step: 1 to 9 choose a label (once a slice is
+ * started), Ctrl+Z / Ctrl+Shift+Z (⌘ on a Mac) and Ctrl+Y undo and redo in
+ * the viewer. Nothing while typing in a field (the name of a structure).
+ */
+export function segmentStepKey(
+  e: { key: string; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean; target: unknown },
+  started: boolean,
+  count: number
+): StepKey {
+  const t = e.target as { tagName?: string; isContentEditable?: boolean } | null;
+  if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return null;
+  const mod = e.ctrlKey || e.metaKey;
+  if (mod && !e.altKey && (e.key === 'z' || e.key === 'Z')) return { kind: e.shiftKey ? 'redo' : 'undo' };
+  if (mod && !e.altKey && (e.key === 'y' || e.key === 'Y')) return { kind: 'redo' };
+  if (mod || e.altKey || !started) return null;
+  const i = labelIndexForKey(e.key, count);
+  return i === null ? null : { kind: 'choose', index: i };
+}
+
 /** A download size as people read it ("5.3 MB", "134 MB"); null for nothing yet, so "0.0 MB" is never shown. */
 export function formatMegabytes(bytes: number | undefined): string | null {
   if (!bytes || !Number.isFinite(bytes) || bytes <= 0) return null;

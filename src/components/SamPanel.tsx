@@ -32,7 +32,7 @@ import type { SchemaLabel } from '../lib/labels/schema';
 import { LabelListChooser } from './LabelListChooser';
 import {
   formatMegabytes,
-  labelIndexForKey,
+  segmentStepKey,
   nextStructureValue,
   propagationText,
   structureColor,
@@ -496,31 +496,15 @@ export function SamPanel() {
     [labelList, setLabelValue, choices]
   );
 
-  /**
-   * Keys of the Segment step: 1 to 9 choose a label, Ctrl+Z / Ctrl+Shift+Z
-   * (⌘ on a Mac) and Ctrl+Y undo and redo in the viewer. Not while typing.
-   */
+  /** Keys of the Segment step (segmentStepKey): 1 to 9 choose a label, Ctrl+Z / Ctrl+Y undo and redo. Not while typing. */
   const onKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
-      const t = e.target as HTMLElement;
-      if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable) return;
-      const mod = e.ctrlKey || e.metaKey;
-      if (mod && !e.altKey && (e.key === 'z' || e.key === 'Z')) {
-        e.preventDefault();
-        if (e.shiftKey) handleRedo();
-        else handleUndo();
-        return;
-      }
-      if (mod && !e.altKey && (e.key === 'y' || e.key === 'Y')) {
-        e.preventDefault();
-        handleRedo();
-        return;
-      }
-      if (mod || e.altKey || !sam.embedding) return;
-      const i = labelIndexForKey(e.key, choices.length);
-      if (i === null) return;
+      const k = segmentStepKey(e, !!sam.embedding, choices.length);
+      if (!k) return;
       e.preventDefault();
-      chooseValue(choices[i]!.value);
+      if (k.kind === 'undo') handleUndo();
+      else if (k.kind === 'redo') handleRedo();
+      else chooseValue(choices[k.index]!.value);
     },
     [handleUndo, handleRedo, choices, chooseValue, sam.embedding]
   );
@@ -771,7 +755,7 @@ export function PromptList({ prompts, onRemove, onClear }: { prompts: SamPrompt[
   );
 }
 
-function ReadyView(props: {
+export function ReadyView(props: {
   modelName: string | null;
   forget: () => void;
   /** A primary volume is loaded: Start is offered only then. */

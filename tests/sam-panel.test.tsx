@@ -2,11 +2,13 @@
 /** @jsxImportSource react */
 /*
  * Review › Segment with SAM (#153 F-12, F-25): what the busy card says while
- * a model downloads, a slice encodes or a mask is carried to the next slices.
+ * a model downloads, a slice encodes or a mask is carried to the next slices;
+ * Keep and Propagate while the preview is worked out; the keys of the step.
  */
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { BusyView, PromptList, PropagateControls } from '../src/components/SamPanel';
+import { BusyView, PromptList, PropagateControls, ReadyView } from '../src/components/SamPanel';
+import { segmentStepKey } from '../src/lib/sam/annotate';
 
 const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 
@@ -86,5 +88,93 @@ describe('Propagate is offered after Keep too, not only while a preview is pendi
     const html = renderToStaticMarkup(<PropagateControls onPropagate={() => {}} disabledReason="Keep a mask first" />);
     expect((html.match(/disabled=""/g) ?? []).length).toBe(3);
     expect(text(html)).toContain('Keep a mask first');
+  });
+});
+
+/** The ready step of the panel with a preview on show, as SamPanel renders it. */
+function ready(over: Partial<Parameters<typeof ReadyView>[0]> = {}) {
+  return renderToStaticMarkup(
+    <ReadyView
+      modelName="SAM test"
+      forget={() => {}}
+      volumeLoaded
+      started={{ plane: 'Axial', index: 20 }}
+      onStart={() => {}}
+      prompts={[{ kind: 'point', xy: [100, 100], label: 1 }]}
+      onRemovePrompt={() => {}}
+      onClear={() => {}}
+      labels={null}
+      labelValue={null}
+      structures={[]}
+      chosenStructure="new"
+      nextStructure="Structure 1"
+      newName=""
+      setNewName={() => {}}
+      onRename={() => {}}
+      onChoose={() => {}}
+      target={{ index: 1, label: 'Structure 1', color: '#e6194b' }}
+      hasPreview
+      previewScore={0.9}
+      updating={false}
+      onKeep={() => {}}
+      onDiscard={() => {}}
+      canPropagate
+      onPropagate={() => {}}
+      kept={false}
+      onUndo={() => {}}
+      onRedo={() => {}}
+      {...over}
+    />
+  );
+}
+/** The buttons of the markup with their text and whether they are disabled. */
+const buttons = (html: string) =>
+  [...html.matchAll(/<button([^>]*)>([\s\S]*?)<\/button>/g)].map((m) => ({ text: text(m[2]!), disabled: /\sdisabled=""/.test(m[1]!) }));
+const byText = (html: string, t: string) => buttons(html).filter((b) => b.text.includes(t));
+
+describe('Keep and Propagate wait while the preview is worked out (M1, M2)', () => {
+  it('both are offered on a preview that matches the prompts', () => {
+    const html = ready();
+    expect(byText(html, 'Keep')[0]!.disabled).toBe(false);
+    for (const t of ['±5 slices', '±15 slices', 'Whole volume']) expect(byText(html, t)[0]!.disabled).toBe(false);
+  });
+
+  it('while the preview is updated, Keep and every Propagate button are disabled, with the reason', () => {
+    const html = ready({ updating: true });
+    expect(byText(html, 'Keep')[0]!.disabled).toBe(true);
+    for (const t of ['±5 slices', '±15 slices', 'Whole volume']) expect(byText(html, t)[0]!.disabled).toBe(true);
+    expect(text(html)).toContain('Wait for the preview to match the prompts.');
+  });
+
+  it('after a Keep, with no preview, Propagate carries the kept mask', () => {
+    const html = ready({ hasPreview: false, canPropagate: true, kept: true, prompts: [] });
+    for (const t of ['±5 slices', '±15 slices', 'Whole volume']) expect(byText(html, t)[0]!.disabled).toBe(false);
+  });
+});
+
+describe('keys of the Segment step (1 to 9, Ctrl+Z) are not taken from the Name field', () => {
+  const key = (k: string, target: unknown, mods: Partial<{ ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean }> = {}) =>
+    segmentStepKey({ key: k, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, target, ...mods }, true, 3);
+  const input = { tagName: 'INPUT' };
+  const step = { tagName: 'DIV' };
+
+  it('typing a digit or Ctrl+Z in the Name input does nothing to the label or the viewer', () => {
+    for (const k of ['1', '2', '3', '9']) expect(key(k, input)).toBeNull();
+    expect(key('z', input, { ctrlKey: true })).toBeNull();
+    expect(key('z', input, { metaKey: true, shiftKey: true })).toBeNull();
+    expect(key('y', input, { ctrlKey: true })).toBeNull();
+    expect(key('1', { tagName: 'TEXTAREA' })).toBeNull();
+    expect(key('1', { tagName: 'DIV', isContentEditable: true })).toBeNull();
+  });
+
+  it('elsewhere in the step, 1 to 9 choose a label and Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y undo and redo', () => {
+    expect(key('1', step)).toEqual({ kind: 'choose', index: 0 });
+    expect(key('3', step)).toEqual({ kind: 'choose', index: 2 });
+    expect(key('4', step)).toBeNull();
+    expect(key('z', step, { ctrlKey: true })).toEqual({ kind: 'undo' });
+    expect(key('Z', step, { metaKey: true, shiftKey: true })).toEqual({ kind: 'redo' });
+    expect(key('y', step, { ctrlKey: true })).toEqual({ kind: 'redo' });
+    expect(key('z', step, { ctrlKey: true, altKey: true })).toBeNull();
+    expect(segmentStepKey({ key: '1', ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, target: step }, false, 3)).toBeNull();
   });
 });
