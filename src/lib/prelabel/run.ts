@@ -190,7 +190,7 @@ export async function runPrelabel(opts: PrelabelRunOptions): Promise<PrelabelRun
           throw new Error(`The mask could not be written: ${outputProblem}.`);
         }
         const written = { mask: await digestOf(c.maskName, res.maskFile), labels: await digestOf(c.labelsName, res.labelsFile) };
-        entries[i] = { case: c, status: 'done', ms: clock() - t0, stats: res.stats, leftOut: res.leftOut, written };
+        entries[i] = { case: c, status: 'done', ms: clock() - t0, stats: res.stats, leftOut: res.leftOut, ...(res.noValueVoxels ? { noValueVoxels: res.noValueVoxels } : {}), written };
       } catch (e) {
         // Dropped on abort: the case under way counts as not started.
         if (!aborted()) entries[i] = { case: c, status: 'failed', ms: clock() - t0, reason: (e as Error).message };

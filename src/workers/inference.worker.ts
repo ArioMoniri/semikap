@@ -11,7 +11,7 @@ import {
   slidingWindowInference,
   type EnsembleMemberSource,
 } from '../lib/inference/sliding-window';
-import { countNonFinite, nonFiniteImageMessage, nonFiniteOutputMessage } from '../lib/inference/non-finite';
+import { imageForModel, nonFiniteOutputMessage } from '../lib/inference/non-finite';
 import { createSession, type CreatedSession, type Provider } from '../lib/inference/ort';
 import type { ort as Ort } from '../lib/inference/ort-runtime';
 
@@ -62,19 +62,22 @@ const api: InferenceApi = {
 
     onProgress({ stage: 'preprocessing', fraction: -1 });
     // A NaN or infinite voxel would poison the model's output around it, and the
-    // normalisation of the whole image (#172): say so before anything runs. Only a
-    // float image can hold one.
+    // normalisation of the whole image (#172). Only a float image can hold one.
+    // NaN is "no value" (#218): filled in place (this worker's own copy of the
+    // voxels) with the image's lowest value, and the result says how many.
+    // +-Infinity, or an image almost all NaN, stops the run here, before anything runs.
+    let noValueVoxels = 0;
     const v: unknown = inputs.voxels;
-    if (v instanceof Float32Array || v instanceof Float64Array) {
-      const badInput = countNonFinite(v);
-      if (badInput > 0) throw new Error(nonFiniteImageMessage(badInput));
-    }
+    if (v instanceof Float32Array || v instanceof Float64Array) noValueVoxels = imageForModel(v).noValueVoxels;
     const pre = preparePreprocessing(
       inputs.voxels,
       inputs.dims,
       inputs.spacing,
       inputs.manifest
     );
+    // The model runs on `pre` from here: let the image go. `inputs` is this worker's own
+    // copy (a structured clone), and Comlink keeps the message, so the field is emptied.
+    inputs.voxels = new Float32Array(0);
 
     const tPre = performance.now();
     if (inputs.manifest.ensemble) {
@@ -83,6 +86,7 @@ const api: InferenceApi = {
       if (ens.nonFiniteVoxels > 0) throw new Error(nonFiniteOutputMessage(ens.nonFiniteVoxels));
       return finish(inputs, ens.mask, ens.dims, onProgress, ens.session, {
         t0,
+        noValueVoxels,
         preprocessMs: tPre - t0,
         loadMs: ens.loadMs,
         inferStart: tPre + ens.loadMs,
@@ -158,6 +162,7 @@ const api: InferenceApi = {
 
     return finish(inputs, modelMask, modelDims, onProgress, { provider, attempted, ...(nativeError ? { nativeError } : {}) }, {
       t0,
+      noValueVoxels,
       preprocessMs: tPre - t0,
       loadMs: tLoad - tPre,
       inferStart: tLoad,
@@ -174,7 +179,7 @@ function finish(
   modelDims: [number, number, number],
   onProgress: (e: InferenceProgressEvent) => void,
   session: Pick<CreatedSession, 'provider' | 'attempted' | 'nativeError'>,
-  t: { t0: number; preprocessMs: number; loadMs: number; inferStart: number }
+  t: { t0: number; noValueVoxels: number; preprocessMs: number; loadMs: number; inferStart: number }
 ): RunOutput {
   const tInfer = performance.now();
   onProgress({ stage: 'postprocessing', fraction: 0.5 });
@@ -195,6 +200,7 @@ function finish(
     provider: session.provider,
     attempted: session.attempted,
     ...(session.nativeError ? { nativeError: session.nativeError } : {}),
+    ...(t.noValueVoxels > 0 ? { noValueVoxels: t.noValueVoxels } : {}),
     timings: { preprocessMs: t.preprocessMs, loadMs: t.loadMs, inferMs: tInfer - t.inferStart, postprocessMs: tEnd - tInfer },
   };
 }
