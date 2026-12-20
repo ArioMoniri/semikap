@@ -9,9 +9,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Changed
 
 - New TAMIAS logo (Split T): app icons on every platform, favicon, home-screen icons and the mark in the top bar and on Settings > About.
+- macOS installer: the DMG window now opens at 660 x 400 with a Tamias background, one arrow from
+  the app to Applications and a "Research use only" line, sharp on retina screens. Before, the
+  release build skipped this step on CI and the DMG opened as a plain folder.
 
 ### Fixed
 
+- Images with no value (NaN) outside the brain or body, as SPM, AFNI and skull-stripping tools write them, run again: each NaN is filled with the image's lowest value (background), so the result is that of the image filled that way, and it says how many voxels had no value (Review, Batch rows, Evaluate's summary, pre-labelling, the run details). An image with infinite values, or more than 90 % NaN, is still refused (#218).
 - After the viewer reloads (offline recovery, a restart), errors inside it are still recorded and
   explained, and the slice tools still follow the viewport made active (#220).
 - The test for the "Details closed" note prints what the layout did when the note stays too long,

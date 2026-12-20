@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="660" height="400" viewBox="0 0 660 400">
+  <!--
+    Background of the macOS installer window (the DMG), in TAMIAS's own colours.
+    Original artwork. 660 x 400 pt, the window size set in src-tauri/tauri.conf.json
+    (bundle.macOS.dmg). Finder draws the real app icon and the Applications link on top
+    at appPosition (180, 180) and applicationFolderPosition (480, 180), so no icon is drawn
+    here: a new app icon shows up without touching this file.
+    Finder counts its title bar (about 32 pt) in the window size, so only the top 368 pt
+    show; the layout is centred in that part and the bottom strip is plain gradient.
+    The band under the icons (y 248-274) stays a mid-tone blue so Finder's icon labels,
+    black in light mode and white in dark mode, both stay readable.
+    Rebuild the PNGs and TIFF with: node scripts/build-dmg-background.mjs
+  -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2A62C6"/>
+      <stop offset="0.66" stop-color="#3072DA"/>
+      <stop offset="1" stop-color="#2659B8"/>
+    </linearGradient>
+    <radialGradient id="spot" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="660" height="400" fill="url(#bg)"/>
+  <!-- soft landing spots behind the two icons -->
+  <circle cx="180" cy="180" r="104" fill="url(#spot)"/>
+  <circle cx="480" cy="180" r="104" fill="url(#spot)"/>
+  <!-- one straight arrow from the app to Applications -->
+  <g fill="none" stroke="#FFFFFF" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" opacity="0.92">
+    <path d="M270 180 H 384"/>
+    <path d="M372 166 L 390 180 L 372 194"/>
+  </g>
+  <g font-family="Inter Variable, Inter, -apple-system, Helvetica Neue, Arial, sans-serif" fill="#FFFFFF" text-anchor="middle">
+    <text x="330" y="60" font-size="22" font-weight="600">Drag Tamias to Applications</text>
+    <text x="330" y="326" font-size="13" font-weight="500">Research use only. Not a medical device.</text>
+  </g>
+</svg>

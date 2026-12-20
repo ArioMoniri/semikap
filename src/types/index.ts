@@ -191,6 +191,11 @@ export interface RunResult {
   elapsedMs: number;
   /** OHIF segmentation the result was written to, when shown in the viewer. */
   segmentationId?: string;
+  /**
+   * Voxels of the image that had no value (NaN) and were filled as background
+   * before the run (#218). Absent when there were none.
+   */
+  noValueVoxels?: number;
 }
 
 // Pathology types live in their own file so the radiology bundle never

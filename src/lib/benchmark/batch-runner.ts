@@ -40,6 +40,8 @@ export interface BatchCaseOutcome {
   scored: boolean;
   /** Error message if this case failed (its records are then empty). */
   error?: string;
+  /** A plain warning on the case that ran, e.g. voxels with no value (NaN) in its image (#218). */
+  warning?: string;
 }
 
 /** Progress emitted around each case. */
