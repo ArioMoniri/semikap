@@ -54,6 +54,7 @@ import { InlineMessage, KeyValue, PageHeader, PanelHeader } from '../ui/Panel';
 import { IMAGE_EXAMPLE, IMAGE_EXAMPLE_NOTE } from '../../lib/benchmark/image-example';
 import { LabelListNote } from '../LabelListNote';
 import { OpenCase } from './OpenCase';
+import { noValueCasesNote } from '../../lib/inference/non-finite';
 import { ConfirmDialog } from '../ui/Dialog';
 import { Table, THead, Td, Th, Tr } from '../ui/Table';
 import { Tabs, tabPanelProps } from '../ui/Tabs';
@@ -494,6 +495,7 @@ function SummaryTab({
   );
   const worst = topDisagreements(rows);
   const headingId = useId();
+  const noValue = useMemo(() => noValueCasesNote(paired.records), [paired.records]);
 
   return (
     <>
@@ -513,6 +515,11 @@ function SummaryTab({
         </EmptyState>
       )}
       <LabelListNote records={paired.records} />
+      {noValue && (
+        <InlineMessage tone="warning" role="note">
+          {noValue}
+        </InlineMessage>
+      )}
       <p className="text-body-sm text-muted">
         Analysis: {options.summary}
         {options.isDefault ? ', the defaults.' : `; changed: ${options.changed.join(', ')}.`}{' '}

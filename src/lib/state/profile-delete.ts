@@ -5,7 +5,8 @@
  * localStorage keys (recent files, foundation settings and stored-model list,
  * model registry, cached-model list, adjudications, pseudonymisation salt),
  * IndexedDB entries (monitoring records, traces, last study and model), its
- * benchmark runs file, and the embeddings held in memory. Model bytes are
+ * benchmark runs file, the masks kept for Restore your work (with their
+ * folder), and the embeddings held in memory. Model bytes are
  * shared by hash between profiles; those only this profile used are removed,
  * those another profile still lists stay.
  *
@@ -22,6 +23,7 @@ import { sessionKV, type SyncKV } from '../fs/storage-probe';
 import { deleteProfile, profileScope } from '../workspace/profiles';
 import { modelsOnlyHeldBy } from './model-cache-index';
 import { clearProfileData, type AsyncKV } from './profile-data';
+import { dropSavedWork } from './saved-work';
 import { migrateModelCache } from './profile-migration';
 
 export interface DeleteProfileDeps {
@@ -32,6 +34,8 @@ export interface DeleteProfileDeps {
   deleteModelBytes?(hash: string): Promise<void>;
   deleteFoundationCopy?(cacheKey: string): Promise<void>;
   clearRecords?(profileId: string): Promise<void>;
+  /** The folder of kept unsaved masks (`tamias-unsaved-work`, OPFS by default). */
+  savedWorkRoot?: FileSystemDirectoryHandle | null;
 }
 
 async function step(what: string, fn: () => Promise<unknown>): Promise<void> {
@@ -57,6 +61,7 @@ export async function deleteProfileAndData(profileId: string, deps: DeleteProfil
   useFoundationStore.getState().forgetProfile(profileId);
 
   await step('saved study, model and monitoring data', () => clearProfileData(profileId, deps.data));
+  await step('kept unsaved masks', () => dropSavedWork(profileId, deps.savedWorkRoot !== undefined ? { root: deps.savedWorkRoot } : {}));
   await step('benchmark runs', () => (deps.clearRecords ?? clearBenchmarkRecords)(profileId));
   for (const hash of models) await step(`cached model ${hash}`, () => (deps.deleteModelBytes ?? deleteModelBytes)(hash));
   for (const key of foundation) await step(`stored model ${key}`, () => (deps.deleteFoundationCopy ?? deleteFoundationCopy)(key));

@@ -9,6 +9,7 @@ import {
   hashAsksAnnotate,
   hashPicksIdc,
   historyUpdate,
+  navAfterLoad,
   navFromHash,
   navToHash,
   openSettings,
@@ -78,7 +79,8 @@ export function useNav({
   const initialHash = useRef(window.location.hash);
   const [nav, setNav] = useState<NavState>(() => {
     address.read();
-    return navFromHash(readNav(), initialHash.current);
+    // Nothing is open yet: no empty Export step (#152).
+    return navAfterLoad(navFromHash(readNav(), initialHash.current));
   });
   const prev = useRef<NavState | null>(null);
   const current = useRef(nav);

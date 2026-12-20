@@ -34,6 +34,8 @@ const config: KnipConfig = {
     // Target of the onnxruntime-node / sharp overrides in package.json.
     'tools/stubs/empty/index.js',
   ],
+  // System tools scripts/build-dmg-background.mjs calls (macOS tiffutil, else ImageMagick).
+  ignoreBinaries: ['tiffutil', 'convert'],
   // Static design mockups (docs/design/mockups/*.html link their own CSS).
   ignore: ['docs/**'],
   // Exported types that are used in their own file are part of a module's
