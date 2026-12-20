@@ -7,7 +7,7 @@ import { EXAMPLE_CT } from './fixtures/example-ct';
  * Review › Run keeps its inference worker, and the model's session, from one run to the
  * next (#162): a repeat run of the example model on the example CT starts no second worker
  * and gives the same result. The times and the memory of both runs are written to the test
- * output (the PR quotes them).
+ * output (the PR quotes them). Leaving Review ends the worker.
  */
 
 const study = (page: Page) => page.getByRole('status', { name: 'Study' });
@@ -38,8 +38,11 @@ async function rendererMb(browser: Browser): Promise<number | null> {
 test('a repeat run of the same model uses the same worker and gives the same result', async ({ page, browser }) => {
   test.setTimeout(240_000);
   const workers: string[] = [];
+  let closed = 0;
   page.on('worker', (w) => {
-    if (w.url().includes('inference.worker')) workers.push(w.url());
+    if (!w.url().includes('inference.worker')) return;
+    workers.push(w.url());
+    w.on('close', () => closed++);
   });
   await page.goto('/#/radiology/model');
   await waitForViewer(page);
@@ -73,4 +76,9 @@ test('a repeat run of the same model uses the same worker and gives the same res
   expect(started[0]).toBeGreaterThan(0);
   expect(started[1]).toBe(started[0]);
   expect(results[1]).toBe(results[0]);
+
+  // Leaving Review ends the worker, and the memory it held.
+  expect(closed).toBe(0);
+  await page.goto('/#/home');
+  await expect.poll(() => closed, { timeout: 30_000 }).toBe(workers.length);
 });

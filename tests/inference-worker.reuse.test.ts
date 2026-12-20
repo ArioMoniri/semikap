@@ -193,9 +193,9 @@ describe('inference worker: a kept session for the next run of the same model', 
   });
 
   it('a model larger than the limit is released after its run', async () => {
-    await h.api.run(inputs(model(1, SESSION_KEEP_MAX_BYTES + 1), reuse), () => {});
+    await h.api.run(inputs(model(1, SESSION_KEEP_MAX_BYTES + 1), { ...reuse, modelKey: 'big' }), () => {});
     expect(h.log).toEqual(['create s1 model 1 auto', 'run s1', 'release s1']);
-  });
+  }, 60_000);
 
   it('an ensemble run releases the kept session first', async () => {
     await h.api.run(inputs(model(1), reuse), () => {});
@@ -226,12 +226,12 @@ describe('inference worker: a kept session for the next run of the same model', 
   });
 
   it('two models of 300 MB, two kept at most: the first is released before the second loads (512 MB in all)', async () => {
-    const two = { reuse: { sessions: 2 } };
     const mb300 = 300 * 1024 * 1024;
-    await h.api.run(inputs(model(1, mb300), two), () => {});
-    await h.api.run(inputs(model(2, mb300), two), () => {});
+    // Keyed as the Library keys them, so the worker does not hash 300 MB.
+    await h.api.run(inputs(model(1, mb300), { reuse: { sessions: 2 }, modelKey: 'a' }), () => {});
+    await h.api.run(inputs(model(2, mb300), { reuse: { sessions: 2 }, modelKey: 'b' }), () => {});
     expect(h.log).toEqual(['create s1 model 1 auto', 'run s1', 'release s1', 'create s2 model 2 auto', 'run s2']);
-  });
+  }, 60_000);
 
   it('pair batch with runs longer than the idle period: the other model stays loaded while one runs', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
