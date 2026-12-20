@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Fixed
+
+- Home opens without starting the image viewer: each workspace loads when first opened, and the viewer starts once Home has loaded and the browser is idle. The first script is about a quarter of its old size (#160).
+- The app's files are sent compressed by the bundled server (`npm start`, Docker), and the interface font is kept for offline use (#163).
+
 ## [0.18.0] — Model catalogue, public datasets and batch runs, native desktop runtime
 
 This release brings back the 0.16.x model catalogue, the public liver CT datasets with batch runs

@@ -60,6 +60,26 @@ server {
 }
 ```
 
+### Compressed files
+
+`npm run build` writes a Brotli (`.br`) and a gzip (`.gz`) copy beside every compressible file of `dist/` (HTML, JS, CSS, JSON, SVG, WASM; not images, fonts, source maps or the `.gz` examples) when the copy is at least 10% smaller. `scripts/serve.mjs` sends the copy the browser accepts (Brotli first) and the file itself otherwise; the entry script goes from about 0.85 MB to 0.24 MB on the wire. A request with a `Range` header always gets bytes of the file itself. The desktop build skips the copies (the app embeds `dist/`).
+
+Behind a reverse proxy, keep what `serve.mjs` sends: `Content-Encoding`, `Vary: Accept-Encoding`, `Content-Type`, the COOP/COEP/CORP headers, and do not compress again (nginx: leave `gzip` off for this location, or `gzip_proxied off`). To serve `dist/` with another server instead, have it send the precompressed copies itself, with the same headers:
+
+```nginx
+location / {
+  root /srv/tamias/dist;
+  brotli_static on;       # ngx_brotli module
+  gzip_static on;
+  try_files $uri $uri/ /index.html;
+  add_header Cross-Origin-Opener-Policy same-origin always;
+  add_header Cross-Origin-Embedder-Policy require-corp always;
+  add_header Cross-Origin-Resource-Policy same-origin always;
+}
+```
+
+`gzip_static` and `brotli_static` set `Content-Encoding` and `Vary: Accept-Encoding` and keep the original `Content-Type`. The viewer under `/ohif/` needs its own fallback to `/ohif/index.html` (see `scripts/serve.mjs`), and `/ohif/__tamias__/` must answer 404.
+
 Override the port via env:
 
 ```sh
