@@ -26,6 +26,10 @@ import { AddModelSheet } from './library/AddModelSheet';
 import { openAddModel, openConfirmModel, type AddModelFrom } from '../lib/state/libraryStore';
 import { usePendingAlarms } from '../lib/monitor/usePendingAlarms';
 import { StorageNotice } from './StorageNotice';
+import { RestoreWorkNotice } from './RestoreWorkNotice';
+import { CloseAppDialog } from './CloseAppDialog';
+import { checkRestoreOffer, masksKeptForRestore, startWorkAutosave } from '../lib/ohif/work-restore';
+import { startDesktopCloseGuard } from '../lib/desktop/close-guard';
 import { CommandPalette } from './shell/CommandPalette';
 import { Rail } from './shell/Rail';
 import { ShortcutsDialog } from './shell/ShortcutsDialog';
@@ -228,8 +232,15 @@ export function AppShell() {
   useEffect(() => {
     const off = registerWorkProbe(radiologyWork);
     window.addEventListener('beforeunload', askBeforeLeaving);
+    // The desktop window's close button asks by the same rule.
+    const offClose = startDesktopCloseGuard({ keptForRestore: masksKeptForRestore });
+    // Unsaved masks are kept on this computer as they change, and offered back after a reload.
+    const offKeep = startWorkAutosave();
+    void checkRestoreOffer();
     return () => {
       off();
+      offClose();
+      offKeep();
       window.removeEventListener('beforeunload', askBeforeLeaving);
     };
   }, []);
@@ -411,6 +422,8 @@ export function AppShell() {
     goFromPalette({ view: 'home' });
   }, [goFromPalette]);
   const goHome = useCallback(() => go({ view: 'home' }), [go]);
+  // Restore your work: the study opens in Radiology, on Open.
+  const showRadiology = useCallback(() => go({ view: 'radiology', panel: 'open' }), [go]);
   // "Add a model…" from Home or the palette: the one Add model sheet. Opened over a viewer, the model is loaded there once added.
   const addModel = useCallback(() => {
     const v = navRef.current.view;
@@ -587,6 +600,7 @@ export function AppShell() {
         </div>
       </div>
       {/* Above the status bar: it appears once the storage check answers, and moves nothing in the workspace. */}
+      <RestoreWorkNotice onShowStudy={showRadiology} />
       <StorageNotice />
       <StatusBar />
       <p role="status" aria-live="polite" data-testid="layout-note" className="sr-only">
@@ -605,6 +619,7 @@ export function AppShell() {
       />
       <AddModelSheet />
       {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
+      <CloseAppDialog />
       <Toaster view={nav.view} />
     </div>
   );

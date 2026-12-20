@@ -1,8 +1,8 @@
 import { expect, test, type Frame, type Page } from '@playwright/test';
 import {
   captureSaves,
-  dropFiles,
   drawByHand,
+  dropFiles,
   ohifFrame,
   openCtAvm,
   savedFile,

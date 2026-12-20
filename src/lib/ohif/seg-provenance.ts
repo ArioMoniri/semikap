@@ -131,6 +131,8 @@ interface ToolSegment {
    * the real one differ.
    */
   expected: Fingerprint;
+  /** A person's voxels are known to be in it (it was kept that way, #152): it reads edited whatever the labels. */
+  edited?: true;
 }
 
 interface Tracked {
@@ -207,6 +209,32 @@ export class SegmentProvenance {
   }
 
   /**
+   * Record segments put back as they were kept on the device (Restore your
+   * work, #152): `origins` as {@link origins} gave them when the masks were
+   * kept, `labels` the restored label volume. Each segment an algorithm
+   * wrote keeps its algorithms and reads as it did (AUTOMATIC while nobody
+   * changes it); a person's change after the restore makes it SEMIAUTOMATIC
+   * with `edited`; one already edited stays so. MANUAL segments, and
+   * segments with no recorded origin, stay unrecorded (the viewer's MANUAL).
+   * Replaces whatever was recorded for the segmentation.
+   */
+  recordRestored(segmentationId: string, origins: ReadonlyMap<number, SegmentOrigin>, labels: ArrayLike<number>): void {
+    const kept = [...origins].filter(([, o]) => o.type !== 'MANUAL' && !!o.algorithm);
+    this.tracked.delete(segmentationId);
+    if (kept.length === 0) return;
+    const now = segmentFingerprints(labels, kept.map(([idx]) => idx));
+    const bySegment = new Map<number, ToolSegment>();
+    for (const [idx, o] of kept) {
+      const contributors = (o.algorithms?.length ? o.algorithms : [o.algorithm!]).map((a) => ({ ...a }));
+      const automatic = contributors.every((c) => (c.type ?? 'AUTOMATIC') === 'AUTOMATIC');
+      // A model's segment that read SEMIAUTOMATIC had been edited, flagged or not.
+      const edited = o.edited === true || (o.type === 'SEMIAUTOMATIC' && automatic);
+      bySegment.set(idx, { contributors, expected: parseFingerprint(now.get(idx)), ...(edited ? { edited: true as const } : {}) });
+    }
+    this.tracked.set(segmentationId, { written: new Map(), touched: false, bySegment });
+  }
+
+  /**
    * Follow a recorded write being taken back (`undo`) or made again: the
    * expected fingerprints move with the voxels, so neither reads as a
    * person's edit. Writers stay recorded.
@@ -278,7 +306,7 @@ export class SegmentProvenance {
       if (own) {
         // Voxels nobody recorded (a person's, before or after the tool) make the segment differ from what was expected.
         const real = now === 'unknown' ? undefined : (now ?? fresh)?.get(idx);
-        const edited = real === undefined || real !== fingerprintText(own.expected);
+        const edited = own.edited === true || real === undefined || real !== fingerprintText(own.expected);
         const automatic = own.contributors.every((c) => (c.type ?? 'AUTOMATIC') === 'AUTOMATIC');
         const [first] = own.contributors;
         out.set(idx, {
