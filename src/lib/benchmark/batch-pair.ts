@@ -62,6 +62,7 @@ import { count } from '../ui/format';
 import { watchWorker } from '../diagnostics/crash-log';
 import { useBenchmarkStore } from '../state/benchmarkStore';
 import { modelRunIdentity, modelRunInputs, type RunIdentity } from '../inference/run-inputs';
+import { reusingRuns } from '../inference/worker-runs';
 import { maxOf } from '../stats/extent';
 
 /** A Library model loaded for a batch run (here and the catalogue's, lib/catalogue/batch.ts). */
@@ -188,7 +189,7 @@ async function runOnImage(
  * goes to the runtime log, except one stopped by `log.signal` (a cancelled run is not a failed one, and is not logged).
  */
 export async function inferOnImage(
-  api: InferenceApi,
+  api: Pick<InferenceApi, 'run'>,
   image: ScalarVolume,
   model: LoadedModel,
   log: { profileId: string; backend: BackendInfo | null; readMs: number; signal?: AbortSignal },
@@ -428,7 +429,8 @@ export async function runModelPair(opts: ModelPairRun): Promise<ModelPairResult>
   const newPreviews: Record<string, DiffSlice> = {};
 
   const worker = watchWorker(new Worker(new URL('../../workers/inference.worker.ts', import.meta.url), { type: 'module' }), 'inference');
-  const api = Comlink.wrap<InferenceApi>(worker);
+  // The two models take turns on every case: each keeps its session for the next case (#162).
+  const api = reusingRuns(Comlink.wrap<InferenceApi>(worker), 2);
   const collected: BenchmarkRecord[] = [];
   // This run, in every record id: two runs of the same pair never share one.
   const runId = newImportId();

@@ -37,6 +37,7 @@ import { groupsForModelLabels, scoreLiverTumourCase } from '../metrics/label-gro
 import type { ModelLoad } from '../registry/library-actions';
 import type { ModelRecord } from '../state/store';
 import type { RunIdentity } from '../inference/run-inputs';
+import { reusingRuns } from '../inference/worker-runs';
 import { loadCatalogueCase, type LoadCaseOptions, type LoadedCase } from './case-loader';
 import { catalogueCaseId, REFERENCE_LABELS, type CatalogueCase, type CatalogueDataset } from './datasets';
 import { buildCaseSlices, encodeRle, predictionTile, type CaseSlices, type PredictionTile } from './mask-grid';
@@ -156,9 +157,11 @@ export async function runCatalogueBatch(opts: CatalogueBatchOptions): Promise<Ca
     rejectRun(cancelled());
   };
   signal?.addEventListener('abort', onAbort);
-  const api = {
-    run: (inputs: Parameters<InferenceApi['run']>[0], p: Parameters<InferenceApi['run']>[1]) => Promise.race([worker.api.run(inputs, p), stopped]),
-  } as InferenceApi;
+  // Each model keeps its session from case to case (#162): two at most, the worker's limit.
+  const api = reusingRuns(
+    { run: (inputs: Parameters<InferenceApi['run']>[0], p: Parameters<InferenceApi['run']>[1]) => Promise.race([worker.api.run(inputs, p), stopped]) },
+    Math.min(opts.models.length, 2)
+  );
 
   const loadCase = opts.loadCase ?? loadCatalogueCase;
   const loadFailed = new Map<string, { name: string; error: string }>();
