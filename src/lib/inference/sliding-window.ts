@@ -105,6 +105,12 @@ export interface SlidingWindowResult {
   mask: Bytes;
   dims: [number, number, number];
   numClasses: number;
+  /**
+   * Voxels where the blended output of at least one class is not a number
+   * (NaN or infinite: the model returned one there, or its values overflowed).
+   * Their label is not reliable; the inference worker refuses the mask (#172).
+   */
+  nonFiniteVoxels: number;
 }
 
 /**
@@ -646,6 +652,10 @@ async function argmaxTiles(
   // Argmax per voxel, slab by slab as the window finishes them. Argmax over
   // (sum/weight) == argmax over sum because the divisor is the same for every
   // class. Voxels with zero weight stay 0.
+  // A NaN or infinite output stays NaN or infinite in the blended sum, so the
+  // sums are checked here, once per voxel and class, and the blending itself is
+  // untouched (the same float32 additions as before, so the same mask).
+  let nonFiniteVoxels = 0;
   const numClasses = await blendTiles(predict, volume, dims, opts, MAX_CLASSES, ({ zFrom, zTo, sums, weights, winVox, numClasses: C }) => {
     const end = (zTo - zFrom) * slabXY;
     const out = zFrom * slabXY;
@@ -653,18 +663,59 @@ async function argmaxTiles(
       if (weights[idx] === 0) continue;
       let best = 0;
       let bestVal = -Infinity;
+      let finite = true;
       for (let c = 0; c < C; c++) {
         const v = sums[c * winVox + idx]!;
+        // v - v is 0 for every finite v and NaN for NaN and for +-Infinity.
+        if (v - v !== 0) finite = false;
         if (v > bestVal) {
           bestVal = v;
           best = c;
         }
       }
+      if (!finite) nonFiniteVoxels++;
       mask[out + idx] = best;
     }
   });
 
-  return { mask, dims, numClasses };
+  return { mask, dims, numClasses, nonFiniteVoxels };
+}
+
+/**
+ * The label of each voxel from a whole-volume model's output `[C, Z, Y, X]`
+ * (x fastest): the class with the largest value. Refuses a model with more
+ * classes than a one-byte mask holds, before any label is written (#179), with
+ * the sliding window's sentence. Counts the voxels where a class value is not a
+ * number, as {@link SlidingWindowResult.nonFiniteVoxels} (#172).
+ */
+export function wholeVolumeArgmax(
+  data: ArrayLike<number>,
+  C: number,
+  dims: [number, number, number]
+): { mask: Bytes; numClasses: number; nonFiniteVoxels: number } {
+  if (C > MAX_CLASSES) {
+    throw new Error(`The model returns ${C} classes; a mask holds at most ${MAX_CLASSES} (labels 0 to ${MAX_CLASSES - 1}).`);
+  }
+  const [X, Y, Z] = dims;
+  const n = X * Y * Z;
+  const mask = new Uint8Array(new ArrayBuffer(n)) as Bytes;
+  let nonFiniteVoxels = 0;
+  for (let idx = 0; idx < n; idx++) {
+    let best = 0;
+    let bestVal = -Infinity;
+    let finite = true;
+    for (let c = 0; c < C; c++) {
+      const v = data[c * n + idx]!;
+      if (v - v !== 0) finite = false;
+      if (v > bestVal) {
+        bestVal = v;
+        best = c;
+      }
+    }
+    if (!finite) nonFiniteVoxels++;
+    mask[idx] = best;
+  }
+  return { mask, numClasses: C, nonFiniteVoxels };
 }
 
 /**

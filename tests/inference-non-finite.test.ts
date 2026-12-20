@@ -1,0 +1,237 @@
+/**
+ * Values that are not numbers (#172) and whole-volume models with more than 256
+ * classes (#179).
+ *
+ * #172: a NaN or infinite value in a model's output used to poison the blended
+ * sum of its voxel, and the argmax then picked class 0 (background) with no
+ * message; a NaN in the image ended the same way. Now the blend counts those
+ * voxels, and the inference worker, which every radiology run goes through
+ * (Review's single run, the Batch tool, Evaluate's Run on images, pre-labelling),
+ * stops the run with a plain sentence: before the model runs for the image,
+ * after it for the output.
+ *
+ * #179: a whole-volume model that returns more than 256 classes had its labels
+ * wrapped into one byte (class 256 stored as 0). It is refused now, with the
+ * sliding window's sentence, before any label is written.
+ *
+ * The volumes are MADE UP and tiny on purpose (pure arithmetic: which voxel a
+ * tile covers, which class wins), so every expected count can be checked by hand.
+ */
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ort as Ort } from '../src/lib/inference/ort-runtime';
+import type { InferenceApi, InferenceInputs } from '../src/workers/inference.worker';
+import type { ModelManifest } from '../src/types';
+import { slidingWindowInference, wholeVolumeArgmax } from '../src/lib/inference/sliding-window';
+import { countNonFinite, nonFiniteImageMessage, nonFiniteOutputMessage } from '../src/lib/inference/non-finite';
+
+type Feeds = Record<string, { data: Float32Array; dims: readonly number[] }>;
+type Output = { data: Float32Array; dims: number[] };
+
+/**
+ * A model that answers class 0 = 1 - x and class 1 = x per voxel, and on the
+ * tiles listed in `poison` puts `bad` in class 1 at the patch's first position
+ * (or at the position `at` gives for that tile).
+ */
+function model(poison: number[], bad: number, at: Record<number, number> = {}): Ort.InferenceSession & { calls: number } {
+  const s = {
+    calls: 0,
+    inputNames: ['voxels'],
+    outputNames: ['seg'],
+    async run(feeds: Feeds): Promise<Record<string, Output>> {
+      const { data, dims } = feeds.voxels!;
+      const n = data.length;
+      const out = new Float32Array(2 * n);
+      for (let i = 0; i < n; i++) {
+        out[i] = 1 - data[i]!;
+        out[n + i] = data[i]!;
+      }
+      if (poison.includes(s.calls)) out[n + (at[s.calls] ?? 0)] = bad;
+      s.calls++;
+      return { seg: { data: out, dims: [1, 2, dims[2]!, dims[3]!, dims[4]!] } };
+    },
+  };
+  return s as unknown as Ort.InferenceSession & { calls: number };
+}
+
+// Three slices, a two-slice patch, half overlap: tile 0 covers z = 0, 1 and tile 1 z = 1, 2.
+const volume = Float32Array.from([0.9, 0.8, 0.2]);
+const dims: [number, number, number] = [1, 1, 3];
+const opts = { patch: [1, 1, 2] as [number, number, number], overlap: 0.5, blend: 'constant' as const };
+
+describe('the sliding window counts voxels whose output is not a number (#172)', () => {
+  it('a finite model: no voxel counted, and the same mask', async () => {
+    const r = await slidingWindowInference(model([], 0), volume, dims, opts);
+    expect(r.nonFiniteVoxels).toBe(0);
+    expect([...r.mask]).toEqual([1, 1, 0]);
+  });
+
+  it.each([NaN, Infinity, -Infinity])('%s in one tile of two: the voxel is counted', async (bad) => {
+    // Tile 1's first position is z = 1, which tile 0 also covers (and calls foreground).
+    const r = await slidingWindowInference(model([1], bad), volume, dims, opts);
+    expect(r.nonFiniteVoxels).toBe(1);
+    // The other voxels keep their labels.
+    expect(r.mask[0]).toBe(1);
+    expect(r.mask[2]).toBe(0);
+  });
+
+  it.each([NaN, Infinity, -Infinity])('%s in every tile: every poisoned voxel is counted', async (bad) => {
+    // Tile 0 poisons z = 0, tile 1 poisons z = 1.
+    const r = await slidingWindowInference(model([0, 1], bad), volume, dims, opts);
+    expect(r.nonFiniteVoxels).toBe(2);
+  });
+
+  it('finite values too large for float32 that overflow the sum are counted too', async () => {
+    // z = 1 is tile 0's second position and tile 1's first: it gets 3e38 twice, Infinity in float32.
+    const r = await slidingWindowInference(model([0, 1], 3e38, { 0: 1 }), volume, dims, opts);
+    expect(r.nonFiniteVoxels).toBe(1);
+  });
+});
+
+describe('whole-volume argmax', () => {
+  it('labels each voxel with its largest class and counts non-finite voxels', () => {
+    // 2 classes, 3 voxels: class 1 wins at voxel 0, class 0 at voxel 2, voxel 1 has a NaN.
+    const out = wholeVolumeArgmax(Float32Array.from([0, 1, 1, 1, NaN, 0]), 2, [3, 1, 1]);
+    expect([...out.mask]).toEqual([1, 0, 0]);
+    expect(out.nonFiniteVoxels).toBe(1);
+  });
+
+  it('refuses 261 classes with the sliding window sentence (#179)', () => {
+    expect(() => wholeVolumeArgmax(new Float32Array(261), 261, [1, 1, 1])).toThrow(
+      'The model returns 261 classes; a mask holds at most 256 (labels 0 to 255).'
+    );
+  });
+
+  it('takes 256 classes (labels 0 to 255)', () => {
+    const data = new Float32Array(256);
+    data[255] = 1;
+    expect([...wholeVolumeArgmax(data, 256, [1, 1, 1]).mask]).toEqual([255]);
+  });
+});
+
+describe('countNonFinite and the sentences', () => {
+  it('counts NaN, +Infinity and -Infinity', () => {
+    expect(countNonFinite(Float32Array.from([0, NaN, 1, Infinity, -Infinity, -0, 3e38]))).toBe(3);
+  });
+  it('reads plainly', () => {
+    expect(nonFiniteImageMessage(1)).toBe('The image has values that are not numbers (NaN or infinite) in 1 voxel, so the model did not run. Check the image file.');
+    expect(nonFiniteOutputMessage(12345)).toBe(
+      'The model returned values that are not numbers (NaN or infinite) for 12,345 voxels, so no mask was made: it would not be reliable there.'
+    );
+  });
+});
+
+// ---- The inference worker, with a stand-in session ----
+
+const state: { output: (n: number, dims: readonly number[]) => Output; created: number } = {
+  output: () => ({ data: new Float32Array(), dims: [] }),
+  created: 0,
+};
+const exposed: { api: InferenceApi | null } = { api: null };
+
+vi.mock('comlink', () => ({
+  expose: (api: InferenceApi) => {
+    exposed.api = api;
+  },
+  proxy: <T>(x: T) => x,
+}));
+vi.mock('../src/lib/inference/ort-runtime', () => ({
+  ort: {
+    Tensor: class {
+      constructor(
+        public type: string,
+        public data: Float32Array,
+        public dims: number[]
+      ) {}
+    },
+  },
+}));
+vi.mock('../src/lib/inference/ort', () => ({
+  createSession: async () => {
+    state.created++;
+    return {
+      provider: 'wasm',
+      attempted: ['wasm'],
+      session: {
+        inputNames: ['voxels'],
+        outputNames: ['seg'],
+        async run(feeds: Feeds) {
+          const { data, dims } = feeds.voxels!;
+          return { seg: state.output(data.length, dims) };
+        },
+      },
+    };
+  },
+}));
+
+const manifest = (inference: ModelManifest['inference']): ModelManifest =>
+  ({
+    name: 'Test',
+    version: '1',
+    license: 'CC0-1.0',
+    modality: 'Other',
+    spacing: [1, 1, 1],
+    orientation: 'native',
+    normalization: { type: 'none' },
+    inference,
+    output: { type: 'segmentation', labels: { 0: 'background', 1: 'bright' } },
+  }) as ModelManifest;
+
+const run = (voxels: Float32Array, inference: ModelManifest['inference']) =>
+  exposed.api!.run(
+    {
+      voxels,
+      dims: [1, 1, voxels.length] as [number, number, number],
+      spacing: [1, 1, 1],
+      origin: [0, 0, 0],
+      modelBytes: new Uint8Array(4) as InferenceInputs['modelBytes'],
+      manifest: manifest(inference),
+    },
+    () => {}
+  );
+
+/** C classes on the patch's grid; class `win` is 1 everywhere, the rest 0, and `bad` at class 1, voxel 0 when given. */
+const classes = (C: number, win: number, bad?: number) => (n: number, d: readonly number[]) => {
+  const data = new Float32Array(C * n);
+  data.fill(1, win * n, (win + 1) * n);
+  if (bad !== undefined) data[n] = bad;
+  return { data, dims: [1, C, d[2]!, d[3]!, d[4]!] };
+};
+
+describe('the inference worker', () => {
+  beforeAll(async () => {
+    await import('../src/workers/inference.worker');
+  });
+  beforeEach(() => {
+    state.created = 0;
+  });
+
+  const whole = { type: 'whole' } as ModelManifest['inference'];
+  const window = { type: 'sliding_window', patch: [1, 1, 2], overlap: 0.5 } as ModelManifest['inference'];
+
+  it('refuses a whole-volume model with 261 classes before any mask is written (#179)', async () => {
+    state.output = classes(261, 257);
+    await expect(run(Float32Array.from([0.1, 0.2, 0.3]), whole)).rejects.toThrow(
+      'The model returns 261 classes; a mask holds at most 256 (labels 0 to 255).'
+    );
+  });
+
+  it('runs a whole-volume model with 2 classes as before', async () => {
+    state.output = classes(2, 1);
+    const r = await run(Float32Array.from([0.1, 0.2, 0.3]), whole);
+    expect([...r.mask]).toEqual([1, 1, 1]);
+  });
+
+  it.each([NaN, Infinity, -Infinity])('stops before the model runs when the image has %s', async (bad) => {
+    state.output = classes(2, 1);
+    await expect(run(Float32Array.from([0.1, bad, 0.3]), window)).rejects.toThrow(nonFiniteImageMessage(1));
+    expect(state.created).toBe(0);
+  });
+
+  it.each([
+    ['whole volume', whole],
+    ['sliding window', window],
+  ] as const)('stops with a plain sentence when a %s model returns NaN', async (_name, inference) => {
+    state.output = classes(2, 1, NaN);
+    await expect(run(Float32Array.from([0.1, 0.2, 0.3]), inference)).rejects.toThrow(/^The model returned values that are not numbers \(NaN or infinite\) for \d+ voxels?, so no mask was made/);
+  });
+});

@@ -1,0 +1,31 @@
+/**
+ * Values that are not numbers (NaN, +Infinity, -Infinity) in a model's input
+ * or output (#172). Either one used to end as background, with no message: a
+ * NaN in the image poisons the model's output around it, and a NaN in the
+ * output poisons the blended sum, whose argmax then picks class 0. The
+ * inference worker stops the run instead, in every path that runs a model
+ * (single run, batch, Evaluate, pre-labelling), with one of these sentences.
+ */
+
+/** How many values are NaN or infinite. */
+export function countNonFinite(values: ArrayLike<number>): number {
+  let n = 0;
+  for (let i = 0; i < values.length; i++) {
+    const v = values[i]!;
+    // v - v is 0 for every finite v and NaN for NaN and for +-Infinity.
+    if (v - v !== 0) n++;
+  }
+  return n;
+}
+
+const voxels = (n: number) => `${n.toLocaleString('en-US')} ${n === 1 ? 'voxel' : 'voxels'}`;
+
+/** The image has values that are not numbers: said before the model runs. */
+export function nonFiniteImageMessage(n: number): string {
+  return `The image has values that are not numbers (NaN or infinite) in ${voxels(n)}, so the model did not run. Check the image file.`;
+}
+
+/** The model returned values that are not numbers: no mask is made. */
+export function nonFiniteOutputMessage(n: number): string {
+  return `The model returned values that are not numbers (NaN or infinite) for ${voxels(n)}, so no mask was made: it would not be reliable there.`;
+}
