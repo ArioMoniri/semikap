@@ -69,6 +69,7 @@ import {
   type VoxelAxis,
 } from './planes';
 import { geometryFromImagePlanes, sliceSpacingWarning, type ImagePlane, type Vec3, type VolumeGeometry } from './geometry';
+import { resetToolsAfterMpr } from './mpr-tools';
 import { applySegmentOrigins, lo, SegmentProvenance, type SegmentAlgorithm, type SegmentOrigin } from './seg-provenance';
 import { applySchemaToSegDataset, type SegmentLabelRef } from '../labels/dicom';
 import type { LabelList } from '../labels/lists';
@@ -196,6 +197,8 @@ export interface OhifWindowLike {
             getImageIds?(): string[];
             setImageIdIndex?(index: number): unknown;
             getCamera?(): { viewPlaneNormal?: number[]; focalPoint?: number[] };
+            setCamera?(camera: object): void;
+            render?(): void;
             /** The on-screen canvas cornerstone draws into. */
             canvas?: { width: number; height: number; getContext(type: '2d'): { getImageData(x: number, y: number, w: number, h: number): { data: ArrayLike<number> } } | null };
             /** The image the viewport has loaded for its current slice. */
@@ -713,6 +716,21 @@ function fittedCoverage(image: CsImage, canvas: { width: number; height: number 
 }
 
 /* --------------------------------- Bridge -------------------------------- */
+
+/**
+ * The orientation marker overlay of the viewport whose element is `el`: the
+ * closest ancestor that has one, while no other viewport is inside (as
+ * ohif/tamias-boot.js finds it).
+ */
+function markerBox(el: HTMLElement): Element | null {
+  let node: HTMLElement | null = el;
+  for (let i = 0; node && i < 8; i++, node = node.parentElement) {
+    if (node !== el && node.querySelectorAll('[data-viewport-uid]').length > 1) return null;
+    const box = node.querySelector('.ViewportOrientationMarkers');
+    if (box) return box;
+  }
+  return null;
+}
 
 export class OhifBridge {
   private manifestCounter = 0;
@@ -2206,6 +2224,58 @@ export class OhifBridge {
     return segmentationId;
   }
 
+  private markersWatched = new WeakSet<object>();
+  /**
+   * Orientation letters on a volume (MPR) viewport as soon as it is drawn
+   * (#175). OHIF 3.13 draws a viewport's letters after a camera change that
+   * its marker overlay hears; an MPR pane gets none once the overlay is
+   * mounted, so the letters stayed away until the reader scrolled or zoomed
+   * (ohif/tamias-boot.js looked again only 300 ms later). Once a viewport is
+   * mounted with its data, frame by frame for up to two seconds: as soon as
+   * the pane's marker overlay is there without letters, the camera is set
+   * to itself (the picture does not move), again every few frames until the
+   * letters show. On every mount (a second MPR mounts its panes again), one
+   * look at a time per viewport. Stack viewports get their camera event as
+   * they open. Followed per viewer document: keyed on its services, which a
+   * reload of the frame replaces while the frame's window stays.
+   */
+  private showMarkersOnMount(w: OhifWindowLike): void {
+    const cvs = w.services?.cornerstoneViewportService;
+    const event = cvs?.EVENTS?.VIEWPORT_DATA_CHANGED;
+    if (!cvs?.subscribe || !event || this.markersWatched.has(cvs)) return;
+    this.markersWatched.add(cvs);
+    /** The look under way for each viewport: a newer mount replaces it. */
+    const looking = new Map<string, object>();
+    const frame = (f: () => void) => (w.requestAnimationFrame ? w.requestAnimationFrame(f) : setTimeout(f, 16));
+    cvs.subscribe(event, (payload) => {
+      const p = (payload ?? {}) as { viewportId?: unknown; viewportData?: { data?: unknown } };
+      if (typeof p.viewportId !== 'string') return;
+      const viewportId = p.viewportId;
+      const token = {};
+      looking.set(viewportId, token);
+      let frames = 0;
+      let wait = 0;
+      const look = () => {
+        if (looking.get(viewportId) !== token) return;
+        try {
+          const vp = cvs.getCornerstoneViewport(viewportId);
+          if (vp?.type === 'stack') return;
+          const box = vp?.element?.isConnected ? markerBox(vp.element) : null;
+          if (box?.querySelector('.orientation-marker')) return; // letters shown
+          if (vp?.getCamera && vp.setCamera && box && wait-- <= 0) {
+            vp.setCamera(vp.getCamera());
+            vp.render?.();
+            wait = 10;
+          }
+        } catch {
+          return; // the viewport went away in the meantime
+        }
+        if (++frames < 120) frame(look);
+      };
+      frame(look);
+    });
+  }
+
   /** The measurements as the leave-the-page check reads them (lib/state/unsaved-work.ts). */
   marksForWork(): MarkForWork[] {
     const m = this.getWindow()?.services?.measurementService;
@@ -3255,6 +3325,8 @@ export class OhifBridge {
     const w = this.getWindow();
     const s = w?.services;
     if (!w || !s) return () => undefined;
+    this.showMarkersOnMount(w);
+    resetToolsAfterMpr(w);
     // Edits made in the viewer itself (its brush) are followed from the start, not only after a bridge write (#152).
     this.trackEdits();
     const subs: Array<{ unsubscribe(): void }> = [];

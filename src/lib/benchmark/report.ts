@@ -290,7 +290,7 @@ function monitoringHtml(m: MonitoringReport): string {
     out.push(
       `<p class="meta">Baseline ${w.baseline} exams${w.baselineEnd ? ` (to ${escapeHtml(w.baselineEnd.slice(0, 10))})` : ''}; ` +
         `monitoring ${w.monitoring} exams${w.monitoringStart ? ` (from ${escapeHtml(w.monitoringStart.slice(0, 10))})` : ''}. ` +
-        `Parameters: alpha ${pr.alpha}, PSI alarm ${pr.psiAlarm}, CUSUM h ${pr.cusumH}, shift ratio ${pr.shiftRatio}, ` +
+        `Parameters: alpha ${pr.alpha}, mix-shift limit (PSI) ${pr.psiAlarm}, running-total limit (CUSUM h) ${pr.cusumH}, shift ratio ${pr.shiftRatio}, ` +
         `Page-Hinkley lambda ${pr.phLambdaSigmas} SD.</p>`,
       '<table>',
       thead(['Severity', 'Layer', 'Method', 'Field / stratum', 'Date', 'Finding']),

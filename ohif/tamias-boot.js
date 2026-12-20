@@ -38,6 +38,10 @@
  *    under load all of a new viewport's camera events can come before its
  *    marker overlay listens. Looks again on a schedule for two minutes, until
  *    the letters show.
+ * 8. Says, once per series, that the window keys 1 to 5 are for CT when the
+ *    series on screen has no window presets (an MR).
+ * 9. Names the toolbar buttons OHIF leaves without one (split-button arrows,
+ *    Undo, Redo, the settings menu).
  */
 (function () {
   // 6. This script ran; viewer files that fail to load.
@@ -236,6 +240,76 @@
       },
       true
     );
+  }
+
+  // 8. The window keys on a series with no presets (#157, F-28): keys 1 to 5
+  //    set the CT windows (ohif/app-config.js); on an MR they did nothing and
+  //    said nothing. Now the viewer says why, once per series.
+  var presetHintShown = {};
+  if (typeof window.addEventListener === 'function') window.addEventListener(
+    'keydown',
+    function (e) {
+      try {
+        if (e.ctrlKey || e.metaKey || e.altKey || !/^[1-5]$/.test(e.key)) return;
+        var t = e.target;
+        if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || ''))) return;
+        var s = window.services;
+        if (!s || !s.viewportGridService || !s.cornerstoneViewportService || !s.uiNotificationService) return;
+        var vp = s.cornerstoneViewportService.getCornerstoneViewport(s.viewportGridService.getActiveViewportId());
+        var data = vp && typeof vp.getImageData === 'function' ? vp.getImageData() : null;
+        var modality = data && data.metadata && data.metadata.Modality;
+        if (!modality) return;
+        var presets = s.customizationService && s.customizationService.getCustomization('cornerstone.windowLevelPresets');
+        if (presets && presets[modality]) return;
+        var key = viewportKey(vp) || modality;
+        if (presetHintShown[key]) return;
+        presetHintShown[key] = true;
+        s.uiNotificationService.show({
+          title: 'Window presets',
+          message: 'Keys 1 to 5 set CT windows. On this ' + modality + ' series, use the Window/Level tool to change the window.',
+          type: 'info',
+        });
+      } catch (err) {
+        /* never let this break the viewer's own keys */
+      }
+    },
+    true
+  );
+
+  // 9. Names for the toolbar buttons OHIF leaves unnamed (#158): a split
+  //    button's arrow, Undo, Redo and the settings menu. A screen reader
+  //    read them as "button".
+  var SPLIT_NAMES = { MeasurementTools: 'More measurement tools', MoreTools: 'More tools' };
+  var OWN_NAMES = { 'undo-btn': 'Undo', 'redo-btn': 'Redo' };
+  function nameToolbarButtons() {
+    var bar = document.querySelector('[data-cy="return-to-work-list"]');
+    bar = bar && bar.closest('.relative');
+    if (!bar) return;
+    var buttons = bar.querySelectorAll('button');
+    for (var i = 0; i < buttons.length; i++) {
+      var b = buttons[i];
+      if (b.getAttribute('aria-label') || b.title || (b.textContent || '').trim()) continue;
+      var name = OWN_NAMES[b.getAttribute('data-cy')];
+      var split = b.closest('[data-cy$="-split-button-secondary"]');
+      if (!name && split) name = SPLIT_NAMES[split.getAttribute('data-cy').replace(/-split-button-secondary$/, '')] || 'More tools';
+      if (!name && b.closest('.absolute.right-0')) name = 'Viewer settings';
+      if (name) b.setAttribute('aria-label', name);
+    }
+  }
+  if (typeof MutationObserver === 'function' && typeof document !== 'undefined' && document.documentElement) {
+    var naming = false;
+    new MutationObserver(function () {
+      if (naming) return;
+      naming = true;
+      setTimeout(function () {
+        naming = false;
+        try {
+          nameToolbarButtons();
+        } catch (err) {
+          /* never let this break the viewer */
+        }
+      }, 100);
+    }).observe(document.documentElement, { childList: true, subtree: true });
   }
 
   var originalFetch = window.fetch;
