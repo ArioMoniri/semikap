@@ -27,7 +27,6 @@ import { SHIPPED_EXAMPLE } from '../../lib/fs/shipped-example';
 import type { OpenSource } from '../../lib/ui/open-source';
 import { useOpenSource } from './useOpenSource';
 import { cn } from '../../lib/ui/cn';
-import { savesData } from '../../lib/offline/data-saver';
 import { leaveReview } from '../../lib/inference/worker-runs';
 import { LeftPanel } from './LeftPanel';
 import { RadiologyInspector } from './Inspector';
@@ -120,7 +119,6 @@ export const RadiologyWorkspace = memo(function RadiologyWorkspace({
   onResultReady(): void;
 }) {
   const result = useAppStore((s) => s.result);
-  useOpenCodeWarm();
   const pushError = useAppStore((s) => s.pushError);
   // Leaving Review ends its model worker, and the memory it holds (#162); the next run starts another.
   useEffect(() => {
@@ -452,21 +450,3 @@ function OpenStudyPicker({ onPicked }: Pick<ComponentProps<typeof LocalFilePicke
   return <LocalFilePicker onPicked={onPicked} current={volume} />;
 }
 
-/**
- * Load the code that opens local files (and its DICOM reader) while the
- * page is idle, not when the first file is dropped: loading and running it
- * then was the drop's own long task on a slow machine (#240). Not with Data
- * Saver on: then it loads on first use, as before.
- */
-function useOpenCodeWarm(): void {
-  useEffect(() => {
-    if (savesData()) return;
-    const warm = () => void import('../../lib/ohif/local-study').catch(() => undefined);
-    if (typeof window.requestIdleCallback === 'function') {
-      const idle = window.requestIdleCallback(warm, { timeout: 5000 });
-      return () => window.cancelIdleCallback(idle);
-    }
-    const timer = window.setTimeout(warm, 1000);
-    return () => window.clearTimeout(timer);
-  }, []);
-}
