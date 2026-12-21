@@ -8,7 +8,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
-- The check that the viewer drew the image no longer makes the page wait for the graphics to finish: the browser makes the small copy it reads in the background. (#240).
+- SAM resizes the slice and the mask on pixel centres, as SAM 2.1 itself does. The image the model saw
+  was shifted by part of a pixel against your prompts, so masks spilled past thin vessels (#236).
+- The check that the viewer drew the image no longer makes the page wait for the graphics to finish: the browser makes the small copy it reads in the background (#240).
 
 ## [0.20.0] — Restore your work, SAM with a live preview, a new logo and installer
 

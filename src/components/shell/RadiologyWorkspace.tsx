@@ -449,4 +449,3 @@ function OpenStudyPicker({ onPicked }: Pick<ComponentProps<typeof LocalFilePicke
   const volume = useAppStoreLater(selectVolume);
   return <LocalFilePicker onPicked={onPicked} current={volume} />;
 }
-

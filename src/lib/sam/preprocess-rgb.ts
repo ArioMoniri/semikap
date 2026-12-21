@@ -4,7 +4,8 @@
 // stain colours ARE the signal), so the radiology preprocessor's
 // auto-window step would corrupt them. This RGB variant only does:
 //
-//   1. Bilinear resize from (srcW, srcH) → (1024, 1024).
+//   1. Bilinear resize from (srcW, srcH) → (1024, 1024), on pixel centres
+//      like SAM 2.1's own transforms (resample.ts, #236).
 //   2. Per-channel ImageNet normalise:
 //         (x/255 - mean) / std
 //      with mean = [0.485, 0.456, 0.406], std = [0.229, 0.224, 0.225].
@@ -12,6 +13,8 @@
 //
 // Input is a flat RGBA Uint8ClampedArray (4 bytes per pixel) — that's
 // what `TileLoader.readRegion` returns. The alpha channel is dropped.
+
+import { bilinearTaps } from './resample';
 
 const SAM_INPUT_HW = 1024;
 const IMAGENET_MEAN = [0.485, 0.456, 0.406] as const;
@@ -49,8 +52,8 @@ export function preprocessRgbPatchForSam(
   const T = targetHW;
   const out = new Float32Array(3 * T * T);
   const channelStride = T * T;
-  const sx = srcW / T;
-  const sy = srcH / T;
+  const xs = bilinearTaps(srcW, T);
+  const ys = bilinearTaps(srcH, T);
   const meanR = IMAGENET_MEAN[0]!;
   const meanG = IMAGENET_MEAN[1]!;
   const meanB = IMAGENET_MEAN[2]!;
@@ -59,15 +62,13 @@ export function preprocessRgbPatchForSam(
   const stdB = IMAGENET_STD[2]!;
 
   for (let y = 0; y < T; y++) {
-    const fy = y * sy;
-    const y0 = Math.floor(fy);
-    const y1 = Math.min(y0 + 1, srcH - 1);
-    const ty = fy - y0;
+    const y0 = ys.i0[y]!;
+    const y1 = ys.i1[y]!;
+    const ty = ys.t[y]!;
     for (let x = 0; x < T; x++) {
-      const fx = x * sx;
-      const x0 = Math.floor(fx);
-      const x1 = Math.min(x0 + 1, srcW - 1);
-      const tx = fx - x0;
+      const x0 = xs.i0[x]!;
+      const x1 = xs.i1[x]!;
+      const tx = xs.t[x]!;
 
       // 4 RGBA samples for each of the 4 surrounding source pixels.
       const i00 = (y0 * srcW + x0) * 4;
