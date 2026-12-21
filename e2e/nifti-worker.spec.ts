@@ -185,7 +185,11 @@ test('CT_AVM opens without long tasks on the page, the same way round, with the 
       categories: ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'v8', 'disabled-by-default-v8.cpu_profiler', 'blink.user_timing'],
     });
   }
-  const t0 = await page.evaluate(() => performance.now());
+  // In a trace, the user-timing mark 'e2e-t0' is t0.
+  const t0 = await page.evaluate((trace) => {
+    if (trace) performance.mark('e2e-t0');
+    return performance.now();
+  }, !!process.env.E2E_TRACE_OUT);
   await dropDataTransfer(page.getByTestId('image-dropzone'), dataTransfer);
   await expect(study).toContainText('CT_AVM.nii.gz', { timeout: 120_000 });
   const tStudy = await page.evaluate(() => performance.now());

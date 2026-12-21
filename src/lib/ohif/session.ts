@@ -21,6 +21,7 @@ import { preflightIdcSeries } from '../idc/dicomweb';
 import type { ScalarVolume } from './volume-readers';
 import type { ConvertModality } from './nifti-to-dicom';
 import { ORIENTATION_UNKNOWN_WARNING } from './orientation-note';
+import { nextTask } from './next-task';
 import type { RestoreTarget } from '../state/saved-work';
 
 interface OpenStudyInfo {
@@ -420,9 +421,8 @@ export async function openIdcSeries(
   }
 }
 
-function setVolumeFrom(ds: OhifDisplaySet, meta: VolumeRecord['meta']): void {
+function setVolumeFrom(ds: OhifDisplaySet, meta: VolumeRecord['meta'], spacingWarning: string | null): void {
   if (!current) return;
-  const spacingWarning = ohifBridge.spacingWarningOf(ds);
   const orientationUnknown = sourceVolumes[ds.SeriesInstanceUID]?.orientationUnknown;
   useAppStore.getState().setVolume({
     ...current,
@@ -436,6 +436,9 @@ function setVolumeFrom(ds: OhifDisplaySet, meta: VolumeRecord['meta']): void {
     ...(orientationUnknown ? { orientationWarning: ORIENTATION_UNKNOWN_WARNING } : {}),
   });
 }
+
+/** Counts the syncs that reached the store update: only the latest one sets it. */
+let syncSeq = 0;
 
 /**
  * Point the store's `volume` at the series in OHIF's active viewport.
@@ -459,7 +462,15 @@ export async function syncActiveSeries(force = false): Promise<void> {
   const meta = volumeMetaFromGeometry(geometry);
   const mod = MODALITIES.find((m) => m === ds.Modality);
   if (mod) meta.modality = mod;
-  setVolumeFrom(ds, meta);
+  const spacingWarning = ohifBridge.spacingWarningOf(ds);
+  // Reading every slice's geometry and then setting the store (whose
+  // listeners save, and whose render names the study) took one long task
+  // between them (#240): the store is set in a task of its own. A sync
+  // started meanwhile is the newer one and sets it instead.
+  const sync = ++syncSeq;
+  await nextTask();
+  if (sync !== syncSeq) return;
+  setVolumeFrom(ds, meta, spacingWarning);
 }
 
 /** Open the current study again from what is still in memory. */
