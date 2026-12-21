@@ -295,6 +295,7 @@ export interface OhifWindowLike {
     visibilityState?: string;
     readyState?: string;
     querySelectorAll?(selector: string): ArrayLike<{ src?: string }>;
+    addEventListener?(type: string, listener: (e: Event) => void, capture?: boolean): void;
   };
   focus?(): void;
   console?: { error(...args: unknown[]): void };
@@ -3132,8 +3133,9 @@ export class OhifBridge {
       e.preventDefault();
       this.keepPersonPainting(vp);
     };
-    w.addEventListener?.('mousedown', hold, true);
-    w.addEventListener?.('touchstart', hold, true);
+    // On the document, caught on the way down (capture): before the viewport's own listeners.
+    w.document?.addEventListener?.('mousedown', hold, true);
+    w.document?.addEventListener?.('touchstart', hold, true);
   }
 
   private brushGuarded = new WeakSet<object>();
