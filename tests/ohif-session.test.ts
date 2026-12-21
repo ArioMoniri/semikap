@@ -127,6 +127,7 @@ const { useAppStore } = await import('../src/lib/state/store');
 const session = await import('../src/lib/ohif/session');
 const { segDatasetToPart10 } = await import('../src/lib/ohif/dicom-seg');
 const { NotDrawnError, markLostStudy } = await import('../src/lib/ohif/bridge');
+const { useAsk } = await import('../src/lib/ui/ask');
 
 const file = { name: 'ct.nii', bytes: new Uint8Array(8) } as never;
 
@@ -538,5 +539,84 @@ describe('OHIF session recovery', () => {
     await expect(session.openIdcSeries('ST', 'CT1', 'CT')).rejects.toMatchObject({ kind: 'refused' });
     expect(fake.state.idcOpens).toHaveLength(1); // the viewer was not asked to wait for it
     preflight.error = null;
+  });
+});
+
+/**
+ * #234: closing a study with segmentations asks in the app (lib/ui/ask.ts),
+ * not with window.confirm (the macOS desktop app answers that with Cancel
+ * without showing it). Nothing closes before the answer; Cancel changes nothing.
+ */
+describe('closing a study with segmentations asks in the app (#234)', () => {
+  const two = [{ id: 'a' }, { id: 'b' }] as never;
+  /** Wait until the question is on screen. */
+  const asked = async () => {
+    await vi.waitFor(() => expect(useAsk.getState().question).not.toBeNull());
+    return useAsk.getState().question!;
+  };
+
+  beforeEach(async () => {
+    useAsk.setState({ question: null, answer: null });
+    fake.state.opens = 0;
+    fake.state.failOpen = false;
+    fake.state.openError = null;
+    session.closeStudy();
+    await session.openLocalFiles([file]);
+    useAppStore.getState().setSegmentations(two);
+  });
+
+  it('asks plainly, the action button says Close study', async () => {
+    const answer = session.confirmCloseStudy('Opening another study');
+    const q = await asked();
+    expect(q.id).toBe('close-study');
+    expect(q.title).toBe('Close the open study?');
+    expect(q.description).toBe('The open study has 2 segmentations. Opening another study closes them; export what you need first.');
+    expect(q.confirmLabel).toBe('Close study');
+    useAsk.getState().answer!(true);
+    await expect(answer).resolves.toBe(true);
+    expect(useAsk.getState().question).toBeNull();
+  });
+
+  it('does not ask when there is nothing to lose', async () => {
+    useAppStore.getState().setSegmentations([]);
+    await expect(session.confirmCloseStudy('Signing out')).resolves.toBe(true);
+    expect(useAsk.getState().question).toBeNull();
+  });
+
+  it('opening another study waits for the answer; Cancel keeps the open study and its segmentations', async () => {
+    const before = useAppStore.getState().volume;
+    const opening = session.openLocalStudy([file]);
+    await asked();
+    // Nothing is opened, closed or reset while the question is open.
+    expect(fake.state.opens).toBe(1);
+    expect(useAppStore.getState().volume).toBe(before);
+    useAsk.getState().answer!(false);
+    await expect(opening).resolves.toEqual({ opened: false, warnings: [] });
+    expect(fake.state.opens).toBe(1);
+    expect(useAppStore.getState().volume).toBe(before);
+    expect(useAppStore.getState().segmentations).toHaveLength(2);
+  });
+
+  it('Close study opens the new study', async () => {
+    const opening = session.openLocalStudy([file]);
+    await asked();
+    expect(fake.state.opens).toBe(1);
+    useAsk.getState().answer!(true);
+    await expect(opening).resolves.toMatchObject({ opened: true });
+    expect(fake.state.opens).toBe(2);
+  });
+
+  it('converting the study as another modality asks too; Cancel keeps it as it is', async () => {
+    const converting = session.convertLocalStudyAs('MR');
+    await asked();
+    useAsk.getState().answer!(false);
+    await converting;
+    expect(fake.state.opens).toBe(1);
+    const again = session.convertLocalStudyAs('MR');
+    await asked();
+    useAsk.getState().answer!(true);
+    await again;
+    expect(fake.state.opens).toBe(2);
+    expect(fake.state.modalities.at(-1)).toBe('MR');
   });
 });

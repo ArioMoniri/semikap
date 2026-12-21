@@ -20,6 +20,7 @@ export function Dialog({
   children,
   initialFocus,
   alert = false,
+  questionId,
   className,
 }: {
   title: string;
@@ -31,6 +32,8 @@ export function Dialog({
   initialFocus?: () => HTMLElement | null | undefined;
   /** A confirmation that interrupts (role alertdialog, narrower). */
   alert?: boolean;
+  /** Names the question (data-question), for tests. */
+  questionId?: string;
   className?: string;
 }) {
   const ids = { title: useId(), desc: useId() };
@@ -65,6 +68,7 @@ export function Dialog({
           onKeyDown={onKey}
           onMouseDown={(e) => e.stopPropagation()}
           data-dialog=""
+          data-question={questionId}
           className={cn(
             'flex max-h-full w-full flex-col rounded-sm border border-line bg-panel text-fg shadow-overlay outline-none',
             alert ? 'max-w-[440px]' : 'max-w-[560px]',
@@ -109,6 +113,7 @@ export function ConfirmDialog({
   onClose,
   children,
   confirmDisabled = false,
+  questionId,
 }: {
   title: string;
   description?: ReactNode;
@@ -119,21 +124,24 @@ export function ConfirmDialog({
   children?: ReactNode;
   /** The confirm button waits (for example until the dialog has read what it needs to say). */
   confirmDisabled?: boolean;
+  /** Names the question (data-question on the dialog), for tests. */
+  questionId?: string;
 }) {
   const cancel = useRef<HTMLButtonElement>(null);
   return (
     <Dialog
       alert
+      questionId={questionId}
       title={title}
       description={description}
       onClose={onClose}
       initialFocus={() => cancel.current}
       footer={
         <>
-          <Button ref={cancel} onClick={onClose}>
+          <Button ref={cancel} onClick={onClose} data-answer="cancel">
             {cancelLabel}
           </Button>
-          <Button variant="danger" onClick={onConfirm} disabled={confirmDisabled}>
+          <Button variant="danger" onClick={onConfirm} disabled={confirmDisabled} data-answer="confirm">
             {confirmLabel}
           </Button>
         </>
