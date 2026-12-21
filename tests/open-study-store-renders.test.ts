@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { useAppStore } from '../src/lib/state/store';
 import { nextTask } from '../src/lib/ohif/next-task';
+import { loadRecentFiles } from '../src/lib/state/recent-files';
 
 /**
  * Opening a study sets the store once (#240). What does not change must
@@ -58,5 +59,24 @@ describe('setting the open study', () => {
     await nextTask();
     await nextTask();
     expect(useAppStore.getState().recentFiles.map((f) => f.name)).toEqual(['c.nii.gz']);
+  });
+
+  it('keeps a file opened just before a profile switch in the list of the profile it was opened in (#243 review)', async () => {
+    const s = useAppStore.getState();
+    await nextTask(); // the files the tests above opened
+    for (const p of ['alice', 'bob']) {
+      s.showRecentFilesOf(p);
+      s.clearRecentFiles();
+    }
+    s.showRecentFilesOf('alice');
+    s.setVolume(volume('alice-scan.nii.gz'));
+    // A profile switch (lib/state/profile-switch.ts) closes the study and shows the next profile's list, in one go.
+    s.setVolume(null);
+    s.showRecentFilesOf('bob');
+    await nextTask();
+    await nextTask();
+    expect(loadRecentFiles('bob').map((f) => f.name)).toEqual([]);
+    expect(useAppStore.getState().recentFiles).toEqual([]);
+    expect(loadRecentFiles('alice').map((f) => f.name)).toEqual(['alice-scan.nii.gz']);
   });
 });

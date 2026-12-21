@@ -118,6 +118,9 @@ export function StudyContext() {
  */
 function StudySource() {
   const volume = useAppStoreLater(selectVolume);
+  // The study open now: until `volume` follows it, nothing is shown, so a
+  // new name never sits beside the patient or series text of the last one.
+  const openNow = useAppStore((s) => s.volume?.displaySetInstanceUID ?? null);
   const pushError = useAppStore((s) => s.pushError);
   const meta = volume?.meta;
   // NIfTI / NRRD files carry no modality: the converter guesses CT or MR.
@@ -136,6 +139,7 @@ function StudySource() {
       : [`Patient ${text.patientId}`, `Study ${text.studyDescription} · Series ${text.seriesDescription}`]
     : ['', ''];
   const patient = patientPart ? `${patientPart} · ${studyPart}` : '';
+  if ((volume?.displaySetInstanceUID ?? null) !== openNow) return null;
   return (
     <>
       {/*

@@ -348,7 +348,12 @@ export const useAppStore = create<AppState>((set) => ({
         loadedAt: new Date().toISOString(),
         workspace: 'radiology',
       };
-      void nextTask().then(() => useAppStore.getState().addRecentFile(file));
+      // The profile it was opened in: a profile switch can come before that task.
+      const profile = useAppStore.getState().recentFilesProfile;
+      void nextTask().then(() => {
+        if (useAppStore.getState().recentFilesProfile === profile) useAppStore.getState().addRecentFile(file);
+        else saveRecentFiles(profile, withRecentFile(loadRecentFiles(profile), file));
+      });
     }
     // v0.8.16 — when the volume is unloaded (v === null), cascade-clear
     // every slice that's tied to "the currently-loaded series": run

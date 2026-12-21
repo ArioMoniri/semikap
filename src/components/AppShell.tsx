@@ -17,7 +17,7 @@ import {
 } from '../lib/ui/commands';
 import { CONFIRM_SETTINGS, loadTaskModel } from '../lib/registry/library-actions';
 import { addProfileModel } from '../lib/state/model-cache-index';
-import { updateChecklist, withHidden, withStepDone } from '../lib/ui/getting-started';
+import { markStepDoneLater, updateChecklist, withHidden, withStepDone } from '../lib/ui/getting-started';
 import { useBenchmarkStore } from '../lib/state/benchmarkStore';
 import { isReviewMode, type PanelId, type ReviewMode, type View } from '../lib/ui/workspace';
 import { followActiveProfile } from '../lib/state/comparisonStore';
@@ -29,7 +29,6 @@ import { StorageNotice } from './StorageNotice';
 import { RestoreWorkNotice } from './RestoreWorkNotice';
 import { CloseAppDialog } from './CloseAppDialog';
 import { checkRestoreOffer, masksKeptForRestore, startWorkAutosave } from '../lib/ohif/work-restore';
-import { nextTask } from '../lib/ohif/next-task';
 import { startDesktopCloseGuard } from '../lib/desktop/close-guard';
 import { CommandPalette } from './shell/CommandPalette';
 import { Rail } from './shell/Rail';
@@ -459,8 +458,8 @@ export function AppShell() {
   useEffect(
     () =>
       useAppStore.subscribe((s, prev) => {
-        // After the task that shows the study (#240).
-        if (s.volume && !prev.volume) void nextTask().then(() => markStepDone('open-example'));
+        // After the task that shows the study (#240), for the profile it was opened in.
+        if (s.volume && !prev.volume) void markStepDoneLater(useBenchmarkStore.getState().currentProfileId, 'open-example');
         // As a drawer the side panel covers the viewer: a study that has just
         // opened is shown by closing it.
         const opened = s.volume && s.volume.name !== prev.volume?.name;

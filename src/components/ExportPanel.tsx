@@ -137,6 +137,11 @@ function useShown(ref: RefObject<HTMLElement | null>): boolean {
   return shown;
 }
 
+/** The study's name without its extension or "(+N more)": the start of every file name saved here. */
+function baseNameOf(v: { name: string } | null | undefined): string {
+  return (v?.name ?? 'tamias').replace(/ \(\+\d+ more\)$/, '').replace(KNOWN_EXT, '');
+}
+
 /**
  * Export any OHIF segmentation, and show how large its labels are. Masks
  * are read from the viewer, so edits made with OHIF's segmentation tools are
@@ -215,23 +220,19 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
     };
   }, [segmentationId, segmentations, shown]);
 
-  const baseName = useMemo(() => {
-    const v = volume?.name ?? 'tamias';
-    return v.replace(/ \(\+\d+ more\)$/, '').replace(KNOWN_EXT, '');
-  }, [volume]);
+  // `volume` follows the store a render later (#240); what is saved is named
+  // after the study open now, read from the store when the file is written.
   // Masks are named after the series the segmentation was made on, which
   // need not be the one on screen: the name the study was opened under for
   // that series, as the Open step showed it.
-  const seriesNameOf = useCallback(
-    (seriesUID: string | undefined): string => {
-      if (!seriesUID || seriesUID === volume?.seriesInstanceUID) return volume?.name ?? baseName;
-      const conv = convertedSeriesFor(seriesUID);
-      if (conv) return conv.name;
-      const ds = ohifBridge.findDisplaySetForSeries(seriesUID);
-      return ds ? dicomSeriesLabel(ds) : 'series';
-    },
-    [volume, baseName]
-  );
+  const seriesNameOf = useCallback((seriesUID: string | undefined): string => {
+    const open = useAppStore.getState().volume;
+    if (!seriesUID || seriesUID === open?.seriesInstanceUID) return open?.name ?? baseNameOf(open);
+    const conv = convertedSeriesFor(seriesUID);
+    if (conv) return conv.name;
+    const ds = ohifBridge.findDisplaySetForSeries(seriesUID);
+    return ds ? dicomSeriesLabel(ds) : 'series';
+  }, []);
   // Export names carry the model when the mask is the latest model output.
   const modelOf = useCallback(
     (id: string) => (result?.segmentationId === id ? model?.manifest.name ?? null : null),
@@ -341,6 +342,7 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
   // for export next to the SEG.
   const converted = volume ? convertedSeriesFor(volume.seriesInstanceUID) : null;
   const handleExportSeries = useCallback(async () => {
+    const volume = useAppStore.getState().volume;
     if (!volume) return;
     const conv = convertedSeriesFor(volume.seriesInstanceUID);
     if (!conv) return;
@@ -354,7 +356,7 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
         }))
       );
       const bytes = zipStored(files);
-      const suggested = `${baseName}__dicom_series.zip`;
+      const suggested = `${baseNameOf(volume)}__dicom_series.zip`;
       const file = await saveBytesAs(bytes, suggested, 'DICOM series (ZIP)', '.zip');
       if (file) {
         setSaved({ file });
@@ -369,7 +371,7 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
     } finally {
       setBusy(null);
     }
-  }, [volume, baseName, pushError, setSaved]);
+  }, [pushError, setSaved]);
 
   const handleExportDicomSeg = useCallback(async () => {
     if (!segmentationId) return;
@@ -377,7 +379,7 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
       await ensureStudyDisplayed();
       const labels = useLabelSchemaStore.getState();
       const series = table?.id === segmentationId ? table.seriesInstanceUID : undefined;
-      const note = orientationNoteFor(series ?? volume?.seriesInstanceUID);
+      const note = orientationNoteFor(series ?? useAppStore.getState().volume?.seriesInstanceUID);
       const { bytes, type } = await ohifBridge.dicomSeg(segmentationId, {
         schema: labels.schema,
         lists: labels.lists,
@@ -399,9 +401,10 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
     } catch (e) {
       pushError(`DICOM-SEG export failed: ${(e as Error).message}`);
     }
-  }, [segmentationId, segLabel, seriesNameOf, table, modelOf, ran, pushError, volume, segType, setSaved]);
+  }, [segmentationId, segLabel, seriesNameOf, table, modelOf, ran, pushError, segType, setSaved]);
 
   const handleExportRepro = useCallback(async () => {
+    const volume = useAppStore.getState().volume;
     if (!result || !volume || !model) return;
     setBusy('repro');
     try {
@@ -422,7 +425,7 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
         appVersion: __APP_VERSION__,
       });
       const bytes = bundleToBytes(bundle);
-      const suggested = `${baseName}__${modelTag}__repro.json`;
+      const suggested = `${baseNameOf(volume)}__${modelTag}__repro.json`;
       const file = await saveBytesAs(bytes, suggested, 'TAMIAS run details', '.json');
       if (file) {
         setSaved({ file });
@@ -437,7 +440,7 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
     } finally {
       setBusy(null);
     }
-  }, [result, volume, model, runMeta, ran, baseName, modelTag, pushError, setSaved]);
+  }, [result, model, runMeta, ran, modelTag, pushError, setSaved]);
 
   useEffect(() => {
     if (result) {

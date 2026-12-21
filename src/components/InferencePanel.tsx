@@ -90,7 +90,11 @@ export function InferencePanel({ onOpenData }: Props = {}) {
   const backend = useAppStore((s) => s.backend);
   const profileId = useBenchmarkStore((s) => s.currentProfileId);
 
-  const ready = !!volume && !!model && !progress.active;
+  // `volume` follows a render later; a study that has just closed disables
+  // Run at once. True only from the close until `volume` follows, so opening
+  // a study does not render this panel in that task (#240).
+  const justClosed = useAppStore((s) => volume !== null && s.volume === null);
+  const ready = !!volume && !justClosed && !!model && !progress.active;
   /** Ensembles with mirror TTA: the reader's choice, for the model it was made for (another model starts from its default). */
   const [ttaChoice, setTtaChoice] = useState<{ hash: string; on: boolean } | null>(null);
   const ensemble = model?.manifest.ensemble;

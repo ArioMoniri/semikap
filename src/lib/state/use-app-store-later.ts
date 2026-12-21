@@ -17,18 +17,25 @@ import { useAppStore, type AppState } from './store';
  */
 export function useAppStoreLater<T>(selector: (s: AppState) => T): T {
   const [value, setValue] = useState(() => selector(useAppStore.getState()));
-  useEffect(() => {
-    const update = () => {
-      const next = selector(useAppStore.getState());
-      startTransition(() => setValue(() => next));
-    };
-    // A change between the first render and this effect.
-    update();
-    return useAppStore.subscribe((s, prev) => {
-      if (selector(s) !== selector(prev)) update();
-    });
-  }, [selector]);
+  useEffect(() => followLater(selector, (v) => setValue(() => v)), [selector]);
   return value;
+}
+
+/**
+ * The subscription behind {@link useAppStoreLater}: `apply` gets the
+ * selected value now (a change between the first render and the effect
+ * that subscribes is not missed) and after each change of it, each time
+ * inside `run` (startTransition). Returns the stop function.
+ */
+export function followLater<T>(selector: (s: AppState) => T, apply: (v: T) => void, run: (fn: () => void) => void = startTransition): () => void {
+  const update = () => {
+    const next = selector(useAppStore.getState());
+    run(() => apply(next));
+  };
+  update();
+  return useAppStore.subscribe((s, prev) => {
+    if (selector(s) !== selector(prev)) update();
+  });
 }
 
 /** The open study ({@link useAppStoreLater}). */
