@@ -339,4 +339,13 @@ describe('OhifBridge: an opened study that is not drawn', () => {
     expect(state.fullReads).toBeGreaterThan(0);
     expect(state.restarts).toBe(1);
   });
+
+  it('puts each step of its canvas read on the performance timeline, by step name only (#240)', async () => {
+    performance.clearMeasures();
+    const { bridge } = viewer({});
+    await bridge.openIdcStudy('ST', ['SE'], { jumpToMiddle: false });
+    const steps = performance.getEntriesByType('measure').filter((e) => e.name.startsWith('tamias:draw-check:'));
+    expect(steps.map((e) => e.name)).toContain('tamias:draw-check:read-canvas');
+    for (const e of steps) expect(e.name).toMatch(/^tamias:draw-check:[a-z-]+$/);
+  });
 });

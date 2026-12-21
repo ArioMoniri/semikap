@@ -754,9 +754,36 @@ async function smallCopy(canvas: NonNullable<ViewportCanvas>, w: number, h: numb
   const make = (globalThis as { createImageBitmap?: typeof createImageBitmap }).createImageBitmap;
   if (!make) return null;
   try {
-    return await make(canvas as unknown as ImageBitmapSource, { resizeWidth: w, resizeHeight: h, resizeQuality: 'low' });
+    // The call itself and the wait for its promise are timed apart: on CI the time is inside the call (#240).
+    const asked = timed('copy-call', () => make(canvas as unknown as ImageBitmapSource, { resizeWidth: w, resizeHeight: h, resizeQuality: 'low' }));
+    const start = performance.now();
+    const bitmap = await asked;
+    measureStep('copy-wait', start);
+    return bitmap;
   } catch {
     return null;
+  }
+}
+
+/**
+ * The draw check's steps on the page's performance timeline, as
+ * `tamias:draw-check:<step>` measures (the e2e test reads them, #240). Step
+ * names only: nothing about the study.
+ */
+function measureStep(step: string, start: number): void {
+  try {
+    performance.measure(`tamias:draw-check:${step}`, { start, end: performance.now() });
+  } catch {
+    /* no user timing here */
+  }
+}
+
+function timed<T>(step: string, run: () => T): T {
+  const start = performance.now();
+  try {
+    return run();
+  } finally {
+    measureStep(step, start);
   }
 }
 
@@ -1512,18 +1539,19 @@ export class OhifBridge {
         }
         if (sample) {
           const bitmap = await smallCopy(canvas, w, h);
-          sample.ctx.clearRect?.(0, 0, w, h);
+          const ctx = sample.ctx;
+          ctx.clearRect?.(0, 0, w, h);
           if (bitmap) {
-            sample.ctx.drawImage(bitmap, 0, 0, w, h);
+            timed('draw-copy', () => ctx.drawImage(bitmap, 0, 0, w, h));
             bitmap.close();
-          } else sample.ctx.drawImage(canvas as unknown as CanvasImageSource, 0, 0, w, h);
-          return sample.ctx.getImageData(0, 0, w, h).data;
+          } else timed('draw-canvas', () => ctx.drawImage(canvas as unknown as CanvasImageSource, 0, 0, w, h));
+          return timed('read-copy', () => ctx.getImageData(0, 0, w, h).data);
         }
       } catch {
         // Fall back to reading the canvas itself.
       }
     }
-    return canvas.getContext('2d')?.getImageData(0, 0, canvas.width, canvas.height).data ?? null;
+    return timed('read-canvas', () => canvas.getContext('2d')?.getImageData(0, 0, canvas.width, canvas.height).data ?? null);
   }
 
   /**

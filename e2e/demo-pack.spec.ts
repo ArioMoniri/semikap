@@ -96,16 +96,39 @@ async function realTotal(page: Page, images: Map<string, Buffer>): Promise<numbe
 }
 
 async function viewerStarted(page: Page): Promise<void> {
-  await expect
-    .poll(
-      () =>
-        page.evaluate(() => {
-          const frame = document.querySelector<HTMLIFrameElement>('iframe[title="OHIF viewer"]');
-          return !!(frame?.contentWindow as unknown as { services?: unknown } | null)?.services;
-        }),
-      { timeout: 90_000 },
-    )
-    .toBe(true);
+  // What the page and the viewer frame were doing, said when the viewer did not start (#252: on CI once, not here).
+  const where = () =>
+    page.evaluate(() => {
+      const frame = document.querySelector<HTMLIFrameElement>('iframe[title="OHIF viewer"]');
+      let viewer: Record<string, unknown> | null = null;
+      try {
+        const doc = frame?.contentDocument;
+        viewer = frame ? { src: frame.getAttribute('src'), path: frame.contentWindow?.location.pathname, readyState: doc?.readyState, title: doc?.title, body: (doc?.body?.innerText ?? '').slice(0, 300) } : null;
+      } catch (e) {
+        viewer = { error: String(e) };
+      }
+      return {
+        pageReadyState: document.readyState,
+        prewarmed: performance.getEntriesByName('tamias:viewer-prewarm').length > 0,
+        radiologyMounted: !!document.querySelector('main[data-view="radiology"]'),
+        viewer,
+        controller: !!navigator.serviceWorker?.controller,
+      };
+    });
+  try {
+    await expect
+      .poll(
+        () =>
+          page.evaluate(() => {
+            const frame = document.querySelector<HTMLIFrameElement>('iframe[title="OHIF viewer"]');
+            return !!(frame?.contentWindow as unknown as { services?: unknown } | null)?.services;
+          }),
+        { timeout: 90_000 },
+      )
+      .toBe(true);
+  } catch (e) {
+    throw new Error(`${(e as Error).message}\nthe viewer did not start; the page then: ${JSON.stringify(await where().catch((x) => String(x)), null, 1)}`);
+  }
 }
 
 async function countClicks(page: Page): Promise<() => Promise<number>> {
