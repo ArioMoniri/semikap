@@ -1,16 +1,21 @@
 import { expect, test, type Browser, type Frame, type Locator, type Page } from '@playwright/test';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { addModelInReview, addModelSheet, dropFiles, example, ohifFrame, openCtAvm, viewportInk, waitForViewer } from './fixtures/ohif';
+import { EXAMPLE_CT } from './fixtures/example-ct';
+import { addModelInReview, addModelSheet, drawByHand, dropFiles, example, ohifFrame, openCtAvm, openShippedExample, viewportInk, waitForViewer } from './fixtures/ohif';
 
 /**
  * Screenshots of the app in use, for README.md. Opt-in: run after `npm run build` with
  *   UPDATE_README_SCREENSHOTS=1 npm run e2e -- e2e/readme-screenshots.spec.ts
+ * (add E2E_SAM=1 for the SAM picture), then make the files smaller with
+ *   pngquant --quality 75-95 --speed 1 --strip --force --skip-if-larger --ext .png docs/assets/screenshots/readme-*.png
+ * (50-75 for readme-radiology.png and 40-65 for readme-pathology.png, the two photo-like ones).
  * Light theme, 1440 × 900 at 2× pixel density. Every image shown is a real,
  * public, de-identified one from examples/ (the chest CT and the head and neck
  * CT angiogram, the colon slide); tables use the made-up example results that
  * come with the app. No patient data ends up in the repo, and every request
- * that leaves the app's origin is refused.
+ * that leaves the app's origin is refused, except the SAM 2.1 Tiny download
+ * from huggingface.co for the SAM picture (through HTTPS_PROXY when set).
  */
 
 test.skip(process.env.UPDATE_README_SCREENSHOTS !== '1', 'set UPDATE_README_SCREENSHOTS=1 to regenerate');
@@ -18,14 +23,25 @@ test.skip(process.env.UPDATE_README_SCREENSHOTS !== '1', 'set UPDATE_README_SCRE
 const VIEWPORT = { width: 1440, height: 900 };
 const OUT = join('docs', 'assets', 'screenshots');
 
-async function newPage(browser: Browser): Promise<Page> {
+/** Hosts of the SAM 2.1 Tiny checkpoint (the model, not an image). */
+const HUGGING_FACE = /(^|\.)(huggingface\.co|hf\.co)$/;
+
+async function newPage(browser: Browser, opts: { huggingFace?: boolean } = {}): Promise<Page> {
+  const proxy = process.env.HTTPS_PROXY ?? process.env.https_proxy;
   // No service worker: its one-off "ready to work offline" notice is not part of any screen shown here.
-  const context = await browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: 2, colorScheme: 'light', serviceWorkers: 'block' });
+  const context = await browser.newContext({
+    viewport: VIEWPORT,
+    deviceScaleFactor: 2,
+    colorScheme: 'light',
+    serviceWorkers: 'block',
+    ...(opts.huggingFace && proxy ? { proxy: { server: proxy, bypass: '127.0.0.1,localhost' } } : {}),
+  });
   await context.addInitScript(() => localStorage.setItem('tamias-theme', 'light'));
   // Offline only: nothing in these pictures may come from the network.
   await context.route(/^(https?|wss?):/, (route) => {
     const url = new URL(route.request().url());
-    return url.hostname === '127.0.0.1' ? route.continue() : route.abort('internetdisconnected');
+    const allowed = url.hostname === '127.0.0.1' || (opts.huggingFace === true && HUGGING_FACE.test(url.hostname));
+    return allowed ? route.continue() : route.abort('internetdisconnected');
   });
   return context.newPage();
 }
@@ -36,7 +52,7 @@ async function dismissNotices(page: Page): Promise<void> {
   for (let i = 0; i < 10 && (await dismiss.count()) > 0; i++) await dismiss.first().click();
 }
 
-async function save(page: Page, name: string): Promise<void> {
+async function save(page: Page, name: string, only?: Locator): Promise<void> {
   await dismissNotices(page);
   // No error anywhere on the page.
   await expect(page.getByRole('alert')).toHaveCount(0);
@@ -48,7 +64,7 @@ async function save(page: Page, name: string): Promise<void> {
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await page.mouse.move(0, VIEWPORT.height - 1);
   await page.waitForTimeout(600);
-  writeFileSync(join(OUT, name), await page.screenshot({ type: 'png' }));
+  writeFileSync(join(OUT, name), await (only ?? page).screenshot({ type: 'png' }));
 }
 
 /** Scroll the page's own scroller so `target` starts just below the top bar, or ends just above the status bar. */
@@ -112,29 +128,6 @@ test('radiology: the real chest CT with a model segmentation and its label volum
   await save(page, 'readme-radiology.png');
 });
 
-test('radiology: the head and neck CT angiogram, matching a model\'s labels to a label list', async ({ browser }) => {
-  test.setTimeout(300_000);
-  const page = await newPage(browser);
-  const list = 'Brain AVM (CT angiography)';
-  await page.goto('/#/library/labels');
-  await page.getByRole('region', { name: 'Label lists' }).getByRole('button', { name: list }).click();
-  await expect(page.getByRole('table', { name: 'Label lists' }).getByRole('row', { name: /Brain AVM/ })).toContainText('Review and Evaluate');
-  await page.goto('/#/review/radiology/open');
-  await waitForViewer(page);
-  const frame = await openCtAvm(page);
-  await page.getByRole('tab', { name: 'Run' }).click();
-  await addModelInReview(page, [example('label-mapping/vessel_bands.onnx'), example('label-mapping/vessel_bands.json')]);
-  const run = page.getByRole('button', { name: 'Run model on this series' });
-  await expect(run).toBeEnabled({ timeout: 30_000 });
-  // CT_AVM is scaled 0 to 563; a narrower window shows the vessels against soft tissue.
-  await setWindow(frame, 20, 220);
-  // Before the sheet opens: a modal sheet keeps clicks off the notices.
-  await dismissNotices(page);
-  await run.click();
-  await expect(page.getByRole('dialog', { name: 'Match labels' })).toBeVisible();
-  await save(page, 'readme-label-mapping.png');
-});
-
 test('pathology: the real example slide with the tissue-mask model', async ({ browser }) => {
   test.setTimeout(180_000);
   const page = await newPage(browser);
@@ -151,6 +144,17 @@ test('pathology: the real example slide with the tissue-mask model', async ({ br
   await save(page, 'readme-pathology.png');
 });
 
+/** Names of the segmentations the viewer holds. */
+async function segmentationNames(frame: Frame): Promise<string[]> {
+  return frame
+    .evaluate(() => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const s = (window as any).services;
+      return s ? (s.segmentationService.getSegmentations() as { label: string }[]).map((x) => x.label).sort() : [];
+    })
+    .catch(() => []);
+}
+
 test('evaluate: a saved comparison of two models on the same cases', async ({ browser }) => {
   const page = await newPage(browser);
   await page.goto('/#/evaluate/new/review?example=segmentation');
@@ -160,6 +164,156 @@ test('evaluate: a saved comparison of two models on the same cases', async ({ br
   const result = page.getByRole('region', { name: 'nnUNet-3d vs UNet-baseline', exact: true });
   await expect(result.getByTestId('verdict-sentence')).toBeVisible();
   await save(page, 'readme-comparison.png');
+});
+
+test('evaluate: the example comparison from real images, a case opened in Review with both masks', async ({ browser }) => {
+  test.setTimeout(300_000);
+  const page = await newPage(browser);
+  // Two test models of the kit, run on the chest CT that comes with the app.
+  await page.goto('/#/home');
+  await page.getByTestId('home-example-compare').click();
+  await expect(page).toHaveURL(/#\/evaluate\/new\/review$/, { timeout: 60_000 });
+  await setup(page).getByRole('button', { name: /^Run comparison/ }).click();
+  await expect(page).toHaveURL(/#\/evaluate\/cmp-[a-z0-9]+\/summary$/, { timeout: 180_000 });
+  await expect(page.getByTestId('verdict-sentence').first()).toBeVisible();
+  const disagree = page.getByRole('table', { name: 'Cases where the models disagree most' });
+  await disagree.getByRole('button', { name: 'Open chest_ct in Review with both masks' }).click();
+  await expect(page.getByRole('status', { name: 'Study' })).toContainText(EXAMPLE_CT.fileName, { timeout: 120_000 });
+  const frame = await ohifFrame(page);
+  await expect.poll(() => segmentationNames(frame), { timeout: 60_000 }).toEqual(['Example model: threshold demo', 'Example model: vessel band-pass']);
+  await expect(page.getByRole('link', { name: 'Back to comparison' })).toBeVisible();
+  await page.waitForTimeout(1500);
+  await setWindow(frame, -160, 240);
+  await save(page, 'readme-open-in-review.png');
+});
+
+test('review: after a reload, the app offers the masks not yet exported', async ({ browser }) => {
+  test.setTimeout(300_000);
+  const page = await newPage(browser);
+  page.on('dialog', (d) => void d.accept());
+  await page.goto('/#/review/radiology/open');
+  await waitForViewer(page);
+  await openShippedExample(page);
+  const frame = await ohifFrame(page);
+  await drawByHand(frame, 'Nodule', [{ index: 1, slices: [18, 19, 20, 21, 22], x: [100, 119], y: [80, 99] }]);
+  // Kept on this computer as it changes: wait until the copy is written.
+  await expect
+    .poll(
+      () =>
+        page.evaluate(async () => {
+          try {
+            const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('tamias-unsaved-work');
+            type It = { entries(): AsyncIterable<[string, FileSystemHandle]> };
+            for await (const [, h] of (dir as unknown as It).entries()) {
+              if (h.kind !== 'directory') continue;
+              for await (const [n] of (h as unknown as It).entries()) if (n.endsWith('.bin')) return true;
+            }
+          } catch {
+            // Not written yet.
+          }
+          return false;
+        }),
+      { timeout: 30_000 }
+    )
+    .toBe(true);
+  // A narrower window, so the strip reads at README width.
+  await page.setViewportSize({ width: 1000, height: 800 });
+  await page.reload();
+  await waitForViewer(page);
+  const offer = page.getByRole('region', { name: 'Restore your work' });
+  await expect(offer).toContainText(`Restore your work on ${EXAMPLE_CT.fileName}?`, { timeout: 30_000 });
+  // The strip alone: in the whole window it is a thin line at the bottom.
+  await save(page, 'readme-restore.png', offer);
+});
+
+/** A bright structure on the active viewport's slice (the `rank`-th largest above 40 % of the slice maximum), and where it is on screen. */
+async function brightStructure(frame: Frame, rank: number): Promise<[number, number]> {
+  return frame.evaluate(async (rank) => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const w = window as any;
+    const cs = w.cornerstone;
+    const vp = cs.getEnabledElementByViewportId(w.services.viewportGridService.getActiveViewportId()).viewport;
+    const imageId: string = vp.getCurrentImageId();
+    const img = cs.cache.getImage(imageId) ?? (await cs.imageLoader.loadAndCacheImage(imageId));
+    const px: ArrayLike<number> = img.voxelManager ? img.voxelManager.getScalarData() : img.getPixelData();
+    const cols: number = img.columns;
+    const rows: number = img.rows;
+    let max = 0;
+    for (let i = 0; i < px.length; i++) max = Math.max(max, px[i]!);
+    const seen = new Uint8Array(cols * rows);
+    const comps: number[][] = [];
+    for (let s = 0; s < px.length; s++) {
+      if (seen[s] || px[s]! <= 0.4 * max) continue;
+      const comp = [s];
+      seen[s] = 1;
+      for (let q = 0; q < comp.length; q++) {
+        const c = comp[q]! % cols;
+        const r = Math.floor(comp[q]! / cols);
+        for (let dr = -1; dr <= 1; dr++)
+          for (let dc = -1; dc <= 1; dc++) {
+            const n = (r + dr) * cols + (c + dc);
+            if (c + dc < 0 || r + dr < 0 || c + dc >= cols || r + dr >= rows || seen[n] || px[n]! <= 0.4 * max) continue;
+            seen[n] = 1;
+            comp.push(n);
+          }
+      }
+      comps.push(comp);
+    }
+    comps.sort((a, b) => b.length - a.length);
+    const comp = comps[rank]!;
+    // The pixel of the structure with the most of the structure around it.
+    const inside = new Set(comp);
+    let pick = comp[0]!;
+    let best = -1;
+    for (const p of comp) {
+      let n = 0;
+      for (let dr = -3; dr <= 3; dr++) for (let dc = -3; dc <= 3; dc++) if (inside.has(p + dr * cols + dc)) n++;
+      if (n > best) [best, pick] = [n, p];
+    }
+    const xy: [number, number] = vp.worldToCanvas(cs.utilities.imageToWorldCoords(imageId, [pick % cols, Math.floor(pick / cols)]));
+    const rect = (vp.canvas as HTMLCanvasElement).getBoundingClientRect();
+    return [rect.left + xy[0], rect.top + xy[1]] as [number, number];
+  }, rank);
+}
+
+async function probeAt(page: Page, frame: Frame, at: [number, number]): Promise<void> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  await frame.evaluate(() => (window as any).commandsManager.runCommand('setToolActiveToolbar', { toolName: 'Probe' }));
+  const iframe = (await page.locator('iframe[title="OHIF viewer"]').boundingBox())!;
+  await page.mouse.click(iframe.x + at[0], iframe.y + at[1]);
+}
+
+test('review: Segment with SAM, one structure kept and the preview of the next', async ({ browser }) => {
+  test.skip(!process.env.E2E_SAM, 'set E2E_SAM=1 (network access to huggingface.co) for the SAM picture');
+  test.setTimeout(600_000);
+  const page = await newPage(browser, { huggingFace: true });
+  // New segments take their names and colours from the example label list.
+  await page.goto('/#/library/labels');
+  await page.getByRole('region', { name: 'Label lists' }).getByRole('button', { name: 'Brain AVM (CT angiography)', exact: true }).click();
+  await expect(page.getByRole('table', { name: 'Label lists' }).getByRole('button', { name: 'Brain AVM (CT angiography)', exact: true })).toBeVisible();
+  await page.goto('/#/review/radiology/open');
+  await waitForViewer(page);
+  const frame = await openCtAvm(page);
+  await setWindow(frame, 20, 220);
+  await page.getByRole('tab', { name: 'Segment' }).click();
+  await page.getByRole('button', { name: /SAM 2\.1 Tiny/ }).click();
+  const start = page.getByRole('button', { name: 'Start on this slice' });
+  await expect(start).toBeEnabled({ timeout: 480_000 });
+  await start.click();
+  await expect(page.getByText(/^Axial slice \d+\./)).toBeVisible({ timeout: 180_000 });
+  const keep = page.getByRole('button', { name: 'Keep', exact: true });
+
+  await probeAt(page, frame, await brightStructure(frame, 0));
+  await expect(page.getByText('Prompts (1)')).toBeVisible({ timeout: 10_000 });
+  await expect(keep).toBeEnabled({ timeout: 60_000 });
+  await keep.click();
+  await expect(page.getByText(/^Kept in Vessels on axial slice \d+\./)).toBeVisible({ timeout: 30_000 });
+
+  // The next structure: its outline is shown as the preview, before Keep.
+  await probeAt(page, frame, await brightStructure(frame, 1));
+  await expect(page.getByText('Prompts (1)')).toBeVisible({ timeout: 10_000 });
+  await expect(keep).toBeEnabled({ timeout: 60_000 });
+  await save(page, 'readme-sam.png');
 });
 
 test('evaluate: the Leaderboard with the example results', async ({ browser }) => {
