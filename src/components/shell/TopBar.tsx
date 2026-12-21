@@ -6,7 +6,7 @@ import { ohifBridge } from '../../lib/ohif/instance';
 import { VIEW_TITLES, paletteShortcutLabel } from '../../lib/ui/commands';
 import { isReviewMode, type ReviewMode, type View } from '../../lib/ui/workspace';
 import { Button } from '../ui/Button';
-import { Tag } from '../ui/Tag';
+import { StatusDot, Tag } from '../ui/Tag';
 import { isExampleStudy } from '../../lib/fs/bundled-examples';
 import { IS_MAC } from './useNav';
 import { ThemeToggle } from '../ThemeToggle';
@@ -23,6 +23,7 @@ export function StudyContext() {
   const unavailable = useAppStore((s) => s.viewerUnavailable);
   const startFailed = useAppStore((s) => s.viewerStartFailed);
   const pushError = useAppStore((s) => s.pushError);
+  const studyProgress = useAppStore((s) => s.studyProgress);
   const returnTo = useAppStore((s) => s.returnTo);
   const meta = volume?.meta;
   // NIfTI / NRRD files carry no modality: the converter guesses CT or MR.
@@ -96,6 +97,30 @@ export function StudyContext() {
           </span>
         )}
       </div>
+      {studyProgress && (
+        <span role="status" aria-label="Opening" data-study-progress="" className="min-w-0 shrink truncate text-body-sm text-muted tabular-nums">
+          {studyProgress}
+        </span>
+      )}
+      {/*
+        Words only on a wide bar; narrower it is the dot alone (the note in
+        full in its title and name), so the study, patient text and Open-as
+        selector keep their room.
+      */}
+      {volume?.orientationWarning && (
+        <span
+          role="note"
+          aria-label={volume.orientationWarning}
+          title={volume.orientationWarning}
+          tabIndex={0}
+          data-orientation-warning=""
+          className="flex h-5 shrink-0 items-center rounded-sm px-0.5 text-body-sm text-fg outline-none focus-visible:ring-1 focus-visible:ring-accent"
+        >
+          <StatusDot status="warning">
+            <span className="hidden whitespace-nowrap min-[1440px]:inline">Orientation not in file</span>
+          </StatusDot>
+        </span>
+      )}
       {/*
         Gives way first when the bar is narrow, down to the patient ID,
         which stays whole. Hover or keyboard focus shows the whole text.

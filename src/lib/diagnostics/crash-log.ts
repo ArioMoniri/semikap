@@ -429,18 +429,25 @@ export async function findUncleanExits(
 
 /** Listens to a worker's uncaught errors. Returns the worker. */
 export function watchWorker<W extends Pick<Worker, 'addEventListener'>>(worker: W, name: string): W {
-  worker.addEventListener('error', (ev: Event) => {
-    const e = ev as ErrorEvent;
-    recordCrash({
-      source: 'worker',
-      error: e.error ?? { name: 'Error', message: e.message || 'The worker failed to start or crashed.' },
-      detail: {
-        worker: name,
-        ...(e.filename ? { at: scrubStack(`${e.filename}:${e.lineno}:${e.colno}`, getEnv()?.origin, 300) } : {}),
-      },
-    });
-  });
+  worker.addEventListener('error', (ev: Event) => recordWorkerError(ev, name));
   return worker;
+}
+
+/**
+ * Records a worker's uncaught error. For a worker whose own code decides
+ * what counts: one that could not load and whose work then ran in the page
+ * is not a crash (the conversion worker, #164).
+ */
+export function recordWorkerError(ev: Event, name: string): void {
+  const e = ev as ErrorEvent;
+  recordCrash({
+    source: 'worker',
+    error: e.error ?? { name: 'Error', message: e.message || 'The worker failed to start or crashed.' },
+    detail: {
+      worker: name,
+      ...(e.filename ? { at: scrubStack(`${e.filename}:${e.lineno}:${e.colno}`, getEnv()?.origin, 300) } : {}),
+    },
+  });
 }
 
 const BENIGN = [/^ResizeObserver loop/, /^Script error\.?$/];

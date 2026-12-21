@@ -1538,6 +1538,8 @@ export class OhifBridge {
       revokeUrl?: (url: string) => void;
       /** Modality NIfTI / NRRD files are converted as (default: guessed). */
       modality?: ConvertModality;
+      /** What is being done, for the screen (NIfTI / NRRD conversion). */
+      onProgress?: (text: string) => void;
     } = {}
   ): Promise<{ study: LocalStudy; displaySet: OhifDisplaySet }> {
     this.opening++;
@@ -1554,11 +1556,25 @@ export class OhifBridge {
   ): Promise<{ study: LocalStudy; displaySet: OhifDisplaySet }> {
     const seq = ++this.openSeq;
     if (opts.revokeUrl) this.revokeUrl = opts.revokeUrl;
-    const { prepareLocalStudy } = await import('./local-study');
-    const study = await prepareLocalStudy(files, {
-      ...(opts.createUrl ? { createUrl: opts.createUrl } : {}),
-      ...(opts.modality ? { modality: opts.modality } : {}),
-    });
+    // A NIfTI / NRRD still converting for an earlier open is stopped (#164).
+    const convert = this.newConversion();
+    const { prepareLocalStudy, ConvertCancelled } = await import('./local-study');
+    let study: LocalStudy;
+    try {
+      study = await prepareLocalStudy(files, {
+        ...(opts.createUrl ? { createUrl: opts.createUrl } : {}),
+        ...(opts.modality ? { modality: opts.modality } : {}),
+        ...(opts.onProgress ? { onProgress: opts.onProgress } : {}),
+        revokeUrl: (u) => this.revokeUrl(u),
+        signal: convert.signal,
+      });
+    } catch (e) {
+      if (e instanceof ConvertCancelled) throw new SupersededOpenError();
+      throw e;
+    } finally {
+      if (this.conversion === convert) this.conversion = null;
+    }
+    if (study.kind === 'volume' || Object.keys(study.convertedSeries).length > 0) opts.onProgress?.('Showing the images');
     let displaySet: OhifDisplaySet;
     try {
       this.checkCurrent(seq);
@@ -1577,6 +1593,16 @@ export class OhifBridge {
     return { study, displaySet };
   }
 
+  /** The NIfTI / NRRD conversion of the latest local open, while it runs. */
+  private conversion: AbortController | null = null;
+
+  /** Stop the conversion of an earlier open, if any, and start tracking a new one. */
+  private newConversion(): AbortController {
+    this.conversion?.abort();
+    this.conversion = new AbortController();
+    return this.conversion;
+  }
+
   private replaceShownUrls(next: string[]): void {
     const previous = this.shownUrls;
     this.shownUrls = next;
@@ -1590,6 +1616,9 @@ export class OhifBridge {
     opts: { mode?: OhifMode; timeoutMs?: number; jumpToMiddle?: boolean } = {}
   ): Promise<OhifDisplaySet> {
     const seq = ++this.openSeq;
+    // A local NIfTI / NRRD still converting is not shown any more (#164).
+    this.conversion?.abort();
+    this.conversion = null;
     this.opening++;
     let ds: OhifDisplaySet;
     try {
@@ -3642,7 +3671,13 @@ export class OhifBridge {
    */
   async dicomSegBytes(
     segmentationId: string,
-    opts: { schema?: LabelSchema | null; lists?: readonly LabelList[]; type?: DicomSegType } = {}
+    opts: {
+      schema?: LabelSchema | null;
+      lists?: readonly LabelList[];
+      type?: DicomSegType;
+      /** Written as ImageComments (a note about the source image, #176). */
+      comments?: string;
+    } = {}
   ): Promise<Uint8Array<ArrayBuffer>> {
     return (await this.dicomSeg(segmentationId, opts)).bytes;
   }
@@ -3650,7 +3685,13 @@ export class OhifBridge {
   /** {@link dicomSegBytes}, with the kind of SEG that was written (binary when the segments overlap). */
   async dicomSeg(
     segmentationId: string,
-    opts: { schema?: LabelSchema | null; lists?: readonly LabelList[]; type?: DicomSegType } = {}
+    opts: {
+      schema?: LabelSchema | null;
+      lists?: readonly LabelList[];
+      type?: DicomSegType;
+      /** Written as ImageComments (a note about the source image, #176). */
+      comments?: string;
+    } = {}
   ): Promise<{ bytes: Uint8Array<ArrayBuffer>; type: DicomSegType }> {
     const cm = this.win().commandsManager;
     if (!cm) throw new Error('OHIF commands are not available');
@@ -3677,6 +3718,7 @@ export class OhifBridge {
       import('./dicom-seg'),
     ]);
     applySchemaToSegDataset(dataset, opts.schema ?? null, { refs: this.segmentLabelRefs(segmentationId), lists: opts.lists ?? [] });
+    if (opts.comments) dataset.ImageComments = opts.comments;
     const type = dicomSegTypeOf(dataset.SOPClassUID);
     if (!type) throw new Error('The viewer did not produce a DICOM-SEG for this segmentation');
     return { bytes: segDatasetToPart10(dataset), type };

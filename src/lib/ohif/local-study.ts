@@ -10,9 +10,12 @@
  * Nothing leaves the device: every instance URL is a same-origin blob: URL.
  */
 import { buildDicomJsonManifest, parseDicomPart10, type DicomJsonManifest, type ManifestInstance } from './dicom-json';
-import { displayReorders, guessModality, volumeToDicomSeries, type ConvertModality } from './nifti-to-dicom';
-import { readVolumeFile, type ScalarVolume } from './volume-readers';
-import { contentUids } from './uids';
+import type { ConvertModality } from './nifti-to-dicom';
+import type { ScalarVolume } from './volume-readers';
+import { convertVolumeFile, type ConvertedForPage, type PageInstance } from './volume-convert';
+import { ConvertCancelled, convertInWorker } from './volume-convert-runner';
+
+export { ConvertCancelled };
 import { annotationSeriesLabel, dicomSeriesLabel } from './bridge-core';
 
 export interface LocalStudyFile {
@@ -50,6 +53,17 @@ export interface PrepareOptions {
   uid?: () => string;
   /** Modality NIfTI / NRRD files are converted as (default: guessed). */
   modality?: ConvertModality;
+  /** What is being done, for the screen (NIfTI / NRRD conversion progress). */
+  onProgress?: (text: string) => void;
+  /** Aborting stops a NIfTI / NRRD conversion; the open rejects with ConvertCancelled. */
+  signal?: AbortSignal;
+  /** The conversion worker; null converts in the page. For tests. */
+  makeWorker?: () => Worker | null;
+  /**
+   * Frees a URL made by `createUrl`: those of an open that fails or is cancelled.
+   * The viewer bridge owns its image URLs and passes its own; without it nothing is freed here.
+   */
+  revokeUrl?: (url: string) => void;
 }
 
 const VOLUME_EXT = /\.(nii|nii\.gz|nrrd)$/i;
@@ -149,14 +163,52 @@ function nameAnnotationSeries(manifest: DicomJsonManifest): void {
   }
 }
 
+/**
+ * Gives the page a turn between blob: URLs once ~25 ms have gone by: making
+ * a URL for each of a few hundred instances (a copy into a Blob, then the
+ * browser's registration) took ~300 ms in one go for the 154 slices of
+ * CT_AVM, a freeze even with the conversion in a worker (#164). A message
+ * channel, not a timer: timers are slowed to once a second in a background
+ * tab.
+ */
+function pacer(budgetMs = 25): () => Promise<void> {
+  let since = performance.now();
+  return async () => {
+    if (performance.now() - since < budgetMs) return;
+    if (typeof MessageChannel !== 'undefined') {
+      await new Promise<void>((resolve) => {
+        const ch = new MessageChannel();
+        ch.port1.onmessage = () => {
+          ch.port1.close();
+          resolve();
+        };
+        ch.port2.postMessage(null);
+      });
+    }
+    since = performance.now();
+  };
+}
+
 function defaultCreateUrl(bytes: Uint8Array): string {
   return URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/dicom' }));
 }
 
 export async function prepareLocalStudy(files: LocalStudyFile[], opts: PrepareOptions = {}): Promise<LocalStudy> {
-  const createUrl = opts.createUrl ?? defaultCreateUrl;
-  const entries: ManifestInstance[] = [];
   const urls: string[] = [];
+  try {
+    return await prepare(files, opts, urls);
+  } catch (e) {
+    // Cancelled (another study is being opened) or failed: the URLs made so
+    // far go with it; nothing will show them.
+    if (opts.revokeUrl) for (const u of urls) opts.revokeUrl(u);
+    throw e;
+  }
+}
+
+async function prepare(files: LocalStudyFile[], opts: PrepareOptions, urls: string[]): Promise<LocalStudy> {
+  const createUrl = opts.createUrl ?? defaultCreateUrl;
+  const pace = pacer();
+  const entries: ManifestInstance[] = [];
   const warnings: string[] = [];
   let converted = 0;
   const sourceVolumes: Record<string, ScalarVolume> = {};
@@ -171,36 +223,56 @@ export async function prepareLocalStudy(files: LocalStudyFile[], opts: PrepareOp
   for (const file of files) {
     if (VOLUME_EXT.test(file.name)) {
       try {
-        const vol = await readVolumeFile(file.name, file.bytes);
-        const modality = opts.modality ?? guessModality(vol.voxels, file.name);
-        // Study, series and frame-of-reference UIDs, then one per slice.
-        let uid = opts.uid;
-        if (!uid) {
-          // Files whose voxels are reordered for display (issue #150) get
-          // UIDs that differ from those of earlier TAMIAS versions, which
-          // stored them in file order: a DICOM-SEG exported against the old
-          // pixel layout then no longer matches by UID, rather than loading
-          // mirrored. Files already in display order keep their UIDs.
-          const reordered = displayReorders(vol.affineRas);
-          const salt = reordered ? `${modality}:display-order` : modality;
-          const own = await contentUids(file.bytes, 3 + vol.dims[2], salt);
-          if (reordered) legacySeries.set((await contentUids(file.bytes, 2, modality))[1]!, file.name);
-          let next = 0;
-          uid = () => own[next++]!;
+        // Off the main thread (issue #164), unless the caller supplies its
+        // own UIDs (tests), which cannot cross to a worker.
+        const onProgress = (done: number, total: number) =>
+          opts.onProgress?.(`Converting ${file.name}: slice ${done} of ${total}`);
+        opts.onProgress?.(`Reading ${file.name}`);
+        let vol: ScalarVolume;
+        let seriesUID: string;
+        let instances: (PageInstance | { metadata: PageInstance['metadata']; bytes: Uint8Array })[];
+        if (opts.uid) {
+          const r = await convertVolumeFile(file.name, file.bytes, {
+            uid: opts.uid,
+            onProgress,
+            ...(opts.modality ? { modality: opts.modality } : {}),
+          });
+          vol = r.volume;
+          seriesUID = r.series.seriesInstanceUID;
+          instances = r.series.instances;
+        } else {
+          const r: ConvertedForPage = await convertInWorker(file.name, file.bytes, {
+            onProgress,
+            ...(opts.modality ? { modality: opts.modality } : {}),
+            ...(opts.signal ? { signal: opts.signal } : {}),
+            ...(opts.makeWorker ? { makeWorker: opts.makeWorker } : {}),
+          });
+          vol = r.volume;
+          seriesUID = r.seriesInstanceUID;
+          instances = r.instances;
+          if (r.legacySeriesUID) legacySeries.set(r.legacySeriesUID, file.name);
         }
-        const series = volumeToDicomSeries(vol, { name: file.name, uid, modality });
-        sourceVolumes[series.seriesInstanceUID] = vol;
+        sourceVolumes[seriesUID] = vol;
         const seriesUrls: string[] = [];
-        for (const inst of series.instances) {
-          const url = createUrl(inst.bytes);
+        for (const inst of instances) {
+          await pace();
+          // A Blob from the worker becomes a URL as it is; a caller's own
+          // createUrl (tests) gets the file bytes.
+          const url =
+            'bytes' in inst
+              ? createUrl(inst.bytes)
+              : opts.createUrl
+                ? opts.createUrl(new Uint8Array(await inst.blob.arrayBuffer()))
+                : URL.createObjectURL(inst.blob);
           urls.push(url);
           seriesUrls.push(url);
           entries.push({ metadata: inst.metadata, url });
         }
-        convertedSeries[series.seriesInstanceUID] = { name: file.name, urls: seriesUrls };
-        imageSeries.add(series.seriesInstanceUID);
+        convertedSeries[seriesUID] = { name: file.name, urls: seriesUrls };
+        imageSeries.add(seriesUID);
         converted += 1;
       } catch (e) {
+        if (e instanceof ConvertCancelled) throw e;
         warnings.push(`${file.name}: ${(e as Error).message}`);
       }
       continue;
@@ -217,6 +289,7 @@ export async function prepareLocalStudy(files: LocalStudyFile[], opts: PrepareOp
       continue;
     }
     if (typeof metadata.SeriesInstanceUID === 'string') imageSeries.add(metadata.SeriesInstanceUID);
+    await pace();
     const url = createUrl(file.bytes);
     urls.push(url);
     entries.push({ metadata, url });

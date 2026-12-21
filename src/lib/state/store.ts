@@ -34,6 +34,11 @@ export interface VolumeRecord {
   meta: VolumeMetadata;
   /** Set when the series' slices are unevenly spaced (shown, not fatal). */
   spacingWarning?: string;
+  /**
+   * Set when the NIfTI file does not say how it is oriented (#176): shown on
+   * the study for as long as it is open, and written into exports.
+   */
+  orientationWarning?: string;
 }
 
 export interface ModelRecord {
@@ -130,6 +135,10 @@ interface AppState {
 
   progress: ProgressState;
   setProgress(p: Partial<ProgressState>): void;
+
+  /** What opening a local study is doing (NIfTI / NRRD conversion), or null. */
+  studyProgress: string | null;
+  setStudyProgress(text: string | null): void;
 
   /** The latest 10 different errors; a repeat moves to the end with its count raised. */
   errors: AppError[];
@@ -417,6 +426,9 @@ export const useAppStore = create<AppState>((set) => ({
 
   runMeta: null,
   setRunMeta: (m) => set({ runMeta: m }),
+
+  studyProgress: null,
+  setStudyProgress: (text) => set({ studyProgress: text }),
 
   progress: { active: false, stage: 'idle', fraction: 0 },
   setProgress: (p) =>

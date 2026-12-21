@@ -25,6 +25,7 @@
 
 import * as dcmjsNs from 'dcmjs';
 import { randomUid } from './uids';
+import { ORIENTATION_UNKNOWN_WARNING } from './orientation-note';
 import { affineRasToLps, cross, dot, normalize, sliceGeometry, type Affine } from './geometry';
 import type { ScalarVolume, ScalarVoxels } from './volume-readers';
 import { axisCodes, reorientVolume, type AxisCode } from '../inference/orientation';
@@ -140,6 +141,8 @@ export interface ConvertOptions {
   uid?: () => string;
   /** DICOM DA (YYYYMMDD) of the acquisition, when known; empty by default. */
   date?: string;
+  /** Called after each slice is written: slices done, of all. */
+  onSlice?: (done: number, total: number) => void;
 }
 
 /** Naturalized DICOM attributes (dcmjs naming). */
@@ -226,6 +229,7 @@ export function volumeToDicomSeries(source: ScalarVolume, opts: ConvertOptions):
       Manufacturer: 'TAMIAS',
       ImageType: imageType,
       DerivationDescription: `Converted locally from ${opts.name} by TAMIAS`,
+      ...(source.orientationUnknown ? { ImageComments: ORIENTATION_UNKNOWN_WARNING } : {}),
       BurnedInAnnotation: 'NO',
       ImagePositionPatient: pos,
       ImageOrientationPatient: [...geo.rowCosines, ...geo.columnCosines].map(ds6),
@@ -276,6 +280,7 @@ export function volumeToDicomSeries(source: ScalarVolume, opts: ConvertOptions):
     });
     const bytes = new Uint8Array(dict.write());
     instances.push({ metadata, bytes });
+    opts.onSlice?.(k + 1, nz);
   }
   return { studyInstanceUID, seriesInstanceUID, frameOfReferenceUID, instances };
 }

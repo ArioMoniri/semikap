@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { OhifBridge, type BridgeEvent, type HistoryMemoItem, type OhifWindowLike, type TamiasOhifRegistry } from '../src/lib/ohif/bridge';
 import type { DicomJsonManifest } from '../src/lib/ohif/dicom-json';
@@ -1086,14 +1087,40 @@ describe('OhifBridge', () => {
     expect(revoked).toEqual(['blob:http://app.test/3', 'blob:http://app.test/4']);
     state.frozen = false;
     // Two opens racing: the first to start is superseded by the second.
-    const first = bridge.openLocal(a.files, io); // 5, 6
-    const second = bridge.openLocal(b.files, io); // 7, 8
+    // (Their URLs may be made interleaved: the page gets a turn between
+    // URLs, #164. Each open names its own.)
+    let m = 0;
+    const firstIo = { ...io, createUrl: () => `blob:http://app.test/first-${++m}` };
+    const secondIo = { ...io, createUrl: () => `blob:http://app.test/second-${++m}` };
+    const first = bridge.openLocal(a.files, firstIo);
+    const second = bridge.openLocal(b.files, secondIo);
     await expect(first).rejects.toThrow(/superseded/);
-    await second;
-    expect(revoked.slice(2).sort()).toEqual(['blob:http://app.test/1', 'blob:http://app.test/2', 'blob:http://app.test/5', 'blob:http://app.test/6']);
+    const shown = await second;
+    const firstUrls = revoked.slice(2).filter((u) => u.includes('first-'));
+    expect(firstUrls).toHaveLength(2);
+    expect(revoked.slice(2).sort()).toEqual(['blob:http://app.test/1', 'blob:http://app.test/2', ...firstUrls].sort());
+    expect(shown.study.urls.every((u) => u.includes('second-'))).toBe(true);
     await bridge.openIdcStudy('ST', ['SE']);
-    expect(revoked.slice(6).sort()).toEqual(['blob:http://app.test/7', 'blob:http://app.test/8']);
+    expect(revoked.slice(6).sort()).toEqual([...shown.study.urls].sort());
   });
+
+  for (const next of ['a local study', 'an IDC study'] as const) {
+    it(`opening ${next} stops a NIfTI still converting for the open before it: no instances of it are made (#164 review)`, async () => {
+      const { win } = fakeOhif();
+      const { bridge } = bridgeWith(win);
+      let made = 0;
+      const nifti = [{ name: 'chest_ct.nii.gz', bytes: new Uint8Array(readFileSync('examples/real/chest_ct.nii.gz')) }];
+      const first = bridge.openLocal(nifti, { createUrl: () => `blob:http://app.test/nifti-${++made}`, revokeUrl: () => undefined });
+      const b = await localSeries(2);
+      const second =
+        next === 'a local study'
+          ? bridge.openLocal(b.files, { createUrl: () => 'blob:http://app.test/dicom', revokeUrl: () => undefined })
+          : bridge.openIdcStudy('ST', ['SE']);
+      await expect(first).rejects.toThrow(/superseded/);
+      await second;
+      expect(made).toBe(0);
+    });
+  }
 
   it('reports the slice index shown in the active viewport', () => {
     const { win } = fakeOhif();

@@ -14,6 +14,7 @@ import { ohifBridge } from '../lib/ohif/instance';
 import { maskForExport } from '../lib/export/mask-grid';
 import { affineSpacing } from '../lib/inference/orientation';
 import { convertedSeriesFor, ensureStudyDisplayed, sourceVolumeFor } from '../lib/ohif/session';
+import { ORIENTATION_UNKNOWN_WARNING } from '../lib/ohif/orientation-note';
 import { zipStored } from '../lib/export/zip';
 import {
   formatMl,
@@ -87,6 +88,11 @@ async function readLabelTable(id: string, signal?: AbortSignal): Promise<LabelTa
 /** A label name that may wrap after an underscore, hyphen, slash or dot, as model outputs name their labels. */
 function breakable(name: string): ReactNode[] {
   return name.split(/(?<=[_\-/.])/).flatMap((part, i) => (i === 0 ? [part] : [<wbr key={i} />, part]));
+}
+
+/** The note exports of a series carry when its NIfTI file does not say how it is oriented (#176). */
+function orientationNoteFor(seriesInstanceUID: string | undefined): string | null {
+  return seriesInstanceUID && sourceVolumeFor(seriesInstanceUID)?.orientationUnknown ? ORIENTATION_UNKNOWN_WARNING : null;
 }
 
 /** Put text on the clipboard; the older command is the fallback where the clipboard API is refused. */
@@ -247,7 +253,11 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
       }
       const [srowX, srowY, srowZ] = out.affineRas.map((r) => [r[0]!, r[1]!, r[2]!, r[3]!] as [number, number, number, number]);
       const meta = { dims: out.dims, spacing: affineSpacing(out.affineRas) };
-      const bytes = await gzipBytes(writeNifti1Uint8({ mask: out.labels, dims: out.dims, spacing: meta.spacing, srowX: srowX!, srowY: srowY!, srowZ: srowZ! }));
+      // A file with no orientation gets a mask with none either, read the same way by every tool (#176).
+      const orientationUnknown = !!orientationNoteFor(seg.seriesInstanceUID);
+      const bytes = await gzipBytes(
+        writeNifti1Uint8({ mask: out.labels, dims: out.dims, spacing: meta.spacing, srowX: srowX!, srowY: srowY!, srowZ: srowZ!, orientationUnknown })
+      );
       const suggested = maskExportName({ series: seriesNameOf(seg.seriesInstanceUID), model: modelOf(segmentationId), segmentation: segLabel, kind: 'nifti' });
       const file = await saveBytesAs(bytes, suggested, 'NIfTI label mask', '.gz');
       if (file) {
@@ -364,8 +374,14 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
     try {
       await ensureStudyDisplayed();
       const labels = useLabelSchemaStore.getState();
-      const { bytes, type } = await ohifBridge.dicomSeg(segmentationId, { schema: labels.schema, lists: labels.lists, type: segType });
       const series = table?.id === segmentationId ? table.seriesInstanceUID : undefined;
+      const note = orientationNoteFor(series ?? volume?.seriesInstanceUID);
+      const { bytes, type } = await ohifBridge.dicomSeg(segmentationId, {
+        schema: labels.schema,
+        lists: labels.lists,
+        type: segType,
+        ...(note ? { comments: note } : {}),
+      });
       const suggested = maskExportName({ series: seriesNameOf(series), model: modelOf(segmentationId), segmentation: segLabel, kind: 'dicom-seg' });
       const file = await saveBytesAs(bytes, suggested, 'DICOM Segmentation', '.dcm');
       if (file) {
@@ -381,7 +397,7 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
     } catch (e) {
       pushError(`DICOM-SEG export failed: ${(e as Error).message}`);
     }
-  }, [segmentationId, segLabel, seriesNameOf, table, modelOf, ran, pushError, segType, setSaved]);
+  }, [segmentationId, segLabel, seriesNameOf, table, modelOf, ran, pushError, volume, segType, setSaved]);
 
   const handleExportRepro = useCallback(async () => {
     if (!result || !volume || !model) return;

@@ -20,6 +20,7 @@ import { ohifBridge } from './instance';
 import { preflightIdcSeries } from '../idc/dicomweb';
 import type { ScalarVolume } from './volume-readers';
 import type { ConvertModality } from './nifti-to-dicom';
+import { ORIENTATION_UNKNOWN_WARNING } from './orientation-note';
 import type { RestoreTarget } from '../state/saved-work';
 
 interface OpenStudyInfo {
@@ -145,13 +146,36 @@ async function lostStudyCloses<T>(open: () => Promise<T>): Promise<T> {
   }
 }
 
+/**
+ * The open that owns the top bar's progress line (#164): each open takes a
+ * new token, and only the holder writes or clears the line, so a replaced
+ * open neither leaves its text behind nor wipes that of the open after it.
+ */
+let progressToken = 0;
+
+/** Take the progress line for a new open, cleared; returns its writer. */
+function takeStudyProgress(): (text: string | null) => void {
+  const token = ++progressToken;
+  useAppStore.getState().setStudyProgress(null);
+  return (text) => {
+    if (token === progressToken) useAppStore.getState().setStudyProgress(text);
+  };
+}
+
 async function openLocal(files: PickedFile[], modality?: ConvertModality): Promise<string[]> {
-  const { study } = await lostStudyCloses(() =>
-    ohifBridge.openLocal(
-      files.map((f) => ({ name: f.name, bytes: f.bytes })),
-      modality ? { modality } : {}
-    )
-  );
+  const progress = takeStudyProgress();
+  let study: LocalStudy;
+  try {
+    ({ study } = await lostStudyCloses(() =>
+      ohifBridge.openLocal(
+        files.map((f) => ({ name: f.name, bytes: f.bytes })),
+        { ...(modality ? { modality } : {}), onProgress: progress }
+      )
+    ));
+  } finally {
+    // A newer open has its own token: this clears only our own line.
+    progress(null);
+  }
   const first = files[0]!;
   const fmt = detectSourceFormat(first.name);
   sourceVolumes = study.sourceVolumes;
@@ -178,6 +202,8 @@ async function openIdc(
   names?: Record<string, string>
 ): Promise<void> {
   onStage('Loading the images');
+  // A local conversion this replaces no longer owns the progress line.
+  takeStudyProgress();
   await lostStudyCloses(() =>
     ohifBridge.openIdcStudy(studyInstanceUID, seriesInstanceUIDs, annotations.length ? { jumpToMiddle: false } : {})
   );
@@ -397,6 +423,7 @@ export async function openIdcSeries(
 function setVolumeFrom(ds: OhifDisplaySet, meta: VolumeRecord['meta']): void {
   if (!current) return;
   const spacingWarning = ohifBridge.spacingWarningOf(ds);
+  const orientationUnknown = sourceVolumes[ds.SeriesInstanceUID]?.orientationUnknown;
   useAppStore.getState().setVolume({
     ...current,
     // Local DICOM: name the series on screen from its metadata.
@@ -406,6 +433,7 @@ function setVolumeFrom(ds: OhifDisplaySet, meta: VolumeRecord['meta']): void {
     displaySetInstanceUID: ds.displaySetInstanceUID,
     meta,
     ...(spacingWarning ? { spacingWarning } : {}),
+    ...(orientationUnknown ? { orientationWarning: ORIENTATION_UNKNOWN_WARNING } : {}),
   });
 }
 

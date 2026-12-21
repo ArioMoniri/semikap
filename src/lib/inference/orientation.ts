@@ -46,29 +46,117 @@ export function isModelOrientation(v: unknown): v is ModelOrientation {
   return axes.every((a) => a !== undefined) && new Set(axes).size === 3;
 }
 
-/** Anatomical direction each voxel axis points to (RAS world), e.g. "LPS". */
-export function axisCodes(affineRas: Affine): AxisCode {
-  const used = new Set<number>();
-  // Assign the strongest component first so a near-45° axis does not steal
-  // the world axis of a cleaner one.
-  const order = [0, 1, 2]
-    .map((c) => ({ c, m: maxOf([0, 1, 2].map((r) => Math.abs(affineRas[r]![c]!))) }))
-    .sort((a, b) => b.m - a.m)
-    .map((x) => x.c);
-  const letters: string[] = [];
-  for (const c of order) {
-    let best = -1;
-    let bestAbs = -1;
-    for (let r = 0; r < 3; r++) {
-      if (used.has(r)) continue;
-      const a = Math.abs(affineRas[r]![c]!);
-      if (a > bestAbs) {
-        bestAbs = a;
-        best = r;
+/**
+ * Eigen-decomposition of a symmetric 3×3 matrix (cyclic Jacobi): values and
+ * unit eigenvectors as the columns of `vectors`.
+ */
+function symmetricEigen3(m: number[][]): { values: number[]; vectors: number[][] } {
+  const a = m.map((r) => r.slice());
+  const v = [
+    [1, 0, 0],
+    [0, 1, 0],
+    [0, 0, 1],
+  ];
+  for (let sweep = 0; sweep < 60; sweep++) {
+    const off = Math.abs(a[0]![1]!) + Math.abs(a[0]![2]!) + Math.abs(a[1]![2]!);
+    if (off < 1e-300) break;
+    for (const [p, q] of [
+      [0, 1],
+      [0, 2],
+      [1, 2],
+    ] as const) {
+      const apq = a[p]![q]!;
+      if (apq === 0) continue;
+      const theta = (a[q]![q]! - a[p]![p]!) / (2 * apq);
+      const t = Math.sign(theta || 1) / (Math.abs(theta) + Math.sqrt(theta * theta + 1));
+      const c = 1 / Math.sqrt(t * t + 1);
+      const s = t * c;
+      for (let k = 0; k < 3; k++) {
+        const akp = a[k]![p]!;
+        const akq = a[k]![q]!;
+        a[k]![p] = c * akp - s * akq;
+        a[k]![q] = s * akp + c * akq;
+      }
+      for (let k = 0; k < 3; k++) {
+        const apk = a[p]![k]!;
+        const aqk = a[q]![k]!;
+        a[p]![k] = c * apk - s * aqk;
+        a[q]![k] = s * apk + c * aqk;
+      }
+      for (let k = 0; k < 3; k++) {
+        const vkp = v[k]![p]!;
+        const vkq = v[k]![q]!;
+        v[k]![p] = c * vkp - s * vkq;
+        v[k]![q] = s * vkp + c * vkq;
       }
     }
+  }
+  return { values: [a[0]![0]!, a[1]![1]!, a[2]![2]!], vectors: v };
+}
+
+/**
+ * Nearest rotation to the voxel axes (polar factor U·Vᵀ of the affine's 3×3
+ * part with unit columns), as nibabel's `io_orientation` takes it. Axes the
+ * matrix has no rank for come back as zero columns.
+ */
+function polarFactor(affineRas: Affine): number[][] {
+  const m = [0, 1, 2].map((r) => [0, 1, 2].map((c) => affineRas[r]![c]!));
+  for (let c = 0; c < 3; c++) {
+    const n = Math.hypot(m[0]![c]!, m[1]![c]!, m[2]![c]!) || 1;
+    for (let r = 0; r < 3; r++) m[r]![c] = m[r]![c]! / n;
+  }
+  // MᵀM = V S² Vᵀ, then U = M V S⁻¹ and R = U Vᵀ.
+  const mtm = [0, 1, 2].map((i) => [0, 1, 2].map((j) => m[0]![i]! * m[0]![j]! + m[1]![i]! * m[1]![j]! + m[2]![i]! * m[2]![j]!));
+  const { values, vectors } = symmetricEigen3(mtm);
+  const sv = values.map((x) => Math.sqrt(Math.max(0, x)));
+  // Singular values from MᵀM carry an error near sqrt(eps): a looser rank
+  // cut than numpy's, which only matters for (nearly) degenerate affines.
+  const tol = maxOf(sv) * 1e-7;
+  const r: number[][] = [
+    [0, 0, 0],
+    [0, 0, 0],
+    [0, 0, 0],
+  ];
+  for (let e = 0; e < 3; e++) {
+    if (!(sv[e]! > tol)) continue;
+    const ve = [vectors[0]![e]!, vectors[1]![e]!, vectors[2]![e]!];
+    const u = [0, 1, 2].map((row) => (m[row]![0]! * ve[0]! + m[row]![1]! * ve[1]! + m[row]![2]! * ve[2]!) / sv[e]!);
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) r[i]![j] = r[i]![j]! + u[i]! * ve[j]!;
+  }
+  return r;
+}
+
+/**
+ * Anatomical direction each voxel axis points to (RAS world), e.g. "LPS".
+ *
+ * The rule is nibabel's `io_orientation` (what `aff2axcodes` and most tools
+ * use, issue #176): take the rotation nearest to the voxel axes (so shear
+ * and scaling do not count), then, strongest axis first, give each voxel
+ * axis the world axis it changes most, never one already taken. Up to about
+ * 40 degrees of tilt every rule agrees; beyond that this keeps TAMIAS's
+ * choice of stored slice layout the same as other tools'.
+ */
+export function axisCodes(affineRas: Affine): AxisCode {
+  const r = polarFactor(affineRas);
+  const strength = [0, 1, 2].map((c) => maxOf([0, 1, 2].map((row) => r[row]![c]! ** 2)));
+  // Stable sort, strongest first (numpy argsort kind='stable' on -max(R²)).
+  const order = [0, 1, 2].sort((a, b) => strength[b]! - strength[a]! || a - b);
+  const letters: (string | undefined)[] = [];
+  const used = new Set<number>();
+  for (const c of order) {
+    const col = [0, 1, 2].map((row) => (used.has(row) ? 0 : r[row]![c]!));
+    if (col.every((x) => Math.abs(x) <= 1e-8)) continue;
+    let best = 0;
+    for (let row = 1; row < 3; row++) if (Math.abs(col[row]!) > Math.abs(col[best]!)) best = row;
     used.add(best);
-    letters[c] = LETTERS[best]![affineRas[best]![c]! >= 0 ? 1 : 0];
+    letters[c] = LETTERS[best]![col[best]! < 0 ? 0 : 1];
+  }
+  // A degenerate axis (no direction at all): the world axis left, positive.
+  for (let c = 0; c < 3; c++) {
+    if (letters[c]) continue;
+    const free = [0, 1, 2].find((row) => !used.has(row))!;
+    used.add(free);
+    letters[c] = LETTERS[free]![1];
   }
   return letters.join('');
 }

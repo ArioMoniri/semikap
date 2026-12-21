@@ -11,6 +11,7 @@
 
 import type { Bytes } from '../../types';
 import type { Affine } from '../ohif/geometry';
+import { descripWithOrientationNote } from '../ohif/orientation-note';
 
 const DT_UINT8 = 2;
 const HEADER_SIZE = 348;
@@ -32,9 +33,18 @@ export interface NiftiWriteParams {
   srowX?: [number, number, number, number];
   srowY?: [number, number, number, number];
   srowZ?: [number, number, number, number];
+  /** Header description (descrip, at most 80 ASCII characters); default "TAMIAS label mask". */
+  descrip?: string;
+  /**
+   * The source image has no orientation (sform_code and qform_code both 0,
+   * #176): the mask is written the same way, codes 0 and `spacing` as its
+   * pixdim, no transform, so every tool (FSL and nibabel, ITK and Slicer
+   * alike) reads it the way it reads the image. The description says so.
+   */
+  orientationUnknown?: boolean;
 }
 
-export function writeNifti1Uint8({ mask, dims, spacing, origin, srowX, srowY, srowZ }: NiftiWriteParams): Bytes {
+export function writeNifti1Uint8({ mask, dims, spacing, origin, srowX, srowY, srowZ, descrip, orientationUnknown }: NiftiWriteParams): Bytes {
   const [nx, ny, nz] = dims;
   const expectedVoxels = nx * ny * nz;
   if (mask.length !== expectedVoxels) {
@@ -85,9 +95,25 @@ export function writeNifti1Uint8({ mask, dims, spacing, origin, srowX, srowY, sr
   // cal_max/cal_min/slice_duration/toffset = 0
 
   // descrip[80] @ 148 — 80 bytes of plain ASCII
-  writeAscii(u8, 148, 'TAMIAS label mask', 80);
+  const what = descrip ?? 'TAMIAS label mask';
+  writeAscii(u8, 148, orientationUnknown ? descripWithOrientationNote(what) : what, 80);
   // aux_file[24] @ 228
   writeAscii(u8, 228, '', 24);
+  // intent_name[16] @ 328
+  writeAscii(u8, 328, 'label', 16);
+  // magic "n+1\0" @ 344
+  writeAscii(u8, 344, 'n+1', 4);
+
+  if (orientationUnknown) {
+    // As the source: qform_code = sform_code = 0, only the voxel size
+    // (pixdim[0] = qfac = 1); quatern, offsets and srow stay zero.
+    dv.setFloat32(76, 1, true);
+    dv.setFloat32(80, spacing[0], true);
+    dv.setFloat32(84, spacing[1], true);
+    dv.setFloat32(88, spacing[2], true);
+    u8.set(mask, VOX_OFFSET);
+    return u8 as Bytes;
+  }
 
   // qform_code = 1 (scanner_anatomical), sform_code = 1
   dv.setInt16(252, 1, true);
@@ -115,12 +141,6 @@ export function writeNifti1Uint8({ mask, dims, spacing, origin, srowX, srowY, sr
   dv.setFloat32(268, ox, true);
   dv.setFloat32(272, oy, true);
   dv.setFloat32(276, oz, true);
-
-  // intent_name[16] @ 328
-  writeAscii(u8, 328, 'label', 16);
-
-  // magic "n+1\0" @ 344
-  writeAscii(u8, 344, 'n+1', 4);
 
   // Extension flag (4 bytes) — zero == no extensions.
   // Already zero by default.

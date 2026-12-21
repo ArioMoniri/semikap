@@ -35,6 +35,8 @@ const fake = vi.hoisted(() => {
     imageShown: [] as string[],
     /** The image series each annotation series labels. */
     refs: {} as Record<string, string>,
+    /** The next local open reports progress, then waits for this (a conversion running). */
+    localGate: null as null | Promise<void>,
   };
   const geometry = { dims: [2, 2, 2], spacing: [1, 1, 1], origin: [0, 0, 0], direction: [1, 0, 0, 0, 1, 0, 0, 0, 1] };
   const show = () => {
@@ -44,8 +46,17 @@ const fake = vi.hoisted(() => {
   const bridge = {
     waitForReady: async () => undefined,
     isOpening: () => state.opening,
-    async openLocal(files: { name: string }[], opts: { modality?: string } = {}) {
+    async openLocal(files: { name: string }[], opts: { modality?: string; onProgress?: (text: string) => void } = {}) {
       state.opens++;
+      if (state.localGate) {
+        const gate = state.localGate;
+        state.localGate = null;
+        opts.onProgress?.('Converting: slice 3 of 10');
+        state.opening = true;
+        await gate;
+        // A late update from the replaced open (its last slice).
+        opts.onProgress?.('Converting: slice 10 of 10');
+      }
       state.lastFiles = files;
       state.modalities.push(opts.modality);
       if (state.failOpen) throw new Error('blob URL is gone');
@@ -429,6 +440,24 @@ describe('OHIF session recovery', () => {
     store.pushError('Could not open the IDC series: x', { kind: 'study' });
     await session.openIdcSeries('ST', 'CT1', 'CT');
     expect(useAppStore.getState().errors.map((e) => e.message)).toEqual(['Inference failed: out of memory']);
+  });
+
+  it('clears the progress line of a local open that an IDC open replaces (#164 review)', async () => {
+    let release!: () => void;
+    fake.state.localGate = new Promise<void>((r) => (release = r));
+    const local = session.openLocalFiles([file]);
+    await vi.waitFor(() => expect(useAppStore.getState().studyProgress).toBe('Converting: slice 3 of 10'));
+    let duringIdc: string | null | undefined;
+    fake.state.series = 'IDC-CT';
+    fake.state.duringIdcOpen = async () => {
+      duringIdc = useAppStore.getState().studyProgress;
+      // The local open ends (cancelled) while the IDC open is still running.
+      release();
+      await local.catch(() => undefined);
+    };
+    await session.openIdcSeries('ST', 'IDC-CT', 'CT (133 images)');
+    expect(duringIdc).toBeNull();
+    expect(useAppStore.getState().studyProgress).toBeNull();
   });
 
   it('never records an IDC series under the name of the local study it replaces', async () => {

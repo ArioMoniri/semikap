@@ -32,6 +32,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- A NIfTI file whose header has no orientation (sform and qform codes both 0) now opens the way FSL and nibabel read such files (the old Analyze rule: x stored right to left, centred); ITK-based tools such as Slicer read them differently. The study says "This file has no orientation. It is shown the way FSL and nibabel read it; left/right or front/back may be wrong." in the top bar (a dot on a narrow bar) and the side panels, and the converted DICOM series and the DICOM-SEG saved from it carry that note (#176).
+- NIfTI masks of such a file (Export, Label a folder) are written with no orientation either, with the image's size and voxel size, so every tool reads image and mask the same way round; their description keeps "TAMIAS label mask" and adds the note (#176).
+- Masks that earlier versions saved from such a file use the old orientation (RAS, origin at the first voxel) and may be mirrored against the image as it opens now; Evaluate says so and does not use one as the reference (#176).
+- Files tilted more than 40 degrees from the patient axes are stored in the same slice layout nibabel picks (`io_orientation`); positions were already exact (#176).
+- Opening a NIfTI or NRRD file converts it in the background: the page stays responsive, the top bar shows the slice being converted, and opening another study stops the conversion (#164).
 - Evaluate: "Open in Review" on a case of a comparison run on images opens that case with both
   models' masks (two colours, named by model) and a "Back to comparison" link. Cases of imported
   scores, or after a reload, say why they cannot be opened instead of opening an empty Review (#155).
