@@ -60,6 +60,8 @@ describe('looksUndrawn', () => {
 });
 
 interface Viewer {
+  /** The viewport says it drew (cornerstone's IMAGE_RENDERED on its element) on this animation frame. */
+  renders?: () => boolean;
   /** The viewport draws its image. */
   draws?: () => boolean;
   /** The viewer document produces animation frames. */
@@ -78,8 +80,10 @@ afterEach(() => {
 });
 
 /** The smallest OHIF window an IDC open needs, with a viewport whose canvas the test controls. */
-function viewer({ draws = () => true, frames = () => true, visible = () => true, viewport = () => true, loaded = () => true }: Viewer) {
-  const state = { restarts: 0, pushed: 0, fullReads: 0 };
+function viewer({ renders, draws = () => true, frames = () => true, visible = () => true, viewport = () => true, loaded = () => true }: Viewer) {
+  const state = { restarts: 0, pushed: 0, fullReads: 0, frame: 0, renderedOn: [] as number[], readOn: [] as number[] };
+  // With `renders`, the viewport has an element that says when it drew.
+  const element = renders ? new EventTarget() : undefined;
   const ds = { displaySetInstanceUID: 'DS1', StudyInstanceUID: 'ST', SeriesInstanceUID: 'SE', Modality: 'CT', imageIds: ['img:0'] };
   const pubsub = { subscribe: () => ({ unsubscribe: () => undefined }) };
   // Animation frames run while `frames()` says so, as in a visible tab.
@@ -87,6 +91,11 @@ function viewer({ draws = () => true, frames = () => true, visible = () => true,
   timers.push(
     setInterval(() => {
       if (!frames() || !visible()) return;
+      state.frame++;
+      if (renders?.()) {
+        state.renderedOn.push(state.frame);
+        element!.dispatchEvent(new Event('CORNERSTONE_IMAGE_RENDERED'));
+      }
       const run = queued;
       queued = [];
       for (const cb of run) cb();
@@ -118,17 +127,17 @@ function viewer({ draws = () => true, frames = () => true, visible = () => true,
         getCornerstoneViewport: () =>
           viewport()
             ? {
+                ...(element ? { element } : {}),
                 getCurrentImageId: () => 'img:0',
                 csImage: { imageId: loaded() ? 'img:0' : 'img:loading', rows: 64, columns: 64, getPixelData: () => ramp, preScale: { scaled: true } },
                 getProperties: () => ({ voiRange: { lower: 0, upper: 255 } }),
                 canvas: {
                   width: 64,
                   height: 64,
-                  // What the canvas shows, for a copy made from it on the graphics side (#240).
-                  grey: () => (draws() ? 120 : 0),
                   getContext: () => ({
                     getImageData: () => {
                       state.fullReads++;
+                      state.readOn.push(state.frame);
                       return { data: canvasOf(draws() ? 120 : 0) };
                     },
                   }),
@@ -275,109 +284,59 @@ describe('OhifBridge: an opened study that is not drawn', () => {
     for (const [w, h] of drawn) expect(Math.max(w!, h!)).toBeLessThanOrEqual(128);
   });
 
-  it('copies the canvas on the graphics side and reads it once that is done, never waiting for it in a task (#240)', async () => {
-    const gl = fakeWebGl2();
+  it('has the browser make the small copy off the page task, and draws from that copy (#240)', async () => {
+    const sources: unknown[] = [];
     class SmallCanvas {
       constructor(
         public width: number,
         public height: number
       ) {}
-      getContext(kind: string) {
-        if (kind === 'webgl2') return gl.context();
-        return { drawImage: () => void gl.stats.calls.push('2d drawImage'), getImageData: () => ({ data: canvasOf(120, this.width, this.height) }) };
+      getContext() {
+        const { width, height } = this;
+        return {
+          drawImage: (src: unknown) => void sources.push(src),
+          getImageData: () => ({ data: canvasOf(120, width, height) }),
+        };
       }
     }
+    const made: { source: unknown; options: ImageBitmapOptions | undefined }[] = [];
+    let closed = 0;
     vi.stubGlobal('OffscreenCanvas', SmallCanvas);
+    vi.stubGlobal('createImageBitmap', async (source: unknown, options?: ImageBitmapOptions) => {
+      made.push({ source, options });
+      return { width: options?.resizeWidth, height: options?.resizeHeight, close: () => void closed++ };
+    });
     const { bridge, state } = viewer({});
     await bridge.openIdcStudy('ST', ['SE'], { jumpToMiddle: false });
-    expect(state).toMatchObject({ restarts: 0, fullReads: 0 });
-    // The viewer's canvas went to the graphics side as is; nothing was copied on the page.
-    expect(gl.stats.calls).not.toContain('2d drawImage');
-    expect(gl.stats.uploads).toBeGreaterThan(0);
-    // Pixels go into a buffer on the graphics side (an offset, not an array), and are fetched
-    // only once the fence said the copy is done: it was asked again in later tasks.
-    expect(gl.stats.readsIntoBuffer).toBe(gl.stats.uploads);
-    expect(gl.stats.readsIntoArray).toBe(0);
-    expect(gl.stats.fetchedBeforeDone).toBe(0);
-    expect(gl.stats.polls).toBeGreaterThan(gl.stats.uploads);
+    expect(state.fullReads).toBe(0);
+    expect(made.length).toBeGreaterThan(0);
+    expect(made[0]!.options).toMatchObject({ resizeWidth: 64, resizeHeight: 64 });
+    // What is drawn on the small canvas is the browser's copy, not the viewer's canvas, and the copy is let go.
+    expect(sources.length).toBe(made.length);
+    expect(sources.every((s) => !made.some((m) => m.source === s))).toBe(true);
+    expect(closed).toBe(made.length);
   });
 
-  it('still finds a canvas that stays black when the copy is made on the graphics side (#112, #240)', async () => {
-    const gl = fakeWebGl2();
-    vi.stubGlobal(
-      'OffscreenCanvas',
-      class {
-        constructor(
-          public width: number,
-          public height: number
-        ) {}
-        getContext(kind: string) {
-          return kind === 'webgl2' ? gl.context() : null;
-        }
-      }
-    );
-    const { bridge, state } = viewer({ draws: () => false });
+  it('reads the canvas only once the viewer has not drawn for two of its frames (#240)', async () => {
+    // The viewer draws on each frame for ~300 ms (images arriving), then stops.
+    const until = Date.now() + 300;
+    const { bridge, state } = viewer({ renders: () => Date.now() < until });
+    await bridge.openIdcStudy('ST', ['SE'], { jumpToMiddle: false });
+    expect(state.renderedOn.length).toBeGreaterThan(5);
+    expect(state.readOn.length).toBeGreaterThan(0);
+    // No read while it was drawing: each read came two or more frames after the last draw before it.
+    for (const at of state.readOn) {
+      const lastDraw = Math.max(0, ...state.renderedOn.filter((f) => f <= at));
+      expect(at - lastDraw).toBeGreaterThanOrEqual(2);
+    }
+    expect(state.restarts).toBe(0);
+  });
+
+  it('reads it anyway when the viewer never stops drawing, and still finds a black canvas (#112, #240)', async () => {
+    const { bridge, state } = viewer({ renders: () => true, draws: () => false });
+    bridge.drawLoadMs = 200;
     await expect(bridge.openIdcStudy('ST', ['SE'], { jumpToMiddle: false })).rejects.toThrow(NOT_DRAWN);
-    expect(state).toMatchObject({ restarts: 1, fullReads: 0 });
-    expect(gl.stats.uploads).toBeGreaterThan(0);
+    expect(state.fullReads).toBeGreaterThan(0);
+    expect(state.restarts).toBe(1);
   });
 });
-
-/**
- * A WebGL 2 context with what the copy uses: upload (texImage2D), a scaled
- * blit, a read into a pixel buffer, and a fence that is done after two asks.
- * The pixels it gives back are those of the canvas uploaded last (`grey`).
- */
-function fakeWebGl2() {
-  const out = { calls: [] as string[], uploads: 0, readsIntoBuffer: 0, readsIntoArray: 0, polls: 0, fetchedBeforeDone: 0 };
-  let source: { grey(): number } | null = null;
-  let asks = 0;
-  const C = {
-    TEXTURE_2D: 1, RGBA: 2, UNSIGNED_BYTE: 3, FRAMEBUFFER: 4, READ_FRAMEBUFFER: 5, DRAW_FRAMEBUFFER: 6, COLOR_ATTACHMENT0: 7,
-    RENDERBUFFER: 8, RGBA8: 9, COLOR_BUFFER_BIT: 10, LINEAR: 11, PIXEL_PACK_BUFFER: 12, STREAM_READ: 13,
-    SYNC_GPU_COMMANDS_COMPLETE: 14, SYNC_STATUS: 15, SIGNALED: 16, UNSIGNALED: 17, TEXTURE_MIN_FILTER: 18,
-    TEXTURE_MAG_FILTER: 19, NEAREST: 20, FRAMEBUFFER_COMPLETE: 21,
-  };
-  const context = () => {
-    return {
-      ...C,
-      isContextLost: () => false,
-      createTexture: () => ({}),
-      createFramebuffer: () => ({}),
-      createRenderbuffer: () => ({}),
-      createBuffer: () => ({}),
-      bindTexture: () => undefined,
-      bindFramebuffer: () => undefined,
-      bindRenderbuffer: () => undefined,
-      bindBuffer: () => undefined,
-      texParameteri: () => undefined,
-      renderbufferStorage: () => undefined,
-      framebufferTexture2D: () => undefined,
-      framebufferRenderbuffer: () => undefined,
-      checkFramebufferStatus: () => C.FRAMEBUFFER_COMPLETE,
-      bufferData: () => undefined,
-      texImage2D: (...a: unknown[]) => {
-        out.uploads++;
-        source = a[a.length - 1] as { grey(): number };
-      },
-      blitFramebuffer: () => void out.calls.push('blit'),
-      readPixels: (...a: unknown[]) => {
-        if (typeof a[a.length - 1] === 'number') out.readsIntoBuffer++;
-        else out.readsIntoArray++;
-        asks = 0;
-      },
-      fenceSync: () => ({}),
-      flush: () => undefined,
-      deleteSync: () => undefined,
-      getSyncParameter: () => {
-        out.polls++;
-        return ++asks > 2 ? C.SIGNALED : C.UNSIGNALED;
-      },
-      getBufferSubData: (_t: number, _o: number, dst: Uint8Array) => {
-        if (asks <= 2) out.fetchedBeforeDone++;
-        dst.set(canvasOf(source?.grey() ?? 0, dst.length / 4, 1));
-      },
-    };
-  };
-  return { stats: out, context };
-}
