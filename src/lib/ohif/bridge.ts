@@ -73,6 +73,7 @@ import {
 } from './planes';
 import { geometryFromImagePlanes, sliceSpacingWarning, type ImagePlane, type Vec3, type VolumeGeometry } from './geometry';
 import { resetToolsAfterMpr } from './mpr-tools';
+import { nextTask } from './next-task';
 import { applySegmentOrigins, lo, SegmentProvenance, type SegmentAlgorithm, type SegmentOrigin } from './seg-provenance';
 import type { SegmentLabelRef } from '../labels/dicom';
 import type { LabelList } from '../labels/lists';
@@ -1507,6 +1508,17 @@ export class OhifBridge {
    * on until the tab is visible and frames run again.
    */
   private async waitUntilDrawn(seq?: number): Promise<boolean> {
+    // Not chained onto the open (the slice scroll before it) either.
+    await nextTask();
+    const drawn = await this.pollUntilDrawn(seq);
+    // The poll that saw the image read the canvas back: what follows (the
+    // open's own steps, then the page naming the study) runs in tasks of
+    // its own, not chained onto that one (#240).
+    await nextTask();
+    return drawn;
+  }
+
+  private async pollUntilDrawn(seq?: number): Promise<boolean> {
     let win: OhifWindowLike | null = null;
     let beat: FrameBeat | null = null;
     let seen = 0;
@@ -1600,6 +1612,9 @@ export class OhifBridge {
     } finally {
       if (this.conversion === convert) this.conversion = null;
     }
+    // The manifest was built in this task; writing it out and navigating the
+    // viewer run in the next (#240).
+    await nextTask();
     if (study.kind === 'volume' || Object.keys(study.convertedSeries).length > 0) opts.onProgress?.('Showing the images');
     let displaySet: OhifDisplaySet;
     try {

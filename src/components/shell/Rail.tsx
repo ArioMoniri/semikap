@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { memo, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import {
   Activity,
   Boxes,
@@ -97,7 +97,8 @@ function onRailKey(e: KeyboardEvent<HTMLElement>) {
  * Monitor carries a warning dot while stop-rule alarms wait for a decision
  * (`alerts`).
  */
-export function Rail({
+// Memoised: the shell re-renders for its own state; the rail's props rarely change (#240).
+export const Rail = memo(function Rail({
   nav,
   onSelect,
   alerts = 0,
@@ -207,4 +208,4 @@ export function Rail({
       <div className="flex flex-col items-center gap-1">{button(SETTINGS)}</div>
     </nav>
   );
-}
+});
