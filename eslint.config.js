@@ -4,6 +4,9 @@ import reactHooks from 'eslint-plugin-react-hooks';
 import reactRefresh from 'eslint-plugin-react-refresh';
 import tseslint from 'typescript-eslint';
 
+const NATIVE_DIALOG =
+  'On the macOS desktop app the WebView answers confirm / alert / prompt at once without showing anything (#234). Ask with ask() from src/lib/ui/ask, or show the message in the app.';
+
 export default tseslint.config(
   { ignores: ['dist', 'dev-dist', 'node_modules', 'public/ohif', '.cache', 'public/coi-serviceworker.js', '.claude', 'src-tauri/target'] },
   {
@@ -40,6 +43,14 @@ export default tseslint.config(
           selector: "CallExpression[callee.object.name='Math'][callee.property.name=/^(min|max)$/] > SpreadElement",
           message: 'Math.min / Math.max with a spread overflows the stack on a long array. Use minOf / maxOf from src/lib/stats/extent.',
         },
+      ],
+      // #234: the macOS desktop app's WebView answers these at once without showing anything.
+      'no-restricted-globals': ['error', ...['confirm', 'alert', 'prompt'].map((name) => ({ name, message: NATIVE_DIALOG }))],
+      'no-restricted-properties': [
+        'error',
+        ...['window', 'globalThis', 'self'].flatMap((object) =>
+          ['confirm', 'alert', 'prompt'].map((property) => ({ object, property, message: NATIVE_DIALOG }))
+        ),
       ],
     },
   }
