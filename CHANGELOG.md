@@ -60,6 +60,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   explained, and the slice tools still follow the viewport made active (#220).
 - The test for the "Details closed" note prints what the layout did when the note stays too long,
   to find the cause of a rare failure in CI (#222).
+- That test, and the one for the "Side panel closed" note, no longer fail on a busy CI machine:
+  the note was already gone, but the test's own reads of the page came too late (or waited for
+  the dismissed note). How soon the note goes after the panel is back is now timed in the page
+  (still within 2 s), and the layout record also lists every match, long tasks and a heartbeat (#222).
 - Segment with SAM: Clear removes the prompts from the viewer, Undo and Ctrl+Z take back a kept
   mask, each structure is one named segment that can be renamed in place, propagation shows slices
   done, time left and Cancel, and the panel fits a narrow sidebar without storage paths. Keep and
