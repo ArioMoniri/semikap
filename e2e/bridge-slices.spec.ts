@@ -1,6 +1,7 @@
 import { expect, test, type Frame, type Page } from '@playwright/test';
 import { build } from 'vite';
 import { dropFiles, example, ohifFrame, openCtAvm, viewportInk, waitForViewer } from './fixtures/ohif';
+import { answerQuestions } from './fixtures/ask';
 
 /**
  * The viewer bridge against the real OHIF 3.13 on a real head and neck CT
@@ -666,14 +667,11 @@ test.describe('Viewer bridge: slices and plane writes', () => {
     expect(refused.seg).toBe(refused.read);
 
     // The close-study warning counts the person's segmentations only.
-    let warning = '';
-    page.once('dialog', (d) => {
-      warning = d.message();
-      void d.dismiss();
-    });
+    // The question is the app's own (#234); Cancel keeps the study.
+    const questions = await answerQuestions(page, 'cancel');
     await page.getByRole('tab', { name: 'Open' }).click();
     await dropFiles(page.getByTestId('image-dropzone'), [example('CT_AVM.nii.gz')]);
-    await expect.poll(() => warning).toContain('The open study has 2 segmentations.');
+    await expect.poll(() => questions.asked.at(-1)?.text ?? '').toContain('The open study has 2 segmentations.');
 
     // Removing: by default only a scratch layer; it tells listeners once and frees its images.
     await collectEvents(page);
@@ -1342,6 +1340,8 @@ test.describe('Viewer bridge: slices and plane writes', () => {
   test('after the viewer restarts, an id from before fails in plain words and nothing is written', async ({ page }) => {
     // Opening the CT again replaces the study and its segmentation.
     page.on('dialog', (d) => void d.accept());
+    // The app's own question (Close the open study?) is answered yes too (#234).
+    await answerQuestions(page);
     await openCtWithBridge(page);
     const old = await writeTwoLabels(page);
     await page.evaluate(() => ((window as any).__viewerBefore = (document.querySelector('iframe[title="OHIF viewer"]') as HTMLIFrameElement).contentWindow!.performance.timeOrigin));

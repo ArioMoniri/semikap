@@ -3,6 +3,7 @@ import { expect, test, type Frame, type Page } from '@playwright/test';
 import { addModelInReview, captureSaves, dropFiles, example, ohifFrame, openCtAvm, savedFile, viewportInk, waitForViewer, type DropFile } from './fixtures/ohif';
 import { shownError } from './fixtures/notices';
 import { checkDicomSeg } from '../scripts/check-dicom-seg.mjs';
+import { answerQuestions } from './fixtures/ask';
 
 /**
  * DICOM-SEG round trip in OHIF: a model result on CT_AVM is exported as a
@@ -118,6 +119,8 @@ test.describe('DICOM-SEG in OHIF', () => {
     });
     // Opening the series again replaces the study with the model result.
     page.on('dialog', (d) => void d.accept());
+    // The app's own question (Close the open study?) is answered yes too (#234).
+    await answerQuestions(page);
     await captureSaves(page);
     await page.goto('/#/radiology');
     await waitForViewer(page);
@@ -178,6 +181,8 @@ test.describe('DICOM-SEG in OHIF', () => {
 
   test('the label map type is offered too: a valid SEG, said in the Saved line, and it loads back (#156)', async ({ page }, testInfo) => {
     page.on('dialog', (d) => void d.accept());
+    // The app's own question (Close the open study?) is answered yes too (#234).
+    await answerQuestions(page);
     await captureSaves(page);
     await page.goto('/#/radiology');
     await waitForViewer(page);
@@ -220,6 +225,8 @@ test.describe('DICOM-SEG in OHIF', () => {
 
   test('a DICOM-SEG opened on its own joins the study it labels, or says what is missing', async ({ page }) => {
     page.on('dialog', (d) => void d.accept());
+    // The app's own question (Close the open study?) is answered yes too (#234).
+    await answerQuestions(page);
     await captureSaves(page);
     await page.goto('/#/radiology');
     await waitForViewer(page);
@@ -260,6 +267,8 @@ test.describe('DICOM-SEG in OHIF', () => {
 
   test('a local DICOM series opened again after its NIfTI shows its middle slice', async ({ page }) => {
     page.on('dialog', (d) => void d.accept());
+    // The app's own question (Close the open study?) is answered yes too (#234).
+    await answerQuestions(page);
     await captureSaves(page);
     await page.goto('/#/radiology');
     await waitForViewer(page);

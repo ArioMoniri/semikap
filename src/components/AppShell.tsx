@@ -28,6 +28,7 @@ import { usePendingAlarms } from '../lib/monitor/usePendingAlarms';
 import { StorageNotice } from './StorageNotice';
 import { RestoreWorkNotice } from './RestoreWorkNotice';
 import { CloseAppDialog } from './CloseAppDialog';
+import { AskDialog } from './AskDialog';
 import { checkRestoreOffer, masksKeptForRestore, startWorkAutosave } from '../lib/ohif/work-restore';
 import { startDesktopCloseGuard } from '../lib/desktop/close-guard';
 import { CommandPalette } from './shell/CommandPalette';
@@ -635,6 +636,7 @@ export function AppShell() {
       />
       <AddModelSheet />
       {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
+      <AskDialog />
       <CloseAppDialog />
       <Toaster view={nav.view} />
     </div>

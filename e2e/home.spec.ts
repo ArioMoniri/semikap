@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { EXAMPLE_CT } from './fixtures/example-ct';
+import { answerQuestions } from './fixtures/ask';
 
 /**
  * Home and the labelled rail (docs/design/UX_SIMPLIFICATION.md §3.1, §4,
@@ -300,6 +301,8 @@ test('the checklist reads real state and Start opens the step', async ({ page })
 
 test('a profile created from Home starts its own checklist at 0 of 5', async ({ page }) => {
   page.on('dialog', (d) => void d.accept());
+  // The app's own question (Close the open study?) is answered yes too (#234).
+  await answerQuestions(page);
   // Local compares the two example models: 1 of 5.
   await page.goto('/#/evaluate/leaderboard');
   const board = page.getByRole('region', { name: 'Leaderboard', exact: true });
