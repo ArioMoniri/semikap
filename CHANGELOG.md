@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Fixed
+
+- The viewer draws voxels with no value (NaN) as the image's lowest value, as background, instead of white (#233).
+
 ## [0.20.0] — Restore your work, SAM with a live preview, a new logo and installer
 
 This release keeps masks you have not exported yet and offers them back after a reload or a crash,
