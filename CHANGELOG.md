@@ -8,6 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- SAM resizes the slice and the mask on pixel centres, as SAM 2.1 itself does. The image the model saw
+  was shifted by part of a pixel against your prompts, so masks spilled past thin vessels (#236).
 - Viewer: with only a tool's preview on the image, picking the brush makes an empty segmentation of
   your own and paints into it, never into the preview (which is not saved or exported). Undoing a
   tool's write that re-added a segment you had deleted removes that segment again (#186).
