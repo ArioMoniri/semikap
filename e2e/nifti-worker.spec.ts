@@ -284,7 +284,12 @@ test('CT_AVM opens without long tasks on the page, the same way round, with the 
     writeFileSync(testInfo.outputPath('page.cpuprofile'), JSON.stringify(cpu.profile));
     writeFileSync(testInfo.outputPath('page-long-tasks.json'), JSON.stringify(out, null, 2));
     if (process.env.E2E_MEASURE_OUT) appendFileSync(process.env.E2E_MEASURE_OUT, `${JSON.stringify({ ranInLongTasks: out })}\n`);
-    ran = `\nwhat each page long task ran (samples of ~1 ms; self = top of the stack, app = every frame of the app's own code):\n${JSON.stringify(out, null, 1)}`;
+    const list = (xs: [string, number][], n: number) => xs.slice(0, n).map(([f, c]) => `${f} ×${c}`).join('; ');
+    ran =
+      '\nwhat each page long task ran (CPU samples of ~1 ms; few samples for a long task: the page was waiting, not running;' +
+      ' self = top of the stack; app = any frame of the app\'s code):\n' +
+      out.map((w) => `- ${w.what} at ${w.start} ms, ${w.duration} ms, ${w.samples} samples\n    self: ${list(w.self, 8)}\n    app: ${list(w.app, 10)}\n    viewer: ${list(w.viewer, 5)}`).join('\n') +
+      `\n(full: ${testInfo.outputPath('page-long-tasks.json')}; profile: page.cpuprofile)`;
   }
   expect(measure.pageLongestMs, `page long tasks while CT_AVM opened (ms from t0):\n${JSON.stringify(timeline, null, 2)}${ran}`).toBeLessThan(100);
 });
