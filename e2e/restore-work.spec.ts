@@ -1,6 +1,7 @@
 import { expect, test, type Frame, type Page } from '@playwright/test';
 import { EXAMPLE_CT } from './fixtures/example-ct';
 import { captureSaves, drawByHand, ohifFrame, openShippedExample, savedFile, waitForViewer, type Box } from './fixtures/ohif';
+import { answerQuestions } from './fixtures/ask';
 
 /**
  * Restore your work (#152): masks not yet exported are kept on this
@@ -21,9 +22,10 @@ const BOXES: Box[] = [
   { index: 1, slices: [30], x: [40, 47], y: [150, 160] },
 ];
 
-/** Leaving with unsaved work asks first: say Leave. */
-function leaveWhenAsked(page: Page): void {
+/** Leaving with unsaved work asks first: say Leave. The app's own questions (#234) are answered yes too. */
+async function leaveWhenAsked(page: Page): Promise<void> {
   page.on('dialog', (d) => void d.accept());
+  await answerQuestions(page);
 }
 
 /** The files kept for Restore, by path, read from the browser's private storage. */
@@ -119,7 +121,7 @@ async function drawOnExample(page: Page): Promise<{ frame: Frame; before: { set:
 const offer = (page: Page) => page.getByRole('region', { name: 'Restore your work' });
 
 test('after a reload, Restore brings back the mask drawn by hand, voxel for voxel, and not on an empty Export', async ({ page }) => {
-  leaveWhenAsked(page);
+  await leaveWhenAsked(page);
   const { before } = await drawOnExample(page);
   const kept = await keptFiles(page);
   // Hashes only: no file name, no study text.
@@ -148,7 +150,7 @@ test('after a reload, Restore brings back the mask drawn by hand, voxel for voxe
 });
 
 test('Discard removes the kept copy and it is not offered again', async ({ page }) => {
-  leaveWhenAsked(page);
+  await leaveWhenAsked(page);
   await drawOnExample(page);
   await page.reload();
   await waitForViewer(page);
@@ -190,7 +192,7 @@ test('Settings › Storage › Files shows the kept copy and removes it', async 
 });
 
 test('a copy an earlier visit kept is never replaced by new work: the strip says the new masks are not kept', async ({ page }) => {
-  leaveWhenAsked(page);
+  await leaveWhenAsked(page);
   await drawOnExample(page);
   const kept = await keptFiles(page);
   await page.reload();

@@ -3,6 +3,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { EXAMPLE_CT } from './fixtures/example-ct';
 import { addModelInReview, addModelSheet, drawByHand, dropFiles, example, ohifFrame, openCtAvm, openShippedExample, viewportInk, waitForViewer } from './fixtures/ohif';
+import { answerQuestions } from './fixtures/ask';
 
 /**
  * Screenshots of the app in use, for README.md. Opt-in: run after `npm run build` with
@@ -191,6 +192,8 @@ test('review: after a reload, the app offers the masks not yet exported', async 
   test.setTimeout(300_000);
   const page = await newPage(browser);
   page.on('dialog', (d) => void d.accept());
+  // The app's own question (Close the open study?) is answered yes too (#234).
+  await answerQuestions(page);
   await page.goto('/#/review/radiology/open');
   await waitForViewer(page);
   await openShippedExample(page);

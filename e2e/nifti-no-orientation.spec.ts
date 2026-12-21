@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { expect, test } from '@playwright/test';
 import { addModelInReview, captureSaves, dropFiles, example, ohifFrame, savedFile, viewportInk, waitForViewer } from './fixtures/ohif';
+import { answerQuestions } from './fixtures/ask';
 
 /**
  * Issue #176: a NIfTI file whose header has no orientation (sform_code and
@@ -84,6 +85,8 @@ test('a NIfTI with no orientation in its header opens with a lasting note', asyn
 
 test('masks saved from it have no orientation either and carry the note (NIfTI and DICOM-SEG, #176 review)', async ({ page }) => {
   page.on('dialog', (d) => void d.accept());
+  // The app's own question (Close the open study?) is answered yes too (#234).
+  await answerQuestions(page);
   await captureSaves(page);
   const source = gunzipSync(Buffer.from(withoutOrientation(), 'base64'));
   await page.goto('/#/radiology');

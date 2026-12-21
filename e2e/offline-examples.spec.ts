@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { addModelInReview, dropFiles, example, ohifFrame, shippedExampleRow as shippedRow, viewportInk, waitForViewer } from './fixtures/ohif';
 import { EXAMPLE_CT } from './fixtures/example-ct';
+import { answerQuestions } from './fixtures/ask';
 
 /**
  * The examples that ship with the app (UX spec §4). Steps 1 and 2 of the
@@ -304,6 +305,8 @@ test.describe('offline, with the service worker installed', () => {
         w.__before = true;
       });
       page.once('dialog', (d) => void d.accept());
+      // The app's own question (Close the open study?) is answered yes too (#234).
+      await answerQuestions(page);
       // The same real CT, chosen as a local file this time.
       await dropFiles(page.getByTestId('image-dropzone'), [example(EXAMPLE_CT.repoPath.slice('examples/'.length))]);
       await expect
@@ -388,6 +391,8 @@ test.describe('offline, with the service worker installed', () => {
     await context.setOffline(true);
     try {
       page.once('dialog', (d) => void d.accept());
+      // The app's own question (Close the open study?) is answered yes too (#234).
+      await answerQuestions(page);
       await page.goto('/#/radiology');
       await page.reload();
       await waitForViewer(page);
