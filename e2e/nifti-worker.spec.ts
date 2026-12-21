@@ -1,7 +1,7 @@
 import { appendFileSync, readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { expect, test, type Frame, type Page } from '@playwright/test';
-import { dropFiles, ohifFrame, viewportInk, waitForViewer } from './fixtures/ohif';
+import { dataTransferOf, dropDataTransfer, ohifFrame, viewportInk, waitForViewer } from './fixtures/ohif';
 
 /**
  * Issue #164: a NIfTI is converted to DICOM in a worker. While the largest
@@ -13,12 +13,29 @@ import { dropFiles, ohifFrame, viewportInk, waitForViewer } from './fixtures/ohi
  * (ground truth from the file header, parsed here).
  *
  * E2E_MEASURE_OUT=<file> appends the numbers (long tasks, time to first
- * image) as one JSON line, for before / after comparisons.
+ * image) as one JSON line, for before / after comparisons. On failure, and
+ * in that line, `timeline` gives each long task's start, duration and
+ * attribution and the moments of drop, 'started', first progress, 'done' and
+ * study shown, all in ms from t0 (issue #240). E2E_CPU_THROTTLE=<n> slows
+ * the page's CPU n times; E2E_TRACE_OUT=<file> writes a Chrome performance
+ * trace of the open (load it in DevTools › Performance).
  */
+
+interface LongTask {
+  start: number;
+  duration: number;
+  name: string;
+  /** PerformanceLongTaskTiming.attribution: the frame the task ran in. */
+  attribution: { name: string; containerType: string; containerName: string; containerSrc: string; containerId: string }[];
+}
 
 declare global {
   interface Window {
-    __longTasks?: { start: number; duration: number; name: string }[];
+    __longTasks?: LongTask[];
+    /** performance.now() of each step while the file opens (issue #240). */
+    __openMarks?: Record<string, number>;
+    /** Worker message handlers that took a while (page time), by message type. */
+    __workerHandlers?: { type: string; start: number; duration: number }[];
   }
 }
 
@@ -69,24 +86,89 @@ async function shownSlice(frame: Frame) {
   });
 }
 
-async function startWatchingLongTasks(page: Page): Promise<void> {
-  await page.addInitScript(() => {
+/**
+ * Before the app loads: record every long task with its attribution, and the
+ * moments the file is dropped, the worker says 'started', the first
+ * progress, 'done' arrives, and the study name is shown, so a failure says
+ * which work held the page (issue #240). Only observes; the app is unchanged.
+ */
+async function startWatching(page: Page, fileName: string): Promise<void> {
+  await page.addInitScript((name: string) => {
     window.__longTasks = [];
+    window.__openMarks = {};
+    window.__workerHandlers = [];
+    const mark = (k: string) => {
+      window.__openMarks![k] ??= performance.now();
+    };
     try {
       new PerformanceObserver((list) => {
-        for (const e of list.getEntries()) window.__longTasks!.push({ start: e.startTime, duration: e.duration, name: e.name });
+        for (const e of list.getEntries() as (PerformanceEntry & { attribution?: (PerformanceEntry & Record<string, string>)[] })[])
+          window.__longTasks!.push({
+            start: e.startTime,
+            duration: e.duration,
+            name: e.name,
+            attribution: (e.attribution ?? []).map((a) => ({
+              name: a.name,
+              containerType: a.containerType ?? '',
+              containerName: a.containerName ?? '',
+              containerSrc: a.containerSrc ?? '',
+              containerId: a.containerId ?? '',
+            })),
+          });
       }).observe({ type: 'longtask', buffered: true });
     } catch {
       // no long-task timing in this browser
     }
-  });
+    addEventListener('drop', () => mark('drop'), true);
+    // The conversion worker's messages: when each kind first arrives, and
+    // how long the page spent on it (reading e.data included).
+    const add = Worker.prototype.addEventListener;
+    Worker.prototype.addEventListener = function (this: Worker, type: string, fn: EventListenerOrEventListenerObject, o?: boolean | AddEventListenerOptions) {
+      if (type !== 'message' || typeof fn !== 'function') return add.call(this, type, fn, o);
+      return add.call(
+        this,
+        type,
+        (e: Event) => {
+          const start = performance.now();
+          const kind = String(((e as MessageEvent).data as { type?: unknown } | null)?.type ?? '');
+          mark(kind === 'progress' ? 'first progress' : kind);
+          try {
+            fn.call(this, e);
+          } finally {
+            const duration = performance.now() - start;
+            if (duration > 5) window.__workerHandlers!.push({ type: kind, start, duration });
+          }
+        },
+        o,
+      );
+    } as typeof Worker.prototype.addEventListener;
+    // The study name in the top bar.
+    const shown = new MutationObserver(() => {
+      if (!document.querySelector('[role="status"][aria-label="Study"]')?.textContent?.includes(name)) return;
+      mark('study shown');
+      shown.disconnect();
+    });
+    shown.observe(document, { subtree: true, childList: true, characterData: true });
+  }, fileName);
 }
 
-test('CT_AVM opens without long tasks on the page, the same way round, with the file’s values', async ({ page }) => {
-  await startWatchingLongTasks(page);
+function round(n: number): number {
+  return Math.round(n * 10) / 10;
+}
+
+test('CT_AVM opens without long tasks on the page, the same way round, with the file’s values', async ({ page, browser }) => {
+  await startWatching(page, 'CT_AVM.nii.gz');
+  const throttle = Number(process.env.E2E_CPU_THROTTLE ?? 1);
+  if (throttle > 1) {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: throttle });
+  }
   await page.goto('/#/radiology');
   await waitForViewer(page);
   const file = { name: 'CT_AVM.nii.gz', base64: readFileSync(FILE).toString('base64') };
+  // The file is decoded into a DataTransfer before t0: the decode is the
+  // test's own work, not the app's (issue #240).
+  const dataTransfer = await dataTransferOf(page, [file]);
   const study = page.getByRole('status', { name: 'Study' });
   const progress: string[] = [];
   const watch = setInterval(() => {
@@ -97,19 +179,40 @@ test('CT_AVM opens without long tasks on the page, the same way round, with the 
       .catch(() => undefined);
   }, 40);
 
-  const t0 = await page.evaluate(() => performance.now());
-  await dropFiles(page.getByTestId('image-dropzone'), [file]);
+  if (process.env.E2E_TRACE_OUT) {
+    await browser.startTracing(page, {
+      path: process.env.E2E_TRACE_OUT,
+      categories: ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'v8', 'disabled-by-default-v8.cpu_profiler', 'blink.user_timing'],
+    });
+  }
+  // In a trace, the user-timing mark 'e2e-t0' is t0.
+  const t0 = await page.evaluate((trace) => {
+    if (trace) performance.mark('e2e-t0');
+    return performance.now();
+  }, !!process.env.E2E_TRACE_OUT);
+  await dropDataTransfer(page.getByTestId('image-dropzone'), dataTransfer);
   await expect(study).toContainText('CT_AVM.nii.gz', { timeout: 120_000 });
   const tStudy = await page.evaluate(() => performance.now());
+  if (process.env.E2E_TRACE_OUT) await browser.stopTracing();
   const frame = await ohifFrame(page);
   await expect.poll(() => viewportInk(frame), { timeout: 60_000, intervals: [50] }).toBeGreaterThan(2000);
   const tImage = await page.evaluate(() => performance.now());
   clearInterval(watch);
 
-  const tasks = (await page.evaluate(() => window.__longTasks ?? [])).filter((t) => t.start >= t0 && t.start <= tStudy);
+  const seen = await page.evaluate(() => ({ tasks: window.__longTasks ?? [], marks: window.__openMarks ?? {}, handlers: window.__workerHandlers ?? [] }));
+  const tasks = seen.tasks.filter((t) => t.start >= t0 && t.start <= tStudy);
   const own = tasks.filter((t) => t.name === 'self');
   const longestOwn = Math.max(0, ...own.map((t) => t.duration));
+  // Times from t0, for reading on failure.
+  const at = (ms: number) => round(ms - t0);
+  const timeline = {
+    t0: round(t0),
+    marks: Object.fromEntries(Object.entries(seen.marks).map(([k, v]) => [k, at(v)])),
+    longTasks: tasks.map((t) => ({ start: at(t.start), duration: round(t.duration), name: t.name, attribution: t.attribution })),
+    workerHandlers: seen.handlers.filter((h) => h.start >= t0).map((h) => ({ type: h.type, start: at(h.start), duration: round(h.duration) })),
+  };
   const measure = {
+    throttle,
     build: process.env.E2E_BUILD_LABEL ?? '',
     timeToStudyMs: Math.round(tStudy - t0),
     timeToFirstImageMs: Math.round(tImage - t0),
@@ -118,6 +221,7 @@ test('CT_AVM opens without long tasks on the page, the same way round, with the 
     pageBlockedMs: Math.round(own.reduce((s, t) => s + Math.max(0, t.duration - 50), 0)),
     viewerFrameLongTasks: tasks.filter((t) => t.name !== 'self').map((t) => Math.round(t.duration)),
     progress,
+    timeline,
   };
 
   const slice = await shownSlice(frame);
@@ -152,5 +256,5 @@ test('CT_AVM opens without long tasks on the page, the same way round, with the 
   // What the page is doing is on screen while the file converts.
   expect(progress.some((t) => /^Converting CT_AVM\.nii\.gz: slice \d+ of 154$/.test(t))).toBe(true);
   // The conversion no longer holds the page: no task of the page above 100 ms.
-  expect(measure.pageLongestMs).toBeLessThan(100);
+  expect(measure.pageLongestMs, `page long tasks while CT_AVM opened (ms from t0):\n${JSON.stringify(timeline, null, 2)}`).toBeLessThan(100);
 });

@@ -14,6 +14,7 @@ import type { ConvertModality } from './nifti-to-dicom';
 import type { ScalarVolume } from './volume-readers';
 import { convertVolumeFile, type ConvertedForPage, type PageInstance } from './volume-convert';
 import { ConvertCancelled, convertInWorker } from './volume-convert-runner';
+import { nextTask } from './next-task';
 
 export { ConvertCancelled };
 import { annotationSeriesLabel, dicomSeriesLabel } from './bridge-core';
@@ -167,24 +168,13 @@ function nameAnnotationSeries(manifest: DicomJsonManifest): void {
  * Gives the page a turn between blob: URLs once ~25 ms have gone by: making
  * a URL for each of a few hundred instances (a copy into a Blob, then the
  * browser's registration) took ~300 ms in one go for the 154 slices of
- * CT_AVM, a freeze even with the conversion in a worker (#164). A message
- * channel, not a timer: timers are slowed to once a second in a background
- * tab.
+ * CT_AVM, a freeze even with the conversion in a worker (#164).
  */
 function pacer(budgetMs = 25): () => Promise<void> {
   let since = performance.now();
   return async () => {
     if (performance.now() - since < budgetMs) return;
-    if (typeof MessageChannel !== 'undefined') {
-      await new Promise<void>((resolve) => {
-        const ch = new MessageChannel();
-        ch.port1.onmessage = () => {
-          ch.port1.close();
-          resolve();
-        };
-        ch.port2.postMessage(null);
-      });
-    }
+    await nextTask();
     since = performance.now();
   };
 }
@@ -317,6 +307,9 @@ async function prepare(files: LocalStudyFile[], opts: PrepareOptions, urls: stri
     if (derived) throw new Error(derivedOnlyMessage(derived));
   }
 
+  // The manifest of a few hundred instances is built in a task of its own
+  // when the URLs before it took their turn's worth (#240).
+  await pace();
   const manifest = buildDicomJsonManifest(entries);
   nameAnnotationSeries(manifest);
   const opened = files.filter((f) => !warnings.some((w) => w.startsWith(`${f.name}: `)));
