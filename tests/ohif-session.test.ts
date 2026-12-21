@@ -654,8 +654,10 @@ describe('closing a study with segmentations asks in the app (#234)', () => {
 
   it('two opens ask in turn: each question is answered by its own dialog (#234 review)', async () => {
     const first = session.openLocalStudy([{ name: 'first.nii.gz', bytes: new Uint8Array(8) } as never]);
-    const second = session.openIdcSeries('ST', 'IDC-CT', 'CT (133 images)');
     expect((await asked()).title).toBe('Open first.nii.gz and close the open study?');
+    // An IDC open asks meanwhile (a download that finished).
+    const second = session.openIdcSeries('ST', 'IDC-CT', 'CT (133 images)');
+    expect(useAsk.getState().question?.title).toBe('Open first.nii.gz and close the open study?');
     // The IDC question waits behind it; it does not take the first one over.
     useAsk.getState().answer!(false);
     await expect(first).resolves.toEqual({ opened: false, warnings: [] });

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { EXAMPLE_CT } from './fixtures/example-ct';
-import { drawByHand, ohifFrame, openCtAvm, shippedExampleRow, waitForViewer } from './fixtures/ohif';
+import { drawByHand, dropFiles, example, ohifFrame, openCtAvm, shippedExampleRow, waitForViewer } from './fixtures/ohif';
 
 /**
  * #234: the questions before closing a study with unsaved work and before
@@ -45,12 +45,12 @@ test('opening another study with a mask not exported asks in the app; Cancel kee
   const study = page.getByRole('status', { name: 'Study' });
   await expect.poll(() => hasUnsavedWork(page)).toBe(true);
 
-  const question = page.getByRole('alertdialog', { name: 'Close the open study?' });
+  const question = page.getByRole('alertdialog', { name: `Open ${EXAMPLE_CT.fileName} and close the open study?` });
   await page.getByRole('tab', { name: 'Open' }).click();
   await page.getByRole('radio', { name: 'Examples' }).click();
   await shippedExampleRow(page).getByRole('button', { name: `Open ${EXAMPLE_CT.rowName}`, exact: true }).click();
   await expect(question).toBeVisible();
-  await expect(question).toContainText('The open study has 1 segmentation. Opening another study closes it; export what you need first.');
+  await expect(question).toContainText('The open study has 1 segmentation. It is closed too; export what you need first.');
   // Cancel has focus first: Enter never closes the study by accident.
   await expect(question.getByRole('button', { name: 'Cancel' })).toBeFocused();
   await question.getByRole('button', { name: 'Cancel' }).click();
@@ -101,9 +101,82 @@ test('deleting a profile asks in the app; Cancel keeps it, Delete profile remove
   await menu.getByRole('button', { name: 'Delete profile Reader2' }).click();
   await question.getByRole('button', { name: 'Delete profile' }).click();
   await expect(question).toHaveCount(0);
+  // The row that asked is gone: focus is on the profile menu's button.
+  await expect(page.getByRole('button', { name: /^Profile: / })).toBeFocused();
   await openMenu();
   await expect(menu.getByRole('button', { name: 'Reader2', exact: true })).toHaveCount(0);
   await expect(menu.getByRole('button', { name: 'Delete profile Local' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Profile: Local' })).toBeVisible();
+  expect(browserAsked).toEqual([]);
+});
+
+test('a double-click on the first question never confirms the destructive question after it; the profile is kept (#234 review)', async ({
+  page,
+}) => {
+  test.setTimeout(300_000);
+  const browserAsked = noBrowserQuestions(page);
+  // Reader2 exists; Local is active.
+  await page.goto('/#/home');
+  const menu = page.getByRole('dialog', { name: 'Profiles' });
+  await page.getByRole('button', { name: /^Profile: / }).click();
+  await menu.getByLabel('New profile name').fill('Reader2');
+  await menu.getByRole('button', { name: 'Create profile' }).click();
+  await expect(page.getByRole('button', { name: 'Profile: Reader2' })).toBeVisible();
+  await page.getByRole('button', { name: 'Profile: Reader2' }).click();
+  await menu.getByRole('button', { name: 'Local', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Profile: Local' })).toBeVisible();
+
+  // A mask not exported on CT_AVM.
+  await page.goto('/#/radiology');
+  await waitForViewer(page);
+  const frame = await openCtAvm(page);
+  await drawByHand(frame, 'Hand drawn', [{ index: 1, slices: [40, 41, 42], x: [100, 119], y: [80, 99] }]);
+  await expect.poll(() => hasUnsavedWork(page)).toBe(true);
+  await page.getByRole('tab', { name: 'Open' }).click();
+
+  // Two questions in a row: opening the chest CT (Close study), then deleting Reader2 (Delete profile).
+  await page.getByRole('button', { name: 'Profile: Local' }).click();
+  await expect(menu).toBeVisible();
+  await dropFiles(page.getByTestId('image-dropzone'), [{ ...example(EXAMPLE_CT.repoPath.slice('examples/'.length)), name: EXAMPLE_CT.fileName }]);
+  const first = page.getByRole('alertdialog', { name: `Open ${EXAMPLE_CT.fileName} and close the open study?` });
+  await expect(first).toBeVisible();
+  // The menu behind is inert; its delete button is pressed by script, as a click that arrived late would.
+  await page.locator('[aria-label="Delete profile Reader2"]').dispatchEvent('click');
+  const second = page.getByRole('alertdialog', { name: 'Delete the profile Reader2?' });
+  // It waits for its turn.
+  await expect(first).toBeVisible();
+  await expect(second).toHaveCount(0);
+
+  // The second click of the double-click, wherever its button lands: pressed the moment the
+  // second question appears, by pointer and by Enter.
+  await page.evaluate(() => {
+    const press = (d: Element) => {
+      const b = d.querySelector('[data-answer="confirm"]') as HTMLElement | null;
+      b?.click();
+      b?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    };
+    new MutationObserver((records) => {
+      for (const r of records)
+        for (const n of Array.from(r.addedNodes)) {
+          const d = n instanceof Element ? (n.matches('[data-question="delete-profile"]') ? n : n.querySelector('[data-question="delete-profile"]')) : null;
+          if (d) press(d);
+        }
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+  const closeStudy = first.getByRole('button', { name: 'Close study' });
+  await expect(closeStudy).not.toHaveAttribute('aria-disabled', 'true');
+  await closeStudy.dblclick();
+
+  // The chest CT opens; the profile question is still asked, not answered.
+  await expect(page.getByRole('status', { name: 'Study' })).toContainText(EXAMPLE_CT.fileName, { timeout: 120_000 });
+  await page.waitForTimeout(600);
+  const kept = async () =>
+    page.evaluate(() => (JSON.parse(localStorage.getItem('tamias.profiles.v1') ?? '[]') as { name: string }[]).some((p) => p.name === 'Reader2'));
+  expect(await kept()).toBe(true);
+  if (await second.isVisible()) await second.getByRole('button', { name: 'Cancel' }).click();
+  await expect(second).toHaveCount(0);
+  await page.getByRole('button', { name: 'Profile: Local' }).click();
+  await expect(menu.getByRole('button', { name: 'Reader2', exact: true })).toBeVisible();
+  expect(await kept()).toBe(true);
   expect(browserAsked).toEqual([]);
 });

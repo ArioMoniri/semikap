@@ -76,7 +76,7 @@ export function WorkspacePicker() {
 
   /** `asked`: the caller already had the user confirm leaving (no second question). */
   async function activate(id: string, asked = false) {
-    if (!asked && id !== currentProfileId && !(await mayLeave('Switching profiles'))) return;
+    if (!asked && id !== currentProfileId && !(await mayLeave('Switch profiles'))) return;
     setActiveProfileId(id);
     setCurrentProfile(id);
     setRecords(await listRecords(id));
@@ -107,7 +107,7 @@ export function WorkspacePicker() {
 
   async function onCreate() {
     setError(null);
-    if (!(await mayLeave('Switching to a new profile'))) return;
+    if (!(await mayLeave('Create a profile'))) return;
     try {
       const p = await createProfile(newName, newPass || undefined);
       setNewName('');
@@ -134,10 +134,12 @@ export function WorkspacePicker() {
       setError(`Could not delete all of the profile's data: ${(e as Error).message}`);
     }
     bump();
+    // Its row (and the button that asked) is gone: focus the menu's button.
+    triggerRef.current?.focus();
   }
 
   async function signOut() {
-    if (!(await mayLeave('Signing out'))) return;
+    if (!(await mayLeave('Sign out'))) return;
     setCurrentProfile(null);
     setRecords([]);
     setOpen(false);

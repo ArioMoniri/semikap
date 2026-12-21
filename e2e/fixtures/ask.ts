@@ -7,7 +7,8 @@ import type { Page } from '@playwright/test';
  * desktop app answers with Cancel without showing it.
  *
  * Each question is recorded (`asked`, kept across reloads) and answered with
- * `state.answer` at the moment it appears: 'confirm' clicks its action button,
+ * `state.answer` at the moment it appears: 'confirm' clicks its action button
+ * (once it acts: it does nothing for a moment after the dialog opens),
  * 'cancel' clicks Cancel, null leaves it on screen for the test to answer.
  */
 export interface Questions {
@@ -40,7 +41,15 @@ export async function answerQuestions(page: Page, answer: Questions['answer'] = 
         if (seen.has(d)) continue;
         seen.add(d);
         void w.__e2eQuestion(d.getAttribute('data-question') ?? '', d.textContent ?? '').then((a) => {
-          if (a) (d.querySelector(`[data-answer="${a}"]`) as HTMLElement | null)?.click();
+          if (!a) return;
+          // The action button does nothing for a moment after the dialog opens (aria-disabled meanwhile).
+          const press = () => {
+            const b = d.querySelector(`[data-answer="${a}"]`) as HTMLElement | null;
+            if (!b || !d.isConnected) return;
+            if (b.getAttribute('aria-disabled') === 'true') return void setTimeout(press, 50);
+            b.click();
+          };
+          press();
         });
       }
     };

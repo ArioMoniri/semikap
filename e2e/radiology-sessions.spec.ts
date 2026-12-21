@@ -87,7 +87,8 @@ test.describe('study and profile state', () => {
     await expect(page.getByRole('button', { name: 'Profile: Reader2' })).toBeVisible();
     expect(dialogs).toEqual([]);
     expect(questions.asked).toHaveLength(1);
-    expect(questions.asked[0]!.text).toMatch(/The open study has 1 segmentation\. Switching to a new profile closes it/);
+    expect(questions.asked[0]!.text).toContain('Create a profile and close the open study?');
+    expect(questions.asked[0]!.text).toContain('The open study has 1 segmentation. It is closed too; export what you need first.');
 
     await expect(page.getByRole('status', { name: 'Study' })).toContainText('No study open');
     await expect.poll(() => activeDisplaySets(frame), { timeout: 60_000 }).toBe(0);

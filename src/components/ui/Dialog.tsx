@@ -1,10 +1,10 @@
-import { useId, useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { cn } from '../../lib/ui/cn';
 import { Button } from './Button';
 import { ModalHost } from './ModalHost';
-import { onModalKey, useModalLayer } from './modal';
+import { CONFIRM_ARM_MS, confirmArmed, onModalKey, useModalLayer } from './modal';
 
 /**
  * Centred dialog (UX spec §7.4), for a confirmation or a short explainer
@@ -102,7 +102,10 @@ export function Dialog({
 /**
  * A confirmation (§7.4) on the same modal layer: Tab stays inside, Esc and
  * Cancel close it, and focus goes back to the button that opened it. Cancel
- * has focus first, so Enter never confirms by accident.
+ * has focus first, so Enter never confirms by accident. The confirm button
+ * does nothing for CONFIRM_ARM_MS after the dialog opens (ui/modal.ts; it is
+ * aria-disabled meanwhile), so a click or key press meant for the dialog
+ * before, as in a double-click, never confirms this one (#234 review).
  */
 export function ConfirmDialog({
   title,
@@ -128,6 +131,17 @@ export function ConfirmDialog({
   questionId?: string;
 }) {
   const cancel = useRef<HTMLButtonElement>(null);
+  // A click or key press within CONFIRM_ARM_MS of opening was meant for what was there before.
+  const openedAt = useRef(Number.POSITIVE_INFINITY);
+  const [armed, setArmed] = useState(false);
+  useEffect(() => {
+    openedAt.current = performance.now();
+    const t = window.setTimeout(() => setArmed(true), CONFIRM_ARM_MS);
+    return () => window.clearTimeout(t);
+  }, []);
+  const confirm = () => {
+    if (confirmArmed(openedAt.current, performance.now())) onConfirm();
+  };
   return (
     <Dialog
       alert
@@ -141,7 +155,13 @@ export function ConfirmDialog({
           <Button ref={cancel} onClick={onClose} data-answer="cancel">
             {cancelLabel}
           </Button>
-          <Button variant="danger" onClick={onConfirm} disabled={confirmDisabled} data-answer="confirm">
+          <Button
+            variant="danger"
+            onClick={confirm}
+            disabled={confirmDisabled}
+            aria-disabled={armed ? undefined : true}
+            data-answer="confirm"
+          >
             {confirmLabel}
           </Button>
         </>
