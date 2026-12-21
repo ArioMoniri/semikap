@@ -33,6 +33,30 @@ async function hasUnsavedWork(page: Page): Promise<boolean> {
   });
 }
 
+/** Open the profile menu (a click on its button toggles it; a switch closes it a moment later). */
+async function openProfiles(page: Page): Promise<void> {
+  const menu = page.getByRole('dialog', { name: 'Profiles' });
+  await expect(async () => {
+    if (!(await menu.isVisible())) await page.getByRole('button', { name: /^Profile: / }).click();
+    await expect(menu).toBeVisible({ timeout: 1000 });
+  }).toPass();
+}
+
+/** Create Reader2 (which switches to it), then switch back to Local; the menu is closed after. */
+async function createReader2(page: Page): Promise<void> {
+  const menu = page.getByRole('dialog', { name: 'Profiles' });
+  await openProfiles(page);
+  await menu.getByLabel('New profile name').fill('Reader2');
+  await menu.getByRole('button', { name: 'Create profile' }).click();
+  await expect(page.getByRole('button', { name: 'Profile: Reader2' })).toBeVisible();
+  // A switch closes the menu once the profile's results are read.
+  await expect(menu).toHaveCount(0);
+  await openProfiles(page);
+  await menu.getByRole('button', { name: 'Local', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Profile: Local' })).toBeVisible();
+  await expect(menu).toHaveCount(0);
+}
+
 test('opening another study with a mask not exported asks in the app; Cancel keeps the study, Close study opens the new one', async ({
   page,
 }) => {
@@ -76,17 +100,8 @@ test('deleting a profile asks in the app; Cancel keeps it, Delete profile remove
   const browserAsked = noBrowserQuestions(page);
   await page.goto('/#/home');
   const menu = page.getByRole('dialog', { name: 'Profiles' });
-  const openMenu = async () => {
-    if (!(await menu.isVisible())) await page.getByRole('button', { name: /^Profile: / }).click();
-    await expect(menu).toBeVisible();
-  };
-  await openMenu();
-  await menu.getByLabel('New profile name').fill('Reader2');
-  await menu.getByRole('button', { name: 'Create profile' }).click();
-  await expect(page.getByRole('button', { name: 'Profile: Reader2' })).toBeVisible();
-  await openMenu();
-  await menu.getByRole('button', { name: 'Local', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Profile: Local' })).toBeVisible();
+  const openMenu = () => openProfiles(page);
+  await createReader2(page);
 
   const question = page.getByRole('alertdialog', { name: 'Delete the profile Reader2?' });
   await openMenu();
@@ -118,13 +133,7 @@ test('a double-click on the first question never confirms the destructive questi
   // Reader2 exists; Local is active.
   await page.goto('/#/home');
   const menu = page.getByRole('dialog', { name: 'Profiles' });
-  await page.getByRole('button', { name: /^Profile: / }).click();
-  await menu.getByLabel('New profile name').fill('Reader2');
-  await menu.getByRole('button', { name: 'Create profile' }).click();
-  await expect(page.getByRole('button', { name: 'Profile: Reader2' })).toBeVisible();
-  await page.getByRole('button', { name: 'Profile: Reader2' }).click();
-  await menu.getByRole('button', { name: 'Local', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Profile: Local' })).toBeVisible();
+  await createReader2(page);
 
   // A mask not exported on CT_AVM.
   await page.goto('/#/radiology');
@@ -135,8 +144,7 @@ test('a double-click on the first question never confirms the destructive questi
   await page.getByRole('tab', { name: 'Open' }).click();
 
   // Two questions in a row: opening the chest CT (Close study), then deleting Reader2 (Delete profile).
-  await page.getByRole('button', { name: 'Profile: Local' }).click();
-  await expect(menu).toBeVisible();
+  await openProfiles(page);
   await dropFiles(page.getByTestId('image-dropzone'), [{ ...example(EXAMPLE_CT.repoPath.slice('examples/'.length)), name: EXAMPLE_CT.fileName }]);
   const first = page.getByRole('alertdialog', { name: `Open ${EXAMPLE_CT.fileName} and close the open study?` });
   await expect(first).toBeVisible();
@@ -175,7 +183,7 @@ test('a double-click on the first question never confirms the destructive questi
   expect(await kept()).toBe(true);
   if (await second.isVisible()) await second.getByRole('button', { name: 'Cancel' }).click();
   await expect(second).toHaveCount(0);
-  await page.getByRole('button', { name: 'Profile: Local' }).click();
+  await openProfiles(page);
   await expect(menu.getByRole('button', { name: 'Reader2', exact: true })).toBeVisible();
   expect(await kept()).toBe(true);
   expect(browserAsked).toEqual([]);
