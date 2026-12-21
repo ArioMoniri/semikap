@@ -78,14 +78,14 @@ class ChangelogSection(unittest.TestCase):
     def test_real_changelog_has_every_016_release(self):
         with open(CHANGELOG, encoding="utf-8") as f:
             text = f.read()
-        for version in ("0.19.0", "0.18.0", "0.17.0", "0.16.2", "0.16.1", "0.16.0", "0.15.0"):
+        for version in ("0.20.0", "0.19.0", "0.18.0", "0.17.0", "0.16.2", "0.16.1", "0.16.0", "0.15.0"):
             title, body = changelog_section(text, version)
             self.assertTrue(title, version)
             self.assertTrue(body, version)
             self.assertNotIn("## [", body)
         # Released sections sit between [Unreleased] and [0.15.0], newest first.
-        order = [m.group(1) for m in re.finditer(r"^## \[([^\]]+)\]", text, re.M)][:8]
-        self.assertEqual(order, ["Unreleased", "0.19.0", "0.18.0", "0.17.0", "0.16.2", "0.16.1", "0.16.0", "0.15.0"])
+        order = [m.group(1) for m in re.finditer(r"^## \[([^\]]+)\]", text, re.M)][:9]
+        self.assertEqual(order, ["Unreleased", "0.20.0", "0.19.0", "0.18.0", "0.17.0", "0.16.2", "0.16.1", "0.16.0", "0.15.0"])
 
     def test_downloads_prefers_versionless_alias(self):
         assets = [

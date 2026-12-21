@@ -6,6 +6,34 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.20.0] — Restore your work, SAM with a live preview, a new logo and installer
+
+This release keeps masks you have not exported yet and offers them back after a reload or a crash,
+shows the SAM outline on the image as you place prompts, opens a comparison's case in Review with
+both models' masks, lets you choose the DICOM-SEG type, reads NIfTI files with no orientation the way
+FSL and nibabel do, and runs a model again without loading it again. It also brings the new Split T
+logo and a proper macOS installer window. TAMIAS is a research tool, not a medical device.
+
+### Before you update
+
+- **From 0.19.0, 0.18.0 or 0.17.0:** nothing to do. Your profiles, models and results stay.
+- **From 0.16.x:** follow "Before you update" in the 0.18.0 notes (export your results from 0.16.2
+  first).
+- **NIfTI files with no orientation** (sform and qform codes both 0) now open the other way round
+  from before. A mask an earlier version saved from such a file is refused as an Evaluate reference,
+  with a message; save it again from this version.
+- Installs from `.deb`, `.rpm` or `.msi` do not update themselves: download the new installer.
+
+### Known limits
+
+- In the macOS app, three questions (close a study with unsaved work, delete a profile, one
+  Monitor action) answer Cancel without being shown (#234). Closing the window with unsaved work is
+  not affected: it asks in a dialog of the app.
+- Segment with SAM is tested with the real model only on request; on one slice of the example CT
+  angiogram its mask covers the vessel but also spills past it (#236).
+- On a busy machine a page opened fresh can stay on "Starting viewer…" without the "did not start"
+  message; reload the page (#237).
+
 ### Added
 
 - Export › DICOM-SEG type: classic binary (the default, read by most PACS and tools; segments may
@@ -56,8 +84,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - A repeat run of the same model no longer loads the model again: Review keeps its model worker, and Batch, the catalogue batch and Pre-label keep the model loaded from case to case. At most two models stay loaded; one is let go when another model runs, after two minutes without a run, when a run fails, before an ensemble runs, and when the model or profile changes. Review's worker, and its memory, ends two minutes after the last run and when you leave Review; if it stops during a run, the run says so instead of waiting. Each result is checked to belong to the run that asked for it (#162).
 - After the viewer reloads (offline recovery, a restart), errors inside it are still recorded and
   explained, and the slice tools still follow the viewport made active (#220).
-- The test for the "Details closed" note prints what the layout did when the note stays too long,
-  to find the cause of a rare failure in CI (#222).
 - Segment with SAM: Clear removes the prompts from the viewer, Undo and Ctrl+Z take back a kept
   mask, each structure is one named segment that can be renamed in place, propagation shows slices
   done, time left and Cancel, and the panel fits a narrow sidebar without storage paths. Keep and
