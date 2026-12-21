@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- Opening a study no longer makes the page wait for the viewer to finish drawing before the check that it drew: the check reads the image once the viewer has not drawn for two frames (#240).
 - The viewer draws voxels with no value (NaN) as the image's lowest value, as background, instead of white (#233).
 - In the macOS app, closing a study with unsaved work, deleting a profile and Monitoring's Forget
   records answered Cancel without asking. They now ask in a dialog of the app, as on every other
