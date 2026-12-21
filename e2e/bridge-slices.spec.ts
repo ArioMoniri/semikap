@@ -663,6 +663,75 @@ test.describe('Viewer bridge: slices and plane writes', () => {
     expect(again.result.changedVoxels).toBe(100);
   });
 
+  test("with only a preview in the viewer, the brush paints into a segmentation of the person's, never the preview; undo is exact (#186)", async ({ page }) => {
+    const frame = await openCtWithBridge(page);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.evaluate(() => (window as any).__bridge.goToSlice(77));
+    // A tool's preview, and nothing of the person's: 60 x 60 voxels on the slice shown.
+    const preview = await page.evaluate(
+      ({ nx, ny, nz }) => {
+        const labels = new Uint8Array(nx * ny * nz);
+        for (let y = 20; y < 80; y++) for (let x = 20; x < 80; x++) labels[x + nx * (y + ny * 77)] = 1;
+        return (window as any).__bridge.writeLabelmap({ labels, dims: [nx, ny, nz], name: 'Preview', segments: [{ index: 1, label: 'Mask' }], scratch: true });
+      },
+      { nx: NX, ny: NY, nz: NZ }
+    );
+    await page.waitForTimeout(2_500);
+    const previewVoxels = () =>
+      page.evaluate(async (x) => {
+        const l = (await (window as any).__bridge.readSegmentationPlane({ segmentationId: x, segmentValue: 1, plane: { axis: 2, index: 77 } })) as Uint8Array;
+        return l.reduce((n, v) => n + v, 0);
+      }, preview);
+    expect(await previewVoxels()).toBe(3_600);
+    const people = () => page.evaluate(() => ((window as any).__bridge.listSegmentations() as Array<{ segmentationId: string }>).map((x) => x.segmentationId));
+    expect(await people()).toEqual([]);
+    // The person picks the brush, as in OHIF's segmentation toolbox: a segmentation of their own is made and painted into.
+    const brush = await frame.evaluate(() => {
+      const w = window as any;
+      const s = w.services;
+      const vpId = s.viewportGridService.getActiveViewportId();
+      const vp = s.cornerstoneViewportService.getCornerstoneViewport(vpId);
+      const tg = w.cornerstoneTools.ToolGroupManager.getToolGroupForViewport(vpId, vp.renderingEngineId);
+      const name = Object.keys(tg.toolOptions ?? {}).find((t) => /CircularBrush/.test(t));
+      w.commandsManager.runCommand('setToolActiveToolbar', { toolName: name });
+      return name;
+    });
+    expect(brush).toBeTruthy();
+    await expect.poll(people).toHaveLength(1);
+    const [mine] = await people();
+    const activeIn = () =>
+      frame.evaluate(() => {
+        const s = (window as any).services;
+        return s.segmentationService.getActiveSegmentation(s.viewportGridService.getActiveViewportId())?.segmentationId as string | undefined;
+      });
+    await expect.poll(activeIn).toBe(mine);
+    // Not work to lose while nothing is painted in it.
+    expect(await page.evaluate((x) => (window as any).__bridge.segmentationWork(x), mine!)).toBeNull();
+    const s0 = await snapLabels(page, mine!);
+    await strokeAcross(page, frame, [
+      [0.2, 0.25],
+      [0.3, 0.3],
+      [0.5, 0.5],
+    ]);
+    await expect.poll(async () => labelsDiffer(page, s0, await snapLabels(page, mine!))).toBeGreaterThan(500);
+    await page.waitForTimeout(800);
+    expect(await previewVoxels()).toBe(3_600);
+    expect(await page.evaluate((x) => (window as any).__bridge.segmentationWork(x), mine!)).not.toBeNull();
+    // Undo takes the stroke back exactly; the preview is as it was.
+    await frame.evaluate(() => (window as any).commandsManager.runCommand('undo'));
+    await expect.poll(async () => labelsDiffer(page, s0, await snapLabels(page, mine!))).toBe(0);
+    expect(await previewVoxels()).toBe(3_600);
+    // Clicking the preview in OHIF's panel does not make it the one painted into.
+    await frame.evaluate((segId) => {
+      const s = (window as any).services;
+      s.segmentationService.setActiveSegmentation(s.viewportGridService.getActiveViewportId(), segId);
+    }, preview);
+    await expect.poll(activeIn).toBe(mine);
+    expect(await people()).toEqual([mine]);
+    expect(errors).toEqual([]);
+  });
+
   test("a tool write is one step of the viewer's undo history, in order with brush strokes; events say who made a change", async ({ page }) => {
     const frame = await openCtWithBridge(page);
     const errors: string[] = [];
@@ -1161,6 +1230,50 @@ test.describe('Viewer bridge: slices and plane writes', () => {
     expect(await segmentsNow(page, frame, id)).toEqual({ ohif: [1, 2, 5], bridge: [1, 2, 5] });
     expect(await frame.evaluate((x) => (window as any).services.segmentationService.getSegmentation(x).segments['5'].label, id)).toBe('Five');
     expect((await eventsOf(page, 'segmentations-changed')).filter((e) => e.source === 'bridge').map((e) => e.token)).toEqual(['w5', 'w5']);
+  });
+
+  test('undoing a write that re-added a value the person deleted removes the segment again; it stays deleted (#186)', async ({ page }) => {
+    test.setTimeout(400_000);
+    const frame = await openCtWithBridge(page);
+    await page.evaluate(() => (window as any).__bridge.goToSlice(77));
+    const id = await emptyHand(page);
+    await page.waitForTimeout(4_000);
+    await writeRect(page, { segmentationId: id, segmentValue: 3, plane: { axis: 2, index: 77 }, rect: [5, 5, 25, 25], segment: { label: 'Three' }, token: 'w3' });
+    await writeRect(page, { segmentationId: id, segmentValue: 4, plane: { axis: 2, index: 77 }, rect: [40, 5, 55, 20], segment: { label: 'Four' }, token: 'w4' });
+    await page.waitForTimeout(1_500);
+    // The second deletion: OHIF 3.13.18 leaves segment 4's 225 voxels behind.
+    await frame.evaluate((x) => (window as any).services.segmentationService.removeSegment(x, 3), id);
+    await page.waitForTimeout(500);
+    await frame.evaluate((x) => (window as any).services.segmentationService.removeSegment(x, 4), id);
+    await page.waitForTimeout(1_000);
+    expect(await segmentsNow(page, frame, id)).toEqual({ ohif: [1, 2], bridge: [1, 2] });
+    const held = (v: number) =>
+      page.evaluate(
+        async ({ x, v }) => ((await (window as any).__bridge.readSegmentationPlane({ segmentationId: x, segmentValue: v, plane: { axis: 2, index: 77 } })) as Uint8Array).reduce((n, b) => n + b, 0),
+        { x: id, v }
+      );
+    const left = await held(4);
+    const run = (command: 'undo' | 'redo') => frame.evaluate((c) => (window as any).commandsManager.runCommand(c), command);
+    // A tool adds value 4 again somewhere else; undo of that write.
+    const r = await writeRect(page, { segmentationId: id, segmentValue: 4, plane: { axis: 2, index: 77 }, rect: [100, 100, 110, 110], segment: { label: 'Again' }, token: 'again' });
+    expect(r).toMatchObject({ addedSegment: true, undoable: true });
+    expect(await held(4)).toBe(100);
+    expect(await segmentsNow(page, frame, id)).toEqual({ ohif: [1, 2, 4], bridge: [1, 2, 4] });
+    await run('undo');
+    // The voxels are as before the write (exact), the segment is gone again, and it stays gone.
+    await expect.poll(() => held(4)).toBe(left);
+    for (const wait of [200, 8_000]) {
+      await page.waitForTimeout(wait);
+      expect(await segmentsNow(page, frame, id), `after ${wait} ms`).toEqual({ ohif: [1, 2], bridge: [1, 2] });
+    }
+    // Redo makes the write again: the new segment with only what the write put.
+    await run('redo');
+    await expect.poll(() => segmentsNow(page, frame, id)).toEqual({ ohif: [1, 2, 4], bridge: [1, 2, 4] });
+    expect(await held(4)).toBe(100);
+    // And undo once more removes it again.
+    await run('undo');
+    await expect.poll(() => segmentsNow(page, frame, id)).toEqual({ ohif: [1, 2], bridge: [1, 2] });
+    expect(await held(4)).toBe(left);
   });
 
   test("a write during a person's brush stroke waits for mouse-up; undoing everything gives back the start exactly; undo takes out a segment a write added", async ({ page }) => {
