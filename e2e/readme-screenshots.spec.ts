@@ -155,7 +155,18 @@ async function segmentationNames(frame: Frame): Promise<string[]> {
     .catch(() => []);
 }
 
-test('evaluate: the example comparison from real images, then a case opened in Review with both masks', async ({ browser }) => {
+test('evaluate: a saved comparison of two models on the same cases', async ({ browser }) => {
+  const page = await newPage(browser);
+  await page.goto('/#/evaluate/new/review?example=segmentation');
+  await expect(setup(page).getByText('Step 4 of 4')).toBeVisible();
+  await setup(page).getByRole('button', { name: /^Run comparison/ }).click();
+  await expect(page).toHaveURL(/#\/evaluate\/cmp-[a-z0-9]+\/summary$/);
+  const result = page.getByRole('region', { name: 'nnUNet-3d vs UNet-baseline', exact: true });
+  await expect(result.getByTestId('verdict-sentence')).toBeVisible();
+  await save(page, 'readme-comparison.png');
+});
+
+test('evaluate: the example comparison from real images, a case opened in Review with both masks', async ({ browser }) => {
   test.setTimeout(300_000);
   const page = await newPage(browser);
   // Two test models of the kit, run on the chest CT that comes with the app.
@@ -165,8 +176,6 @@ test('evaluate: the example comparison from real images, then a case opened in R
   await setup(page).getByRole('button', { name: /^Run comparison/ }).click();
   await expect(page).toHaveURL(/#\/evaluate\/cmp-[a-z0-9]+\/summary$/, { timeout: 180_000 });
   await expect(page.getByTestId('verdict-sentence').first()).toBeVisible();
-  await save(page, 'readme-comparison.png');
-
   const disagree = page.getByRole('table', { name: 'Cases where the models disagree most' });
   await disagree.getByRole('button', { name: 'Open chest_ct in Review with both masks' }).click();
   await expect(page.getByRole('status', { name: 'Study' })).toContainText(EXAMPLE_CT.fileName, { timeout: 120_000 });

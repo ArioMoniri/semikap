@@ -66,7 +66,7 @@ Press **Ctrl K** (**Cmd K** on a Mac) to find any page or task. The full tour, w
 screenshots, is in [docs/FEATURES.md](docs/FEATURES.md).
 
 <p>
-  <img src="docs/assets/screenshots/readme-comparison.png" width="49%" alt="The example comparison on the chest CT: the verdict sentence, the headline measures and where the two models disagree most">
+  <img src="docs/assets/screenshots/readme-comparison.png" width="49%" alt="A saved comparison of the example results: the verdict sentence, the headline measures and where the two models disagree most">
   <img src="docs/assets/screenshots/readme-pathology.png" width="49%" alt="The real colon slide with the tissue mask drawn in green">
 </p>
 
