@@ -8,6 +8,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- Viewer: with only a tool's preview on the image, picking the brush (or eraser, scissors) makes an
+  empty segmentation of your own and paints into it, never into the preview, which is not saved or
+  exported. It stays one segmentation when you switch to MPR, and is not offered for export while it
+  is empty. Measurement and SAM prompt tools are not affected. Undoing a tool's write that re-added a
+  segment you had deleted removes that segment again (#186).
 - Opening a study no longer holds the page while the viewer's graphics catch up: the check that the image was drawn reads its small copy in a worker. Where a worker cannot read it (Safari before 16.4), the page reads it as before (#240).
 
 ## [0.21.0] — App dialogs on macOS, a viewer that says when it did not start, closer SAM masks
