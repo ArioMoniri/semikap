@@ -1,0 +1,38 @@
+import { startTransition, useEffect, useState } from 'react';
+import { useAppStore, type AppState } from './store';
+
+/**
+ * A value of the app store, updated in a transition: a change renders this
+ * component in a later, interruptible render, not in the task that made the
+ * change. For panels that need not follow the store at once (or are often
+ * hidden), so that opening a study renders only what shows it then (#240).
+ *
+ * `useAppStore(selector)` reads through useSyncExternalStore, whose updates
+ * React always renders at once (startTransition and useDeferredValue do not
+ * help there: the component still renders in the urgent pass). Here the
+ * value is component state set inside startTransition instead.
+ *
+ * `selector` must be stable (a module-level function), and return a value
+ * that is the same (===) while nothing it reads changed.
+ */
+export function useAppStoreLater<T>(selector: (s: AppState) => T): T {
+  const [value, setValue] = useState(() => selector(useAppStore.getState()));
+  useEffect(() => {
+    const update = () => {
+      const next = selector(useAppStore.getState());
+      startTransition(() => setValue(() => next));
+    };
+    // A change between the first render and this effect.
+    update();
+    return useAppStore.subscribe((s, prev) => {
+      if (selector(s) !== selector(prev)) update();
+    });
+  }, [selector]);
+  return value;
+}
+
+/** The open study ({@link useAppStoreLater}). */
+export const selectVolume = (s: AppState) => s.volume;
+
+/** Whether a study is open ({@link useAppStoreLater}). */
+export const selectVolumeLoaded = (s: AppState) => s.volume !== null;

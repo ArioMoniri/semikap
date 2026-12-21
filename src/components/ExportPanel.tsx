@@ -2,6 +2,7 @@ import { markWorkSaved, segmentationKey } from '../lib/state/unsaved-work';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Copy, Download, FileJson } from 'lucide-react';
 import { useAppStore } from '../lib/state/store';
+import { selectVolume, useAppStoreLater } from '../lib/state/use-app-store-later';
 import { gzipBytes, writeNifti1Uint8 } from '../lib/export/nifti';
 import { useLabelSchemaStore } from '../lib/labels/store';
 import { maskExportName } from '../lib/export/filenames';
@@ -143,7 +144,8 @@ function useShown(ref: RefObject<HTMLElement | null>): boolean {
  */
 export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examples (offered after an example's result). */ onOpenAnotherExample?(): void } = {}) {
   const result = useAppStore((s) => s.result);
-  const volume = useAppStore((s) => s.volume);
+  // The open study, in a render after the one that shows it (#240).
+  const volume = useAppStoreLater(selectVolume);
   const model = useAppStore((s) => s.model);
   const runMeta = useAppStore((s) => s.runMeta);
   /** The identity the latest run is recorded under (an ensemble with or without its mirror TTA). */

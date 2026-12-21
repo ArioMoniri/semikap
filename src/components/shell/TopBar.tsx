@@ -1,6 +1,7 @@
-import { useMemo, type ReactNode } from 'react';
+import { memo, useMemo, type ReactNode } from 'react';
 import { ArrowLeft, PanelRight, Search } from 'lucide-react';
 import { useAppStore } from '../../lib/state/store';
+import { selectVolume, useAppStoreLater } from '../../lib/state/use-app-store-later';
 import { convertLocalStudyAs } from '../../lib/ohif/session';
 import { ohifBridge } from '../../lib/ohif/instance';
 import { VIEW_TITLES, paletteShortcutLabel } from '../../lib/ui/commands';
@@ -22,30 +23,13 @@ export function StudyContext() {
   const ready = useAppStore((s) => s.viewerReady);
   const unavailable = useAppStore((s) => s.viewerUnavailable);
   const startFailed = useAppStore((s) => s.viewerStartFailed);
-  const pushError = useAppStore((s) => s.pushError);
   const studyProgress = useAppStore((s) => s.studyProgress);
   const returnTo = useAppStore((s) => s.returnTo);
   const meta = volume?.meta;
-  // NIfTI / NRRD files carry no modality: the converter guesses CT or MR.
-  const convertedAs = meta?.modality === 'CT' || meta?.modality === 'MR' ? meta.modality : null;
   // "CT · 256 × 242 × 154 · 0.80 × 0.80 × 1.00 mm"
   const details = meta
     ? `${meta.modality ? `${meta.modality} · ` : ''}${meta.dims.join(' × ')} · ${meta.spacing.map((s) => s.toFixed(2)).join(' × ')} mm`
     : '';
-  // Patient ID, study and series description: on screen only (#154), read
-  // from the viewer each time, never kept in the store, logs or files.
-  const converted = volume?.origin === 'local' && volume.sourceFormat !== 'dicom';
-  const text = useMemo(
-    () => (volume ? ohifBridge.studyText(volume.displaySetInstanceUID, converted) : null),
-    [volume, converted]
-  );
-  // The patient ID part is never cut; the study and series part gives way.
-  const [patientPart, studyPart] = text
-    ? converted
-      ? ['Patient ID not in the file', 'Study and series not in the file']
-      : [`Patient ${text.patientId}`, `Study ${text.studyDescription} · Series ${text.seriesDescription}`]
-    : ['', ''];
-  const patient = patientPart ? `${patientPart} · ${studyPart}` : '';
   return (
     <div className="flex min-w-0 items-center gap-3">
       {returnTo && volume?.name === returnTo.study && (
@@ -121,6 +105,39 @@ export function StudyContext() {
           </StatusDot>
         </span>
       )}
+      <StudySource />
+    </div>
+  );
+}
+
+/**
+ * The patient and study text and the Open-as choice, beside the study name.
+ * They follow the study in a render after the one that names it, so opening
+ * a study does not read the viewer's metadata and build these in that task
+ * (#240).
+ */
+function StudySource() {
+  const volume = useAppStoreLater(selectVolume);
+  const pushError = useAppStore((s) => s.pushError);
+  const meta = volume?.meta;
+  // NIfTI / NRRD files carry no modality: the converter guesses CT or MR.
+  const convertedAs = meta?.modality === 'CT' || meta?.modality === 'MR' ? meta.modality : null;
+  // Patient ID, study and series description: on screen only (#154), read
+  // from the viewer each time, never kept in the store, logs or files.
+  const converted = volume?.origin === 'local' && volume.sourceFormat !== 'dicom';
+  const text = useMemo(
+    () => (volume ? ohifBridge.studyText(volume.displaySetInstanceUID, converted) : null),
+    [volume, converted]
+  );
+  // The patient ID part is never cut; the study and series part gives way.
+  const [patientPart, studyPart] = text
+    ? converted
+      ? ['Patient ID not in the file', 'Study and series not in the file']
+      : [`Patient ${text.patientId}`, `Study ${text.studyDescription} · Series ${text.seriesDescription}`]
+    : ['', ''];
+  const patient = patientPart ? `${patientPart} · ${studyPart}` : '';
+  return (
+    <>
       {/*
         Gives way first when the bar is narrow, down to the patient ID,
         which stays whole. Hover or keyboard focus shows the whole text.
@@ -171,7 +188,7 @@ export function StudyContext() {
           </select>
         </label>
       )}
-    </div>
+    </>
   );
 }
 
@@ -182,7 +199,8 @@ export function StudyContext() {
  * profile and theme on the right. No version, badges or links here; those
  * live in the status bar and Settings.
  */
-export function TopBar({
+// Memoised: the shell re-renders for its own state; the top bar's props rarely change (#240).
+export const TopBar = memo(function TopBar({
   view,
   onHome,
   onSearch,
@@ -258,4 +276,4 @@ export function TopBar({
       </div>
     </header>
   );
-}
+});

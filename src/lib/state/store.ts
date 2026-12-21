@@ -14,6 +14,7 @@ import type { PickedFile } from '../fs/filesystem';
 import type { SamPrompt, SamManifest } from '../sam/types';
 import type { SegmentationSummary } from '../ohif/bridge';
 import { loadRecentFiles, saveRecentFiles, withRecentFile, type RecentFile } from './recent-files';
+import { nextTask } from '../ohif/next-task';
 
 /**
  * The series shown in the OHIF viewer. Pixel data is not kept here: OHIF
@@ -78,7 +79,7 @@ export interface RunMeta {
   model?: RecordedRun;
 }
 
-interface AppState {
+export interface AppState {
   backend: BackendInfo | null;
   setBackend(b: BackendInfo): void;
 
@@ -318,6 +319,11 @@ function rememberDropped(e: AppError): void {
   if (droppedErrors.size > 200) droppedErrors.delete(droppedErrors.keys().next().value!);
 }
 
+/** Progress with nothing running and nothing to say. */
+function isIdle(p: ProgressState): boolean {
+  return !p.active && p.stage === 'idle' && p.fraction === 0 && p.message === undefined;
+}
+
 export const useAppStore = create<AppState>((set) => ({
   backend: null,
   setBackend: (b) => set({ backend: b }),
@@ -330,8 +336,10 @@ export const useAppStore = create<AppState>((set) => ({
     // A real file landed: it joins the profile's recent files. The browser
     // gives no absolute path, so `path` is the name hint (the desktop file
     // picker gives a full path).
+    // In a task after the one that shows the study: the list is saved, and
+    // the views showing it render again (#240).
     if (v?.source) {
-      useAppStore.getState().addRecentFile({
+      const file: RecentFile = {
         id: `${Date.now()}-${(v.source.name ?? '?').slice(-12)}`,
         kind: 'image',
         name: v.source.name ?? '(unnamed)',
@@ -339,7 +347,8 @@ export const useAppStore = create<AppState>((set) => ({
         bytes: v.source.bytes?.byteLength ?? 0,
         loadedAt: new Date().toISOString(),
         workspace: 'radiology',
-      });
+      };
+      void nextTask().then(() => useAppStore.getState().addRecentFile(file));
     }
     // v0.8.16 — when the volume is unloaded (v === null), cascade-clear
     // every slice that's tied to "the currently-loaded series": run
@@ -379,7 +388,13 @@ export const useAppStore = create<AppState>((set) => ({
     set((s) =>
       s.volume?.seriesInstanceUID === v.seriesInstanceUID || s.progress.active
         ? { volume: v, result: null }
-        : { volume: v, result: null, runMeta: null, progress: { active: false, stage: 'idle', fraction: 0 } }
+        : {
+            volume: v,
+            result: null,
+            runMeta: null,
+            // Already idle: the same object, so what shows the progress does not render again (#240).
+            progress: isIdle(s.progress) ? s.progress : { active: false, stage: 'idle', fraction: 0 },
+          }
     );
   },
 
@@ -467,7 +482,8 @@ export const useAppStore = create<AppState>((set) => ({
     }),
   clearErrors: (kind) =>
     set((s) => {
-      if (kind) return { errors: s.errors.filter((e) => e.kind !== kind) };
+      // Nothing to clear: the same list, so nothing showing it renders again (#240).
+      if (kind) return s.errors.some((e) => e.kind === kind) ? { errors: s.errors.filter((e) => e.kind !== kind) } : s;
       droppedErrors.clear();
       return { errors: [], errorsEarlier: 0 };
     }),

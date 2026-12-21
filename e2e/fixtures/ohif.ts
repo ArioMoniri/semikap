@@ -27,7 +27,7 @@ export function dataTransferOf(page: Page, files: DropFile[]): Promise<JSHandle<
   }, files);
 }
 
-export async function dropDataTransfer(target: Locator, dataTransfer: JSHandle<DataTransfer>): Promise<void> {
+async function dropDataTransfer(target: Locator, dataTransfer: JSHandle<DataTransfer>): Promise<void> {
   await target.dispatchEvent('dragover', { dataTransfer });
   await target.dispatchEvent('drop', { dataTransfer });
 }

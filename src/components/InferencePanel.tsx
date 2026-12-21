@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as Comlink from 'comlink';
 import { Play, Loader2 } from 'lucide-react';
 import { useAppStore } from '../lib/state/store';
+import { selectVolume, useAppStoreLater } from '../lib/state/use-app-store-later';
 import type { InferenceProgressEvent } from '../workers/inference.worker';
 import { Button } from './ui/Button';
 import { Progress } from './ui/Progress';
@@ -79,7 +80,8 @@ interface Props {
 }
 
 export function InferencePanel({ onOpenData }: Props = {}) {
-  const volume = useAppStore((s) => s.volume);
+  // The open study, in a render after the one that shows it (#240).
+  const volume = useAppStoreLater(selectVolume);
   const model = useAppStore((s) => s.model);
   const progress = useAppStore((s) => s.progress);
   const setProgress = useAppStore((s) => s.setProgress);
