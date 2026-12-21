@@ -1,14 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import * as Comlink from 'comlink';
-import {
-  Sparkles,
-  Download,
-  Trash2,
-  X as XIcon,
-  Wand2,
-  Check,
-  RefreshCw,
-} from 'lucide-react';
+import { Sparkles, Download, Trash2, X as XIcon, Wand2, Check, Undo2, Redo2 } from 'lucide-react';
 import { useAppStore } from '../lib/state/store';
 import { useHfTokenStore } from '../lib/state/hf-token';
 import { useSmoothedProgress, useThrottledBusy } from '../lib/ui/useThrottledBusy';
@@ -16,12 +8,8 @@ import { Section } from './ui/Panel';
 import { Button } from './ui/Button';
 import { Badge } from './ui/Badge';
 import { Progress } from './ui/Progress';
-import type {
-  SamPrompt,
-  SamMaskResult,
-  SamSliceEmbedding,
-  SamManifest,
-} from '../lib/sam/types';
+import type { SamPrompt, SamManifest } from '../lib/sam/types';
+import type { SamBusy } from '../lib/state/store';
 import type { SamApi } from '../workers/sam.worker';
 import { ExternalLink } from './ExternalLink';
 import { SamModelChooser } from './SamModelChooser';
@@ -35,40 +23,25 @@ import { pickFile } from '../lib/fs/filesystem';
 import { appendAudit } from '../lib/fs/audit';
 import { ohifBridge } from '../lib/ohif/instance';
 import { ensureStudyDisplayed } from '../lib/ohif/session';
-import type { OhifVolume } from '../lib/ohif/bridge-core';
-import {
-  extractPlane,
-  insertPlane,
-  neighbourPlanes,
-  planeSize,
-  samPromptsForPlane,
-  type ViewPlane,
-} from '../lib/ohif/planes';
+import type { OhifVolume, SegmentSpec } from '../lib/ohif/bridge-core';
+import type { ViewPlane } from '../lib/ohif/planes';
 import { watchWorker } from '../lib/diagnostics/crash-log';
 import { useLabelSchemaStore } from '../lib/labels/store';
 import { annotationList, chosenLabelValue, orderedLabels, segmentLabel } from '../lib/labels/lists';
 import type { SchemaLabel } from '../lib/labels/schema';
 import { LabelListChooser } from './LabelListChooser';
+import {
+  formatMegabytes,
+  segmentStepKey,
+  nextStructureValue,
+  propagationText,
+  structureColor,
+  structureName,
+} from '../lib/sam/annotate';
+import { SamAnnotateSession } from '../lib/sam/annotate-session';
+import { TimeLeftTracker } from '../lib/ui/time-left';
 
 const SAM_DOC_URL = 'https://github.com/ArioMoniri/semikap/blob/main/docs/SAM.md';
-
-const MASK_COLORS: { id: string; label: string }[] = [
-  { id: '#22c55e', label: 'green' },
-  { id: '#ef4444', label: 'red' },
-  { id: '#3b82f6', label: 'blue' },
-  { id: '#eab308', label: 'yellow' },
-];
-
-/** One plane of a volume (voxel order), or null when it is outside the volume. */
-function planeSlice(vol: OhifVolume, plane: ViewPlane) {
-  if (plane.index < 0 || plane.index >= vol.dims[plane.axis]) return null;
-  return { ...extractPlane(vol, plane), index: plane.index };
-}
-
-/** The plane an embedding / preview was computed on. */
-function planeOf(p: { axis: ViewPlane['orientation']; voxelAxis?: ViewPlane['axis'] }, index: number): ViewPlane {
-  return { axis: p.voxelAxis ?? 2, index, orientation: p.axis };
-}
 
 const PLANE_NAME: Record<ViewPlane['orientation'], string> = { axial: 'Axial', coronal: 'Coronal', sagittal: 'Sagittal' };
 
@@ -78,15 +51,17 @@ const PLANE_NAME: Record<ViewPlane['orientation'], string> = { axial: 'Axial', c
  * Three states (driven by `sam.modelLoaded` + `sam.busy`):
  *   1. No model loaded → onboarding (preset HuggingFace download + local
  *      file picker).
- *   2. Loading → progress bar + cancel.
- *   3. Ready → prompt mode chooser, prompt list, encode/decode buttons,
- *      preview-mask commit.
+ *   2. Busy → what is happening, how far it is, and Cancel where it can stop.
+ *   3. Ready → "Start on this slice" encodes the slice the viewer shows; from
+ *      then on every prompt placed, moved or removed in the viewer updates a
+ *      live preview on the image (a working layer, never exported), and Keep
+ *      writes it into the chosen label of one segmentation per series.
  *
  * Works on the plane shown in OHIF's active viewport: axial, coronal or
  * sagittal (oblique views are refused). Prompts are OHIF annotations on that
  * plane, drawn with the Measurement tools in OHIF's segmentation mode: Probe
- * or Arrow (point), Rectangle / Ellipse ROI (box). Accepted masks become
- * OHIF segmentations; no mode switch is involved, so existing labelmaps stay.
+ * or Arrow (point), Rectangle / Ellipse ROI (box). Keep goes on the viewer's
+ * undo history like a brush stroke: Ctrl+Z (or Undo here) takes it back.
  */
 export function SamPanel() {
   const sam = useAppStore((s) => s.sam);
@@ -95,8 +70,6 @@ export function SamPanel() {
    *  there's nothing to encode (and to show an inline hint). */
   const volumeLoaded = useAppStore((s) => !!s.volume);
   const setSam = useAppStore((s) => s.setSam);
-  const removePrompt = useAppStore((s) => s.removeSamPrompt);
-  const clearPrompts = useAppStore((s) => s.clearSamPrompts);
   const pushError = useAppStore((s) => s.pushError);
   /**
    * The active profile's Hugging Face token from Settings. Empty
@@ -112,11 +85,7 @@ export function SamPanel() {
    * chip so the user sees exactly where the files landed.
    */
   const modelDownloadDir = useAppStore((s) => s.prefs.modelDownloadDirHandle);
-  const [lastWritePaths, setLastWritePaths] = useState<
-    { path: string; backend: 'user-folder' | 'opfs' }[]
-  >([]);
 
-  const [maskColor, setMaskColor] = useState<string>(MASK_COLORS[0]!.id);
   /**
    * The annotation list (chosen here, #94) names and colours new segments;
    * without one, "SAM mask" in the chosen colour. Scoring is not affected.
@@ -128,16 +97,6 @@ export function SamPanel() {
     (value: number | null) => setChosen(labelList && value !== null ? { listId: labelList.id, value } : null),
     [labelList]
   );
-  /** The committed segment: its name and colour, and the list and value it came from, so its export finds the label after a rename. */
-  const segment = useMemo(() => {
-    const fromList = labelList ? segmentLabel(labelList, labelValue) : null;
-    return {
-      index: 1,
-      label: fromList?.label ?? 'SAM mask',
-      color: fromList?.color ?? maskColor,
-      ...(labelList && fromList ? { labelListId: labelList.id, labelValue: fromList.value } : {}),
-    };
-  }, [labelList, labelValue, maskColor]);
   /** Pixel data of the displayed series, read once per series. */
   const volRef = useRef<OhifVolume | null>(null);
   const loadVolume = useCallback(async (): Promise<OhifVolume> => {
@@ -253,8 +212,6 @@ export function SamPanel() {
         });
         // v0.7.9 — clear the retry chip on success.
         setLastDownload(null);
-        // v0.8.2 — surface where the bytes went so the user can find them.
-        setLastWritePaths(bytes.writePaths ?? []);
         void appendAudit({
           kind: 'export',
           message: `SAM model loaded: ${preset.manifest.name}`,
@@ -366,7 +323,6 @@ export function SamPanel() {
           busy: null,
         });
         setLastDownload(null);
-        setLastWritePaths(bytes.writePaths ?? []);
         void appendAudit({
           kind: 'export',
           message: `SAM model loaded (custom URL): ${name.trim()}`,
@@ -431,345 +387,147 @@ export function SamPanel() {
     }
   }, [setSam, pushError]);
 
-  const handleEncode = useCallback(async () => {
-    if (!sam.modelLoaded || !sam.manifest || !sam.encoderBytes) return;
-    let slice: ReturnType<typeof planeSlice> = null;
-    let plane: ViewPlane;
-    try {
-      const vol = await loadVolume();
-      plane = await ohifBridge.getViewPlane(vol.displaySetInstanceUID);
-      slice = planeSlice(vol, plane);
-    } catch (e) {
-      pushError(`SAM: ${(e as Error).message}`);
-      return;
-    }
-    if (!slice) {
-      pushError('No slice is displayed in the viewer.');
-      return;
-    }
-    const activeAxis = plane.orientation;
-    setSam({
-      busy: {
-        stage: 'encoding',
-        label: `Encoding ${activeAxis} slice ${slice.index + 1}…`,
-      },
-    });
-    try {
-      const worker = watchWorker(new Worker(new URL('../workers/sam.worker.ts', import.meta.url), { type: 'module' }), 'sam');
-      const api = Comlink.wrap<SamApi>(worker);
-      // Pass the raw Float32Array straight through — keeps full dynamic
-      // range for CT (Hounsfield −1024..3072), MR, PT, MRA, etc. The
-      // worker's preprocessSliceForSam auto-windows on 1st/99th
-      // percentile internally, so any signed/unsigned int or float
-      // typed array works as long as ArrayLike<number> is satisfied.
-      // Quantising to uint8 here was destroying the dynamic range on
-      // every CT (positives clipped at 255, negatives clipped at 0)
-      // and producing degenerate masks.
-      const res = (await api.encode({
-        kind: 'encode',
-        manifest: sam.manifest,
-        encoderBytes: sam.encoderBytes,
-        // v0.8.0 — forward external-data to the worker so ORT-Web can
-        // resolve the SAM 3 graph's external_data_location refs.
-        ...(sam.encoderExternalData
-          ? { encoderExternalData: sam.encoderExternalData }
-          : {}),
-        pixels: slice.pixels,
-        inputMode: 'gray',
-        width: slice.width,
-        height: slice.height,
-      })) as SamSliceEmbedding;
-      worker.terminate();
-      setSam({
-        embedding: { axis: activeAxis, voxelAxis: plane.axis, index: slice.index, bytes: res.embedding },
-        busy: null,
-      });
-      void appendAudit({
-        kind: 'export',
-        message: `SAM encode: ${activeAxis} slice ${slice.index + 1} in ${res.encodeMs.toFixed(0)}ms`,
-      });
-    } catch (e) {
-      const err = e as Error;
-      pushError(`SAM encode failed: ${err.message}`, err.stack ? { stack: err.stack } : undefined);
-      setSam({ busy: null });
-    }
-  }, [sam, setSam, pushError, loadVolume]);
+  /* ------------------------------------------------------------------
+   * The SAM worker: one for the loaded model, kept between encode and
+   * decode calls (its sessions are cached inside it), stopped on Cancel of
+   * an encode, on unload and when the panel goes away.
+   * ------------------------------------------------------------------ */
+  const workerRef = useRef<{ worker: Worker; api: Comlink.Remote<SamApi> } | null>(null);
 
-  const handleGenerate = useCallback(async () => {
-    if (!sam.modelLoaded || !sam.manifest || !sam.decoderBytes || !sam.embedding) {
-      pushError('Encode the slice first.');
-      return;
-    }
-    let slice: ReturnType<typeof planeSlice> = null;
-    let prompts: SamPrompt[] = [];
-    const plane = planeOf(sam.embedding, sam.embedding.index);
-    try {
-      const vol = await loadVolume();
-      slice = planeSlice(vol, plane);
-      prompts = samPromptsForPlane(await ohifBridge.listPrompts(vol.displaySetInstanceUID), plane);
-    } catch (e) {
-      pushError(`SAM: ${(e as Error).message}`);
-      return;
-    }
-    if (!slice) return;
-    setSam({ prompts });
-    if (prompts.length === 0) {
-      pushError(
-        `No prompts on ${plane.orientation} slice ${plane.index + 1}. With the viewer's Measurement tools, place a Probe (point) or a Rectangle ROI (box) on that slice.`
-      );
-      return;
-    }
-    setSam({ busy: { stage: 'decoding', label: 'Generating mask…' } });
-    try {
-      const worker = watchWorker(new Worker(new URL('../workers/sam.worker.ts', import.meta.url), { type: 'module' }), 'sam');
-      const api = Comlink.wrap<SamApi>(worker);
-      const res = (await api.decode({
-        kind: 'decode',
-        manifest: sam.manifest,
-        decoderBytes: sam.decoderBytes,
-        ...(sam.decoderExternalData
-          ? { decoderExternalData: sam.decoderExternalData }
-          : {}),
-        embedding: sam.embedding.bytes,
-        prompts,
-        width: slice.width,
-        height: slice.height,
-      })) as SamMaskResult;
-      worker.terminate();
-      setSam({
-        preview: {
-          mask: res.mask,
-          width: res.width,
-          height: res.height,
-          score: res.score,
-          sliceIndex: slice.index,
-          voxelAxis: plane.axis,
-          orientation: plane.orientation,
+  /* -------------------- The working segmentation (#153) ------------------- */
+  /** Without a label list: the structure Keep writes into, or 'new' for the next one. */
+  const [chosenStructure, setChosenStructure] = useState<number | 'new'>('new');
+  /** Without a label list: the name the next new structure takes. */
+  const [newName, setNewName] = useState('');
+  /** Read aloud when the label changes (keys 1 to 9). */
+  const [announcement, setAnnouncement] = useState('');
+
+  /** What the panel asks of the viewer and the worker (lib/sam/annotate-session.ts), read as it is when asked. */
+  const live = useRef({ target: null as SegmentSpec | null, usedColors: [] as string[], labelListId: null as string | null, pushError });
+  const [session] = useState(
+    () =>
+      new SamAnnotateSession({
+        bridge: ohifBridge,
+        api: () => {
+          if (!workerRef.current) {
+            const worker = watchWorker(new Worker(new URL('../workers/sam.worker.ts', import.meta.url), { type: 'module' }), 'sam');
+            workerRef.current = { worker, api: Comlink.wrap<SamApi>(worker) };
+          }
+          return workerRef.current.api;
         },
-        busy: null,
-      });
-      void appendAudit({
-        kind: 'export',
-        message: `SAM decode: ${(res.score * 100).toFixed(0)}% IoU in ${res.decodeMs.toFixed(0)}ms`,
-      });
-    } catch (e) {
-      const err = e as Error;
-      pushError(`SAM decode failed: ${err.message}`, err.stack ? { stack: err.stack } : undefined);
-      setSam({ busy: null });
-    }
-  }, [sam, setSam, pushError, loadVolume]);
+        stopWorker: () => {
+          workerRef.current?.worker.terminate();
+          workerRef.current = null;
+        },
+        loadVolume,
+        pushError: (m, d) => live.current.pushError(m, d),
+        audit: (message) => void appendAudit({ kind: 'export', message }),
+        target: () => live.current.target!,
+        usedColors: () => live.current.usedColors,
+        labelListId: () => live.current.labelListId,
+      })
+  );
+  const { updating, lastKept, kept, note, structures } = useSyncExternalStore(session.subscribe, session.getState);
 
-  // handleCommit + handlePropagate read maskColor from closure; the
-  // useCallback deps include `maskColor` so a colour switch immediately
-  // affects the next mask commit / propagation without a re-mount.
-  const handleCommit = useCallback(async () => {
-    if (!sam.preview) return;
-    let vol: OhifVolume;
-    try {
-      vol = await loadVolume();
-    } catch (e) {
-      pushError(`SAM: ${(e as Error).message}`);
+  useEffect(() => {
+    if (!sam.modelLoaded) {
+      session.readStructures();
       return;
     }
-    const plane = planeOf({ axis: sam.preview.orientation ?? 'axial', voxelAxis: sam.preview.voxelAxis ?? 2 }, sam.preview.sliceIndex);
-    const { width: W, height: H } = planeSize(vol.dims, plane.axis);
-    if (sam.preview.width !== W || sam.preview.height !== H) {
-      pushError(
-        `Preview mask size (${sam.preview.width}×${sam.preview.height}) does not match the slice (${W}×${H}). Encode the slice again.`
-      );
-      return;
+    return session.watchStructures();
+  }, [sam.modelLoaded, session]);
+  // Another label list chosen in Segment: its values mean other labels, so a new working segmentation.
+  useEffect(() => session.labelListChanged(labelList?.id ?? null), [labelList?.id, session]);
+
+  const nextValue = nextStructureValue(structures);
+  /** The segment Keep writes into: the chosen label of the list, or the chosen (or next) structure. */
+  const target: SegmentSpec = useMemo(() => {
+    const fromList = labelList ? segmentLabel(labelList, labelValue) : null;
+    if (labelList && fromList) {
+      return { index: fromList.value, label: fromList.label, color: fromList.color, labelListId: labelList.id, labelValue: fromList.value };
     }
-    const full = new Uint8Array(vol.dims[0] * vol.dims[1] * vol.dims[2]);
-    try {
-      insertPlane(full, vol.dims, plane, sam.preview.mask);
-      await ohifBridge.writeLabelmap({
-        labels: full,
-        dims: vol.dims,
-        name: `SAM ${plane.orientation} slice ${plane.index + 1}`,
-        segments: [segment],
-        // Prompted by a person: SEMIAUTOMATIC even before any edit.
-        ...(sam.manifest ? { algorithm: { name: sam.manifest.name, version: sam.manifest.version, type: 'SEMIAUTOMATIC' as const } } : {}),
-        displaySetInstanceUID: vol.displaySetInstanceUID,
-      });
-    } catch (e) {
-      pushError(`SAM: ${(e as Error).message}`);
-      return;
-    }
-    setSam({ preview: null });
-    void appendAudit({ kind: 'export', message: 'SAM mask added to the viewer as a segmentation' });
-  }, [sam, setSam, pushError, segment, loadVolume]);
+    const existing = chosenStructure === 'new' ? undefined : structures.find((s) => s.index === chosenStructure);
+    if (existing) return { index: existing.index, label: existing.label, color: structureColor(existing.index) };
+    return { index: nextValue, label: newName.trim() || structureName(nextValue), color: structureColor(nextValue) };
+  }, [labelList, labelValue, chosenStructure, structures, nextValue, newName]);
 
-  /**
-   * Phase D — cross-slice propagation. Given the user has a committed
-   * mask on slice N, we propagate to slices N±1..N±N_RADIUS by:
-   *   1. Compute the bounding box of the current preview mask.
-   *   2. For each neighbour slice z (alternating ±, growing outward):
-   *        a. Pull the slice via getAxialSliceAt(z).
-   *        b. Run encoder + decoder with the prior mask's bbox as a
-   *           single box prompt.
-   *        c. Stash the resulting mask into a multi-slice volume.
-   *        d. Re-tighten the box for the next iteration so the prompt
-   *           tracks the object as it moves slice-to-slice.
-   *   3. Commit the multi-slice volume through addMaskOverlay.
-   *
-   * This is "best-effort" 2.5D propagation, not full SAM 2 video
-   * tracking — there's no memory_attention. But for the common
-   * radiology case (organ segmentation across ~20 slices) it produces a
-   * usable multi-slice mask in seconds.
-   */
-  const handlePropagate = useCallback(
-    async (radius: number) => {
-      if (!sam.modelLoaded || !sam.manifest || !sam.encoderBytes || !sam.decoderBytes) {
-        pushError('Load a SAM model first.');
-        return;
-      }
-      if (!sam.preview || !sam.embedding) {
-        pushError('Generate + commit a mask on the current slice first.');
-        return;
-      }
-      const startZ = sam.preview.sliceIndex;
-      const startPlane = planeOf(
-        { axis: sam.preview.orientation ?? 'axial', voxelAxis: sam.preview.voxelAxis ?? 2 },
-        startZ
-      );
-      let vol: OhifVolume;
-      try {
-        vol = await loadVolume();
-      } catch (e) {
-        pushError(`SAM: ${(e as Error).message}`);
-        return;
-      }
-      const [X, Y, Z] = vol.dims;
-      // 1) Initial bbox from the preview mask.
-      const initialBox = bboxOfMask(sam.preview.mask, sam.preview.width, sam.preview.height);
-      if (!initialBox) {
-        pushError('Preview mask is empty — nothing to propagate.');
-        return;
-      }
-      // 2) Build the multi-slice mask volume. Start with the existing
-      //    preview slice copied in.
-      const multi = new Uint8Array(X * Y * Z);
-      insertPlane(multi, vol.dims, startPlane, sam.preview.mask);
+  /** Colours on show or about to be: the preview takes another one (F-05). */
+  const usedColors = useMemo(() => {
+    const list = labelList ? orderedLabels(labelList).map((l) => l.color) : structures.map((s) => structureColor(s.index));
+    return [target.color ?? '', ...list];
+  }, [labelList, structures, target.color]);
+  live.current = { target, usedColors, labelListId: labelList?.id ?? null, pushError };
 
-      // Walk outwards along the plane normal: 1, -1, 2, -2, ... up to radius.
-      const sliceOrder = neighbourPlanes(vol.dims, startPlane, radius);
+  // Once a slice is started: every change of a mark in the viewer updates the preview.
+  useEffect(() => (sam.embedding ? session.watchPrompts() : undefined), [sam.embedding, session]);
+  // The preview layer and the worker go with the panel.
+  useEffect(() => () => session.dispose(), [session]);
 
-      const worker = watchWorker(new Worker(new URL('../workers/sam.worker.ts', import.meta.url), { type: 'module' }), 'sam');
-      const api = Comlink.wrap<SamApi>(worker);
-
-      let prevBox = initialBox;
-      try {
-        for (let i = 0; i < sliceOrder.length; i++) {
-          const z = sliceOrder[i]!;
-          setSam({
-            busy: { stage: 'encoding', label: `Propagating ${i + 1}/${sliceOrder.length} (z=${z})…` },
-          });
-          const slice = planeSlice(vol, { ...startPlane, index: z });
-          if (!slice) continue;
-          // Re-encode + decode with the prior bbox as a box prompt. Each
-          // iteration spawns its own session inside the (cached) worker
-          // — module-scope caching keeps cost amortised.
-          const enc = await api.encode({
-            kind: 'encode',
-            manifest: sam.manifest,
-            encoderBytes: sam.encoderBytes,
-            ...(sam.encoderExternalData
-              ? { encoderExternalData: sam.encoderExternalData }
-              : {}),
-            pixels: slice.pixels,
-            inputMode: 'gray',
-            width: slice.width,
-            height: slice.height,
-          });
-          const dec = await api.decode({
-            kind: 'decode',
-            manifest: sam.manifest,
-            decoderBytes: sam.decoderBytes,
-            ...(sam.decoderExternalData
-              ? { decoderExternalData: sam.decoderExternalData }
-              : {}),
-            embedding: enc.embedding,
-            prompts: [
-              { kind: 'box', xyxy: [prevBox.x0, prevBox.y0, prevBox.x1, prevBox.y1] },
-            ],
-            width: slice.width,
-            height: slice.height,
-          });
-          // Stitch into the multi-slice volume.
-          insertPlane(multi, vol.dims, { axis: startPlane.axis, index: z }, dec.mask);
-          // Re-tighten the box from the new mask. If the mask is empty
-          // the object's gone (we've walked past the boundary) — stop
-          // propagating in this direction.
-          const nextBox = bboxOfMask(dec.mask, dec.width, dec.height);
-          if (!nextBox) break;
-          prevBox = nextBox;
-        }
-      } catch (e) {
-        pushError(`Propagation failed: ${(e as Error).message}`);
-      } finally {
-        worker.terminate();
-      }
-
-      // 3) Add the multi-slice mask to the viewer as one segmentation.
-      try {
-        await ohifBridge.writeLabelmap({
-          labels: multi,
-          dims: vol.dims,
-          name: `SAM propagated (${startPlane.orientation} slice ${startZ + 1} ±${radius})`,
-          segments: [segment],
-          ...(sam.manifest ? { algorithm: { name: sam.manifest.name, version: sam.manifest.version, type: 'SEMIAUTOMATIC' as const } } : {}),
-          displaySetInstanceUID: vol.displaySetInstanceUID,
-        });
-      } catch (e) {
-        pushError(`SAM: ${(e as Error).message}`);
-      }
-      setSam({ preview: null, busy: null });
-      void appendAudit({
-        kind: 'export',
-        message: `SAM propagated mask across ${sliceOrder.length + 1} slices (z=${startZ} ±${radius})`,
-      });
+  /** After a Keep without a label list: the structure just made stays chosen, for the next slice. */
+  const keptInto = useCallback(
+    (spec: SegmentSpec | null) => {
+      if (!spec || labelList) return;
+      setChosenStructure(spec.index);
+      setNewName('');
     },
-    [sam, setSam, pushError, segment, loadVolume]
+    [labelList]
+  );
+  const handleStart = useCallback(() => void session.start(), [session]);
+  const handleKeep = useCallback(async () => keptInto(await session.keep()), [session, keptInto]);
+  const handlePropagate = useCallback(async (radius: number) => keptInto(await session.propagate(radius)), [session, keptInto]);
+  const handleUndo = useCallback(() => session.undo(), [session]);
+  const handleRedo = useCallback(() => session.redo(), [session]);
+
+  /** The labels keys 1 to 9 choose: the list's, or the structures made so far. */
+  const choices = useMemo(
+    () =>
+      labelList
+        ? orderedLabels(labelList).map((l) => ({ value: l.value, name: l.name }))
+        : structures.map((s) => ({ value: s.index, name: s.label })),
+    [labelList, structures]
+  );
+  const chooseValue = useCallback(
+    (value: number | 'new') => {
+      if (labelList && value !== 'new') setLabelValue(value);
+      else setChosenStructure(value);
+      const name = value === 'new' ? 'New structure' : choices.find((c) => c.value === value)?.name;
+      if (name) setAnnouncement(`Label: ${name}`);
+    },
+    [labelList, setLabelValue, choices]
   );
 
-  const handleForget = useCallback(() => {
-    setSam({
-      modelLoaded: false,
-      modelName: null,
-      manifest: null,
-      encoderBytes: null,
-      decoderBytes: null,
-      encoderExternalData: null,
-      decoderExternalData: null,
-      embedding: null,
-      preview: null,
-      prompts: [],
-      busy: null,
-    });
-    // v0.8.2 — wipe the displayed cache paths so the panel doesn't
-    // show stale info after the user unloads the model.
-    setLastWritePaths([]);
-  }, [setSam]);
+  /** Keys of the Segment step (segmentStepKey): 1 to 9 choose a label, Ctrl+Z / Ctrl+Y undo and redo. Not while typing. */
+  const onKeyDown = useCallback(
+    (e: React.KeyboardEvent) => {
+      const k = segmentStepKey(e, !!sam.embedding, choices.length);
+      if (!k) return;
+      e.preventDefault();
+      if (k.kind === 'undo') handleUndo();
+      else if (k.kind === 'redo') handleRedo();
+      else chooseValue(choices[k.index]!.value);
+    },
+    [handleUndo, handleRedo, choices, chooseValue, sam.embedding]
+  );
 
   return (
     <>
       <Section title="Segment with SAM">
-        <p className="text-body-sm text-muted">
-          Place points or a box in the viewer and SAM draws the mask on that slice. Runs on this device.
-        </p>
-        <LabelListChooser />
+        {/* Focusable, so a click anywhere in the step gives it the keys (1 to 9, Ctrl+Z). */}
+        <div className="space-y-2.5 outline-none" tabIndex={-1} onKeyDown={onKeyDown}>
+          <p className="text-body-sm text-muted">
+            Place points or a box in the viewer and SAM draws the mask on that slice. Runs on this device.
+          </p>
+          <LabelListChooser />
           {/*
             Same flash guard as InferencePanel: cached encode/decode can
             finish in under 100 ms, so BusyView only shows after 150 ms and
             then stays at least 400 ms.
           */}
-          <ThrottledSamBusyView busy={sam.busy} />
+          <ThrottledSamBusyView busy={sam.busy} onCancel={() => session.cancel()} />
 
           {!sam.modelLoaded && !sam.busy && (
             <>
-              {/* v0.7.9 — Retry chip surfaces the last failed download
-                  so the user can re-trigger it after a CSP / network
-                  fix without re-finding the right preset button. */}
+              {/* The last failed download, to try again after a network fix. */}
               {lastDownload && (
                 <div className="flex items-center justify-between gap-2 text-body-sm text-warning" role="status">
                   <span className="truncate">The last download failed.</span>
@@ -804,9 +562,7 @@ export function SamPanel() {
               encoderUrl={customUrlForm.encoderUrl}
               decoderUrl={customUrlForm.decoderUrl}
               isSam3={customUrlForm.family === 'sam3'}
-              onChange={(patch) =>
-                setCustomUrlForm((prev) => ({ ...prev, ...patch }))
-              }
+              onChange={(patch) => setCustomUrlForm((prev) => ({ ...prev, ...patch }))}
               onSubmit={() => void submitCustomUrlForm()}
               onCancel={closeCustomUrlForm}
             />
@@ -814,201 +570,240 @@ export function SamPanel() {
 
           {sam.modelLoaded && !sam.busy && (
             <ReadyView
-              prompts={sam.prompts}
-              encodedSlice={sam.embedding?.index ?? null}
-              encodedPlane={sam.embedding ? PLANE_NAME[sam.embedding.axis] : null}
-              removePrompt={removePrompt}
-              clearPrompts={clearPrompts}
               modelName={sam.modelName}
-              forget={handleForget}
-              encoded={!!sam.embedding}
-              onEncode={handleEncode}
-              onGenerate={handleGenerate}
-              hasPreview={!!sam.preview}
-              previewScore={sam.preview?.score ?? null}
-              onCommit={handleCommit}
-              onCancelPreview={() => setSam({ preview: null })}
-              onPropagate={handlePropagate}
-              maskColor={maskColor}
-              setMaskColor={setMaskColor}
+              forget={() => session.forget()}
+              volumeLoaded={volumeLoaded}
+              started={sam.embedding ? { plane: PLANE_NAME[sam.embedding.axis], index: sam.embedding.index } : null}
+              onStart={handleStart}
+              prompts={sam.prompts}
+              onRemovePrompt={(i) => session.removePrompt(i)}
+              onClear={() => void session.clear()}
               labels={labelList ? orderedLabels(labelList) : null}
               labelValue={labelValue}
-              setLabelValue={setLabelValue}
-              writePaths={lastWritePaths}
-              volumeLoaded={volumeLoaded}
+              structures={structures}
+              chosenStructure={chosenStructure}
+              nextStructure={structureName(nextValue)}
+              newName={newName}
+              setNewName={setNewName}
+              onRename={(index, name) => session.rename(index, name)}
+              onChoose={chooseValue}
+              target={target}
+              hasPreview={!!sam.preview}
+              previewScore={sam.preview?.score ?? null}
+              updating={updating}
+              onKeep={handleKeep}
+              onDiscard={() => session.discard()}
+              canPropagate={!!sam.preview || !!lastKept}
+              onPropagate={handlePropagate}
+              kept={kept}
+              onUndo={handleUndo}
+              onRedo={handleRedo}
             />
           )}
+
+          {note && (
+            <p className="text-caption text-muted" role="status">
+              {note}
+            </p>
+          )}
+          <div className="sr-only" aria-live="polite">
+            {announcement}
+          </div>
 
           <p className="text-caption text-subtle">
             Compatible exports and the bring-your-own-model contract:{' '}
             <ExternalLink href={SAM_DOC_URL}>docs/SAM.md</ExternalLink>
           </p>
+        </div>
       </Section>
     </>
   );
 }
 
 /**
- * v0.8.1 — wrapper that throttles BusyView visibility to avoid the
- * sub-150ms flash on cached WebGPU encode/decode runs.
- *
- * `busy` from the store goes (null → non-null → null) sometimes within
- * <100 ms (cached SAM 2.1 Tiny + small slice). Plain conditional
- * rendering would mount + unmount BusyView in the same animation
- * frame; the user sees a strobe.
- *
- * We hold the most-recent non-null busy value in local state so that
- * during the hide-delay window (when the store has already cleared
- * busy but the throttled-visibility flag is still true) we have
- * something meaningful to render. After the hide-delay fires, both
- * flags drop and BusyView unmounts cleanly.
+ * Throttles BusyView visibility so a cached encode or decode (under 100 ms)
+ * does not flash: the most recent busy value is held while the hide delay
+ * runs, and a 1 s tick keeps the elapsed time and the time left current.
  */
-function ThrottledSamBusyView({
-  busy,
-}: {
-  busy: ReturnType<typeof useAppStore.getState>['sam']['busy'];
-}) {
+function ThrottledSamBusyView({ busy, onCancel }: { busy: SamBusy | null; onCancel(): void }) {
   const visible = useThrottledBusy(!!busy);
   const [snapshot, setSnapshot] = useState(busy);
   useEffect(() => {
     if (busy) setSnapshot(busy);
   }, [busy]);
   const toRender = busy ?? snapshot;
-  /**
-   * v0.8.3 — smooth the per-stage fraction so the bar is monotonic
-   * across the whole load (encoder fetch → encoder-data → verify →
-   * cache → decoder fetch → decoder-data → verify → cache). The raw
-   * busy state restarts at 0% every stage; smoothing keeps the bar
-   * at its peak so the user sees ONE 0→100 fill, not N flashes.
-   *
-   * Compute the raw per-event fraction here (busy.bytesLoaded /
-   * busy.bytesTotal when available, -1 otherwise) and feed it to the
-   * smoother. `!!busy` is the active flag; smoothing resets when
-   * busy goes null and then non-null again (new run).
-   */
-  const rawFraction =
-    toRender && toRender.stage === 'fetching' && toRender.bytesTotal
-      ? toRender.bytesLoaded / toRender.bytesTotal
-      : -1;
+  // The download fraction restarts at 0 every stage; smoothing keeps one 0 to 100 fill.
+  const rawFraction = toRender && toRender.stage === 'fetching' && toRender.bytesTotal ? toRender.bytesLoaded / toRender.bytesTotal : -1;
   const smoothed = useSmoothedProgress(!!busy, rawFraction);
+  const [now, setNow] = useState(() => Date.now());
+  const ticking = !!busy && busy.stage === 'encoding';
+  useEffect(() => {
+    if (!ticking) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [ticking]);
+  const tracker = useRef(new TimeLeftTracker());
   if (!visible || !toRender) return null;
-  return <BusyView busy={toRender} smoothedPct={smoothed.fraction >= 0 ? Math.round(smoothed.fraction * 100) : -1} hasDeterminate={smoothed.hasDeterminate} />;
+  return (
+    <BusyView
+      busy={toRender}
+      smoothedPct={smoothed.fraction >= 0 ? Math.round(smoothed.fraction * 100) : -1}
+      hasDeterminate={smoothed.hasDeterminate}
+      now={Math.max(now, Date.now())}
+      tracker={tracker.current}
+      {...(busy && busy.stage === 'encoding' ? { onCancel } : {})}
+    />
+  );
 }
 
-function BusyView({
+/**
+ * What SAM is doing. A download shows its real size; an encode the seconds
+ * it has taken; carrying a mask to the next slices shows slices done of the
+ * total, a bar at that share and the time left once it can be told (never a
+ * bar that looks full from the start). Cancel where the run can stop.
+ */
+export function BusyView({
   busy,
   smoothedPct,
   hasDeterminate,
+  now,
+  tracker,
+  onCancel,
 }: {
-  busy: NonNullable<ReturnType<typeof useAppStore.getState>['sam']['busy']>;
-  /** v0.8.3 — pre-smoothed percent (monotonic, sticky-determinate).
-   *  When -1, render the indeterminate animate-pulse fallback. */
+  busy: SamBusy;
+  /** Pre-smoothed download percent (monotonic); -1 for none. */
   smoothedPct: number;
   hasDeterminate: boolean;
+  /** The time now (ms), for the elapsed time and the time left. */
+  now: number;
+  tracker?: TimeLeftTracker;
+  onCancel?: () => void;
 }) {
+  const counted = busy.stage === 'encoding' && busy.total !== undefined && busy.total > 0 ? { done: busy.done ?? 0, total: busy.total } : null;
+  let left: string | null = null;
+  if (counted && tracker) {
+    tracker.update({ active: true, stage: busy.label, fraction: counted.done / counted.total }, now);
+    left = tracker.text(now);
+  }
+  const elapsed = busy.stage === 'encoding' && busy.startedAt !== undefined && !counted ? Math.max(0, Math.floor((now - busy.startedAt) / 1000)) : null;
+  const loaded = busy.stage === 'fetching' ? formatMegabytes(busy.bytesLoaded) : null;
+  const total = busy.stage === 'fetching' ? formatMegabytes(busy.bytesTotal) : null;
   return (
     <div className="space-y-1.5 rounded border border-line p-2">
-      <div className="text-caption font-medium text-accent">
-        {busy.label}
-      </div>
-      {hasDeterminate && smoothedPct >= 0 ? (
-        <Progress value={smoothedPct} />
+      <div className="text-caption font-medium text-accent">{busy.label}</div>
+      {counted ? (
+        <Progress value={Math.round((100 * counted.done) / counted.total)} aria-label={busy.label} />
+      ) : hasDeterminate && smoothedPct >= 0 ? (
+        <Progress value={smoothedPct} aria-label={busy.label} />
       ) : (
-        <div className="h-2 w-full animate-pulse rounded-full bg-accent-fill" />
+        <Progress aria-label={busy.label} />
       )}
-      {busy.stage === 'fetching' && (
-        <div className="text-caption tabular-nums text-accent">
-          {(busy.bytesLoaded / (1024 * 1024)).toFixed(1)} MB
-          {busy.bytesTotal
-            ? ` / ${(busy.bytesTotal / (1024 * 1024)).toFixed(1)} MB`
-            : ''}
-        </div>
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-1.5">
+        <span className="min-w-0 text-caption tabular-nums text-muted">
+          {counted
+            ? propagationText(counted.done, counted.total, left)
+            : elapsed !== null
+              ? `${elapsed} s`
+              : loaded
+                ? total
+                  ? `${loaded} of ${total}`
+                  : loaded
+                : ''}
+        </span>
+        {onCancel && (
+          <Button size="xs" onClick={onCancel}>
+            <XIcon /> Cancel
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** The prompts read from the started slice, counted live, each removable from the viewer, and all of them with Clear. */
+export function PromptList({ prompts, onRemove, onClear }: { prompts: SamPrompt[]; onRemove(i: number): void; onClear(): void }) {
+  return (
+    <div className="space-y-1">
+      <div className="flex items-center justify-between text-caption font-medium text-muted">
+        <span>Prompts ({prompts.length})</span>
+        {prompts.length > 0 && (
+          <Button size="xs" variant="ghost" onClick={onClear} title="Remove these prompts from the viewer">
+            Clear
+          </Button>
+        )}
+      </div>
+      {prompts.length === 0 ? (
+        <div className="text-caption text-muted">None yet. The preview updates as you place them.</div>
+      ) : (
+        <ul className="space-y-1">
+          {prompts.map((p, i) => (
+            <li key={i} className="flex items-center justify-between gap-2 rounded border border-line bg-raised px-2 py-1 text-caption">
+              <span className="min-w-0 truncate font-mono text-muted">{summarisePrompt(p)}</span>
+              <button
+                type="button"
+                onClick={() => onRemove(i)}
+                aria-label={`Remove prompt ${i + 1} from the viewer`}
+                className="rounded p-0.5 text-subtle hover:bg-hover hover:text-danger"
+              >
+                <XIcon className="h-3 w-3" />
+              </button>
+            </li>
+          ))}
+        </ul>
       )}
     </div>
   );
 }
 
-function ReadyView(props: {
-  prompts: SamPrompt[];
-  /** Slice index the embedding was computed on (null before encoding). */
-  encodedSlice: number | null;
-  /** Plane the embedding was computed on (Axial / Coronal / Sagittal). */
-  encodedPlane: string | null;
-  removePrompt: (idx: number) => void;
-  clearPrompts: () => void;
+export function ReadyView(props: {
   modelName: string | null;
   forget: () => void;
-  encoded: boolean;
-  onEncode: () => void;
-  onGenerate: () => void;
+  /** A primary volume is loaded: Start is offered only then. */
+  volumeLoaded: boolean;
+  /** The started slice, or null before Start. */
+  started: { plane: string; index: number } | null;
+  onStart: () => void;
+  prompts: SamPrompt[];
+  onRemovePrompt: (i: number) => void;
+  onClear: () => void;
+  /** The annotation list's labels, in its order; null without one (structures are named then). */
+  labels: SchemaLabel[] | null;
+  labelValue: number | null;
+  structures: { index: number; label: string }[];
+  chosenStructure: number | 'new';
+  nextStructure: string;
+  newName: string;
+  setNewName: (s: string) => void;
+  onRename: (index: number, name: string) => void;
+  onChoose: (value: number | 'new') => void;
+  target: SegmentSpec;
   hasPreview: boolean;
   previewScore: number | null;
-  onCommit: () => void;
-  onCancelPreview: () => void;
-  /** Phase D — runs cross-slice propagation for ±radius slices. */
+  /** A new preview is being worked out. */
+  updating: boolean;
+  onKeep: () => void;
+  onDiscard: () => void;
+  /** There is a mask to carry: the preview, or the last one kept. Not while the preview is updated. */
+  canPropagate: boolean;
   onPropagate: (radius: number) => void;
-  /** Colour of the OHIF segment created on commit (CSS hex). */
-  maskColor: string;
-  setMaskColor: (c: string) => void;
-  /** The annotation list's labels, in its order; null without one (then the colour is chosen). */
-  labels: SchemaLabel[] | null;
-  /** The label new segments take; null for the first. */
-  labelValue: number | null;
-  setLabelValue: (v: number | null) => void;
-  /** v0.8.2 — every cache path the loader wrote (or hit) for the
-   *  currently loaded model. Surfaced as a small "Saved to:" chip so
-   *  the user knows where the bytes live. Empty when the model came
-   *  from disk via Pick local. */
-  writePaths: { path: string; backend: 'user-folder' | 'opfs' }[];
-  /** v0.8.11 — gate the Encode button on a primary volume actually
-   *  being loaded. Pre-v0.8.11 the button was always enabled, so a
-   *  user with a SAM model loaded but no image got the cryptic
-   *  "No slice loaded" error after click. Now the button is greyed
-   *  out + a hint explains what to do. */
-  volumeLoaded: boolean;
+  /** Something was kept: Undo and Redo are offered. */
+  kept: boolean;
+  onUndo: () => void;
+  onRedo: () => void;
 }) {
-  const {
-    prompts,
-    encodedSlice,
-    encodedPlane,
-    removePrompt,
-    clearPrompts,
-    modelName,
-    forget,
-    encoded,
-    onEncode,
-    onGenerate,
-    hasPreview,
-    previewScore,
-    onCommit,
-    onCancelPreview,
-    onPropagate,
-    maskColor,
-    setMaskColor,
-    labels,
-    labelValue,
-    setLabelValue,
-    writePaths,
-    volumeLoaded,
-  } = props;
-
+  const { started, labels, target, structures, chosenStructure } = props;
   return (
     <div className="space-y-2.5">
       <div className="flex items-center justify-between gap-2 rounded border border-line px-2 py-1">
         <div className="flex min-w-0 items-center gap-1.5 text-success">
           <Sparkles className="h-3 w-3 shrink-0" />
-          <span className="truncate text-caption" title={modelName ?? undefined}>
-            {modelName ?? 'Model loaded'}
+          <span className="truncate text-caption" title={props.modelName ?? undefined}>
+            {props.modelName ?? 'Model loaded'}
           </span>
-          {encoded && (
-            <Badge variant="ok" className="ml-1 text-caption">
-              encoded
-            </Badge>
-          )}
         </div>
         <button
           type="button"
-          onClick={forget}
+          onClick={props.forget}
           aria-label="Forget loaded SAM model"
           className="rounded p-1 text-subtle hover:bg-hover hover:text-danger"
           title="Unload model"
@@ -1017,222 +812,189 @@ function ReadyView(props: {
         </button>
       </div>
 
-      {/*
-        v0.8.2 — surface the cache path so the user knows where the
-        bytes ended up. One row per file. Each row is monospaced and
-        truncated; the full path is in the title attribute. Empty
-        when the model was loaded from disk (Pick local) — the bytes
-        live wherever the user picked them, no cache write.
-      */}
-      {writePaths.length > 0 && (
-        <div className="space-y-0.5 rounded border border-line bg-raised px-2 py-1 text-caption">
-          <div className="font-medium text-muted">
-            Saved to ({writePaths[0]?.backend === 'user-folder' ? 'your folder' : 'browser private storage'}):
-          </div>
-          {writePaths.map((wp, i) => (
-            <div
-              key={i}
-              className="break-all font-mono text-muted"
-              title={wp.path}
-            >
-              {wp.path}
-            </div>
-          ))}
-        </div>
-      )}
+      <Button
+        size="sm"
+        variant={started ? 'secondary' : 'primary'}
+        onClick={props.onStart}
+        disabled={!props.volumeLoaded}
+        title={
+          props.volumeLoaded
+            ? 'Encode the slice shown in the active viewport (axial, coronal or sagittal)'
+            : 'Open an image first (Open, on the left)'
+        }
+        className="w-full gap-1.5"
+      >
+        <Wand2 className="h-3.5 w-3.5" /> {started ? 'Start on the slice shown' : 'Start on this slice'}
+      </Button>
+      {!props.volumeLoaded && <div className="text-caption text-warning">No image is open. Open one, then come back.</div>}
 
-      {!encoded && (
+      {started && (
         <>
-          <Button
-            size="sm"
-            variant="ink"
-            onClick={onEncode}
-            disabled={!volumeLoaded}
-            title={
-              volumeLoaded
-                ? 'Encode the slice shown in the active viewport (axial, coronal or sagittal) through the SAM encoder'
-                : 'Load a primary volume first (Image picker on the left)'
-            }
-            className="w-full gap-1.5"
-          >
-            <Wand2 className="h-3.5 w-3.5" /> Encode current slice
-          </Button>
-          {!volumeLoaded && (
-            <div className="text-caption text-warning">
-              No image loaded — pick a DICOM/NIfTI/NRRD on the left
-              first, then come back.
-            </div>
-          )}
-        </>
-      )}
-
-      {encoded && (
-        <>
-          <div className="space-y-1 rounded border border-line bg-raised px-2 py-1.5 text-caption leading-snug text-muted">
-            Encoded {encodedPlane ? encodedPlane.toLowerCase() : ''} slice{' '}
-            {encodedSlice !== null ? encodedSlice + 1 : '—'}. With the viewer&apos;s{' '}
-            <span className="font-semibold">Measurement tools</span>, on this slice place a{' '}
-            <span className="font-semibold">Probe</span> for a point prompt or a{' '}
-            <span className="font-semibold">Rectangle ROI</span> for a box prompt. Label a probe
-            &quot;exclude&quot; to make it a negative point. Oblique views are not supported. Text
-            prompts are not supported by the registered models.
+          <div className="rounded border border-line bg-raised px-2 py-1.5 text-caption leading-snug text-muted">
+            {started.plane} slice {started.index + 1}. With the viewer&apos;s <span className="font-semibold">Measurement tools</span>,
+            place a <span className="font-semibold">Probe</span> on the structure or draw a{' '}
+            <span className="font-semibold">Rectangle ROI</span> around it. Label a probe &quot;exclude&quot; to leave a part out.
           </div>
 
           {labels && labels.length > 0 ? (
-            /* The label (name and colour) of the segment added on commit, from the annotation list. */
-            <div className="flex items-center gap-1.5">
-              <label className="text-caption text-muted" htmlFor="sam-label">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <label className="shrink-0 text-caption text-muted" htmlFor="sam-label">
                 Label
               </label>
               <select
                 id="sam-label"
-                value={labels.some((l) => l.value === labelValue) ? String(labelValue) : String(labels[0]!.value)}
-                onChange={(e) => setLabelValue(Number(e.target.value))}
-                className="rounded border border-line bg-raised px-1.5 py-0.5 text-caption"
+                value={String(target.index)}
+                onChange={(e) => props.onChoose(Number(e.target.value))}
+                className="min-w-0 flex-1 rounded border border-line bg-raised px-1.5 py-0.5 text-caption"
+                aria-describedby="sam-label-keys"
               >
-                {labels.map((l) => (
+                {labels.map((l, i) => (
                   <option key={l.value} value={l.value}>
+                    {i < 9 ? `${i + 1}. ` : ''}
                     {l.name}
                   </option>
                 ))}
               </select>
-              <span
-                aria-hidden
-                className="h-3 w-3 shrink-0 rounded-sm border border-line"
-                style={{ backgroundColor: (labels.find((l) => l.value === labelValue) ?? labels[0]!).color }}
-              />
+              <span aria-hidden className="h-3 w-3 shrink-0 rounded-sm border border-line" style={{ backgroundColor: target.color }} />
             </div>
           ) : (
-            /* Without a list: the colour of the "SAM mask" segment added on commit. */
-            <div className="flex items-center gap-1.5">
-              <label className="text-caption text-muted" htmlFor="sam-mask-color">
-                Mask color
-              </label>
-              <select
-                id="sam-mask-color"
-                value={maskColor}
-                onChange={(e) => setMaskColor(e.target.value)}
-                className="rounded border border-line bg-raised px-1.5 py-0.5 text-caption"
-                aria-label="SAM mask color"
-              >
-                {MASK_COLORS.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.label}
-                  </option>
-                ))}
-              </select>
+            <div className="space-y-1">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <label className="shrink-0 text-caption text-muted" htmlFor="sam-label">
+                  Label
+                </label>
+                <select
+                  id="sam-label"
+                  value={chosenStructure === 'new' || !structures.some((s) => s.index === chosenStructure) ? 'new' : String(chosenStructure)}
+                  onChange={(e) => props.onChoose(e.target.value === 'new' ? 'new' : Number(e.target.value))}
+                  className="min-w-0 flex-1 rounded border border-line bg-raised px-1.5 py-0.5 text-caption"
+                  aria-describedby="sam-label-keys"
+                >
+                  {structures.map((s, i) => (
+                    <option key={s.index} value={s.index}>
+                      {i < 9 ? `${i + 1}. ` : ''}
+                      {s.label}
+                    </option>
+                  ))}
+                  <option value="new">New structure</option>
+                </select>
+                <span aria-hidden className="h-3 w-3 shrink-0 rounded-sm border border-line" style={{ backgroundColor: target.color }} />
+              </div>
+              <RenameField
+                key={`${chosenStructure}:${target.label}`}
+                value={chosenStructure === 'new' ? props.newName : target.label}
+                placeholder={props.nextStructure}
+                onCommit={(name) => (chosenStructure === 'new' ? props.setNewName(name) : props.onRename(target.index, name))}
+              />
             </div>
           )}
+          <p id="sam-label-keys" className="text-caption text-subtle">
+            Keys 1 to 9 choose a label.
+          </p>
 
-          <div className="space-y-1">
-            <div className="flex items-center justify-between text-caption font-medium text-muted">
-              <span>Prompts ({prompts.length})</span>
-              {prompts.length > 0 && (
-                <button
-                  type="button"
-                  onClick={clearPrompts}
-                  className="text-muted hover:text-danger"
-                >
-                  clear
-                </button>
-              )}
-            </div>
-            {prompts.length === 0 ? (
-              <div className="text-caption text-muted">
-                Prompts are read from the viewer when you click Generate mask.
-              </div>
-            ) : (
-              <ul className="space-y-1">
-                {prompts.map((p, i) => (
-                  <li
-                    key={i}
-                    className="flex items-center justify-between gap-2 rounded border border-line bg-raised px-2 py-1 text-caption"
-                  >
-                    <span className="min-w-0 truncate font-mono text-muted">
-                      {summarisePrompt(p)}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => removePrompt(i)}
-                      aria-label={`Remove prompt ${i + 1}`}
-                      className="rounded p-0.5 text-subtle hover:bg-hover hover:text-danger"
-                    >
-                      <XIcon className="h-3 w-3" />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
+          <PromptList prompts={props.prompts} onRemove={props.onRemovePrompt} onClear={props.onClear} />
 
-          <Button
-            size="sm"
-            variant="ink"
-            onClick={onGenerate}
-            className="w-full gap-1.5"
-            title="Read the point / box annotations on the encoded slice and run the decoder"
-          >
-            <RefreshCw className="h-3.5 w-3.5" /> Generate mask
-          </Button>
-
-          {hasPreview && (
+          {props.hasPreview && (
             <div className="space-y-1.5 rounded border border-line p-2">
-              <div className="flex items-center justify-between text-caption">
-                <span className="font-medium text-success">
-                  Preview ready
-                </span>
-                {previewScore !== null && (
+              <div className="flex items-center justify-between gap-2 text-caption">
+                <span className="font-medium text-fg">{props.updating ? 'Updating preview…' : 'Preview on the image'}</span>
+                {props.previewScore !== null && (
                   <Badge variant="ok" className="text-caption">
-                    IoU {(previewScore * 100).toFixed(0)}%
+                    IoU {(props.previewScore * 100).toFixed(0)}%
                   </Badge>
                 )}
               </div>
-              <div className="flex gap-1.5">
+              <div className="grid grid-cols-2 gap-1.5">
                 <Button
                   size="sm"
-                  variant="ink"
-                  onClick={onCommit}
-                  className="flex-1 gap-1.5"
-                  title="Add the mask to the viewer as a segmentation"
+                  variant="primary"
+                  onClick={props.onKeep}
+                  disabled={props.updating}
+                  className="min-w-0"
+                  title={props.updating ? 'Wait for the preview to match the prompts' : `Add the preview to ${target.label}`}
                 >
-                  <Check className="h-3.5 w-3.5" /> Accept
+                  <Check className="h-3.5 w-3.5" /> Keep
                 </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={onCancelPreview}
-                  className="flex-1 gap-1.5"
-                >
-                  <XIcon className="h-3.5 w-3.5" /> Cancel
+                <Button size="sm" onClick={props.onDiscard} className="min-w-0">
+                  <XIcon className="h-3.5 w-3.5" /> Discard
                 </Button>
               </div>
-              <PropagateControls onPropagate={onPropagate} />
+              <div className="truncate text-caption text-muted" title={target.label}>
+                Keep adds it to {target.label}.
+              </div>
             </div>
           )}
+          {!props.hasPreview && props.updating && <div className="text-caption text-muted">Updating preview…</div>}
         </>
+      )}
+
+      {props.kept && (
+        <div className="grid grid-cols-2 gap-1.5">
+          <Button size="sm" onClick={props.onUndo} className="min-w-0" title="Take back the last step in the viewer (Ctrl+Z)">
+            <Undo2 className="h-3.5 w-3.5" /> Undo
+          </Button>
+          <Button size="sm" onClick={props.onRedo} className="min-w-0" title="Make the last step taken back again (Ctrl+Shift+Z)">
+            <Redo2 className="h-3.5 w-3.5" /> Redo
+          </Button>
+        </div>
+      )}
+
+      {(started || props.kept) && (
+        <PropagateControls
+          onPropagate={props.onPropagate}
+          {...(props.updating
+            ? { disabledReason: 'Wait for the preview to match the prompts.' }
+            : props.canPropagate
+              ? {}
+              : { disabledReason: 'Keep a mask first, or wait for the preview.' })}
+        />
       )}
     </div>
   );
 }
 
-/**
- * Compute the tight bounding box of a binary mask. Returns null when
- * the mask is empty (no foreground pixels). Used by the Phase D
- * propagation loop to feed the prior-slice mask into the next slice's
- * decoder as a box prompt.
- */
+/** The name of a structure, changed in place: on Enter or when the field is left. */
+function RenameField({ value, placeholder, onCommit }: { value: string; placeholder: string; onCommit(name: string): void }) {
+  const [text, setText] = useState(value);
+  const commit = () => {
+    if (text.trim() !== value.trim()) onCommit(text.trim());
+  };
+  return (
+    <div className="flex min-w-0 items-center gap-1.5">
+      <label className="shrink-0 text-caption text-muted" htmlFor="sam-structure-name">
+        Name
+      </label>
+      <input
+        id="sam-structure-name"
+        type="text"
+        value={text}
+        placeholder={placeholder}
+        onChange={(e) => setText(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            commit();
+          }
+        }}
+        className="min-w-0 flex-1 rounded border border-line bg-raised px-1.5 py-0.5 text-caption"
+      />
+    </div>
+  );
+}
 
 /**
  * Cross-slice propagation. SAM is 2D: it encodes one slice at a time, so a
- * full-volume mask comes from committing a slice and growing it outward;
- * each neighbour reuses the prior mask's bounding box as its box prompt.
- * "Whole volume" propagates far enough to cover the Z range (capped at ±200
- * slices to keep the UI responsive). The two small steps share a row and
- * "Whole volume" has its own, so nothing runs past the narrow sidebar.
+ * full-volume mask comes from a kept slice grown outward; each neighbour
+ * reuses the prior mask's bounding box as its box prompt. "Whole volume"
+ * propagates far enough to cover the plane's range (capped at ±200 slices).
+ * The two small steps share a row and "Whole volume" has its own, so
+ * nothing runs past the narrow sidebar.
  */
-export function PropagateControls({ onPropagate }: { onPropagate: (radius: number) => void }) {
+export function PropagateControls({ onPropagate, disabledReason }: { onPropagate: (radius: number) => void; disabledReason?: string }) {
+  const disabled = !!disabledReason;
   return (
-    <div className="space-y-1.5 border-t border-line pt-1.5">
+    <div className="min-w-0 space-y-1.5 border-t border-line pt-1.5">
       <div className="text-caption font-medium">Propagate to neighbours</div>
       <div className="text-caption text-muted">
         SAM works on one slice at a time. Propagate grows the mask through the neighbouring
@@ -1243,6 +1005,7 @@ export function PropagateControls({ onPropagate }: { onPropagate: (radius: numbe
           size="sm"
           variant="outline"
           onClick={() => onPropagate(5)}
+          disabled={disabled}
           className="min-w-0 gap-1.5"
           title="Encode 5 slices on each side (about 10 in total)"
         >
@@ -1252,6 +1015,7 @@ export function PropagateControls({ onPropagate }: { onPropagate: (radius: numbe
           size="sm"
           variant="outline"
           onClick={() => onPropagate(15)}
+          disabled={disabled}
           className="min-w-0 gap-1.5"
           title="Encode 15 slices on each side (about 30 in total)"
         >
@@ -1261,45 +1025,21 @@ export function PropagateControls({ onPropagate }: { onPropagate: (radius: numbe
           size="sm"
           variant="ink"
           onClick={() => onPropagate(200)}
+          disabled={disabled}
           className="col-span-2 min-w-0 gap-1.5"
           title="Encode every slice of this plane (at most 200 on each side). Stops by itself when the mask becomes empty."
         >
           <Sparkles className="h-3.5 w-3.5 shrink-0" /> Whole volume
         </Button>
       </div>
+      {disabledReason && <div className="text-caption text-subtle">{disabledReason}</div>}
     </div>
   );
 }
 
-function bboxOfMask(
-  mask: Uint8Array,
-  width: number,
-  height: number
-): { x0: number; y0: number; x1: number; y1: number } | null {
-  let minX = width;
-  let minY = height;
-  let maxX = -1;
-  let maxY = -1;
-  for (let y = 0; y < height; y++) {
-    const row = y * width;
-    for (let x = 0; x < width; x++) {
-      if (mask[row + x] !== 0) {
-        if (x < minX) minX = x;
-        if (x > maxX) maxX = x;
-        if (y < minY) minY = y;
-        if (y > maxY) maxY = y;
-      }
-    }
-  }
-  if (maxX < 0) return null;
-  return { x0: minX, y0: minY, x1: maxX, y1: maxY };
-}
-
 function summarisePrompt(p: SamPrompt): string {
-  if (p.kind === 'point')
-    return `point ${p.label === 1 ? '+' : '−'} (${Math.round(p.xy[0])}, ${Math.round(p.xy[1])})`;
-  if (p.kind === 'box')
-    return `box [${p.xyxy.map((n) => Math.round(n)).join(', ')}]`;
+  if (p.kind === 'point') return `point ${p.label === 1 ? '+' : '−'} (${Math.round(p.xy[0])}, ${Math.round(p.xy[1])})`;
+  if (p.kind === 'box') return `box [${p.xyxy.map((n) => Math.round(n)).join(', ')}]`;
   return `text "${p.value}"`;
 }
 

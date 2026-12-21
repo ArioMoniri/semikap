@@ -218,7 +218,15 @@ export interface SamState {
 
 export type SamBusy =
   | { stage: 'fetching'; label: string; bytesLoaded: number; bytesTotal?: number }
-  | { stage: 'encoding'; label: string }
+  | {
+      stage: 'encoding';
+      label: string;
+      /** When it started (ms since the epoch), for the seconds it has taken. */
+      startedAt?: number;
+      /** A run over slices (propagation): slices done of `total`. */
+      done?: number;
+      total?: number;
+    }
   | { stage: 'decoding'; label: string };
 
 export interface SamPathologyState {

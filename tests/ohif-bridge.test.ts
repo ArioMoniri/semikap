@@ -2632,3 +2632,139 @@ describe('OhifBridge: the measurement list', () => {
     expect(bridgeWith(win).bridge.listMeasurements()).toEqual([]);
   });
 });
+
+describe('OhifBridge: what SAM annotate does in the viewer (#153)', () => {
+  /** A fake viewer with a measurement service and annotation styles, as OHIF 3.13 has them. */
+  function withAnnotations() {
+    const fake = fakeOhif();
+    const removed: string[] = [];
+    const styles = new Map<string, Record<string, unknown>>();
+    const renders: string[] = [];
+    const annotations = new Map([
+      ['p1', { annotationUID: 'p1', metadata: { toolName: 'Probe', referencedImageId: 'img:1' }, data: { handles: { points: [[2, 1, 8]] } } }],
+      ['r1', { annotationUID: 'r1', metadata: { toolName: 'RectangleROI', referencedImageId: 'img:1' }, data: { handles: { points: [[0, 0, 8], [2, 0, 8], [0, 1, 8], [2, 1, 8]] } } }],
+    ]);
+    const services = fake.win.services as unknown as Record<string, unknown>;
+    services.measurementService = {
+      EVENTS: {},
+      subscribe: () => ({ unsubscribe() {} }),
+      getMeasurements: () => [...annotations.keys()].map((uid) => ({ uid })),
+      remove: (uid: string) => {
+        removed.push(uid);
+        annotations.delete(uid);
+      },
+    };
+    (fake.win.services!.cornerstoneViewportService as unknown as Record<string, unknown>).getCornerstoneViewport = () => ({
+      getCurrentImageId: () => 'img:0',
+      render: () => renders.push('render'),
+    });
+    const tools = fake.win.cornerstoneTools as unknown as Record<string, unknown>;
+    tools.annotation = {
+      state: { getAllAnnotations: () => [...annotations.values()] },
+      config: { style: { setAnnotationStyles: (uid: string, s: Record<string, unknown>) => styles.set(uid, s) } },
+    };
+    return { ...fake, removed, styles, renders, annotations };
+  }
+
+  it('removes prompt marks from the viewer by their ids, and only those (F-09)', () => {
+    const f = withAnnotations();
+    const { bridge } = bridgeWith(f.win);
+    expect(bridge.removeAnnotations(['p1', 'gone'])).toBe(1);
+    expect(f.removed).toEqual(['p1']);
+    expect([...f.annotations.keys()]).toEqual(['r1']);
+    expect(bridge.removeAnnotations([])).toBe(0);
+  });
+
+  it('hides the statistics text of box prompts and redraws (F-36)', () => {
+    const f = withAnnotations();
+    const { bridge } = bridgeWith(f.win);
+    bridge.hideAnnotationText(['r1']);
+    expect(f.styles.get('r1')).toEqual({ textBoxVisibility: false });
+    expect(f.renders.length).toBeGreaterThan(0);
+  });
+
+  it("runs the viewer's own undo and redo, and says whether there is something to take back (F-10)", () => {
+    const f = withAnnotations();
+    const { bridge } = bridgeWith(f.win);
+    expect(bridge.undo()).toBe(false);
+    const steps: string[] = [];
+    const memo = { undoAvailable: 1, redoAvailable: 0 };
+    (f.win.cornerstone as unknown as { utilities: unknown }).utilities = {
+      HistoryMemo: {
+        DefaultHistoryMemo: {
+          push: () => undefined,
+          get canUndo() {
+            return memo.undoAvailable > 0;
+          },
+          get canRedo() {
+            return memo.redoAvailable > 0;
+          },
+          undo: () => {
+            steps.push('undo');
+            memo.undoAvailable--;
+            memo.redoAvailable++;
+          },
+          redo: () => {
+            steps.push('redo');
+            memo.undoAvailable++;
+            memo.redoAvailable--;
+          },
+        },
+      },
+    };
+    expect(bridge.historyState()).toEqual({ canUndo: true, canRedo: false });
+    expect(bridge.undo()).toBe(true);
+    expect(bridge.undo()).toBe(false);
+    expect(bridge.historyState()).toEqual({ canUndo: false, canRedo: true });
+    expect(bridge.redo()).toBe(true);
+    expect(steps).toEqual(['undo', 'redo']);
+  });
+
+  it('renames a segment in place, and refuses an empty name or a segment that is not there', async () => {
+    const f = withAnnotations();
+    const { bridge } = bridgeWith(f.win);
+    const labelled: string[] = [];
+    (f.win.services!.segmentationService as unknown as Record<string, unknown>).setSegmentLabel = (id: string, index: number, label: string) => {
+      labelled.push(`${id}:${index}:${label}`);
+      f.segs.get(id)!.segments[String(index)]!.label = label;
+    };
+    const id = await bridge.writeLabelmap({ labels: new Uint8Array(12), dims: [3, 2, 2], name: 'SAM', segments: [{ index: 1, label: 'Structure 1' }] });
+    expect(bridge.renameSegment(id, 1, '  Left kidney ')).toBe(true);
+    expect(labelled).toEqual([`${id}:1:Left kidney`]);
+    expect(bridge.listSegmentations()[0]!.segments).toEqual([{ index: 1, label: 'Left kidney' }]);
+    expect(bridge.renameSegment(id, 1, '   ')).toBe(false);
+    expect(bridge.renameSegment(id, 9, 'x')).toBe(false);
+    expect(bridge.renameSegment('nope', 1, 'x')).toBe(false);
+  });
+
+  it('a segmentation made empty gets its segment from the first write, inside its undo step: undone, no empty segment and nothing to lose (L4)', async () => {
+    const f = withAnnotations();
+    const { bridge } = bridgeWith(f.win);
+    const history: HistoryMemoItem[] = [];
+    (f.win.cornerstone as unknown as { utilities: unknown }).utilities = { HistoryMemo: { DefaultHistoryMemo: { push: (m: HistoryMemoItem) => history.push(m) } } };
+    const id = await bridge.writeLabelmap({ labels: new Uint8Array(12), dims: [3, 2, 2], name: 'SAM annotation', segments: [], empty: true });
+    // OHIF made it with a "Segment 1"; the bridge took it out before anyone heard of it.
+    expect(bridge.listSegmentations().find((x) => x.segmentationId === id)!.segments).toEqual([]);
+    expect(bridge.segmentationWork(id)).toBeNull();
+    const out = await bridge.writePlanesIntoSegmentation({
+      segmentationId: id,
+      segmentValue: 1,
+      planes: [{ plane: { axis: 2, index: 1 }, mask: Uint8Array.from([1, 1, 0, 0, 0, 0]) }],
+      mode: 'fill-empty-and-same',
+      segment: { index: 1, label: 'Structure 1', color: '#e6194b' },
+      origin: 'semiautomatic',
+    });
+    expect(out.addedSegment).toBe(true);
+    expect(history).toHaveLength(1);
+    expect(bridge.listSegmentations().find((x) => x.segmentationId === id)!.segments).toEqual([{ index: 1, label: 'Structure 1' }]);
+    expect(bridge.segmentationWork(id)).not.toBeNull();
+    // Undo of the first Keep: its voxels and its segment go, and there is nothing to lose.
+    history[0]!.restoreMemo(true);
+    expect(bridge.listSegmentations().find((x) => x.segmentationId === id)!.segments).toEqual([]);
+    expect(bridge.segmentationWork(id)).toBeNull();
+    // Redo brings both back.
+    history[0]!.restoreMemo(false);
+    expect(bridge.listSegmentations().find((x) => x.segmentationId === id)!.segments).toEqual([{ index: 1, label: 'Structure 1' }]);
+    expect(bridge.segmentationWork(id)).not.toBeNull();
+  });
+});

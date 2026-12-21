@@ -181,6 +181,8 @@ export interface OhifWindowLike {
       addSegment?(segmentationId: string, config?: { segmentIndex?: number; label?: string; color?: number[]; isLocked?: boolean }): void;
       setActiveSegment?(segmentationId: string, segmentIndex: number): void;
       setSegmentLocked?(segmentationId: string, segmentIndex: number, isLocked: boolean): void;
+      /** Renames a segment, as a rename in OHIF's segmentation panel does. */
+      setSegmentLabel?(segmentationId: string, segmentIndex: number, label: string): void;
       /**
        * What OHIF's segmentation panel calls to delete a segment. Pushes a step
        * on the undo history unless `skipRecordingHistory`.
@@ -196,7 +198,11 @@ export interface OhifWindowLike {
         highlightSegment?: boolean
       ): void;
     };
-    measurementService?: PubSub & { getMeasurements(): Array<Record<string, unknown>> };
+    measurementService?: PubSub & {
+      getMeasurements(): Array<Record<string, unknown>>;
+      /** Takes a measurement out of the viewer (its mark too), as the measurement panel's Delete does. */
+      remove?(measurementUID: string): void;
+    };
     cornerstoneViewportService?: Partial<PubSub> & {
       /** What a viewport was last mounted with (`getViewportData().data`: its display sets). */
       getViewportInfo?(viewportId: string): { getViewportData?(): unknown } | undefined;
@@ -245,12 +251,24 @@ export interface OhifWindowLike {
     utilities?: {
       jumpToSlice?(element: HTMLElement, opts: { imageIndex: number }): Promise<void> | void;
       /** The undo history OHIF's undo and redo commands work on (cornerstone's DefaultHistoryMemo). */
-      HistoryMemo?: { DefaultHistoryMemo?: { push(memo: HistoryMemoItem): unknown } };
+      HistoryMemo?: {
+        DefaultHistoryMemo?: {
+          push(memo: HistoryMemoItem): unknown;
+          readonly canUndo?: boolean;
+          readonly canRedo?: boolean;
+          undo?(items?: number): void;
+          redo?(items?: number): void;
+        };
+      };
     };
   };
   cornerstoneTools?: {
     segmentation: { triggerSegmentationEvents: { triggerSegmentationDataModified(id: string): void } };
-    annotation: { state: { getAllAnnotations(): AnnotationLike[] } };
+    annotation: {
+      state: { getAllAnnotations(): AnnotationLike[]; removeAnnotation?(annotationUID: string): void };
+      /** Per-annotation drawing styles (`textBoxVisibility` and the like). */
+      config?: { style?: { setAnnotationStyles?(annotationUID: string, styles: Record<string, unknown>): void } };
+    };
     /** The tool groups, to see whether a brush stroke is in progress (see OhifBridge.strokeInProgress). */
     ToolGroupManager?: { getAllToolGroups?(): Array<{ _toolInstances?: Record<string, unknown> } | undefined> };
   };
@@ -351,6 +369,14 @@ export interface WriteLabelmapInput {
    * blocked.
    */
   scratch?: boolean;
+  /**
+   * Made with no segment (`segments` is not used): the first plane write
+   * into it adds one, inside that write's undo step, so undoing it leaves no
+   * empty segment behind (SAM annotate's working segmentation, #153). OHIF
+   * always makes a segmentation with a segment; the bridge takes it out at
+   * once, before anyone is told.
+   */
+  empty?: boolean;
 }
 
 export interface SegmentationSummary {
@@ -2520,8 +2546,10 @@ export class OhifBridge {
     }
     if (input.labels.length !== nx * ny * nz) throw new Error('Mask size does not match its dimensions');
     const segments: Record<number, { label: string; active?: boolean }> = {};
-    const specs: SegmentSpec[] = input.segments.length ? input.segments : [{ index: 1, label: 'Segment 1' }];
-    specs.forEach((seg, i) => {
+    const made: SegmentSpec[] = input.segments.length && !input.empty ? input.segments : [{ index: 1, label: 'Segment 1' }];
+    /** The segments it keeps (none for an empty one). */
+    const specs: SegmentSpec[] = input.empty ? [] : made;
+    made.forEach((seg, i) => {
       segments[seg.index] = { label: seg.label, ...(i === 0 ? { active: true } : {}) };
     });
     // A scratch layer is marked before OHIF announces it, so the app's lists never show it.
@@ -2584,6 +2612,8 @@ export class OhifBridge {
         }
       });
     }
+    // Made empty: OHIF's own segment goes once the segmentation is shown (before, OHIF would set it up again).
+    if (input.empty) for (const x of made) this.removeSegmentQuietly(segmentationId, x.index);
     // OHIF's statistics of the new segments arrive seconds later: an echo of this call, not news (see isEcho).
     this.recentWrites.set(segmentationId, { until: Date.now() + ECHO_WINDOW_MS, meta: this.segmentationMeta(segmentationId) });
     return segmentationId;
@@ -2705,13 +2735,19 @@ export class OhifBridge {
 
   /**
    * A segmentation's part of the work a reload would lose (#152), or null.
-   * One made here counts once labels were drawn or written in it. One that
-   * came with the study (DICOM-SEG, RTSTRUCT) counts only once its voxels
-   * differ from how they came: the viewer may announce its labels as changed
-   * while it shows them, with nothing changed.
+   * One made here counts once labels were drawn or written in it, while it
+   * has a segment (an empty one, or one whose only Keep was undone, holds
+   * nothing to lose). One that came with the study (DICOM-SEG, RTSTRUCT)
+   * counts only once its voxels differ from how they came: the viewer may
+   * announce its labels as changed while it shows them, with nothing changed.
    */
   segmentationWork(segmentationId: string): WorkPart | null {
-    if (!this.fromStudy(segmentationId)) return segmentationPart(segmentationId);
+    if (!this.fromStudy(segmentationId)) {
+      // No segment left (an empty one made here, or its only Keep undone): nothing to lose.
+      const seg = this.getWindow()?.services?.segmentationService.getSegmentation(segmentationId);
+      if (seg && !Object.values(seg.segments).some((v) => !!v)) return null;
+      return segmentationPart(segmentationId);
+    }
     if (!this.studyLabels.has(segmentationId)) {
       this.noteAsLoaded(segmentationId);
       return null;
@@ -3578,6 +3614,101 @@ export class OhifBridge {
     } catch {
       return null;
     }
+  }
+
+  /**
+   * Take marks out of the viewer by their annotation ids (a tool's prompts,
+   * once used or cleared), as the measurement panel's Delete does: they
+   * leave the image and the measurement list. Ids the viewer does not have
+   * are passed over. Returns how many were taken out.
+   */
+  removeAnnotations(uids: readonly string[]): number {
+    const w = this.getWindow();
+    const m = w?.services?.measurementService;
+    if (!w || !uids.length) return 0;
+    const known = new Set((m?.getMeasurements() ?? []).map((x) => x.uid).filter((u): u is string => typeof u === 'string'));
+    const annotations = new Set((w.cornerstoneTools?.annotation.state.getAllAnnotations() ?? []).map((a) => a.annotationUID));
+    let n = 0;
+    for (const uid of uids) {
+      try {
+        if (m?.remove && known.has(uid)) m.remove(uid);
+        else if (annotations.has(uid) && w.cornerstoneTools?.annotation.state.removeAnnotation) w.cornerstoneTools.annotation.state.removeAnnotation(uid);
+        else continue;
+        n++;
+      } catch {
+        /* gone in the meantime */
+      }
+    }
+    if (n) this.renderActive();
+    return n;
+  }
+
+  /**
+   * Hide the text the viewer writes next to marks (a box prompt's ROI
+   * statistics): the mark stays, its numbers do not cover the image.
+   */
+  hideAnnotationText(uids: readonly string[]): void {
+    const style = this.getWindow()?.cornerstoneTools?.annotation.config?.style;
+    if (!style?.setAnnotationStyles || !uids.length) return;
+    for (const uid of uids) {
+      try {
+        style.setAnnotationStyles(uid, { textBoxVisibility: false });
+      } catch {
+        /* cosmetic */
+      }
+    }
+    this.renderActive();
+  }
+
+  /** Redraw the active viewport (marks and their text). */
+  private renderActive(): void {
+    const s = this.getWindow()?.services;
+    try {
+      const id = s?.viewportGridService.getActiveViewportId();
+      if (id) s?.cornerstoneViewportService?.getCornerstoneViewport(id)?.render?.();
+    } catch {
+      /* the viewer document is going away */
+    }
+  }
+
+  /** What the viewer's undo history holds now: something to take back, something to make again. */
+  historyState(): { canUndo: boolean; canRedo: boolean } {
+    const h = this.getWindow()?.cornerstone?.utilities?.HistoryMemo?.DefaultHistoryMemo;
+    return { canUndo: !!h?.canUndo, canRedo: !!h?.canRedo };
+  }
+
+  /**
+   * The viewer's own undo (what its Undo button and Ctrl+Z do): takes back
+   * the last step of its history, a brush stroke or a write of a tool.
+   * False when there was nothing to take back.
+   */
+  undo(): boolean {
+    const h = this.getWindow()?.cornerstone?.utilities?.HistoryMemo?.DefaultHistoryMemo;
+    if (!h?.undo || !h.canUndo) return false;
+    h.undo();
+    return true;
+  }
+
+  /** The viewer's own redo: makes the last step taken back again. False when there was none. */
+  redo(): boolean {
+    const h = this.getWindow()?.cornerstone?.utilities?.HistoryMemo?.DefaultHistoryMemo;
+    if (!h?.redo || !h.canRedo) return false;
+    h.redo();
+    return true;
+  }
+
+  /**
+   * Rename a segment in place, as a rename in OHIF's segmentation panel
+   * does. False, and nothing changed, for an empty name, or a segmentation
+   * or segment the viewer does not have.
+   */
+  renameSegment(segmentationId: string, segmentIndex: number, label: string): boolean {
+    const svc = this.getWindow()?.services?.segmentationService;
+    const name = label.trim();
+    const seg = svc?.getSegmentation(segmentationId);
+    if (!svc?.setSegmentLabel || !seg || !name || !seg.segments[String(segmentIndex)]) return false;
+    svc.setSegmentLabel(segmentationId, segmentIndex, name);
+    return true;
   }
 
   /** Point / box annotations on a display set, as voxel prompts (for SAM). */

@@ -22,6 +22,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   new masks are not kept (the strip says so); it is never replaced. Settings › Files › Unsaved masks
   shows the copy and can remove it; deleting a profile removes its copy. In the desktop app, closing
   the window with work not exported asks first, in a dialog of the app (#152).
+- Segment with SAM shows the proposed outline on the image as you place prompts, in a colour not
+  already in use, and Keep adds it to the chosen label of one segmentation per series (#127).
 
 ### Changed
 
@@ -56,6 +58,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   explained, and the slice tools still follow the viewport made active (#220).
 - The test for the "Details closed" note prints what the layout did when the note stays too long,
   to find the cause of a rare failure in CI (#222).
+- Segment with SAM: Clear removes the prompts from the viewer, Undo and Ctrl+Z take back a kept
+  mask, each structure is one named segment that can be renamed in place, propagation shows slices
+  done, time left and Cancel, and the panel fits a narrow sidebar without storage paths. Keep and
+  Propagate wait for the preview of the prompts in the viewer, a preview that arrives after Discard
+  or Clear is not shown, Forget stops a propagation at once, and undoing the first Keep leaves no
+  empty segment (#153).
 
 ## [0.19.0] — Steadier viewer start, warnings before you lose work, faster first load
 

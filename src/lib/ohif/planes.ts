@@ -343,36 +343,56 @@ export function readPlaneFromSlices(slices: LabelSlices, dims: Vec3, plane: unkn
 /** Annotation labels that mark a point prompt as negative (exclude). */
 const NEGATIVE_LABEL = /^\s*(-|neg|negative|exclude|background|bg)\b/i;
 
+/** A prompt on a plane, with the id of the viewer mark it comes from (to take the mark out again). */
+export interface PlanePrompt {
+  uid: string;
+  kind: 'point' | 'box';
+  prompt: SamPrompt;
+}
+
 /**
- * SAM prompts lying on `plane`, in the plane's pixel coordinates. An
- * annotation is on the plane when all its handles are within half a voxel of
- * it. Point annotations whose label starts with "-", "neg", "exclude" or
- * "background" become negative points.
+ * SAM prompts lying on `plane`, in the plane's pixel coordinates, each with
+ * the viewer id of its mark. An annotation is on the plane when all its
+ * handles are within half a voxel of it. Point annotations whose label
+ * starts with "-", "neg", "exclude" or "background" become negative points.
  */
-export function samPromptsForPlane(prompts: VoxelPrompt[], plane: ViewPlane): SamPrompt[] {
+export function promptsOnPlane(prompts: VoxelPrompt[], plane: ViewPlane): PlanePrompt[] {
   const [u, v] = inPlaneAxes(plane.axis);
-  const out: SamPrompt[] = [];
+  const out: PlanePrompt[] = [];
   for (const p of prompts) {
     const pts = p.points;
     if (!pts.length || !pts.every((q) => Math.abs(q[plane.axis] - plane.index) < 0.5)) continue;
     if (p.kind === 'point') {
       out.push({
+        uid: p.uid,
         kind: 'point',
-        xy: [Math.round(pts[0]![u]), Math.round(pts[0]![v])],
-        label: NEGATIVE_LABEL.test(p.label ?? '') ? 0 : 1,
-        axis: plane.orientation,
+        prompt: {
+          kind: 'point',
+          xy: [Math.round(pts[0]![u]), Math.round(pts[0]![v])],
+          label: NEGATIVE_LABEL.test(p.label ?? '') ? 0 : 1,
+          axis: plane.orientation,
+        },
       });
     } else {
       const us = pts.map((q) => q[u]);
       const vs = pts.map((q) => q[v]);
       out.push({
+        uid: p.uid,
         kind: 'box',
-        xyxy: [Math.round(minOf(us)), Math.round(minOf(vs)), Math.round(maxOf(us)), Math.round(maxOf(vs))],
-        axis: plane.orientation,
+        prompt: {
+          kind: 'box',
+          xyxy: [Math.round(minOf(us)), Math.round(minOf(vs)), Math.round(maxOf(us)), Math.round(maxOf(vs))],
+          axis: plane.orientation,
+        },
       });
     }
   }
   return out;
+}
+
+/** The SAM prompts of {@link promptsOnPlane}, without the viewer ids. */
+export function samPromptsForPlane(prompts: VoxelPrompt[], plane: ViewPlane): SamPrompt[] {
+  return promptsOnPlane(prompts, plane).map((p) => p.prompt);
 }
 
 /** Plane indices around `plane` (1, -1, 2, -2, …) up to `radius`, inside the volume. */
