@@ -331,7 +331,12 @@ export interface OhifWindowLike {
    * made (all empty), by id. Kept with the document, so every bridge on it
    * agrees and none makes a second one.
    */
-  __tamiasBrush?: { making: Map<string, Promise<void>>; blank: Map<string, string | null>; guarded?: boolean };
+  __tamiasBrush?: { making: Map<string, Promise<boolean>>; blank: Map<string, string | null>; guarded?: boolean;
+    /** The bridge that acts for the brush, and what it does on a labelmap tool made active and on a press in a viewport (true: held back). */
+    owner?: object;
+    onToolActivated?: () => void;
+    onPress?: (viewportId: string) => boolean;
+  };
   /** Above 0 while a bridge itself removes a segment (not a person's deletion). */
   __tamiasBridgeRemoving?: number;
   /** Set on the viewer's window once the bridge listens to its errors; a reload of the frame starts without it. */
@@ -638,6 +643,13 @@ const STROKE_REFUSED = 'A brush stroke in the viewer has not ended; nothing was 
 const BRUSH_SEGMENTATION_NAME = 'Segmentation';
 /** Shown when that segmentation could not be made: the stroke was not painted. */
 const BRUSH_REFUSED = 'The brush does not paint into a preview. Add a segmentation in the panel, then paint.';
+/** Shown after a stroke was held back while that segmentation was being made. */
+const BRUSH_READY = 'Made a segmentation for the brush: paint again.';
+/**
+ * Labelmap tools of OHIF 3.13 without getOperationData that still write
+ * into the active segmentation: one-click segment and the contour edit.
+ */
+const LABELMAP_TOOLS_WITHOUT_OPERATION_DATA = new Set(['ClickSegment', 'LabelMapEditWithContour']);
 
 /** The name every scratch layer has in OHIF's own panel, whatever the tool asked for. */
 const SCRATCH_NAME = 'Preview (not saved)';
@@ -2791,8 +2803,7 @@ export class OhifBridge {
       const seg = this.getWindow()?.services?.segmentationService.getSegmentation(segmentationId);
       if (seg && !Object.values(seg.segments).some((v) => !!v)) return null;
       // Made for the brush (#186): nothing to lose until something is painted in it.
-      const blank = this.getWindow()?.__tamiasBrush?.blank.get(segmentationId);
-      if (blank !== undefined && this.labelChecksum(segmentationId) === blank) return null;
+      if (this.blankForBrush(segmentationId)) return null;
       return segmentationPart(segmentationId);
     }
     if (!this.studyLabels.has(segmentationId)) {
@@ -3043,7 +3054,13 @@ export class OhifBridge {
     }
   }
 
-  /** True when the primary mouse tool of a viewport is one that paints labels (brush, eraser, threshold brush, scissors). */
+  /**
+   * True when the primary mouse tool of a viewport paints labels: a brush,
+   * an eraser, a threshold brush, a scissor (cornerstone's labelmap tools
+   * have getOperationData), or one of the labelmap tools without it that
+   * still write into the active segmentation (#186). Every annotation tool
+   * (Length, Probe, a rectangle) has createMemo too: that tells nothing.
+   */
   private labelmapToolActive(viewportId: string): boolean {
     const w = this.getWindow();
     try {
@@ -3051,8 +3068,8 @@ export class OhifBridge {
       const g = w?.cornerstoneTools?.ToolGroupManager?.getToolGroupForViewport?.(viewportId, vp?.renderingEngineId);
       const name = g?.getActivePrimaryMouseButtonTool?.();
       if (!name) return false;
-      const tool = g?._toolInstances?.[name] as { createMemo?: unknown } | undefined;
-      return typeof tool?.createMemo === 'function' || /Brush|Eraser|Scissors/i.test(name);
+      const tool = g?._toolInstances?.[name] as { getOperationData?: unknown } | undefined;
+      return typeof tool?.getOperationData === 'function' || LABELMAP_TOOLS_WITHOUT_OPERATION_DATA.has(name);
     } catch {
       return false;
     }
@@ -3080,36 +3097,74 @@ export class OhifBridge {
   }
 
   /**
-   * A segmentation of the person's own, made empty (one segment, nothing
-   * painted) on the series of the preview `scratchId`, shown and made the one
-   * the brush paints into in the viewport (#186): a person's strokes never
-   * land in a tool's preview, which is not saved, exported or warned about.
-   * It is not work to lose until something is painted in it.
+   * True when this bridge acts for the brush in its viewer document: the
+   * one that started following it last. The app has one bridge; a second
+   * one (a test's, bundled apart) takes over, so only one makes a
+   * segmentation for the brush, and it is the code under test.
    */
-  private segmentationForBrush(viewportId: string, scratchId: string): Promise<void> {
+  private ownsBrush(): boolean {
+    const owner = this.getWindow()?.__tamiasBrush?.owner;
+    return !owner || owner === this;
+  }
+
+  /** True when a segmentation made for the brush holds nothing yet (#186). */
+  private blankForBrush(segmentationId: string): boolean {
+    const blank = this.getWindow()?.__tamiasBrush?.blank;
+    return !!blank?.has(segmentationId) && this.labelChecksum(segmentationId) === blank.get(segmentationId);
+  }
+
+  /**
+   * Give the brush in `viewportId` a segmentation of the person's to paint
+   * into, in place of the preview `scratchId` (#186). One of the person's on
+   * the preview's series that the viewport does not show yet (the one made
+   * for the brush first, as in a pane MPR has just opened) is shown there
+   * and made active. Only when there is none is a new one made: empty (one
+   * segment, nothing painted), shown and made the one painted into. A
+   * person's strokes never land in a tool's preview, which is not saved,
+   * exported or warned about. One made here is not work to lose, and is not
+   * listed, until something is painted in it. True once the brush has one.
+   */
+  private segmentationForBrush(viewportId: string, scratchId: string): Promise<boolean> {
+    if (!this.ownsBrush()) return Promise.resolve(false);
     const state = this.brushState();
     const making = state.making.get(scratchId);
     if (making) return making;
     const run = (async () => {
       try {
-        const { ds, dims } = this.labelPlanes(scratchId);
-        const id = await this.writeLabelmap({
-          labels: new Uint8Array(dims[0] * dims[1] * dims[2]),
-          dims,
-          name: BRUSH_SEGMENTATION_NAME,
-          segments: [{ index: 1, label: 'Segment 1' }],
-          displaySetInstanceUID: ds.displaySetInstanceUID,
-        });
-        state.blank.set(id, this.labelChecksum(id));
         const svc = this.services().segmentationService;
+        const { ds, dims } = this.labelPlanes(scratchId);
+        const onSeries = (id: string) => {
+          const seg = svc.getSegmentation(id);
+          return !!seg && !this.isScratch(id) && this.displaySetForSegmentation(seg)?.displaySetInstanceUID === ds.displaySetInstanceUID;
+        };
+        let id = [...state.blank.keys(), ...svc.getSegmentations().map((x) => x.segmentationId)].find(onSeries);
+        if (!id) {
+          id = await this.writeLabelmap({
+            labels: new Uint8Array(dims[0] * dims[1] * dims[2]),
+            dims,
+            name: BRUSH_SEGMENTATION_NAME,
+            segments: [{ index: 1, label: 'Segment 1' }],
+            displaySetInstanceUID: ds.displaySetInstanceUID,
+          });
+          state.blank.set(id, this.labelChecksum(id));
+        }
         if (svc.getActiveSegmentation?.(viewportId)?.segmentationId !== id) {
           if (!(svc.getViewportIdsWithSegmentation?.(id) ?? []).includes(viewportId)) await svc.addSegmentationRepresentation(viewportId, { segmentationId: id });
           svc.setActiveSegmentation?.(viewportId, id);
         }
-        svc.setActiveSegment?.(id, 1);
+        const seg = svc.getSegmentation(id);
+        if (seg && !Object.values(seg.segments).some((v) => v?.active)) {
+          const first = Object.keys(seg.segments).find((k) => !!seg.segments[k]);
+          if (first !== undefined) svc.setActiveSegment?.(id, Number(first));
+        }
         this.personPainting.set(viewportId, id);
+        return true;
       } catch {
-        this.getWindow()?.services?.uiNotificationService?.show({ title: 'Segmentation', message: BRUSH_REFUSED, type: 'warning' });
+        // The preview went in the meantime: nothing to paint into it, nothing to say.
+        if (this.getWindow()?.services?.segmentationService.getSegmentation(scratchId)) {
+          this.getWindow()?.services?.uiNotificationService?.show({ title: 'Segmentation', message: BRUSH_REFUSED, type: 'warning' });
+        }
+        return false;
       } finally {
         state.making.delete(scratchId);
       }
@@ -3118,22 +3173,40 @@ export class OhifBridge {
     return run;
   }
 
+  /** A stroke that would have painted into a preview was held back: once the brush has a segmentation, say so (L1). */
+  private strokeHeld(viewportId: string): void {
+    const active = this.getWindow()?.services?.segmentationService.getActiveSegmentation?.(viewportId)?.segmentationId;
+    this.keepPersonPainting(viewportId);
+    const making = active ? this.brushState().making.get(active) : undefined;
+    void making?.then((ok) => {
+      if (ok) this.getWindow()?.services?.uiNotificationService?.show({ title: 'Segmentation', message: BRUSH_READY, type: 'info' });
+    });
+  }
+
   /**
    * Keep the person's brush out of a tool's preview (#186): when a labelmap
    * tool is made active while a preview is the segmentation painted into, a
-   * segmentation of the person's is made for it; a stroke that would still
+   * segmentation of the person's is given to it; a stroke that would still
    * start in a preview (before that one is ready) is held back, not painted.
-   * Once per viewer window.
+   * Listened to once per viewer window, on behalf of the bridge that owns the brush (see ownsBrush).
    */
   private guardBrush(w: OhifWindowLike): void {
     const state: NonNullable<OhifWindowLike['__tamiasBrush']> = (w.__tamiasBrush ??= { making: new Map(), blank: new Map() });
+    // This bridge acts from now on: the listeners below, added once, call whichever bridge owns the brush.
+    state.owner = this;
+    state.onToolActivated = () => {
+      if (this.quiet === 0) this.keepPersonPainting();
+    };
+    state.onPress = (vp) => {
+      if (!this.wouldPaintPreview(vp)) return false;
+      this.strokeHeld(vp);
+      return true;
+    };
     if (state.guarded) return;
     state.guarded = true;
     const activated = w.cornerstoneTools?.Enums?.Events?.TOOL_ACTIVATED ?? 'CORNERSTONE_TOOLS_TOOL_ACTIVATED';
     try {
-      w.cornerstone?.eventTarget?.addEventListener(activated, () => {
-        if (this.quiet === 0) this.keepPersonPainting();
-      });
+      w.cornerstone?.eventTarget?.addEventListener(activated, () => state.onToolActivated?.());
     } catch {
       /* no event target: the stroke guard below still holds */
     }
@@ -3141,10 +3214,9 @@ export class OhifBridge {
       if ((e as MouseEvent).button !== undefined && (e as MouseEvent).button !== 0) return;
       const el = (e.target as Element | null)?.closest?.('[data-viewport-uid]');
       const vp = el?.getAttribute('data-viewport-uid');
-      if (!vp || !this.wouldPaintPreview(vp)) return;
+      if (!vp || !state.onPress?.(vp)) return;
       e.stopImmediatePropagation();
       e.preventDefault();
-      this.keepPersonPainting(vp);
     };
     // On the document, caught on the way down (capture): before the viewport's own listeners.
     w.document?.addEventListener?.('mousedown', hold, true);
@@ -3686,7 +3758,8 @@ export class OhifBridge {
     const s = this.getWindow()?.services;
     if (!s) return [];
     const scratch = this.scratchIds();
-    const all = s.segmentationService.getSegmentations();
+    // One made for the brush that holds nothing yet is not a result: not exported, counted or listed (#186).
+    const all = s.segmentationService.getSegmentations().filter((seg) => opts.includeScratch || !this.blankForBrush(seg.segmentationId));
     return (opts.includeScratch ? all : all.filter((seg) => !scratch.has(seg.segmentationId))).map((seg) => ({
       segmentationId: seg.segmentationId,
       label: seg.label ?? seg.segmentationId,

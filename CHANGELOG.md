@@ -10,9 +10,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - SAM resizes the slice and the mask on pixel centres, as SAM 2.1 itself does. The image the model saw
   was shifted by part of a pixel against your prompts, so masks spilled past thin vessels (#236).
-- Viewer: with only a tool's preview on the image, picking the brush makes an empty segmentation of
-  your own and paints into it, never into the preview (which is not saved or exported). Undoing a
-  tool's write that re-added a segment you had deleted removes that segment again (#186).
+- Viewer: with only a tool's preview on the image, picking the brush (or eraser, scissors) makes an
+  empty segmentation of your own and paints into it, never into the preview, which is not saved or
+  exported. It stays one segmentation when you switch to MPR, and is not offered for export while it
+  is empty. Measurement and SAM prompt tools are not affected. Undoing a tool's write that re-added a
+  segment you had deleted removes that segment again (#186).
 
 ## [0.20.0] — Restore your work, SAM with a live preview, a new logo and installer
 
