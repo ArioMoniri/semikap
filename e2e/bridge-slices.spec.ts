@@ -823,15 +823,11 @@ test.describe('Viewer bridge: slices and plane writes', () => {
       .toBeGreaterThan(500);
     await page.waitForTimeout(800);
     expect(await page.evaluate(async (x) => ((await (window as any).__bridge.readSegmentation(x, { includeScratch: true })).labels as Uint8Array).reduce((n, v) => n + (v ? 1 : 0), 0), preview)).toBe(3_600);
-    // The painted segmentation is work: closing the study warns about it.
-    let warning = '';
-    page.once('dialog', (d) => {
-      warning = d.message();
-      void d.dismiss();
-    });
+    // The painted segmentation is work: closing the study warns about it, in the app's own question (#234).
+    const questions = await answerQuestions(page, 'cancel');
     await page.getByRole('tab', { name: 'Open' }).click();
     await dropFiles(page.getByTestId('image-dropzone'), [example('CT_AVM.nii.gz')]);
-    await expect.poll(() => warning).toContain('The open study has 1 segmentation');
+    await expect.poll(() => questions.asked.map((q) => q.text).join('\n')).toContain('The open study has 1 segmentation');
   });
 
   test('with only a preview, a measurement or prompt tool makes no segmentation and its clicks are not held back (#186)', async ({ page }) => {
