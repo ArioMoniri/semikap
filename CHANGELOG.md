@@ -10,6 +10,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - SAM resizes the slice and the mask on pixel centres, as SAM 2.1 itself does. The image the model saw
   was shifted by part of a pixel against your prompts, so masks spilled past thin vessels (#236).
+- A viewer part whose download stopped no longer keeps "Starting viewer…" on screen with no way
+  forward: after 2 minutes with nothing arriving the viewer reloads once, then says it did not start,
+  with Try again. A slow first download is not cut off, and no start waits more than about 10 minutes
+  for the viewer or that message (#237).
 
 ## [0.20.0] — Restore your work, SAM with a live preview, a new logo and installer
 

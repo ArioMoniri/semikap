@@ -105,18 +105,29 @@ test.describe('viewer start (#190)', () => {
     await expect(page.getByRole('button', { name: 'Try again' })).toHaveCount(0);
   });
 
-  test('a viewer still downloading on a slow link is not reloaded, however long the download takes', async ({ page }) => {
+  test('a viewer document still downloading its bundle on a slow link is not reloaded, even past the window for a stalled part', async ({
+    page,
+  }) => {
     test.setTimeout(180_000);
-    // The viewer's 18 MB bundle arrives slowly: far longer than the bound.
+    // A part loaded on demand that brings nothing for PART_QUIET_MS counts as stalled (#237); the
+    // document's own bundle (2.7 MB, one file) gets its own 5 minutes. Hold it well past both the
+    // no-progress bound and the part's window.
+    const PART_QUIET_MS = 2 * BOUND_MS;
+    await page.addInitScript((partQuietMs) => {
+      (window as unknown as { __tamiasViewerStartBounds: unknown }).__tamiasViewerStartBounds = { partQuietMs };
+    }, PART_QUIET_MS);
     let arrive: () => void = () => undefined;
     const arrived = new Promise<void>((resolve) => (arrive = resolve));
+    let asked = false;
     await page.route(/\/ohif\/app\.bundle\.[\w]+\.js$/, async (route) => {
+      asked = true;
       await arrived;
       await route.continue();
     });
     const v = await radiology(page, (route) => route.continue());
     await expect.poll(v.documents).toBe(1);
-    await page.waitForTimeout(4 * BOUND_MS);
+    await expect.poll(() => asked).toBe(true);
+    await page.waitForTimeout(3 * PART_QUIET_MS);
     expect(v.documents()).toBe(1);
     await expect(didNotStart(page)).toHaveCount(0);
     await expect(topBar(page)).toContainText('Starting viewer…');
@@ -205,3 +216,94 @@ test.describe('viewer start (#190)', () => {
   });
 });
 
+
+/**
+ * Issue #237: in CI a page opened fresh in a used browser context (the
+ * earlier page closed) stayed on "Starting viewer…" for 90 s, without the
+ * message. A part of the viewer whose request never answers was taken as
+ * "still downloading" for up to 5 minutes, each time. Here that part is held
+ * in such a page, on a slowed CPU, with and without the service worker: the
+ * start reloads once and then says it did not start, within the start's
+ * deadline (shortened, as the other bounds are). The watchdog's decisions are
+ * printed in the test output.
+ */
+const LATE_BOUNDS = { partQuietMs: 8_000, attemptCapMs: 20_000, deadlineMs: 30_000 };
+const isLazyPart = (url: URL) => /^\/ohif\/(?!app\.bundle\.)[\w-]+\.bundle\.\w+\.js$/.test(url.pathname);
+
+for (const serviceWorkers of ['block', 'allow'] as const) {
+  test.describe(`viewer start in a fresh page of a used context, service worker ${serviceWorkers === 'allow' ? 'on' : 'off'} (#237)`, () => {
+    test.use({ serviceWorkers });
+
+    test('a part of the viewer that never arrives: reloaded once, then "did not start" and Try again within the deadline', async ({
+      page,
+    }) => {
+      test.setTimeout(240_000);
+      // A long first page in this context: the viewer starts and is used.
+      await page.goto('/#/radiology');
+      await waitForViewer(page);
+      // With the service worker: it has not kept the parts (as before its first full visit), so it asks the network.
+      if (serviceWorkers === 'allow')
+        await page.evaluate(async () => {
+          for (const name of await caches.keys()) if (name.startsWith('ohif-')) await caches.delete(name);
+        });
+      const context = page.context();
+      await page.close();
+
+      const fresh = await context.newPage();
+      const decisions: string[] = [];
+      fresh.on('console', (m) => {
+        const text = m.text();
+        if (!text.startsWith('[TAMIAS] viewer start:')) return;
+        decisions.push(text);
+        console.log(`fresh page (${serviceWorkers}): ${text}`);
+      });
+      // A busy machine.
+      const cdp = await context.newCDPSession(fresh);
+      await cdp.send('Emulation.setCPUThrottlingRate', { rate: 6 });
+      // The parts the viewer loads on demand never answer, the service worker's requests included.
+      let hold = true;
+      const held: Route[] = [];
+      await context.route(
+        (url) => isLazyPart(url),
+        (route) => {
+          if (hold) held.push(route);
+          else return route.continue();
+        }
+      );
+      await fresh.addInitScript(
+        ({ ms, bounds }) => {
+          const w = window as unknown as { __tamiasViewerStartMs: number; __tamiasViewerStartBounds: unknown };
+          w.__tamiasViewerStartMs = ms;
+          w.__tamiasViewerStartBounds = bounds;
+        },
+        { ms: BOUND_MS, bounds: LATE_BOUNDS }
+      );
+      const t0 = Date.now();
+      await fresh.goto('/#/radiology');
+      await expect(topBar(fresh)).toContainText('Starting viewer…');
+      await expect.poll(() => held.length, { timeout: 30_000 }).toBeGreaterThan(0);
+
+      // Not "still downloading" for ever: reloaded once, then the message, within the deadline.
+      await expect(didNotStart(fresh)).toBeVisible({ timeout: LATE_BOUNDS.deadlineMs + 15_000 });
+      const took = Date.now() - t0;
+      console.log(`fresh page (${serviceWorkers}): "did not start" after ${(took / 1000).toFixed(1)} s`);
+      expect(took).toBeLessThan(LATE_BOUNDS.deadlineMs + 15_000);
+      await expect(topBar(fresh)).toContainText('Viewer did not start');
+      const tryAgain = fresh.getByRole('button', { name: 'Try again' });
+      await expect(tryAgain).toBeFocused();
+      const said = decisions.map((d) => d.replace(/^\[TAMIAS\] viewer start: ([a-z ]+) \(.*$/, '$1'));
+      expect(said).toContain('download stalled');
+      expect(said.filter((d) => d === 'reloaded')).toHaveLength(1);
+      expect(said.at(-1)).toBe('did not start');
+      expect(decisions.at(-1)).toContain('document 2');
+
+      // The parts arrive again for a new document; the person tries again and the viewer starts.
+      hold = false;
+      await tryAgain.click();
+      for (const r of held) await r.abort().catch(() => undefined);
+      await waitForViewer(fresh);
+      await expect(didNotStart(fresh)).toHaveCount(0);
+      await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+    });
+  });
+}

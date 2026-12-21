@@ -1082,23 +1082,25 @@ export class OhifBridge {
   }
 
   /**
-   * Is the viewer document still getting its files (#190)? Loading: the
-   * document at /ohif/ has not finished loading its scripts, or a part it
-   * loads on demand is on its way (see {@link lazyPartPending}). Resources:
-   * how many files have arrived.
+   * Is the viewer document still getting its files (#190, #237)? The
+   * document at /ohif/ has not finished loading its scripts
+   * (`documentLoading`), or it has and a part it loads on demand is on its
+   * way (`partPending`, see {@link lazyPartPending}). Resources: how many
+   * files have arrived.
    */
   startProgress(): ViewerStartProgress {
     try {
       const w = this.getWindow();
-      if (!w) return { loading: false, resources: 0 };
+      if (!w) return { documentLoading: false, partPending: false, resources: 0 };
       const atViewer = (w.location?.pathname ?? '').startsWith(OHIF_ROOT);
       const doc = w.document;
-      const loading = atViewer && (doc?.readyState !== 'complete' || lazyPartPending(doc));
+      const documentLoading = atViewer && doc?.readyState !== 'complete';
+      const partPending = atViewer && !documentLoading && lazyPartPending(doc);
       const resources = w.performance?.getEntriesByType?.('resource').length ?? 0;
-      return { loading, resources };
+      return { documentLoading, partPending, resources };
     } catch {
       // The browser's error page (another origin): nothing is arriving.
-      return { loading: false, resources: 0 };
+      return { documentLoading: false, partPending: false, resources: 0 };
     }
   }
 
