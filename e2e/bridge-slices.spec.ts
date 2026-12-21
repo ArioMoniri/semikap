@@ -732,6 +732,59 @@ test.describe('Viewer bridge: slices and plane writes', () => {
     expect(errors).toEqual([]);
   });
 
+  test('with the brush in hand when a preview appears, the stroke goes into a segmentation of the person\'s, and closing the study warns about it (#186)', async ({ page }) => {
+    const frame = await openCtWithBridge(page);
+    await page.evaluate(() => (window as any).__bridge.goToSlice(77));
+    await frame.evaluate(() => {
+      const w = window as any;
+      const s = w.services;
+      const vpId = s.viewportGridService.getActiveViewportId();
+      const vp = s.cornerstoneViewportService.getCornerstoneViewport(vpId);
+      const tg = w.cornerstoneTools.ToolGroupManager.getToolGroupForViewport(vpId, vp.renderingEngineId);
+      w.commandsManager.runCommand('setToolActiveToolbar', { toolName: Object.keys(tg.toolOptions ?? {}).find((t) => /CircularBrush/.test(t)) });
+    });
+    const preview = await page.evaluate(
+      ({ nx, ny, nz }) => {
+        const labels = new Uint8Array(nx * ny * nz);
+        for (let y = 20; y < 80; y++) for (let x = 20; x < 80; x++) labels[x + nx * (y + ny * 77)] = 1;
+        return (window as any).__bridge.writeLabelmap({ labels, dims: [nx, ny, nz], name: 'Preview', segments: [{ index: 1, label: 'Mask' }], scratch: true });
+      },
+      { nx: NX, ny: NY, nz: NZ }
+    );
+    const people = () => page.evaluate(() => ((window as any).__bridge.listSegmentations() as Array<{ segmentationId: string }>).map((x) => x.segmentationId));
+    await expect.poll(people).toHaveLength(1);
+    const [mine] = await people();
+    await expect
+      .poll(() =>
+        frame.evaluate(() => {
+          const s = (window as any).services;
+          return s.segmentationService.getActiveSegmentation(s.viewportGridService.getActiveViewportId())?.segmentationId as string | undefined;
+        })
+      )
+      .toBe(mine);
+    const before = await page.evaluate(async (x) => ((await (window as any).__bridge.readSegmentation(x, { includeScratch: true })).labels as Uint8Array).reduce((n, v) => n + (v ? 1 : 0), 0), preview);
+    expect(before).toBe(3_600);
+    await strokeAcross(page, frame, [
+      [0.2, 0.25],
+      [0.3, 0.3],
+      [0.5, 0.5],
+    ]);
+    await expect
+      .poll(() => page.evaluate(async (x) => ((await (window as any).__bridge.readSegmentation(x)).labels as Uint8Array).reduce((n, v) => n + (v ? 1 : 0), 0), mine!))
+      .toBeGreaterThan(500);
+    await page.waitForTimeout(800);
+    expect(await page.evaluate(async (x) => ((await (window as any).__bridge.readSegmentation(x, { includeScratch: true })).labels as Uint8Array).reduce((n, v) => n + (v ? 1 : 0), 0), preview)).toBe(3_600);
+    // The painted segmentation is work: closing the study warns about it.
+    let warning = '';
+    page.once('dialog', (d) => {
+      warning = d.message();
+      void d.dismiss();
+    });
+    await page.getByRole('tab', { name: 'Open' }).click();
+    await dropFiles(page.getByTestId('image-dropzone'), [example('CT_AVM.nii.gz')]);
+    await expect.poll(() => warning).toContain('The open study has 1 segmentation');
+  });
+
   test("a tool write is one step of the viewer's undo history, in order with brush strokes; events say who made a change", async ({ page }) => {
     const frame = await openCtWithBridge(page);
     const errors: string[] = [];

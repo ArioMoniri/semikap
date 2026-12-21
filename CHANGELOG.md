@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Fixed
+
+- Viewer: with only a tool's preview on the image, picking the brush makes an empty segmentation of
+  your own and paints into it, never into the preview (which is not saved or exported). Undoing a
+  tool's write that re-added a segment you had deleted removes that segment again (#186).
+
 ## [0.20.0] — Restore your work, SAM with a live preview, a new logo and installer
 
 This release keeps masks you have not exported yet and offers them back after a reload or a crash,
