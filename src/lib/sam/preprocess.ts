@@ -7,7 +7,8 @@
 //      look right going into the encoder. Without this the network
 //      sees mostly-zero or mostly-one slabs and segmentation quality
 //      collapses.
-//   2. Bilinear resize from (srcW, srcH) → (1024, 1024).
+//   2. Bilinear resize from (srcW, srcH) → (1024, 1024), on pixel centres
+//      like SAM 2.1's own transforms (resample.ts, #236).
 //   3. Replicate the single channel across 3 channels (encoder weights
 //      were trained on RGB ImageNet inputs).
 //   4. ImageNet-normalize per channel:
@@ -18,6 +19,8 @@
 // The output is `Float32Array(1 * 3 * 1024 * 1024)` ≈ 12 MB. That's the
 // same memory footprint as one render frame at 4K, so it's fine to
 // allocate per encode call.
+
+import { bilinearTaps } from './resample';
 
 const SAM_INPUT_HW = 1024;
 const IMAGENET_MEAN = [0.485, 0.456, 0.406] as const;
@@ -81,19 +84,17 @@ export function preprocessSliceForSam(
   // HWC→CHW transpose, all in one pass to avoid 3 intermediate allocations.
   const out = new Float32Array(3 * T * T);
   const channelStride = T * T;
-  const sx = srcW / T;
-  const sy = srcH / T;
+  const xs = bilinearTaps(srcW, T);
+  const ys = bilinearTaps(srcH, T);
 
   for (let y = 0; y < T; y++) {
-    const fy = y * sy;
-    const y0 = Math.floor(fy);
-    const y1 = Math.min(y0 + 1, srcH - 1);
-    const ty = fy - y0;
+    const y0 = ys.i0[y]!;
+    const y1 = ys.i1[y]!;
+    const ty = ys.t[y]!;
     for (let x = 0; x < T; x++) {
-      const fx = x * sx;
-      const x0 = Math.floor(fx);
-      const x1 = Math.min(x0 + 1, srcW - 1);
-      const tx = fx - x0;
+      const x0 = xs.i0[x]!;
+      const x1 = xs.i1[x]!;
+      const tx = xs.t[x]!;
 
       const c00 = gray[y0 * srcW + x0]!;
       const c10 = gray[y0 * srcW + x1]!;
