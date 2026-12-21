@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Fixed
+
+- A viewer part whose download stopped no longer keeps "Starting viewer…" on screen for minutes:
+  the viewer reloads once, and within 4 minutes it is ready or says it did not start, with Try again
+  (#237).
+
 ## [0.20.0] — Restore your work, SAM with a live preview, a new logo and installer
 
 This release keeps masks you have not exported yet and offers them back after a reload or a crash,

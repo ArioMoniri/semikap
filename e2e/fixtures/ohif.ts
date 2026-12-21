@@ -62,7 +62,16 @@ export async function viewportInk(frame: Frame): Promise<number> {
 }
 
 export async function waitForViewer(page: Page): Promise<void> {
-  await expect(page.getByRole('status', { name: 'Study' })).toContainText('No study open', { timeout: 90_000 });
+  try {
+    await expect(page.getByRole('status', { name: 'Study' })).toContainText('No study open', { timeout: 90_000 });
+  } catch (e) {
+    // Why the start waited or gave up (#237): the viewer's watchdog decisions, in the test output.
+    const log = await page
+      .evaluate(() => (window as { __tamiasViewerStartLog?: string[] }).__tamiasViewerStartLog ?? [])
+      .catch(() => [] as string[]);
+    console.log(`waitForViewer: the viewer did not start in 90 s. Its start, as the watchdog saw it:\n${log.join('\n') || '(nothing logged)'}`);
+    throw e;
+  }
 }
 
 /** Open examples/CT_AVM.nii.gz in OHIF and wait until the viewport shows it. */

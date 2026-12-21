@@ -144,10 +144,13 @@ export function OhifViewer({ onFilesDropped, onOpenExample, onMoreExamples, exam
         offline: (e) => offlineExplanation(e as Error).then(Boolean),
         diagnose: () => ohifBridge.startDiagnostics(),
         // Each change of the watchdog's decision, for the e2e output and a person's console (#237).
-        onDecision: (d) =>
-          console.info(
-            `[TAMIAS] viewer start: ${d.decision} (document ${d.attempt}, ${(d.elapsedMs / 1000).toFixed(1)} s, last file ${(d.quietMs / 1000).toFixed(1)} s ago)`
-          ),
+        onDecision: (d) => {
+          const line = `[TAMIAS] viewer start: ${d.decision} (document ${d.attempt}, ${(d.elapsedMs / 1000).toFixed(1)} s, last file ${(d.quietMs / 1000).toFixed(1)} s ago)`;
+          console.info(line);
+          // The last few, kept for a browser test that timed out (e2e/fixtures/ohif.ts waitForViewer).
+          const w = window as { __tamiasViewerStartLog?: string[] };
+          w.__tamiasViewerStartLog = [...(w.__tamiasViewerStartLog ?? []), line].slice(-30);
+        },
         onPhase: (phase, detail) => {
           const store = useAppStore.getState();
           if (phase === 'starting') {

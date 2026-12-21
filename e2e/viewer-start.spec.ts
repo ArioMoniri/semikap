@@ -286,10 +286,10 @@ for (const serviceWorkers of ['block', 'allow'] as const) {
       expect(said.at(-1)).toBe('did not start');
       expect(decisions.at(-1)).toContain('document 2');
 
-      // The parts arrive again; the person tries again and the viewer starts.
+      // The parts arrive again for a new document; the person tries again and the viewer starts.
       hold = false;
-      for (const r of held) await r.continue().catch(() => undefined);
       await tryAgain.click();
+      for (const r of held) await r.abort().catch(() => undefined);
       await waitForViewer(fresh);
       await expect(didNotStart(fresh)).toHaveCount(0);
       await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
