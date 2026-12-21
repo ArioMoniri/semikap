@@ -1,4 +1,9 @@
-# TAMIAS
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/design/logo/kit/tamias-lockup-horizontal-dark.svg">
+    <img alt="TAMIAS" src="docs/design/logo/kit/tamias-lockup-horizontal.svg" height="44">
+  </picture>
+</h1>
 
 **Test medical imaging AI on your own images, on your own computer.**
 
@@ -25,6 +30,10 @@ Other formats: [Windows .msi](https://github.com/ArioMoniri/semikap/releases/lat
 [Linux .rpm](https://github.com/ArioMoniri/semikap/releases/latest/download/Tamias_x86_64.rpm) ·
 [all releases](https://github.com/ArioMoniri/semikap/releases).
 The app updates itself from signed releases, except when installed from .msi, .deb or .rpm.
+
+On a Mac, open the .dmg and drag TAMIAS to Applications:
+
+<img src="docs/assets/screenshots/readme-dmg.png" width="440" alt="The TAMIAS installer window on macOS: the app icon, an arrow to the Applications folder and the line Research use only">
 
 > **Updating from 0.16.x?** After the update to 0.17.0 the desktop app's stored data starts
 > empty. Export your results first (Benchmark › Comparison › JSON), then add the file in
@@ -57,9 +66,37 @@ Press **Ctrl K** (**Cmd K** on a Mac) to find any page or task. The full tour, w
 screenshots, is in [docs/FEATURES.md](docs/FEATURES.md).
 
 <p>
-  <img src="docs/assets/screenshots/readme-comparison.png" width="49%" alt="A saved comparison: the verdict sentence, the headline measures and where the models disagree most">
+  <img src="docs/assets/screenshots/readme-comparison.png" width="49%" alt="The example comparison on the chest CT: the verdict sentence, the headline measures and where the two models disagree most">
   <img src="docs/assets/screenshots/readme-pathology.png" width="49%" alt="The real colon slide with the tissue mask drawn in green">
 </p>
+
+## New in 0.20
+
+- **Segment with SAM.** The outline shows on the image as you place points and boxes. Keep
+  adds it to the chosen label. Undo and Ctrl Z take it back.
+- **Open a case from Evaluate.** In a comparison run on images, "Open in Review" shows the
+  case with both models' masks in two colours, and a link back to the comparison.
+- **An example comparison from real images.** One click from Home: two test models on the
+  chest CT that comes with the app.
+- **DICOM-SEG type.** Export as classic binary (read by most PACS) or as a label map (smaller,
+  newer readers only).
+- **Restore your work.** Masks not yet exported are kept on your computer. After a reload or a
+  crash, the app offers to restore them.
+- **NIfTI.** Files open in the background, so the page stays responsive. A file with no
+  orientation in its header opens the way FSL and nibabel read it, with a note. Images with
+  empty (NaN) background now run: the empty voxels are filled with the lowest value.
+- **Faster repeat runs.** A model stays loaded between runs and between cases of a batch.
+- **New logo.** The macOS installer window now shows where to drag the app.
+
+<p>
+  <img src="docs/assets/screenshots/readme-sam.png" width="49%" alt="Segment with SAM on the head and neck CT angiogram: one vessel kept, and the outline of the next one shown before Keep">
+  <img src="docs/assets/screenshots/readme-open-in-review.png" width="49%" alt="A case of the example comparison opened in Review: the chest CT with both models' masks in blue and orange">
+</p>
+<p>
+  <img src="docs/assets/screenshots/readme-restore.png" width="49%" alt="After a reload: Restore your work on chest_ct.nii.gz, with Restore and Discard">
+</p>
+
+All changes are in the [CHANGELOG](CHANGELOG.md).
 
 ## Good to know
 
