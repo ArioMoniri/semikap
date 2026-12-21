@@ -1357,9 +1357,6 @@ export class OhifBridge {
     if (!study) throw new Error('Manifest has no studies');
     const id = `study-${Date.now().toString(36)}-${++this.manifestCounter}`;
     this.registry.manifests.set(id, JSON.stringify(manifest));
-    // Writing out a manifest of a few hundred instances, then navigating
-    // the viewer, took one long task (#240): the navigation is a task of its own.
-    await nextTask();
     const manifestUrl = manifestUrlFor(this.origin, id);
     const uids = manifest.studies.map((s) => s.StudyInstanceUID);
     // A SEG / RTSTRUCT is shown next and replaces the viewport: scrolling
