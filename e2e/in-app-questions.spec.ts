@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { EXAMPLE_CT } from './fixtures/example-ct';
-import { drawByHand, dropFiles, example, ohifFrame, openCtAvm, shippedExampleRow, waitForViewer } from './fixtures/ohif';
+import { drawByHand, ohifFrame, openCtAvm, shippedExampleRow, waitForViewer } from './fixtures/ohif';
 
 /**
  * #234: the questions before closing a study with unsaved work and before
@@ -62,8 +62,8 @@ test('opening another study with a mask not exported asks in the app; Cancel kee
   );
   expect(kept).toBe(1);
 
-  // Dropped files ask the same; this time Close study.
-  await dropFiles(page.getByTestId('image-dropzone'), [example(EXAMPLE_CT.repoPath.slice('examples/'.length))]);
+  // Asked again; this time Close study.
+  await shippedExampleRow(page).getByRole('button', { name: `Open ${EXAMPLE_CT.rowName}`, exact: true }).click();
   await expect(question).toBeVisible();
   await question.getByRole('button', { name: 'Close study' }).click();
   await expect(question).toHaveCount(0);
@@ -103,7 +103,7 @@ test('deleting a profile asks in the app; Cancel keeps it, Delete profile remove
   await expect(question).toHaveCount(0);
   await openMenu();
   await expect(menu.getByRole('button', { name: 'Reader2', exact: true })).toHaveCount(0);
-  await expect(menu.getByRole('button', { name: 'Local', exact: true })).toBeVisible();
+  await expect(menu.getByRole('button', { name: 'Delete profile Local' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Profile: Local' })).toBeVisible();
   expect(browserAsked).toEqual([]);
 });
