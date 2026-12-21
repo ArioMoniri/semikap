@@ -11,6 +11,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - In the macOS app, closing a study with unsaved work, deleting a profile and Monitoring's Forget
   records answered Cancel without asking. They now ask in a dialog of the app, as on every other
   platform; the action button says what it does (Close study, Delete profile, Forget records) (#234).
+- Readers vs AI: after you add a large table of reads, **Next** waits, saying "Adding the reads…", until
+  the reads are saved and read back. A press in that moment was lost, leaving you on step 2.
 - SAM resizes the slice and the mask on pixel centres, as SAM 2.1 itself does. The image the model saw
   was shifted by part of a pixel against your prompts, so masks spilled past thin vessels (#236).
 - The check that the viewer drew the image no longer makes the page wait for the graphics to finish: the browser makes the small copy it reads in the background (#240).

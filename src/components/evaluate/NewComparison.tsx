@@ -32,6 +32,7 @@ import {
   modelOptions,
   readDraft,
   nextWait,
+  readsArrivingWait,
   reachableStep,
   reviewNotes,
   setupPreview,
@@ -308,6 +309,8 @@ export function NewComparison({
   const [busy, setBusy] = useState<string | null>(null);
   /** Readers vs AI: a table is open in step 2 whose AI column is not chosen yet (ReadsImport). */
   const [readsPending, setReadsPending] = useState<string | null>(null);
+  /** Readers vs AI: the table of reads just added, until the setup's list of reads holds it. */
+  const [addedReads, setAddedReads] = useState<string | null>(null);
   /** Readers vs AI: the table of reads waiting for the person to confirm its deletion. */
   const [deletingReads, setDeletingReads] = useState<ReadsTable | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -473,6 +476,13 @@ export function NewComparison({
 
   // Readers vs AI: the newest table of reads until one is chosen, or when the chosen one is gone.
   const readsList = ctx.reads ?? [];
+  useEffect(() => {
+    if (!addedReads) return;
+    if (ctx.reads?.some((t) => t.id === addedReads)) return setAddedReads(null);
+    // A read of the list that fails gives an empty list: Next must not wait for ever.
+    const t = window.setTimeout(() => setAddedReads(null), 15_000);
+    return () => window.clearTimeout(t);
+  }, [addedReads, ctx.reads]);
   const reads = chosenReads(draft, ctx);
   const newestReads = readsList[readsList.length - 1]?.id ?? null;
   useEffect(() => {
@@ -497,7 +507,8 @@ export function NewComparison({
   // and Next or Run can be pressed. Until then the button is disabled and says why (#106).
   // Settled: the step's controls can show. Next also waits for a table of reads whose AI column is not chosen.
   const settled = !nextWait(step, { ready, pendingQuery, busy });
-  const wait = nextWait(step, { ready, pendingQuery, busy: busy ?? (step === 'cases' ? readsPending : null) });
+  const arriving = draft.type === 'readers' ? readsArrivingWait(addedReads, ctx.reads) : null;
+  const wait = nextWait(step, { ready, pendingQuery, busy: busy ?? (step === 'cases' ? readsPending ?? arriving : null) });
   const issues = stepIssues(step, draft, ctx);
   const options = useMemo(() => modelOptions(draft, ctx), [draft, ctx]);
   const preview = setupPreview(draft, ctx);
@@ -984,7 +995,10 @@ export function NewComparison({
   // Step 2's tool for bringing cases in: open while there is nothing to choose, folded after.
   const tool =
     draft.type === 'readers' ? (
-      <ReadsImport profileId={profileId} onAdded={(t) => update((d) => chooseReads(d, t.id))} onPending={setReadsPending} />
+      <ReadsImport profileId={profileId} onAdded={(t) => {
+          setAddedReads(t.id);
+          update((d) => chooseReads(d, t.id));
+        }} onPending={setReadsPending} />
     ) : draft.type === 'agent-workups' ? (
       <TraceEvalPanel key={`traces-${profileId ?? ''}`} />
     ) : draft.type === 'classification' ? (
