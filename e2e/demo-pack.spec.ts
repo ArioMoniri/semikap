@@ -3,6 +3,7 @@ import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { EXAMPLE_CT } from './fixtures/example-ct';
 import { OUTSIDE_FILES, outsideImages } from './fixtures/example-images';
 import { ohifFrame, viewportInk } from './fixtures/ohif';
+import { answerQuestions } from './fixtures/ask';
 
 /**
  * "Save everything for a demo" (issue #142). One button, in Settings ›
@@ -224,6 +225,8 @@ test.describe('Save everything for a demo', () => {
       const head = page.locator('[data-testid="example-row"][data-example="avm-threshold"]');
       // Replacing a study that has a result asks first.
       page.once('dialog', (d) => void d.accept());
+      // The app's own question (Close the open study?) is answered yes too (#234).
+      await answerQuestions(page);
       await head.getByRole('button', { name: /^Open Head CT angiogram$/ }).click();
       await expect(study(page)).toContainText('CT_AVM.nii.gz', { timeout: 60_000 });
       await page.getByRole('button', { name: 'Run the example model' }).click();

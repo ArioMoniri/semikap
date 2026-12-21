@@ -68,6 +68,7 @@ import { EmptyState } from './ui/EmptyState';
 import { exampleMonitoringFile, monitoringTemplate } from '../lib/ui/templates';
 import { FilePicker } from './ui/FilePicker';
 import { count, fieldLabel } from '../lib/ui/format';
+import { askToForgetRecords } from '../lib/monitor/forget';
 import { AuditLogSection, type FiringActions } from './MonitoringAudit';
 import { MonitoringRegistry } from './MonitoringRegistry';
 import { parseMonitorImport } from '../lib/monitor/assess-ai-io';
@@ -494,15 +495,9 @@ export function MonitoringPanel({
     if (profileId) void saveMonitoring(profileId, recs, name);
   }
 
-  function onForget() {
-    // Same pattern as deleting a profile: say what goes and ask first.
-    const sure =
-      monitor.length === 0 ||
-      typeof window.confirm !== 'function' ||
-      window.confirm(
-        `Forget ${count(monitor.length, 'record')} on this device? The audit log keeps a record that they were removed (count and hash, no content). Import the file again to get them back.`
-      );
-    if (!sure) return;
+  async function onForget() {
+    // Same pattern as deleting a profile: say what goes and ask first, in the app (#234).
+    if (!(await askToForgetRecords(monitor.length))) return;
     if (monitor.length) {
       const gone = monitor;
       setLoggedRecords(null);
@@ -904,7 +899,7 @@ export function MonitoringPanel({
       <span>from {source}</span>
       {importPicker(true)}
       {fromBenchmark}
-      <Button size="sm" variant="ghost" onClick={onForget} title="Remove these records from this profile on this device">
+      <Button size="sm" variant="ghost" onClick={() => void onForget()} title="Remove these records from this profile on this device">
         Forget records
       </Button>
     </div>

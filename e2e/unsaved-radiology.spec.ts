@@ -10,6 +10,7 @@ import {
   viewportInk,
   waitForViewer,
 } from './fixtures/ohif';
+import { answerQuestions } from './fixtures/ask';
 
 /**
  * Reload with work on a CT (issue #152, review of PR #213). The browser asks
@@ -24,14 +25,18 @@ import {
 test.use({ serviceWorkers: 'block' });
 test.setTimeout(300_000);
 
-/** Answers "Leave site?": `stay` keeps the page. Other questions (replace the study?) are answered yes. */
-function answerLeave(page: Page): { asked: number; stay: boolean } {
+/**
+ * Answers "Leave site?": `stay` keeps the page. The app's own questions
+ * (Close the open study?, #234) are answered yes.
+ */
+async function answerLeave(page: Page): Promise<{ asked: number; stay: boolean }> {
   const state = { asked: 0, stay: true };
   page.on('dialog', (d) => {
     if (d.type() !== 'beforeunload') return void d.accept();
     state.asked++;
     void (state.stay ? d.dismiss() : d.accept());
   });
+  await answerQuestions(page);
   return state;
 }
 
@@ -93,7 +98,7 @@ test('a mask drawn by hand is asked about until its DICOM-SEG is saved; the SEG 
   page,
 }) => {
   await captureSaves(page);
-  const leave = answerLeave(page);
+  const leave = await answerLeave(page);
   await page.goto('/#/radiology');
   await waitForViewer(page);
   let frame = await openCtAvm(page);
@@ -191,7 +196,7 @@ async function loadedSegEdit(frame: Frame, what: 'announce' | 'paint' | 'unpaint
 test('measurements are asked about until downloaded (JSON or CSV), and again after a label is changed', async ({
   page,
 }) => {
-  const leave = answerLeave(page);
+  const leave = await answerLeave(page);
   await page.goto('/#/radiology');
   await waitForViewer(page);
   await page.getByRole('button', { name: 'Show details' }).click();

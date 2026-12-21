@@ -272,4 +272,37 @@ describe('OhifBridge: an opened study that is not drawn', () => {
     expect(drawn.length).toBeGreaterThan(0);
     for (const [w, h] of drawn) expect(Math.max(w!, h!)).toBeLessThanOrEqual(128);
   });
+
+  it('has the browser make the small copy off the page task, and draws from that copy (#240)', async () => {
+    const sources: unknown[] = [];
+    class SmallCanvas {
+      constructor(
+        public width: number,
+        public height: number
+      ) {}
+      getContext() {
+        const { width, height } = this;
+        return {
+          drawImage: (src: unknown) => void sources.push(src),
+          getImageData: () => ({ data: canvasOf(120, width, height) }),
+        };
+      }
+    }
+    const made: { source: unknown; options: ImageBitmapOptions | undefined }[] = [];
+    let closed = 0;
+    vi.stubGlobal('OffscreenCanvas', SmallCanvas);
+    vi.stubGlobal('createImageBitmap', async (source: unknown, options?: ImageBitmapOptions) => {
+      made.push({ source, options });
+      return { width: options?.resizeWidth, height: options?.resizeHeight, close: () => void closed++ };
+    });
+    const { bridge, state } = viewer({});
+    await bridge.openIdcStudy('ST', ['SE'], { jumpToMiddle: false });
+    expect(state.fullReads).toBe(0);
+    expect(made.length).toBeGreaterThan(0);
+    expect(made[0]!.options).toMatchObject({ resizeWidth: 64, resizeHeight: 64 });
+    // What is drawn on the small canvas is the browser's copy, not the viewer's canvas, and the copy is let go.
+    expect(sources.length).toBe(made.length);
+    expect(sources.every((s) => !made.some((m) => m.source === s))).toBe(true);
+    expect(closed).toBe(made.length);
+  });
 });

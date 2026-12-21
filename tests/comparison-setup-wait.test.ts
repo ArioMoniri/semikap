@@ -5,7 +5,7 @@
  * be lost. The button stays disabled with a reason instead.
  */
 import { describe, expect, it } from 'vitest';
-import { nextWait } from '../src/lib/benchmark/comparison-setup';
+import { ADDING_READS_WAIT, nextWait, readsArrivingWait } from '../src/lib/benchmark/comparison-setup';
 
 const settled = { ready: true, pendingQuery: false, busy: null };
 
@@ -30,5 +30,24 @@ describe('nextWait', () => {
       'Adding the example results…'
     );
     expect(nextWait('review', { ...settled, busy: 'Adding the example results…' })).toBe('Adding the example results…');
+  });
+});
+
+describe('readsArrivingWait', () => {
+  // A large table is read back from storage after it is saved: until the list
+  // holds it, a Next would say "Import a table of reads" and stay on step 2.
+  it('waits while the table just added is not in the list yet', () => {
+    expect(readsArrivingWait('r-new', [])).toBe(ADDING_READS_WAIT);
+    expect(readsArrivingWait('r-new', [{ id: 'r-old' }])).toBe(ADDING_READS_WAIT);
+    expect(readsArrivingWait('r-new', undefined)).toBe(ADDING_READS_WAIT);
+  });
+
+  it('lets Next be pressed once the list holds it, or when nothing was just added', () => {
+    expect(readsArrivingWait('r-new', [{ id: 'r-old' }, { id: 'r-new' }])).toBeNull();
+    expect(readsArrivingWait(null, [])).toBeNull();
+  });
+
+  it('says what Next waits for, through nextWait', () => {
+    expect(nextWait('cases', { ready: true, pendingQuery: false, busy: readsArrivingWait('r-new', []) })).toBe('Adding the reads…');
   });
 });
