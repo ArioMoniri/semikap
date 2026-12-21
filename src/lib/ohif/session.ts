@@ -23,6 +23,7 @@ import type { ConvertModality } from './nifti-to-dicom';
 import { ORIENTATION_UNKNOWN_WARNING } from './orientation-note';
 import { nextTask } from './next-task';
 import type { RestoreTarget } from '../state/saved-work';
+import { ask } from '../ui/ask';
 
 interface OpenStudyInfo {
   name: string;
@@ -73,22 +74,28 @@ const MODALITIES: readonly Modality[] = ['CT', 'MR', 'PT', 'XR', 'US'];
  * Opening another study replaces the one in the viewer, and its
  * segmentations with it. Ask first when there are any.
  */
-function confirmReplaceStudy(): boolean {
-  return confirmCloseStudy('Opening another study', 'Open the new study?');
+function confirmReplaceStudy(): Promise<boolean> {
+  return confirmCloseStudy('Opening another study');
 }
 
 /**
  * Ask before closing a study that has segmentations (they are lost unless
- * exported). True when there is nothing to lose or the user agrees.
+ * exported). Resolves to true when there is nothing to lose or the person
+ * chooses Close study. The question is the app's own (lib/ui/ask.ts), not
+ * `window.confirm`, which the macOS desktop app answers with Cancel at once
+ * without showing it (#234). The caller closes nothing before the answer.
  */
-export function confirmCloseStudy(action: string, question: string): boolean {
+export async function confirmCloseStudy(action: string): Promise<boolean> {
   const n = useAppStore.getState().segmentations.length;
-  if (n === 0 || typeof window === 'undefined' || typeof window.confirm !== 'function') return true;
-  return window.confirm(
-    `The open study has ${n} segmentation${n === 1 ? '' : 's'}. ${action} closes ${
+  if (n === 0) return true;
+  return ask({
+    id: 'close-study',
+    title: 'Close the open study?',
+    description: `The open study has ${n} segmentation${n === 1 ? '' : 's'}. ${action} closes ${
       n === 1 ? 'it' : 'them'
-    }; export what you need first. ${question}`
-  );
+    }; export what you need first.`,
+    confirmLabel: 'Close study',
+  });
 }
 
 /** A new open makes earlier study-load errors stale. */
@@ -329,7 +336,7 @@ export async function openLocalStudy(picked: PickedFile[]): Promise<{ opened: bo
   if (picked.length === 0) return { opened: false, warnings: [] };
   clearStudyErrors();
   const { files, modality } = await withDerivedOnly(picked);
-  if (!confirmReplaceStudy()) return { opened: false, warnings: [] };
+  if (!(await confirmReplaceStudy())) return { opened: false, warnings: [] };
   // A way back belongs to the study it was set for (lib/benchmark/open-case.ts sets it after its open).
   useAppStore.getState().setReturnTo(null);
   try {
@@ -351,7 +358,7 @@ export async function openLocalStudy(picked: PickedFile[]): Promise<{ opened: bo
 export async function convertLocalStudyAs(modality: ConvertModality): Promise<void> {
   const r = lastOpen;
   if (r?.kind !== 'local') return;
-  if (!confirmReplaceStudy()) return;
+  if (!(await confirmReplaceStudy())) return;
   clearStudyErrors();
   try {
     await openLocal(r.files, modality);
@@ -405,7 +412,7 @@ export async function openIdcSeries(
     annotations = [seriesInstanceUID];
     label = images.length === 1 ? `${images[0]!.name} + ${name}` : name;
   }
-  if (!confirmReplaceStudy()) return;
+  if (!(await confirmReplaceStudy())) return;
   clearStudyErrors();
   useAppStore.getState().setReturnTo(null);
   // A refused, failing or unreachable image proxy is reported at once, with

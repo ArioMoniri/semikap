@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Fixed
+
+- In the macOS app, closing a study with unsaved work, deleting a profile and Monitoring's Forget
+  records answered Cancel without asking. They now ask in a dialog of the app, as on every other
+  platform; the action button says what it does (Close study, Delete profile, Forget records) (#234).
+
 ## [0.20.0] — Restore your work, SAM with a live preview, a new logo and installer
 
 This release keeps masks you have not exported yet and offers them back after a reload or a crash,
