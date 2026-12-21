@@ -1,6 +1,7 @@
-import { appendFileSync, readFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { expect, test, type Frame, type Page } from '@playwright/test';
+import { startPageProfile, summariseWindows } from './fixtures/page-profile';
 import { dataTransferOf, ohifFrame, viewportInk, waitForViewer } from './fixtures/ohif';
 
 /**
@@ -161,7 +162,7 @@ function round(n: number): number {
   return Math.round(n * 10) / 10;
 }
 
-test('CT_AVM opens without long tasks on the page, the same way round, with the file’s values', async ({ page, browser }) => {
+test('CT_AVM opens without long tasks on the page, the same way round, with the file’s values', async ({ page, browser, request, baseURL }, testInfo) => {
   await startWatching(page, 'CT_AVM.nii.gz');
   const throttle = Number(process.env.E2E_CPU_THROTTLE ?? 1);
   if (throttle > 1) {
@@ -185,6 +186,10 @@ test('CT_AVM opens without long tasks on the page, the same way round, with the 
       categories: ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'v8', 'disabled-by-default-v8.cpu_profiler', 'blink.user_timing'],
     });
   }
+  // On CI (or with E2E_PROFILE=1) a CPU profile of the page: a failure then
+  // says which functions each long task ran, mapped to the sources (#240).
+  const profiling = !!(process.env.CI || process.env.E2E_PROFILE);
+  const profiler = profiling ? await startPageProfile(page) : null;
   // In a trace, the user-timing mark 'e2e-t0' is t0.
   const t0 = await page.evaluate((trace) => {
     if (trace) performance.mark('e2e-t0');
@@ -198,6 +203,7 @@ test('CT_AVM opens without long tasks on the page, the same way round, with the 
   );
   await expect(study).toContainText('CT_AVM.nii.gz', { timeout: 120_000 });
   const tStudy = await page.evaluate(() => performance.now());
+  const cpu = profiler ? await profiler.stop() : null;
   if (process.env.E2E_TRACE_OUT) await browser.stopTracing();
   const frame = await ohifFrame(page);
   await expect.poll(() => viewportInk(frame), { timeout: 60_000, intervals: [50] }).toBeGreaterThan(2000);
@@ -266,5 +272,19 @@ test('CT_AVM opens without long tasks on the page, the same way round, with the 
   // What the page is doing is on screen while the file converts.
   expect(progress.some((t) => /^Converting CT_AVM\.nii\.gz: slice \d+ of 154$/.test(t))).toBe(true);
   // The conversion no longer holds the page: no task of the page above 100 ms.
-  expect(measure.pageLongestMs, `page long tasks while CT_AVM opened (ms from t0):\n${JSON.stringify(timeline, null, 2)}`).toBeLessThan(100);
+  let ran = '';
+  if (cpu && (measure.pageLongestMs >= 100 || process.env.E2E_MEASURE_OUT)) {
+    // What each page long task ran, and the 100 ms before the study name
+    // showed; the profile itself is kept with the test's results (CI uploads
+    // them on failure).
+    const shownAt = seen.marks['study shown'];
+    const windows = [...own, ...(shownAt ? [{ start: shownAt - 100, duration: 100, name: 'the 100 ms before study shown' }] : [])];
+    const summary = await summariseWindows(request, baseURL!, cpu, windows);
+    const out = summary.map((w, i) => ({ what: windows[i]!.name, ...w, start: round(w.start - t0), duration: round(w.duration) }));
+    writeFileSync(testInfo.outputPath('page.cpuprofile'), JSON.stringify(cpu.profile));
+    writeFileSync(testInfo.outputPath('page-long-tasks.json'), JSON.stringify(out, null, 2));
+    if (process.env.E2E_MEASURE_OUT) appendFileSync(process.env.E2E_MEASURE_OUT, `${JSON.stringify({ ranInLongTasks: out })}\n`);
+    ran = `\nwhat each page long task ran (samples of ~1 ms; self = top of the stack, app = every frame of the app's own code):\n${JSON.stringify(out, null, 1)}`;
+  }
+  expect(measure.pageLongestMs, `page long tasks while CT_AVM opened (ms from t0):\n${JSON.stringify(timeline, null, 2)}${ran}`).toBeLessThan(100);
 });

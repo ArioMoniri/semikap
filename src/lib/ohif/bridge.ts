@@ -747,6 +747,17 @@ const DRAW_POLL_MS = 150;
 
 type ViewportCanvas = NonNullable<ReturnType<NonNullable<NonNullable<OhifWindowLike['services']>['cornerstoneViewportService']>['getCornerstoneViewport']>>['canvas'];
 
+/** A copy of the canvas at w × h, made by the browser off the page's task; null where it cannot (#240). */
+async function smallCopy(canvas: NonNullable<ViewportCanvas>, w: number, h: number): Promise<ImageBitmap | null> {
+  const make = (globalThis as { createImageBitmap?: typeof createImageBitmap }).createImageBitmap;
+  if (!make) return null;
+  try {
+    return await make(canvas as unknown as ImageBitmapSource, { resizeWidth: w, resizeHeight: h, resizeQuality: 'low' });
+  } catch {
+    return null;
+  }
+}
+
 /** Counts the animation frames a viewer window runs (none in a background tab). */
 interface FrameBeat {
   frames(): number;
@@ -1423,7 +1434,7 @@ export class OhifBridge {
    * it is gone); `loading` (the image of its slice is not loaded yet);
    * `unknown` (a viewer that cannot tell, or a colour image).
    */
-  private drawState(): 'drawn' | 'blank' | 'missing' | 'loading' | 'unknown' {
+  private async drawState(): Promise<'drawn' | 'blank' | 'missing' | 'loading' | 'unknown'> {
     let s: OhifWindowLike['services'];
     try {
       s = this.getWindow()?.services;
@@ -1447,8 +1458,10 @@ export class OhifBridge {
     const props = vp.getProperties();
     if (!props?.voiRange || !canvas.width || !canvas.height) return 'loading';
     try {
-      const rgba = this.canvasPixels(canvas);
+      const rgba = await this.canvasPixels(canvas);
       if (!rgba) return 'unknown';
+      // The copy is made while the page does other work: the slice must still be the one checked.
+      if (vp.getCurrentImageId?.() !== csImage.imageId) return 'loading';
       const undrawn = looksUndrawn({
         pixels: csImage.getPixelData(),
         scaled: !!csImage.preScale?.scaled,
@@ -1469,8 +1482,14 @@ export class OhifBridge {
    * The viewport canvas's pixels: a copy at most 128 px on its long side
    * where the browser can make one (reading a 4K canvas every poll would
    * copy tens of megabytes), else the canvas itself.
+   *
+   * Where the browser has createImageBitmap, the small copy is made by it,
+   * off the page's task: reading the viewer's canvas back at once made the
+   * page wait for the graphics process to finish the viewer's frame, a
+   * long task on a busy machine (#240). Its pixels are read in the task
+   * after.
    */
-  private canvasPixels(canvas: NonNullable<ViewportCanvas>): ArrayLike<number> | null {
+  private async canvasPixels(canvas: NonNullable<ViewportCanvas>): Promise<ArrayLike<number> | null> {
     const Offscreen = (globalThis as { OffscreenCanvas?: typeof OffscreenCanvas }).OffscreenCanvas;
     if (Offscreen) {
       const scale = Math.min(1, 128 / Math.max(canvas.width, canvas.height));
@@ -1485,8 +1504,12 @@ export class OhifBridge {
           this.drawSample = sample;
         }
         if (sample) {
+          const bitmap = await smallCopy(canvas, w, h);
           sample.ctx.clearRect?.(0, 0, w, h);
-          sample.ctx.drawImage(canvas as unknown as CanvasImageSource, 0, 0, w, h);
+          if (bitmap) {
+            sample.ctx.drawImage(bitmap, 0, 0, w, h);
+            bitmap.close();
+          } else sample.ctx.drawImage(canvas as unknown as CanvasImageSource, 0, 0, w, h);
           return sample.ctx.getImageData(0, 0, w, h).data;
         }
       } catch {
@@ -1540,7 +1563,7 @@ export class OhifBridge {
           beat = frameBeat(current);
           seen = beat?.frames() ?? 0;
         }
-        const state = this.drawState();
+        const state = await this.drawState();
         if (state === 'drawn' || state === 'unknown') return true;
         // Without requestAnimationFrame (a viewer that cannot tell), every poll counts.
         const frames = beat ? beat.frames() : seen + 1;

@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Fixed
+
+- The check that the viewer drew the image no longer makes the page wait for the graphics to finish: the browser makes the small copy it reads in the background. The code that opens local files loads while the page is idle, not when the first file is dropped (#240).
+
 ## [0.20.0] — Restore your work, SAM with a live preview, a new logo and installer
 
 This release keeps masks you have not exported yet and offers them back after a reload or a crash,
