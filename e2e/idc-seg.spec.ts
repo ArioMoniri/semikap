@@ -1,6 +1,7 @@
 import { expect, test, type Frame, type Locator, type Page } from '@playwright/test';
 import { ohifFrame, waitForViewer } from './fixtures/ohif';
 import { recordIdc, type IdcRecording } from './fixtures/idc-recording';
+import { answerQuestions } from './fixtures/ask';
 
 /**
  * #151: a CT of the public archive, then a DICOM-SEG of the same study, then
@@ -117,6 +118,8 @@ test('CT, then a SEG of the same study, then a second SEG: both are shown on the
     asked++;
     void d.accept();
   });
+  // The app's own question (Close the open study?, #234) is counted too.
+  const questions = await answerQuestions(page);
 
   await open(row(rows, 'CT'));
   await expect(page.getByRole('status', { name: 'Study' })).toContainText('CT');
@@ -140,12 +143,15 @@ test('CT, then a SEG of the same study, then a second SEG: both are shown on the
   expect(await onViewport(frame)).toBe(2);
   // Adding to the open study loses nothing: no "closes it" question.
   expect(asked).toBe(0);
+  expect(questions.asked).toEqual([]);
   await expect(page.getByRole('status', { name: 'Study' })).toContainText('2 segmentations');
 });
 
 test('a SEG first, then the CT of the same study: the segmentation stays', async ({ page }) => {
   const rows = await listLung1(page);
   page.on('dialog', (d) => void d.accept());
+  // The app's own question (Close the open study?) is answered yes too (#234).
+  await answerQuestions(page);
   await open(row(rows, 'SEG', SEG_EXPERT));
   await expect(studyErrors(page)).toHaveCount(0);
   const frame = await ohifFrame(page);
@@ -162,6 +168,8 @@ test('a SEG, then a second SEG of the same study: the first stays, nothing is as
     asked++;
     void d.accept();
   });
+  // The app's own question (Close the open study?, #234) is counted too.
+  const questions = await answerQuestions(page);
   await open(row(rows, 'SEG', SEG_EXPERT));
   await expect(studyErrors(page)).toHaveCount(0);
   const frame = await ohifFrame(page);
@@ -174,6 +182,7 @@ test('a SEG, then a second SEG of the same study: the first stays, nothing is as
   expect(await onViewport(frame)).toBe(2);
   expect(await view(frame)).toEqual(before);
   expect(asked).toBe(0);
+  expect(questions.asked).toEqual([]);
   await expect(page.getByRole('status', { name: 'Study' })).toContainText('2 segmentations');
 });
 
@@ -197,6 +206,8 @@ test('a SEG of a study opened earlier, after another study replaced it, loads (#
   const lung1 = await seriesOf('LUNG1-001');
   const lung2 = await seriesOf('LUNG1-002');
   page.on('dialog', (d) => void d.accept());
+  // The app's own question (Close the open study?) is answered yes too (#234).
+  await answerQuestions(page);
   await open(row(lung1, 'CT'));
   await open(row(lung2, 'CT'));
   // Let LUNG1-002 load whole before it is replaced (same requests on every run).

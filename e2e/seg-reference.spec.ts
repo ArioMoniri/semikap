@@ -12,6 +12,7 @@ import {
   waitForViewer,
   type DropFile,
 } from './fixtures/ohif';
+import { answerQuestions } from './fixtures/ask';
 
 /**
  * Issue #174: a DICOM-SEG as the reference in Evaluate (Score cases), on the
@@ -300,6 +301,8 @@ for (const ct of CTS) {
       const errors: string[] = [];
       page.on('pageerror', (e) => errors.push(e.message));
       page.on('dialog', (d) => void d.accept());
+      // The app's own question (Close the open study?) is answered yes too (#234).
+      await answerQuestions(page);
       await captureSaves(page);
       const file = readNiftiFile(ct.path);
       const labelled = ct.labelled(file);
@@ -343,6 +346,8 @@ for (const ct of CTS) {
       const fresh = await context.newPage();
       fresh.on('pageerror', (e) => errors.push(e.message));
       fresh.on('dialog', (d) => void d.accept());
+      // The app's own question (Close the open study?) is answered yes too (#234).
+      await answerQuestions(fresh);
       await captureSaves(fresh);
       await fresh.goto('/#/radiology');
       await waitForViewer(fresh);

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Frame, type Page } from '@playwright/test';
 import { addModelInReview, addModelSheet, example, ohifFrame, openCtAvm, viewportInk, waitForViewer } from './fixtures/ohif';
+import { answerQuestions } from './fixtures/ask';
 
 /**
  * What a study open and a profile switch leave behind: the profile's viewer,
@@ -61,6 +62,8 @@ test.describe('study and profile state', () => {
       dialogs.push(d.message());
       void d.accept();
     });
+    // The question is the app's own (#234).
+    const questions = await answerQuestions(page);
     await page.goto('/#/radiology');
     await waitForViewer(page);
     const frame = await openCtAvm(page);
@@ -82,8 +85,10 @@ test.describe('study and profile state', () => {
     await profiles.getByLabel('Passphrase for the new profile (optional)').fill('correct horse');
     await profiles.getByRole('button', { name: 'Create profile' }).click();
     await expect(page.getByRole('button', { name: 'Profile: Reader2' })).toBeVisible();
-    expect(dialogs).toHaveLength(1);
-    expect(dialogs[0]).toMatch(/The open study has 1 segmentation\. Switching to a new profile closes it/);
+    expect(dialogs).toEqual([]);
+    expect(questions.asked).toHaveLength(1);
+    expect(questions.asked[0]!.text).toContain('Create a profile and close the open study?');
+    expect(questions.asked[0]!.text).toContain('The open study has 1 segmentation. It is closed too; export what you need first.');
 
     await expect(page.getByRole('status', { name: 'Study' })).toContainText('No study open');
     await expect.poll(() => activeDisplaySets(frame), { timeout: 60_000 }).toBe(0);
@@ -101,13 +106,15 @@ test.describe('study and profile state', () => {
     await expect(page.getByRole('button', { name: 'Profile: Local' })).toBeVisible();
     await page.getByRole('tab', { name: 'Run' }).click();
     await expect(cachedModel).toBeVisible();
-    expect(dialogs).toHaveLength(1);
+    expect(questions.asked).toHaveLength(1);
   });
 
   test('each profile keeps its own recent files and foundation-model state; deleting one removes its data', async ({ page }) => {
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
     page.on('dialog', (d) => void d.accept());
+    // The app's own question (Close the open study?) is answered yes too (#234).
+    await answerQuestions(page);
     // A recent-files list from before profiles had their own: it becomes Local's.
     await page.addInitScript(() => {
       if (localStorage.getItem('e2e.seeded')) return;
@@ -229,6 +236,8 @@ test.describe('study and profile state', () => {
 
   test('the last IDC study can be reopened after a local study was opened', async ({ page }) => {
     page.on('dialog', (d) => void d.accept());
+    // The app's own question (Close the open study?) is answered yes too (#234).
+    await answerQuestions(page);
     await page.goto('/#/radiology');
     await waitForViewer(page);
     await (await openLidcCt(page)).click();

@@ -1,6 +1,7 @@
 import { expect, test, type Dialog, type Frame, type Page } from '@playwright/test';
 import { EXAMPLE_CT } from './fixtures/example-ct';
 import { ohifFrame, openShippedExample } from './fixtures/ohif';
+import { answerQuestions } from './fixtures/ask';
 
 /**
  * #155: the example comparison is one click from Home and from step 1 of
@@ -111,6 +112,8 @@ test.describe('example comparison from real images (#155)', () => {
         void (answer === 'accept' ? d.accept() : d.dismiss());
       };
       page.on('dialog', onDialog);
+      // The question is the app's own (#234): answered the same way.
+      await answerQuestions(page, answer === 'accept' ? 'confirm' : 'cancel');
       await disagree.getByRole('button', { name: 'Open chest_ct in Review with both masks' }).click();
       await expect(page.getByRole('link', { name: 'Back to comparison' })).toBeVisible({ timeout: 60_000 });
       await expect.poll(names, { timeout: 60_000 }).toEqual([THRESHOLD, BAND]);
@@ -126,6 +129,8 @@ test.describe('example comparison from real images (#155)', () => {
 
     // The same file opened from Examples is not the comparison's case: no way back is offered.
     page.on('dialog', (d) => void d.accept());
+    // The app's own question (Close the open study?) is answered yes too (#234).
+    await answerQuestions(page);
     const rail = page.getByRole('navigation', { name: 'Workspaces' }).getByRole('button', { name: 'Review' });
     await rail.click();
     await expect(page.getByRole('main', { name: 'Radiology' })).toBeVisible();

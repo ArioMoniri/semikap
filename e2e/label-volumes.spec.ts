@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { expect, test, type Frame, type Locator, type Page } from '@playwright/test';
 import { addModelInReview, captureSaves, dropFiles, example, ohifFrame, openCtAvm, savedFile, viewportInk, waitForViewer, type DropFile } from './fixtures/ohif';
+import { answerQuestions } from './fixtures/ask';
 
 /**
  * Review › Radiology › Export: the label table (volume, slices, origin) for
@@ -538,6 +539,8 @@ test.describe('label volumes in Export', () => {
 
   test('a model result saved as DICOM-SEG and opened again reads "not recorded", not "hand"', async ({ page }) => {
     page.on('dialog', (d) => void d.accept());
+    // The app's own question (Close the open study?) is answered yes too (#234).
+    await answerQuestions(page);
     await captureSaves(page);
     await page.goto('/#/radiology');
     await waitForViewer(page);
@@ -584,6 +587,8 @@ test.describe('label volumes in Export', () => {
 
   test('a series with uneven slice spacing shows voxels instead of mL, with the spacing warning', async ({ page }) => {
     page.on('dialog', (d) => void d.accept());
+    // The app's own question (Close the open study?) is answered yes too (#234).
+    await answerQuestions(page);
     await captureSaves(page);
     await page.goto('/#/radiology');
     await waitForViewer(page);
