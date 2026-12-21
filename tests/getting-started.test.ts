@@ -8,6 +8,7 @@ import {
   parseChecklist,
   pendingAlarmSummaries,
   pendingStopRules,
+  markStepDoneLater,
   readChecklist,
   stepActions,
   stepCommand,
@@ -302,3 +303,21 @@ describe('open stop-rule events', () => {
   });
 });
 
+
+describe('a step done as a study opens (#240, #243 review)', () => {
+  it('is written in a later task, for the profile it was done in even if the profile changed since', async () => {
+    const s = memStore();
+    // AppShell reads the profile when the study opens and passes it in.
+    const done = markStepDoneLater('alice', 'open-example', s);
+    expect(readChecklist('alice', s)).toEqual(EMPTY);
+    await done;
+    expect(readChecklist('alice', s)).toEqual({ done: ['open-example'], hidden: false });
+    expect(readChecklist('bob', s)).toEqual(EMPTY);
+  });
+
+  it('writes nothing without a profile', async () => {
+    const s = memStore();
+    await markStepDoneLater(null, 'open-example', s);
+    expect(s.keys()).toEqual([]);
+  });
+});

@@ -34,6 +34,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- Opening a large NIfTI no longer holds the page for one long moment as the study appears: the viewer's draw check, the series geometry, the store update and the render that names the study each run in their own step (#240).
+- Opening a study renders only what shows it at that moment: the side panels, the patient line and Open as follow a moment later, and the top bar, status bar and panels no longer render again when nothing they show changed (#240).
 - A NIfTI file whose header has no orientation (sform and qform codes both 0) now opens the way FSL and nibabel read such files (the old Analyze rule: x stored right to left, centred); ITK-based tools such as Slicer read them differently. The study says "This file has no orientation. It is shown the way FSL and nibabel read it; left/right or front/back may be wrong." in the top bar (a dot on a narrow bar) and the side panels, and the converted DICOM series and the DICOM-SEG saved from it carry that note (#176).
 - NIfTI masks of such a file (Export, Label a folder) are written with no orientation either, with the image's size and voxel size, so every tool reads image and mask the same way round; their description keeps "TAMIAS label mask" and adds the note (#176).
 - Masks that earlier versions saved from such a file use the old orientation (RAS, origin at the first voxel) and may be mirrored against the image as it opens now; Evaluate says so and does not use one as the reference (#176).
@@ -58,6 +60,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   explained, and the slice tools still follow the viewport made active (#220).
 - The test for the "Details closed" note prints what the layout did when the note stays too long,
   to find the cause of a rare failure in CI (#222).
+- That test, and the one for the "Side panel closed" note, no longer fail on a busy CI machine:
+  the note was already gone, but the test's own reads of the page came too late (or waited for
+  the dismissed note). How soon the note goes after the panel is back is now timed in the page
+  (still within 2 s), and the layout record also lists every match, long tasks and a heartbeat (#222).
 - Segment with SAM: Clear removes the prompts from the viewer, Undo and Ctrl+Z take back a kept
   mask, each structure is one named segment that can be renamed in place, propagation shows slices
   done, time left and Cancel, and the panel fits a narrow sidebar without storage paths. Keep and

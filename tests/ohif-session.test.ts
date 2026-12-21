@@ -174,6 +174,50 @@ describe('OHIF session recovery', () => {
     expect(fake.state.opens).toBe(1);
   });
 
+  it('sets the store, which names the study, in a task after the one that read the series (#240)', async () => {
+    // A probe task queued while the series is read: it runs before the store
+    // is set only if the update waits for a later task.
+    let probeRan = false;
+    const spacing = fake.bridge.spacingWarningOf;
+    fake.bridge.spacingWarningOf = () => {
+      const ch = new MessageChannel();
+      ch.port1.onmessage = () => {
+        probeRan = true;
+        ch.port1.close();
+      };
+      ch.port2.postMessage(null);
+      return null;
+    };
+    let probeWhenSet: boolean | null = null;
+    const stop = useAppStore.subscribe((s, prev) => {
+      if (s.volume && s.volume !== prev.volume) probeWhenSet = probeRan;
+    });
+    let shown: string;
+    try {
+      shown = fake.show().displaySetInstanceUID;
+      await session.syncActiveSeries(true);
+    } finally {
+      stop();
+      fake.bridge.spacingWarningOf = spacing;
+    }
+    expect(useAppStore.getState().volume?.displaySetInstanceUID).toBe(shown);
+    expect(probeWhenSet).toBe(true);
+  });
+
+  it('a newer sync of the active series wins over one still waiting to set the store (#240)', async () => {
+    fake.show();
+    const first = session.syncActiveSeries(true);
+    const latest = fake.show().displaySetInstanceUID;
+    const second = session.syncActiveSeries(true);
+    const seen: string[] = [];
+    const stop = useAppStore.subscribe((s, prev) => {
+      if (s.volume && s.volume !== prev.volume) seen.push(s.volume.displaySetInstanceUID ?? '');
+    });
+    await Promise.all([first, second]);
+    stop();
+    expect(seen).toEqual([latest]);
+  });
+
   it('reopens the study from the files in memory when OHIF no longer shows it', async () => {
     fake.state.shown = null; // OHIF navigated away
     const v = await session.ensureStudyDisplayed();

@@ -23,7 +23,8 @@ describe('PWA assets named in vite.config.ts', () => {
     const glob = config.match(/globPatterns:\s*\[\s*'\*\*\/\*\.\{([^}]+)\}'/)?.[1] ?? '';
     const exts = glob.split(',').map((e) => e.trim());
     expect(exts.length).toBeGreaterThan(0);
-    const files = readdirSync('public');
+    // Files only: public/ohif (the vendored viewer, made by the build and git-ignored) is a folder.
+    const files = readdirSync('public', { withFileTypes: true }).filter((d) => d.isFile()).map((d) => d.name);
     expect(files).toEqual(expect.arrayContaining(['favicon.svg', 'coi-serviceworker.min.js']));
     for (const f of files) expect(exts, f).toContain(f.split('.').pop());
   });

@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, type ComponentProps } from 'react';
 import { useAppStore } from '../../lib/state/store';
+import { selectVolume, useAppStoreLater } from '../../lib/state/use-app-store-later';
 import { openLocalFiles } from '../../lib/ohif/session';
 import { ohifBridge } from '../../lib/ohif/instance';
 import type { PickedFile } from '../../lib/fs/filesystem';
@@ -82,7 +83,7 @@ const canFocus = (el: Element | null): el is HTMLElement =>
  * viewer instead of beside it, with a scrim: a click on it, or Escape,
  * closes the one that is open. The viewer under the scrim is inert.
  */
-export function RadiologyWorkspace({
+export const RadiologyWorkspace = memo(function RadiologyWorkspace({
   nav,
   hidden,
   width,
@@ -117,7 +118,6 @@ export function RadiologyWorkspace({
   /** A model run finished (readies the Export panel without switching view). */
   onResultReady(): void;
 }) {
-  const volume = useAppStore((s) => s.volume);
   const result = useAppStore((s) => s.result);
   const pushError = useAppStore((s) => s.pushError);
   // Leaving Review ends its model worker, and the memory it holds (#162); the next run starts another.
@@ -389,7 +389,7 @@ export function RadiologyWorkspace({
                 onChange={setSource}
               />
             </div>
-            {source === 'local' && <LocalFilePicker onPicked={(f) => void openFiles(f)} current={volume} />}
+            {source === 'local' && <OpenStudyPicker onPicked={(f) => void openFiles(f)} />}
             {source === 'examples' && <ExamplesPanel onOpenPanel={onOpenPanel} />}
             {source === 'idc' && <IdcBrowser />}
           </div>
@@ -438,4 +438,14 @@ export function RadiologyWorkspace({
         ))}
     </main>
   );
+});
+
+/**
+ * Open › Local with the open study's details. It reads the study itself, so
+ * opening one re-renders this, not the whole workspace, and in a render after
+ * the one that names the study (#240).
+ */
+function OpenStudyPicker({ onPicked }: Pick<ComponentProps<typeof LocalFilePicker>, 'onPicked'>) {
+  const volume = useAppStoreLater(selectVolume);
+  return <LocalFilePicker onPicked={onPicked} current={volume} />;
 }

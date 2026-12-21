@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { memo, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useAppStore } from '../../lib/state/store';
 import { useBenchmarkStore } from '../../lib/state/benchmarkStore';
 import { getProfile } from '../../lib/workspace/profiles';
@@ -116,7 +116,8 @@ function useTimeLeft(): string | null {
  * version. It replaces the GPU card, the No-upload badge, the header badges
  * and every floating card.
  */
-export function StatusBar() {
+// Memoised: it reads the store itself; the shell's own renders need not render it (#240).
+export const StatusBar = memo(function StatusBar() {
   const backend = useAppStore((s) => s.backend);
   const nativeOrt = useAppStore((s) => s.nativeOrt);
   const runMeta = useAppStore((s) => s.runMeta);
@@ -187,4 +188,4 @@ export function StatusBar() {
       </div>
     </footer>
   );
-}
+});
