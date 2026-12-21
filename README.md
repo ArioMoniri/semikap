@@ -39,7 +39,7 @@ On a Mac, open the .dmg and drag TAMIAS to Applications:
 > empty. Export your results first (Benchmark › Comparison › JSON), then add the file in
 > Evaluate › Many models. See the [CHANGELOG](CHANGELOG.md).
 
-![A real chest CT in the viewer with a model's segmentation and the label volumes table](docs/assets/screenshots/readme-radiology.png)
+![A real chest CT in the viewer with a model's segmentation, the DICOM-SEG type choice and the label volumes table](docs/assets/screenshots/readme-radiology.png)
 
 ## Try it in a minute
 
