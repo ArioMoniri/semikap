@@ -12,7 +12,10 @@ vi.mock('../src/lib/ohif/instance', () => ({ ohifBridge: { studyText: () => null
 vi.mock('../src/components/shell/useNav', () => ({ IS_MAC: false }));
 // A server render reads a store's initial state, so the store is a plain object here.
 const state = vi.hoisted(() => ({ viewerReady: true, viewerUnavailable: false, viewerStartFailed: false, pushError: () => {}, volume: null as unknown, returnTo: null as unknown }));
-vi.mock('../src/lib/state/store', () => ({ useAppStore: (pick: (s: typeof state) => unknown) => pick(state) }));
+// getState / subscribe: parts of the top bar read the store in a later render (#240).
+vi.mock('../src/lib/state/store', () => ({
+  useAppStore: Object.assign((pick: (s: typeof state) => unknown) => pick(state), { getState: () => state, subscribe: () => () => {} }),
+}));
 
 const { StudyContext } = await import('../src/components/shell/TopBar');
 const useAppStore = { getState: () => ({ setVolume: (v: unknown) => void (state.volume = v), setReturnTo: (r: unknown) => void (state.returnTo = r) }) };

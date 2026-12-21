@@ -22,6 +22,7 @@ import { validateOnnx } from './onnx-validate';
 import { getEntry, registerModel, type RegistryEntry } from './registry';
 import { listFoundationRegistry, registerFoundationModel } from './catalog';
 import { markModelUsed } from './library';
+import { nextTask } from '../ohif/next-task';
 
 /**
  * Register a model loaded in the viewer. A model already in the registry keeps
@@ -90,7 +91,9 @@ export function startModelRegistrySync(opts: { kv?: AsyncKV; store?: KVStore | n
     const v = s.volume;
     const p = prev.volume;
     if (p && p.origin === v.origin && p.name === v.name && p.studyInstanceUID === v.studyInstanceUID && p.seriesInstanceUID === v.seriesInstanceUID) return;
-    void saveOpenStudy(id, studyRef(s.volume), opts.kv);
+    // Saved in a task after the one that shows the study (#240).
+    const ref = studyRef(v);
+    void nextTask().then(() => saveOpenStudy(id, ref, opts.kv));
   });
 
   const offFoundation = useFoundationStore.subscribe((s, prev) => {

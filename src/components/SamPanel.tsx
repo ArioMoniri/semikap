@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import * as Comlink from 'comlink';
 import { Sparkles, Download, Trash2, X as XIcon, Wand2, Check, Undo2, Redo2 } from 'lucide-react';
 import { useAppStore } from '../lib/state/store';
+import { selectVolumeLoaded, useAppStoreLater } from '../lib/state/use-app-store-later';
 import { useHfTokenStore } from '../lib/state/hf-token';
 import { useSmoothedProgress, useThrottledBusy } from '../lib/ui/useThrottledBusy';
 import { Section } from './ui/Panel';
@@ -68,7 +69,8 @@ export function SamPanel() {
   /** v0.8.11 — reactively read whether a primary volume is loaded.
    *  Used to disable the SAM "Encode current slice" button when
    *  there's nothing to encode (and to show an inline hint). */
-  const volumeLoaded = useAppStore((s) => !!s.volume);
+  // The open study, in a render after the one that shows it (#240).
+  const volumeLoaded = useAppStoreLater(selectVolumeLoaded);
   const setSam = useAppStore((s) => s.setSam);
   const pushError = useAppStore((s) => s.pushError);
   /**

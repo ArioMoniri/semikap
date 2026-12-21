@@ -1,4 +1,4 @@
-import { lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAppStore } from '../lib/state/store';
 import { isTauri } from '../lib/desktop/updater';
 import { askBeforeLeaving, measurementsPart, registerWorkProbe, type WorkPart } from '../lib/state/unsaved-work';
@@ -17,7 +17,7 @@ import {
 } from '../lib/ui/commands';
 import { CONFIRM_SETTINGS, loadTaskModel } from '../lib/registry/library-actions';
 import { addProfileModel } from '../lib/state/model-cache-index';
-import { updateChecklist, withHidden, withStepDone } from '../lib/ui/getting-started';
+import { markStepDoneLater, updateChecklist, withHidden, withStepDone } from '../lib/ui/getting-started';
 import { useBenchmarkStore } from '../lib/state/benchmarkStore';
 import { isReviewMode, type PanelId, type ReviewMode, type View } from '../lib/ui/workspace';
 import { followActiveProfile } from '../lib/state/comparisonStore';
@@ -35,6 +35,7 @@ import { Rail } from './shell/Rail';
 import { ShortcutsDialog } from './shell/ShortcutsDialog';
 import { StatusBar } from './shell/StatusBar';
 import { StudyContext, TopBar } from './shell/TopBar';
+
 import { useNav } from './shell/useNav';
 import { usePanelWidth } from './shell/usePanelWidth';
 import { useReviewLayout } from './shell/useReviewLayout';
@@ -43,6 +44,9 @@ import { Toaster, toast } from './ui/Toast';
 import { useNotices } from '../lib/ui/notice-store';
 import { useViewerPrewarm } from './shell/useViewerPrewarm';
 import { WorkspaceBoundary } from './shell/WorkspaceBoundary';
+
+/** One element for the top bar's study name: a new one each render would render the top bar again. */
+const studyContext = <StudyContext />;
 
 /*
  * Each workspace is its own chunk (#160): Home, the page a first run lands
@@ -454,7 +458,8 @@ export function AppShell() {
   useEffect(
     () =>
       useAppStore.subscribe((s, prev) => {
-        if (s.volume && !prev.volume) markStepDone('open-example');
+        // After the task that shows the study (#240), for the profile it was opened in.
+        if (s.volume && !prev.volume) void markStepDoneLater(useBenchmarkStore.getState().currentProfileId, 'open-example');
         // As a drawer the side panel covers the viewer: a study that has just
         // opened is shown by closing it.
         const opened = s.volume && s.volume.name !== prev.volume?.name;
@@ -505,6 +510,17 @@ export function AppShell() {
     return () => cancelAnimationFrame(frame);
   }, [view]);
 
+  // The top bar, rail, workspaces and status bar are memoised: what the
+  // shell keeps for itself (the viewer's panel width, the layout note) must
+  // not render the whole app again in one task (#240). Their props stay the
+  // same objects while nothing they show changed.
+  const openPalette = useCallback(() => setPaletteOpen(true), []);
+  const reviewMode = isReviewMode(view);
+  const inspector = useMemo(
+    () => (reviewMode ? { open: inspectorOpen, toggle: toggleDetails } : undefined),
+    [reviewMode, inspectorOpen, toggleDetails]
+  );
+
   return (
     <div className="flex h-full w-full flex-col bg-canvas text-fg">
       <a
@@ -520,10 +536,10 @@ export function AppShell() {
       <TopBar
         view={view}
         onHome={goHome}
-        onSearch={() => setPaletteOpen(true)}
+        onSearch={openPalette}
         onReview={switchReview}
-        context={view === 'radiology' ? <StudyContext /> : undefined}
-        inspector={isReviewMode(view) ? { open: inspectorOpen, toggle: toggleDetails } : undefined}
+        context={view === 'radiology' ? studyContext : undefined}
+        inspector={inspector}
       />
       <div className="flex min-h-0 flex-1">
         <Rail nav={nav} onSelect={select} alerts={alerts} />

@@ -190,6 +190,8 @@ async function openLocal(files: PickedFile[], modality?: ConvertModality): Promi
     origin: 'local',
   };
   const shown = await showAnnotations(study);
+  // The open's own steps above ran in this task; the series is read in the next (#240).
+  await nextTask();
   await syncActiveSeries(true);
   return [...study.warnings.map((w) => `Skipped ${w}`), ...shown];
 }
@@ -462,12 +464,14 @@ export async function syncActiveSeries(force = false): Promise<void> {
   const meta = volumeMetaFromGeometry(geometry);
   const mod = MODALITIES.find((m) => m === ds.Modality);
   if (mod) meta.modality = mod;
-  const spacingWarning = ohifBridge.spacingWarningOf(ds);
-  // Reading every slice's geometry and then setting the store (whose
-  // listeners save, and whose render names the study) took one long task
-  // between them (#240): the store is set in a task of its own. A sync
-  // started meanwhile is the newer one and sets it instead.
+  // Reading every slice's geometry, then their spacing, then setting the
+  // store (whose listeners save, and whose render names the study) took one
+  // long task (#240): each is a task of its own. A sync started meanwhile is
+  // the newer one and sets the store instead.
   const sync = ++syncSeq;
+  await nextTask();
+  if (sync !== syncSeq) return;
+  const spacingWarning = ohifBridge.spacingWarningOf(ds);
   await nextTask();
   if (sync !== syncSeq) return;
   setVolumeFrom(ds, meta, spacingWarning);

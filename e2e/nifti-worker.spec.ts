@@ -1,7 +1,7 @@
 import { appendFileSync, readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { expect, test, type Frame, type Page } from '@playwright/test';
-import { dataTransferOf, dropDataTransfer, ohifFrame, viewportInk, waitForViewer } from './fixtures/ohif';
+import { dataTransferOf, ohifFrame, viewportInk, waitForViewer } from './fixtures/ohif';
 
 /**
  * Issue #164: a NIfTI is converted to DICOM in a worker. While the largest
@@ -36,6 +36,8 @@ declare global {
     __openMarks?: Record<string, number>;
     /** Worker message handlers that took a while (page time), by message type. */
     __workerHandlers?: { type: string; start: number; duration: number }[];
+    /** Each text the top bar's progress line showed, in order. */
+    __progress?: string[];
   }
 }
 
@@ -97,6 +99,7 @@ async function startWatching(page: Page, fileName: string): Promise<void> {
     window.__longTasks = [];
     window.__openMarks = {};
     window.__workerHandlers = [];
+    window.__progress = [];
     const mark = (k: string) => {
       window.__openMarks![k] ??= performance.now();
     };
@@ -142,8 +145,10 @@ async function startWatching(page: Page, fileName: string): Promise<void> {
         o,
       );
     } as typeof Worker.prototype.addEventListener;
-    // The study name in the top bar.
+    // The study name in the top bar, and each text of its progress line.
     const shown = new MutationObserver(() => {
+      const line = document.querySelector('[data-study-progress]')?.textContent;
+      if (line && window.__progress!.at(-1) !== line) window.__progress!.push(line);
       if (!document.querySelector('[role="status"][aria-label="Study"]')?.textContent?.includes(name)) return;
       mark('study shown');
       shown.disconnect();
@@ -170,14 +175,9 @@ test('CT_AVM opens without long tasks on the page, the same way round, with the 
   // test's own work, not the app's (issue #240).
   const dataTransfer = await dataTransferOf(page, [file]);
   const study = page.getByRole('status', { name: 'Study' });
-  const progress: string[] = [];
-  const watch = setInterval(() => {
-    page
-      .locator('[data-study-progress]')
-      .textContent({ timeout: 50 })
-      .then((t) => t && progress.at(-1) !== t && progress.push(t))
-      .catch(() => undefined);
-  }, 40);
+  // Found before t0, and the drop dispatched in one call: Playwright's own
+  // selector and event work on the page is the test's, not the app's (#240).
+  const dropzone = await page.getByTestId('image-dropzone').elementHandle();
 
   if (process.env.E2E_TRACE_OUT) {
     await browser.startTracing(page, {
@@ -190,16 +190,26 @@ test('CT_AVM opens without long tasks on the page, the same way round, with the 
     if (trace) performance.mark('e2e-t0');
     return performance.now();
   }, !!process.env.E2E_TRACE_OUT);
-  await dropDataTransfer(page.getByTestId('image-dropzone'), dataTransfer);
+  await page.evaluate(
+    ([el, dt]) => {
+      for (const type of ['dragover', 'drop']) el!.dispatchEvent(new DragEvent(type, { dataTransfer: dt, bubbles: true, cancelable: true }));
+    },
+    [dropzone, dataTransfer] as const
+  );
   await expect(study).toContainText('CT_AVM.nii.gz', { timeout: 120_000 });
   const tStudy = await page.evaluate(() => performance.now());
   if (process.env.E2E_TRACE_OUT) await browser.stopTracing();
   const frame = await ohifFrame(page);
   await expect.poll(() => viewportInk(frame), { timeout: 60_000, intervals: [50] }).toBeGreaterThan(2000);
   const tImage = await page.evaluate(() => performance.now());
-  clearInterval(watch);
 
-  const seen = await page.evaluate(() => ({ tasks: window.__longTasks ?? [], marks: window.__openMarks ?? {}, handlers: window.__workerHandlers ?? [] }));
+  const seen = await page.evaluate(() => ({
+    tasks: window.__longTasks ?? [],
+    marks: window.__openMarks ?? {},
+    handlers: window.__workerHandlers ?? [],
+    progress: window.__progress ?? [],
+  }));
+  const progress = seen.progress;
   const tasks = seen.tasks.filter((t) => t.start >= t0 && t.start <= tStudy);
   const own = tasks.filter((t) => t.name === 'self');
   const longestOwn = Math.max(0, ...own.map((t) => t.duration));

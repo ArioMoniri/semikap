@@ -25,6 +25,7 @@ import type { AuditRecord } from '../monitor/audit-log';
 import { profileScope, type KVStore } from '../workspace/profiles';
 import { commandById, type Command } from './commands';
 import { pushTo } from '../collections/group';
+import { nextTask } from '../ohif/next-task';
 
 export const GETTING_STARTED_STEPS = [
   {
@@ -291,4 +292,15 @@ export function updateChecklist(
     if (typeof window !== 'undefined') window.dispatchEvent(new Event(GETTING_STARTED_EVENT));
   }
   return after;
+}
+
+/**
+ * Mark a step done in a later task (opening a study does not write it in the
+ * task that shows the study, #240), for `profileId`: the profile it was done
+ * in, read when it was done, not when it is written; a profile switch can
+ * come in between.
+ */
+export async function markStepDoneLater(profileId: string | null, id: StepId, store: KVStore | null = defaultStore()): Promise<void> {
+  await nextTask();
+  if (profileId) updateChecklist(profileId, (s) => withStepDone(s, id), store);
 }

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as Comlink from 'comlink';
 import { Play, Loader2 } from 'lucide-react';
 import { useAppStore } from '../lib/state/store';
+import { selectVolume, useAppStoreLater } from '../lib/state/use-app-store-later';
 import type { InferenceProgressEvent } from '../workers/inference.worker';
 import { Button } from './ui/Button';
 import { Progress } from './ui/Progress';
@@ -79,7 +80,8 @@ interface Props {
 }
 
 export function InferencePanel({ onOpenData }: Props = {}) {
-  const volume = useAppStore((s) => s.volume);
+  // The open study, in a render after the one that shows it (#240).
+  const volume = useAppStoreLater(selectVolume);
   const model = useAppStore((s) => s.model);
   const progress = useAppStore((s) => s.progress);
   const setProgress = useAppStore((s) => s.setProgress);
@@ -88,7 +90,11 @@ export function InferencePanel({ onOpenData }: Props = {}) {
   const backend = useAppStore((s) => s.backend);
   const profileId = useBenchmarkStore((s) => s.currentProfileId);
 
-  const ready = !!volume && !!model && !progress.active;
+  // `volume` follows a render later; a study that has just closed disables
+  // Run at once. True only from the close until `volume` follows, so opening
+  // a study does not render this panel in that task (#240).
+  const justClosed = useAppStore((s) => volume !== null && s.volume === null);
+  const ready = !!volume && !justClosed && !!model && !progress.active;
   /** Ensembles with mirror TTA: the reader's choice, for the model it was made for (another model starts from its default). */
   const [ttaChoice, setTtaChoice] = useState<{ hash: string; on: boolean } | null>(null);
   const ensemble = model?.manifest.ensemble;
