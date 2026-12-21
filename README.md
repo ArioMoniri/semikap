@@ -92,9 +92,7 @@ screenshots, is in [docs/FEATURES.md](docs/FEATURES.md).
   <img src="docs/assets/screenshots/readme-sam.png" width="49%" alt="Segment with SAM on the head and neck CT angiogram: one vessel kept, and the outline of the next one shown before Keep">
   <img src="docs/assets/screenshots/readme-open-in-review.png" width="49%" alt="A case of the example comparison opened in Review: the chest CT with both models' masks in blue and orange">
 </p>
-<p>
-  <img src="docs/assets/screenshots/readme-restore.png" width="49%" alt="After a reload: Restore your work on chest_ct.nii.gz, with Restore and Discard">
-</p>
+<img src="docs/assets/screenshots/readme-restore.png" width="98%" alt="After a reload: Restore your work on chest_ct.nii.gz? 1 mask was not exported when the page closed. With Restore and Discard">
 
 All changes are in the [CHANGELOG](CHANGELOG.md).
 

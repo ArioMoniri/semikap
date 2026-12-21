@@ -7,6 +7,9 @@ import { addModelInReview, addModelSheet, drawByHand, dropFiles, example, ohifFr
 /**
  * Screenshots of the app in use, for README.md. Opt-in: run after `npm run build` with
  *   UPDATE_README_SCREENSHOTS=1 npm run e2e -- e2e/readme-screenshots.spec.ts
+ * (add E2E_SAM=1 for the SAM picture), then make the files smaller with
+ *   pngquant --quality 75-95 --speed 1 --strip --force --skip-if-larger --ext .png docs/assets/screenshots/readme-*.png
+ * (50-75 for readme-radiology.png and 40-65 for readme-pathology.png, the two photo-like ones).
  * Light theme, 1440 × 900 at 2× pixel density. Every image shown is a real,
  * public, de-identified one from examples/ (the chest CT and the head and neck
  * CT angiogram, the colon slide); tables use the made-up example results that
@@ -49,7 +52,7 @@ async function dismissNotices(page: Page): Promise<void> {
   for (let i = 0; i < 10 && (await dismiss.count()) > 0; i++) await dismiss.first().click();
 }
 
-async function save(page: Page, name: string): Promise<void> {
+async function save(page: Page, name: string, only?: Locator): Promise<void> {
   await dismissNotices(page);
   // No error anywhere on the page.
   await expect(page.getByRole('alert')).toHaveCount(0);
@@ -61,7 +64,7 @@ async function save(page: Page, name: string): Promise<void> {
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await page.mouse.move(0, VIEWPORT.height - 1);
   await page.waitForTimeout(600);
-  writeFileSync(join(OUT, name), await page.screenshot({ type: 'png' }));
+  writeFileSync(join(OUT, name), await (only ?? page).screenshot({ type: 'png' }));
 }
 
 /** Scroll the page's own scroller so `target` starts just below the top bar, or ends just above the status bar. */
@@ -204,11 +207,14 @@ test('review: after a reload, the app offers the masks not yet exported', async 
       { timeout: 30_000 }
     )
     .toBe(true);
+  // A narrower window, so the strip reads at README width.
+  await page.setViewportSize({ width: 1000, height: 800 });
   await page.reload();
   await waitForViewer(page);
   const offer = page.getByRole('region', { name: 'Restore your work' });
   await expect(offer).toContainText(`Restore your work on ${EXAMPLE_CT.fileName}?`, { timeout: 30_000 });
-  await save(page, 'readme-restore.png');
+  // The strip alone: in the whole window it is a thin line at the bottom.
+  await save(page, 'readme-restore.png', offer);
 });
 
 /** A bright structure on the active viewport's slice (the `rank`-th largest above 40 % of the slice maximum), and where it is on screen. */
