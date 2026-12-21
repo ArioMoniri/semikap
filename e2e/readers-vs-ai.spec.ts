@@ -156,8 +156,28 @@ test('a large table: "Working out the interval…" with progress and Cancel, the
   const csv = ['case,R1,R2,R3,R4,AI', ...rows, ''].join('\n');
   await setup(page).getByTestId('reads-file').setInputFiles({ name: 'large.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
   await expect(setup(page)).toContainText(/20,?000 cases, 4 readers/);
+  // 20,000 rows take a while to save and read back: Next waits (disabled, saying why) until
+  // the reads are in, so a press is never lost to a list about to change. The read-back is
+  // held for 2 s here, as a busy CI runner can, so a lost press would show every run.
+  await page.evaluate(() => {
+    const resent = new WeakSet<Event>();
+    globalThis.addEventListener(
+      'tamias:reads',
+      (e) => {
+        if (resent.has(e)) return;
+        e.stopImmediatePropagation();
+        const again = new CustomEvent('tamias:reads', { detail: (e as CustomEvent<string>).detail });
+        resent.add(again);
+        setTimeout(() => globalThis.dispatchEvent(again), 2000);
+      },
+      { capture: true }
+    );
+  });
   await setup(page).getByRole('button', { name: 'Add these reads' }).click();
-  await setup(page).getByRole('button', { name: /^Next: choose the models/ }).click();
+  const nextModels = setup(page).getByRole('button', { name: /^Next: choose the models/ });
+  await expect(nextModels).toBeDisabled();
+  await expect(setup(page)).toContainText('Adding the reads…');
+  await nextModels.click();
   await setup(page).getByRole('checkbox', { name: /^AI/ }).check();
   await setup(page).getByRole('button', { name: /^Next: review and run/ }).click();
   await setup(page).getByRole('button', { name: /^Run comparison/ }).click();
