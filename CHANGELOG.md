@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- The viewer draws voxels with no value (NaN) as the image's lowest value, as background, instead of white (#233).
 - In the macOS app, closing a study with unsaved work, deleting a profile and Monitoring's Forget
   records answered Cancel without asking. They now ask in a dialog of the app, as on every other
   platform; the action button says what it does (Close study, Delete profile, Forget records) (#234).
