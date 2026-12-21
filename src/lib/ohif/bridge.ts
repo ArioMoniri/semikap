@@ -325,6 +325,13 @@ export interface OhifWindowLike {
    * document, so every bridge agrees.
    */
   __tamiasRemovedSegments?: Map<string, Set<number>>;
+  /**
+   * The segmentations made for a person's brush when only a preview was
+   * there (#186): those being made (by preview id) and how each looked when
+   * made (all empty), by id. Kept with the document, so every bridge on it
+   * agrees and none makes a second one.
+   */
+  __tamiasBrush?: { making: Map<string, Promise<void>>; blank: Map<string, string | null>; guarded?: boolean };
   /** Above 0 while a bridge itself removes a segment (not a person's deletion). */
   __tamiasBridgeRemoving?: number;
   /** Set on the viewer's window once the bridge listens to its errors; a reload of the frame starts without it. */
@@ -2784,7 +2791,7 @@ export class OhifBridge {
       const seg = this.getWindow()?.services?.segmentationService.getSegmentation(segmentationId);
       if (seg && !Object.values(seg.segments).some((v) => !!v)) return null;
       // Made for the brush (#186): nothing to lose until something is painted in it.
-      const blank = this.blankLabels.get(segmentationId);
+      const blank = this.getWindow()?.__tamiasBrush?.blank.get(segmentationId);
       if (blank !== undefined && this.labelChecksum(segmentationId) === blank) return null;
       return segmentationPart(segmentationId);
     }
@@ -3065,8 +3072,12 @@ export class OhifBridge {
     }
   }
 
-  /** The segmentation being made for the brush, by the preview it replaces as the one painted into. */
-  private makingForBrush = new Map<string, Promise<void>>();
+  /** What is kept about the segmentations made for the brush, in the viewer document as it is now. */
+  private brushState(): NonNullable<OhifWindowLike['__tamiasBrush']> {
+    const w = this.getWindow();
+    if (!w) return { making: new Map(), blank: new Map() };
+    return (w.__tamiasBrush ??= { making: new Map(), blank: new Map() });
+  }
 
   /**
    * A segmentation of the person's own, made empty (one segment, nothing
@@ -3076,7 +3087,8 @@ export class OhifBridge {
    * It is not work to lose until something is painted in it.
    */
   private segmentationForBrush(viewportId: string, scratchId: string): Promise<void> {
-    const making = this.makingForBrush.get(scratchId);
+    const state = this.brushState();
+    const making = state.making.get(scratchId);
     if (making) return making;
     const run = (async () => {
       try {
@@ -3088,7 +3100,7 @@ export class OhifBridge {
           segments: [{ index: 1, label: 'Segment 1' }],
           displaySetInstanceUID: ds.displaySetInstanceUID,
         });
-        this.blankLabels.set(id, this.labelChecksum(id));
+        state.blank.set(id, this.labelChecksum(id));
         const svc = this.services().segmentationService;
         if (svc.getActiveSegmentation?.(viewportId)?.segmentationId !== id) {
           if (!(svc.getViewportIdsWithSegmentation?.(id) ?? []).includes(viewportId)) await svc.addSegmentationRepresentation(viewportId, { segmentationId: id });
@@ -3099,10 +3111,10 @@ export class OhifBridge {
       } catch {
         this.getWindow()?.services?.uiNotificationService?.show({ title: 'Segmentation', message: BRUSH_REFUSED, type: 'warning' });
       } finally {
-        this.makingForBrush.delete(scratchId);
+        state.making.delete(scratchId);
       }
     })();
-    this.makingForBrush.set(scratchId, run);
+    state.making.set(scratchId, run);
     return run;
   }
 
@@ -3114,8 +3126,9 @@ export class OhifBridge {
    * Once per viewer window.
    */
   private guardBrush(w: OhifWindowLike): void {
-    if (this.brushGuarded.has(w)) return;
-    this.brushGuarded.add(w);
+    const state: NonNullable<OhifWindowLike['__tamiasBrush']> = (w.__tamiasBrush ??= { making: new Map(), blank: new Map() });
+    if (state.guarded) return;
+    state.guarded = true;
     const activated = w.cornerstoneTools?.Enums?.Events?.TOOL_ACTIVATED ?? 'CORNERSTONE_TOOLS_TOOL_ACTIVATED';
     try {
       w.cornerstone?.eventTarget?.addEventListener(activated, () => {
@@ -3138,9 +3151,6 @@ export class OhifBridge {
     w.document?.addEventListener?.('touchstart', hold, true);
   }
 
-  private brushGuarded = new WeakSet<object>();
-  /** How a segmentation made for the brush looked when it was made (all empty), by id. */
-  private blankLabels = new Map<string, string | null>();
 
   /** Set while {@link keepPersonPainting} changes the active segmentation itself. */
   private guarding = false;
@@ -3218,7 +3228,7 @@ export class OhifBridge {
     this.scratchIds().delete(segmentationId);
     this.recentWrites.delete(segmentationId);
     this.addedSegments.delete(segmentationId);
-    this.blankLabels.delete(segmentationId);
+    this.getWindow()?.__tamiasBrush?.blank.delete(segmentationId);
     this.getWindow()?.__tamiasRemovedSegments?.delete(segmentationId);
   }
 
