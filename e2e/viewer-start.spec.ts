@@ -105,18 +105,29 @@ test.describe('viewer start (#190)', () => {
     await expect(page.getByRole('button', { name: 'Try again' })).toHaveCount(0);
   });
 
-  test('a viewer still downloading on a slow link is not reloaded, however long the download takes', async ({ page }) => {
+  test('a viewer document still downloading its bundle on a slow link is not reloaded, even past the window for a stalled part', async ({
+    page,
+  }) => {
     test.setTimeout(180_000);
-    // The viewer's 18 MB bundle arrives slowly: far longer than the bound.
+    // A part loaded on demand that brings nothing for PART_QUIET_MS counts as stalled (#237); the
+    // document's own bundle (2.7 MB, one file) gets its own 5 minutes. Hold it well past both the
+    // no-progress bound and the part's window.
+    const PART_QUIET_MS = 2 * BOUND_MS;
+    await page.addInitScript((partQuietMs) => {
+      (window as unknown as { __tamiasViewerStartBounds: unknown }).__tamiasViewerStartBounds = { partQuietMs };
+    }, PART_QUIET_MS);
     let arrive: () => void = () => undefined;
     const arrived = new Promise<void>((resolve) => (arrive = resolve));
+    let asked = false;
     await page.route(/\/ohif\/app\.bundle\.[\w]+\.js$/, async (route) => {
+      asked = true;
       await arrived;
       await route.continue();
     });
     const v = await radiology(page, (route) => route.continue());
     await expect.poll(v.documents).toBe(1);
-    await page.waitForTimeout(4 * BOUND_MS);
+    await expect.poll(() => asked).toBe(true);
+    await page.waitForTimeout(3 * PART_QUIET_MS);
     expect(v.documents()).toBe(1);
     await expect(didNotStart(page)).toHaveCount(0);
     await expect(topBar(page)).toContainText('Starting viewer…');
@@ -216,7 +227,7 @@ test.describe('viewer start (#190)', () => {
  * deadline (shortened, as the other bounds are). The watchdog's decisions are
  * printed in the test output.
  */
-const LATE_BOUNDS = { loadingQuietMs: 8_000, attemptCapMs: 20_000, deadlineMs: 30_000 };
+const LATE_BOUNDS = { partQuietMs: 8_000, attemptCapMs: 20_000, deadlineMs: 30_000 };
 const isLazyPart = (url: URL) => /^\/ohif\/(?!app\.bundle\.)[\w-]+\.bundle\.\w+\.js$/.test(url.pathname);
 
 for (const serviceWorkers of ['block', 'allow'] as const) {

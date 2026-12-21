@@ -13,7 +13,9 @@ import {
   VIEWER_START_BOUNDS,
   ViewerStart,
   judgeStart,
-  type AttemptClock,
+  newAttemptClock,
+  testStartBounds,
+  type ViewerStartProgress,
   type ViewerStartDecision,
   type ViewerStartDiagnostics,
   type ViewerStartPhase,
@@ -22,7 +24,7 @@ import {
 afterEach(() => void vi.useRealTimers());
 
 const ATTEMPT = 45_000;
-const { loadingQuietMs: LOADING_QUIET, attemptCapMs: ATTEMPT_CAP, deadlineMs: DEADLINE } = VIEWER_START_BOUNDS;
+const { documentLoadingMs: DOC_LOADING, partQuietMs: PART_QUIET, attemptCapMs: ATTEMPT_CAP, deadlineMs: DEADLINE } = VIEWER_START_BOUNDS;
 
 interface FakeDoc {
   /** The globals the bridge waits for exist. */
@@ -36,7 +38,7 @@ interface FakeDoc {
 }
 
 /** A fake viewer frame: documents that the test decides start or not. */
-function harness(opts: { startsOnLoad?: (n: number) => boolean; now?: () => number } = {}) {
+function harness(opts: { startsOnLoad?: (n: number) => boolean; now?: () => number; onLoad?: (doc: FakeDoc, n: number) => void } = {}) {
   const registry = {} as TamiasOhifRegistry;
   let loads = 0;
   const doc: FakeDoc = { ready: false, loading: false, resources: 0, chunkPending: false };
@@ -77,6 +79,7 @@ function harness(opts: { startsOnLoad?: (n: number) => boolean; now?: () => numb
   const load = () => {
     loads++;
     Object.assign(doc, { ready: opts.startsOnLoad?.(loads) ?? false, loading: false, resources: 0, chunkPending: false });
+    opts.onLoad?.(doc, loads);
   };
   const bridge = new OhifBridge(() => win as never, registry, 'http://app.test');
   const phases: ViewerStartPhase[] = [];
@@ -108,41 +111,86 @@ function harness(opts: { startsOnLoad?: (n: number) => boolean; now?: () => numb
 }
 
 describe('judgeStart, the watchdog rule (#237)', () => {
-  const at = (over: Partial<AttemptClock> = {}): AttemptClock => ({ attemptAt: 0, startAt: 0, lastFileAt: 0, resources: 3, ...over });
-  const idle = { loading: false, resources: 3 };
-  const loading = { loading: true, resources: 3 };
+  const nothing: ViewerStartProgress = { documentLoading: false, partPending: false, resources: 3 };
+  const docLoading: ViewerStartProgress = { ...nothing, documentLoading: true };
+  const part: ViewerStartProgress = { ...nothing, partPending: true };
+  /** Look every second from 0 to `untilMs` (inclusive) with the same progress; the last verdict. */
+  const lookUntil = (p: ViewerStartProgress, untilMs: number, clock = newAttemptClock({ elapsedMs: 0 }, 0, 3)) => {
+    let v = judgeStart(clock, p, 0);
+    for (let t = 1_000; t <= untilMs; t += 1_000) v = judgeStart(clock, p, t);
+    return v;
+  };
 
   it('a file that came in is progress, and restarts the quiet time', () => {
-    const c = at();
-    expect(judgeStart(c, { loading: false, resources: 4 }, 30_000)).toEqual({ act: 'wait', why: 'files arriving' });
-    expect(c).toMatchObject({ resources: 4, lastFileAt: 30_000 });
-    expect(judgeStart(c, { loading: false, resources: 4 }, 30_000 + ATTEMPT - 1)).toEqual({ act: 'wait', why: 'no report yet' });
+    const c = newAttemptClock({ elapsedMs: 0 }, 0, 3);
+    lookUntil(nothing, 30_000, c);
+    expect(judgeStart(c, { ...nothing, resources: 4 }, 31_000)).toEqual({ act: 'wait', why: 'files arriving' });
+    expect(c).toMatchObject({ resources: 4, quietMs: 0 });
   });
 
   it('nothing on its way and nothing in for 45 s: no progress', () => {
-    expect(judgeStart(at(), idle, ATTEMPT - 1).act).toBe('wait');
-    expect(judgeStart(at(), idle, ATTEMPT)).toEqual({ act: 'give up', why: 'no progress' });
+    expect(lookUntil(nothing, ATTEMPT - 1_000)).toEqual({ act: 'wait', why: 'no report yet' });
+    expect(lookUntil(nothing, ATTEMPT)).toEqual({ act: 'give up', why: 'no progress' });
   });
 
-  it('a file on its way is given 2 minutes with nothing in, then it counts as stalled', () => {
-    expect(judgeStart(at(), loading, ATTEMPT + 1)).toEqual({ act: 'wait', why: 'still downloading' });
-    expect(judgeStart(at(), loading, LOADING_QUIET - 1)).toEqual({ act: 'wait', why: 'still downloading' });
-    expect(judgeStart(at(), loading, LOADING_QUIET)).toEqual({ act: 'give up', why: 'download stalled' });
+  it('the document still loading its own scripts is given 5 minutes with nothing in (the bundle on a slow link)', () => {
+    expect(lookUntil(docLoading, DOC_LOADING - 1_000)).toEqual({ act: 'wait', why: 'document loading' });
+    expect(lookUntil(docLoading, DOC_LOADING)).toEqual({ act: 'give up', why: 'download stalled' });
   });
 
-  it('files coming in extend one document to 3 minutes, and the whole start to 4', () => {
-    const now = ATTEMPT_CAP;
-    expect(judgeStart(at(), { loading: true, resources: 9 }, now)).toEqual({ act: 'give up', why: 'attempt too long' });
-    const second = at({ attemptAt: ATTEMPT_CAP, lastFileAt: DEADLINE - 1_000 });
-    expect(judgeStart(second, { loading: true, resources: 9 }, DEADLINE)).toEqual({ act: 'give up', why: 'deadline' });
+  it('a part loaded on demand after the document loaded is given 2 minutes with nothing in, then it is stalled', () => {
+    expect(lookUntil(part, PART_QUIET - 1_000)).toEqual({ act: 'wait', why: 'part on its way' });
+    expect(lookUntil(part, PART_QUIET)).toEqual({ act: 'give up', why: 'download stalled' });
   });
 
-  it('the bounds keep their order: no progress < a stalled download < one document < the whole start', () => {
+  it('files coming in extend one document to 8 minutes, and the whole start to 10', () => {
+    const c = newAttemptClock({ elapsedMs: 0 }, 0, 0);
+    let v = judgeStart(c, docLoading, 0);
+    for (let t = 1_000; t <= ATTEMPT_CAP; t += 1_000) v = judgeStart(c, { ...docLoading, resources: t }, t);
+    expect(v).toEqual({ act: 'give up', why: 'attempt too long' });
+    const second = newAttemptClock({ elapsedMs: DEADLINE - 2_000 }, 0, 0);
+    expect(judgeStart(second, { ...docLoading, resources: 1 }, 1_000).act).toBe('wait');
+    expect(judgeStart(second, { ...docLoading, resources: 2 }, 2_000)).toEqual({ act: 'give up', why: 'deadline' });
+  });
+
+  it('a timer that fires late counts, up to five looks; a sleep of an hour counts as five seconds', () => {
+    const c = newAttemptClock({ elapsedMs: 0 }, 0, 3);
+    judgeStart(c, nothing, 4_000);
+    expect(c.elapsedMs).toBe(4_000);
+    expect(judgeStart(c, nothing, 4_000 + 3_600_000)).toEqual({ act: 'wait', why: 'no report yet' });
+    expect(c.elapsedMs).toBe(9_000);
+    expect(c.start.elapsedMs).toBe(9_000);
+  });
+
+  it('the bounds keep their order, and the whole start is bound to 10 minutes', () => {
     expect(ATTEMPT).toBe(VIEWER_START_BOUNDS.attemptMs);
-    expect(ATTEMPT).toBeLessThan(LOADING_QUIET);
-    expect(LOADING_QUIET).toBeLessThan(ATTEMPT_CAP);
+    expect(ATTEMPT).toBeLessThan(PART_QUIET);
+    expect(PART_QUIET).toBeLessThan(DOC_LOADING);
+    expect(DOC_LOADING).toBeLessThan(ATTEMPT_CAP);
     expect(ATTEMPT_CAP).toBeLessThan(DEADLINE);
-    expect(DEADLINE).toBeLessThanOrEqual(4 * 60_000);
+    expect(DEADLINE).toBe(10 * 60_000);
+  });
+});
+
+describe('testStartBounds, the browser tests\' hook', () => {
+  it('shortens bounds, never lengthens them, and ignores what is not a number of milliseconds', () => {
+    expect(testStartBounds(undefined)).toEqual({});
+    expect(testStartBounds({})).toEqual({});
+    expect(testStartBounds({ __tamiasViewerStartMs: 4_000 })).toEqual({ bounds: { attemptMs: 4_000 }, tickMs: 250 });
+    expect(
+      testStartBounds({
+        __tamiasViewerStartMs: 4_000,
+        __tamiasViewerStartBounds: { documentLoadingMs: 20_000, partQuietMs: 8_000, attemptCapMs: 60_000, deadlineMs: 90_000 },
+      }).bounds
+    ).toEqual({ attemptMs: 4_000, documentLoadingMs: 20_000, partQuietMs: 8_000, attemptCapMs: 60_000, deadlineMs: 90_000 });
+    // Above the real bounds, under 1 s, or not a number: not taken.
+    expect(
+      testStartBounds({
+        __tamiasViewerStartMs: ATTEMPT + 1,
+        __tamiasViewerStartBounds: { documentLoadingMs: DOC_LOADING + 1, partQuietMs: 999, attemptCapMs: '60000', deadlineMs: DEADLINE * 2 },
+      })
+    ).toEqual({});
+    expect(testStartBounds({ __tamiasViewerStartBounds: { deadlineMs: DEADLINE, attemptMs: 1_000 } }).bounds).toEqual({ deadlineMs: DEADLINE });
   });
 });
 
@@ -204,7 +252,7 @@ describe('ViewerStart (#190)', () => {
     expect(h.failures).toHaveLength(1);
   });
 
-  it('a start whose files keep arriving is reloaded after 3 minutes and says it did not start within 4', async () => {
+  it('a start whose files keep arriving is reloaded after 8 minutes and says it did not start at 10', async () => {
     vi.useFakeTimers();
     const h = harness();
     h.start.begin();
@@ -225,77 +273,91 @@ describe('ViewerStart (#190)', () => {
     clearInterval(drip);
   });
 
-  it('a viewer still downloading on a slow link is not reloaded while its files keep coming in', async () => {
+  it('a viewer still downloading on a slow link is not reloaded while its files keep coming in (6.7 minutes)', async () => {
     vi.useFakeTimers();
     const h = harness();
-    h.doc.loading = true; // the 17 MB bundle is still arriving: nothing shows until it is in
+    h.doc.loading = true; // the 17 MB bundle is still arriving
     h.start.begin();
-    await vi.advanceTimersByTimeAsync(LOADING_QUIET - 40_000);
+    await vi.advanceTimersByTimeAsync(3 * 60_000);
     expect(h.reloads).toHaveLength(0);
     expect(h.phases).toEqual(['starting']);
-    // It is in; a lazily loaded chunk is still on its way: still not counted.
+    // The bundle is in (a file arrived); a lazily loaded chunk is still on its way: still not counted.
     h.doc.resources++;
     h.doc.loading = false;
     h.doc.chunkPending = true;
-    await vi.advanceTimersByTimeAsync(ATTEMPT + 5_000);
+    await vi.advanceTimersByTimeAsync(60_000);
     expect(h.reloads).toHaveLength(0);
-    // Files keep arriving: each one restarts the bound.
+    // The chunk is in; files keep arriving: each one restarts the bound.
     h.doc.chunkPending = false;
     h.doc.resources++;
-    await vi.advanceTimersByTimeAsync(ATTEMPT - 15_000);
+    for (let i = 0; i < 4; i++) {
+      await vi.advanceTimersByTimeAsync(ATTEMPT - 5_000);
+      h.doc.resources++;
+    }
     expect(h.reloads).toHaveLength(0);
     h.doc.ready = true;
     await vi.advanceTimersByTimeAsync(500);
     expect(h.phases).toEqual(['starting', 'ready']);
-    expect(h.decisions.map((d) => d.decision)).toEqual([
-      'still downloading',
-      'files arriving',
-      'still downloading',
-      'files arriving',
-      'no report yet',
-      'ready',
-    ]);
+    expect(h.decisions.filter((d) => d.acts).map((d) => d.decision)).toEqual(['ready']);
   });
 
-  it('a download that never finishes is stalled, not still downloading: reloaded after 2 minutes, then "did not start" (#237)', async () => {
+  it('a cold start at 0.15 Mbit/s (the measured profile) is not reloaded and needs no message', async () => {
     vi.useFakeTimers();
+    // Measured: 3.9 MB of brotli viewer files; app.bundle is one 2.7 MB file, about 145 s at 0.15 Mbit/s,
+    // after about 30 s of the shell and the first small files. Then the parts loaded on demand, one
+    // every 5 to 60 s, and the viewer reports at about 250 to 330 s.
     const h = harness();
     h.doc.loading = true;
-    const load = h.loads();
     h.start.begin();
-    await vi.advanceTimersByTimeAsync(LOADING_QUIET - 2_000);
+    for (let t = 0; t < 30; t += 6) {
+      await vi.advanceTimersByTimeAsync(6_000);
+      h.doc.resources++;
+    }
+    await vi.advanceTimersByTimeAsync(150_000); // the bundle, nothing else arrives meanwhile
+    h.doc.resources++;
+    h.doc.loading = false;
+    h.doc.chunkPending = true;
+    for (const gap of [5, 20, 60, 45, 10, 60, 30]) {
+      await vi.advanceTimersByTimeAsync(gap * 1_000);
+      h.doc.resources++;
+    }
+    h.doc.chunkPending = false;
+    h.doc.ready = true;
+    await vi.advanceTimersByTimeAsync(500);
+    expect(h.reloads).toHaveLength(0);
+    expect(h.phases).toEqual(['starting', 'ready']);
+  });
+
+  it('a document whose own scripts never finish is reloaded after 5 minutes, then "did not start" at 10', async () => {
+    vi.useFakeTimers();
+    const h = harness({ onLoad: (doc) => void (doc.loading = true) });
+    h.start.begin();
+    await vi.advanceTimersByTimeAsync(DOC_LOADING - 2_000);
     expect(h.reloads).toHaveLength(0);
     await vi.advanceTimersByTimeAsync(3_000);
     expect(h.reloads).toHaveLength(1);
-    expect(h.loads()).toBe(load + 1);
-    // The reloaded document's request never answers either: the whole start's deadline ends it.
-    h.doc.loading = true;
-    await vi.advanceTimersByTimeAsync(DEADLINE - LOADING_QUIET);
+    await vi.advanceTimersByTimeAsync(DOC_LOADING + 1_000);
     expect(h.phases.at(-1)).toBe('failed');
-    expect(h.decisions.map((d) => [d.decision, d.attempt])).toEqual([
-      ['still downloading', 1],
+    expect(h.decisions.filter((d) => d.acts).map((d) => [d.decision, d.attempt])).toEqual([
       ['download stalled', 1],
       ['reloaded', 1],
-      ['no report yet', 2],
-      ['still downloading', 2],
+      // Its 5 minutes and the start's 10 end together.
       ['deadline', 2],
       ['did not start', 2],
     ]);
     expect(h.decisions.at(-1)!.elapsedMs).toBeLessThanOrEqual(DEADLINE + 1_000);
   });
 
-  it('a part loaded on demand whose request never answers, in a fresh page, is stalled too (#237)', async () => {
+  it('a part loaded on demand whose request never answers, in a fresh page, is stalled after 2 minutes (#237)', async () => {
     vi.useFakeTimers();
-    const h = harness();
-    h.doc.resources = 7;
-    h.doc.chunkPending = true; // webpack's script element stays while the request hangs
+    // webpack's script element stays while the request hangs, in every document.
+    const h = harness({ onLoad: (doc) => Object.assign(doc, { resources: 7, chunkPending: true }) });
     h.start.begin();
-    await vi.advanceTimersByTimeAsync(LOADING_QUIET + 1_000);
+    await vi.advanceTimersByTimeAsync(PART_QUIET + 1_000);
     expect(h.reloads).toHaveLength(1);
-    h.doc.chunkPending = true;
-    await vi.advanceTimersByTimeAsync(LOADING_QUIET + 1_000);
+    await vi.advanceTimersByTimeAsync(PART_QUIET + 1_000);
     expect(h.phases.at(-1)).toBe('failed');
-    expect(h.decisions.find((d) => d.decision === 'did not start')!.elapsedMs).toBeLessThanOrEqual(DEADLINE);
+    expect(h.decisions.find((d) => d.decision === 'did not start')!.elapsedMs).toBeLessThanOrEqual(2 * PART_QUIET + 1_000);
   });
 
   it('every start ends with the viewer or "did not start" within the deadline, whatever the document shows', async () => {
@@ -323,12 +385,13 @@ describe('ViewerStart (#190)', () => {
       clearInterval(shown);
       expect([name, h.phases.at(-1)]).toEqual([name, 'failed']);
       expect([name, h.reloads.length]).toEqual([name, 1]);
+      expect([name, h.phases.filter((p) => p === 'failed').length]).toEqual([name, 1]);
       h.start.stop();
       vi.useRealTimers();
     }
   });
 
-  it('the bound is the wall clock: timers of a busy page that fire late do not stretch it', async () => {
+  it('timers of a busy page that fire late still count: five times late, reloaded five times sooner', async () => {
     vi.useFakeTimers();
     // Each second of timers is five seconds of real time (a page under heavy load).
     const t0 = Date.now();
@@ -336,6 +399,39 @@ describe('ViewerStart (#190)', () => {
     h.start.begin();
     await vi.advanceTimersByTimeAsync(ATTEMPT / 5 + 1_500);
     expect(h.reloads).toHaveLength(1);
+  });
+
+  it('a computer that sleeps for an hour mid-start does not wake to "did not start"', async () => {
+    vi.useFakeTimers();
+    let jump = 0;
+    const h = harness({ now: () => Date.now() + jump });
+    h.doc.loading = true;
+    h.start.begin();
+    await vi.advanceTimersByTimeAsync(20_000);
+    jump = 60 * 60_000; // the lid closed for an hour
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(h.reloads).toHaveLength(0);
+    expect(h.phases).toEqual(['starting']);
+    expect(h.decisions.filter((d) => d.acts)).toEqual([]);
+    h.doc.ready = true;
+    await vi.advanceTimersByTimeAsync(500);
+    expect(h.phases).toEqual(['starting', 'ready']);
+  });
+
+  it('after "did not start", a document that loads late is waited for quietly: no "starting" again, no second message', async () => {
+    vi.useFakeTimers();
+    const h = harness();
+    h.start.begin();
+    await vi.advanceTimersByTimeAsync(2 * (ATTEMPT + 1_500));
+    expect(h.phases).toEqual(['starting', 'starting', 'failed']);
+    // The frame's document loads late, and the shell begins a start for it (OhifViewer on load).
+    h.start.begin();
+    await vi.advanceTimersByTimeAsync(DEADLINE);
+    expect(h.phases).toEqual(['starting', 'starting', 'failed']);
+    expect(h.reloads).toHaveLength(1);
+    h.doc.ready = true;
+    await vi.advanceTimersByTimeAsync(500);
+    expect(h.phases).toEqual(['starting', 'starting', 'failed', 'ready']);
   });
 
   it('a later start (the next study reloads the viewer) gets its own automatic reload', async () => {

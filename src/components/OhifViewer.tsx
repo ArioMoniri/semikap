@@ -9,7 +9,7 @@ import { offlineExplanation, viewerMissingOffline, viewerReloadDelayMs, watchVie
 import { VIEWER_NOT_SAVED, VIEWER_OFFLINE_NOTE_ID } from '../lib/ui/example-copy';
 import { isTauri } from '../lib/desktop/updater';
 import { SHIPPED_EXAMPLE } from '../lib/fs/shipped-example';
-import { VIEWER_START_BOUNDS, ViewerStart, type ViewerStartBounds } from '../lib/ohif/viewer-start';
+import { ViewerStart, testStartBounds } from '../lib/ohif/viewer-start';
 import { recordCrash } from '../lib/diagnostics/crash-log';
 import { watchViewerPanels } from '../lib/ohif/viewer-panels';
 
@@ -19,27 +19,12 @@ const OFFLINE_START_CHECK_MS = 6_000;
 const VIEWER_LOAD_FAILED = 'The viewer could not load. Check the connection, then reload the page.';
 
 /**
- * Browser tests (e2e/viewer-start.spec.ts) shorten the start's bounds by
- * setting `window.__tamiasViewerStartMs` (no progress) and, optionally,
- * `window.__tamiasViewerStartBounds` (the others, see ViewerStartBounds)
- * before the page loads, so they do not have to wait minutes or fake the
- * page's clock (a fake clock in the viewer's document changes how it draws).
- * Each is taken only within 1 s and its real value; nothing else reads them.
+ * Browser tests (e2e/viewer-start.spec.ts) shorten the start's bounds through
+ * window globals set before the page loads (viewer-start.ts testStartBounds),
+ * so they do not have to wait minutes or fake the page's clock (a fake clock
+ * in the viewer's document changes how it draws).
  */
-function testStartBound(): { bounds?: Partial<ViewerStartBounds>; tickMs?: number } {
-  if (typeof window === 'undefined') return {};
-  const w = window as { __tamiasViewerStartMs?: unknown; __tamiasViewerStartBounds?: unknown };
-  const bounds: Partial<ViewerStartBounds> = {};
-  const take = (key: keyof ViewerStartBounds, ms: unknown) => {
-    if (typeof ms === 'number' && ms >= 1_000 && ms <= VIEWER_START_BOUNDS[key]) bounds[key] = ms;
-  };
-  take('attemptMs', w.__tamiasViewerStartMs);
-  const more = w.__tamiasViewerStartBounds;
-  if (more && typeof more === 'object') {
-    for (const key of ['loadingQuietMs', 'attemptCapMs', 'deadlineMs'] as const) take(key, (more as Record<string, unknown>)[key]);
-  }
-  return Object.keys(bounds).length ? { bounds, tickMs: 250 } : {};
-}
+const testStartBound = () => testStartBounds(typeof window === 'undefined' ? undefined : window);
 
 interface Props {
   /** Files dropped anywhere on the viewer, or chosen from the empty state. */
@@ -146,8 +131,9 @@ export function OhifViewer({ onFilesDropped, onOpenExample, onMoreExamples, exam
         // Each change of the watchdog's decision, for the e2e output and a person's console (#237).
         onDecision: (d) => {
           const line = `[TAMIAS] viewer start: ${d.decision} (document ${d.attempt}, ${(d.elapsedMs / 1000).toFixed(1)} s, last file ${(d.quietMs / 1000).toFixed(1)} s ago)`;
-          console.info(line);
-          // The last few, kept for a browser test that timed out (e2e/fixtures/ohif.ts waitForViewer).
+          // The console gets what ends a wait (give up, reload, ready, did not start), not each file.
+          if (d.acts) console.info(line);
+          // The last few of all, kept for a browser test that timed out (e2e/fixtures/ohif.ts waitForViewer).
           const w = window as { __tamiasViewerStartLog?: string[] };
           w.__tamiasViewerStartLog = [...(w.__tamiasViewerStartLog ?? []), line].slice(-30);
         },
