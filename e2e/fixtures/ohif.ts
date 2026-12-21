@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { expect, type Frame, type Locator, type Page } from '@playwright/test';
+import { expect, type Frame, type JSHandle, type Locator, type Page } from '@playwright/test';
 import { EXAMPLE_CT } from './example-ct';
 
 /** Helpers shared by the radiology (OHIF) specs. */
@@ -13,9 +13,9 @@ export function example(name: string): DropFile {
   return { name, base64: readFileSync(`examples/${name}`).toString('base64') };
 }
 
-/** Drop files on an element through a synthetic DataTransfer. */
-export async function dropFiles(target: Locator, files: DropFile[]): Promise<void> {
-  const dataTransfer = await target.page().evaluateHandle((list: DropFile[]) => {
+/** The files as a DataTransfer in the page, ready to drop (decoded there now, not at the drop). */
+export function dataTransferOf(page: Page, files: DropFile[]): Promise<JSHandle<DataTransfer>> {
+  return page.evaluateHandle((list: DropFile[]) => {
     const dt = new DataTransfer();
     for (const f of list) {
       const bin = atob(f.base64);
@@ -25,8 +25,16 @@ export async function dropFiles(target: Locator, files: DropFile[]): Promise<voi
     }
     return dt;
   }, files);
+}
+
+export async function dropDataTransfer(target: Locator, dataTransfer: JSHandle<DataTransfer>): Promise<void> {
   await target.dispatchEvent('dragover', { dataTransfer });
   await target.dispatchEvent('drop', { dataTransfer });
+}
+
+/** Drop files on an element through a synthetic DataTransfer. */
+export async function dropFiles(target: Locator, files: DropFile[]): Promise<void> {
+  await dropDataTransfer(target, await dataTransferOf(target.page(), files));
 }
 
 export async function ohifFrame(page: Page): Promise<Frame> {
