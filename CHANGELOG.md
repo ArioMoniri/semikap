@@ -8,6 +8,42 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- Viewer: with only a tool's preview on the image, picking the brush (or eraser, scissors) makes an
+  empty segmentation of your own and paints into it, never into the preview, which is not saved or
+  exported. It stays one segmentation when you switch to MPR, and is not offered for export while it
+  is empty. Measurement and SAM prompt tools are not affected. Undoing a tool's write that re-added a
+  segment you had deleted removes that segment again (#186).
+- Opening a study no longer holds the page while the viewer's graphics catch up: the check that the image was drawn reads its small copy in a worker. Where a worker cannot read it (Safari before 16.4), the page reads it as before (#240).
+
+## [0.21.0] — App dialogs on macOS, a viewer that says when it did not start, closer SAM masks
+
+This release makes the macOS app ask before it closes a study with unsaved work, deletes a profile
+or forgets Monitoring records; those questions answered Cancel without being shown. A viewer part
+whose download stalls no longer leaves "Starting viewer…" on screen for ever. SAM's masks follow
+thin vessels more closely, voxels with no value are drawn as background, and Readers vs AI no
+longer loses a Next press after a large import. TAMIAS is a research tool, not a medical device.
+
+### Before you update
+
+- **From 0.20.0, 0.19.0, 0.18.0 or 0.17.0:** nothing to do. Your profiles, models and results stay.
+- **From 0.16.x:** follow "Before you update" in the 0.18.0 notes (export your results from 0.16.2
+  first).
+- Installs from `.deb`, `.rpm` or `.msi` do not update themselves: download the new installer.
+
+### Known limits
+
+- The macOS app's new questions are tested in the browser (Chromium), not yet in the app on a Mac.
+  If one does not appear there, please open an issue (#234).
+- On a machine with slow graphics (software rendering), opening a study can still pause the page for
+  up to about a fifth of a second while it checks the image was drawn (#240).
+- With only a tool's preview on the image, the brush paints into the preview, which is not saved or
+  exported. Add a segmentation of your own before you paint (#186).
+- Segment with SAM on one slice of the example CT angiogram now overlaps the vessel at 72 % (was 60 %).
+  The image is shrunk to SAM's size without smoothing, which loses thin edges (#249).
+
+### Fixed
+
+- The viewer draws voxels with no value (NaN) as the image's lowest value, as background, instead of white (#233).
 - In the macOS app, closing a study with unsaved work, deleting a profile and Monitoring's Forget
   records answered Cancel without asking. They now ask in a dialog of the app, as on every other
   platform; the action button says what it does (Close study, Delete profile, Forget records) (#234).
@@ -15,12 +51,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   the reads are saved and read back. A press in that moment was lost, leaving you on step 2.
 - SAM resizes the slice and the mask on pixel centres, as SAM 2.1 itself does. The image the model saw
   was shifted by part of a pixel against your prompts, so masks spilled past thin vessels (#236).
-- Viewer: with only a tool's preview on the image, picking the brush (or eraser, scissors) makes an
-  empty segmentation of your own and paints into it, never into the preview, which is not saved or
-  exported. It stays one segmentation when you switch to MPR, and is not offered for export while it
-  is empty. Measurement and SAM prompt tools are not affected. Undoing a tool's write that re-added a
-  segment you had deleted removes that segment again (#186).
-- The check that the viewer drew the image no longer makes the page wait for the graphics to finish: the browser makes the small copy it reads in the background (#240).
+- Opening a study pauses the page less while it checks that the viewer drew the image: the browser
+  makes the small copy it reads, not the page (#240).
 - A viewer part whose download stopped no longer keeps "Starting viewer…" on screen with no way
   forward: after 2 minutes with nothing arriving the viewer reloads once, then says it did not start,
   with Try again. A slow first download is not cut off, and no start waits more than about 10 minutes

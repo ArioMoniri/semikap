@@ -127,6 +127,7 @@ const { useAppStore } = await import('../src/lib/state/store');
 const session = await import('../src/lib/ohif/session');
 const { segDatasetToPart10 } = await import('../src/lib/ohif/dicom-seg');
 const { NotDrawnError, markLostStudy } = await import('../src/lib/ohif/bridge');
+const { nextTask } = await import('../src/lib/ohif/next-task');
 const { useAsk } = await import('../src/lib/ui/ask');
 
 const file = { name: 'ct.nii', bytes: new Uint8Array(8) } as never;
@@ -181,12 +182,8 @@ describe('OHIF session recovery', () => {
     let probeRan = false;
     const spacing = fake.bridge.spacingWarningOf;
     fake.bridge.spacingWarningOf = () => {
-      const ch = new MessageChannel();
-      ch.port1.onmessage = () => {
-        probeRan = true;
-        ch.port1.close();
-      };
-      ch.port2.postMessage(null);
+      // Queued on the same channel as the session's own wait for the next task, so it runs first.
+      void nextTask().then(() => (probeRan = true));
       return null;
     };
     let probeWhenSet: boolean | null = null;
