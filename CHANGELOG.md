@@ -11,6 +11,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - In the macOS app, closing a study with unsaved work, deleting a profile and Monitoring's Forget
   records answered Cancel without asking. They now ask in a dialog of the app, as on every other
   platform; the action button says what it does (Close study, Delete profile, Forget records) (#234).
+- SAM resizes the slice and the mask on pixel centres, as SAM 2.1 itself does. The image the model saw
+  was shifted by part of a pixel against your prompts, so masks spilled past thin vessels (#236).
 
 ## [0.20.0] — Restore your work, SAM with a live preview, a new logo and installer
 
