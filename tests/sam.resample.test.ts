@@ -50,7 +50,7 @@ describe('SAM resampling matches the SAM 2.1 reference (pixel centres, #236)', (
     const src = Float32Array.from([0, 1, 0, 1, 1, 1, 0, 1]);
     const { data } = preprocessSliceForSam(src, 2, 4, 4);
     const row = Array.from(data.subarray(0, 4), (v) => v * STD[0]! + MEAN[0]!);
-    expect(row.map((v) => +v.toFixed(6))).toEqual([0, 0.25, 0.75, 1]);
+    expect(row.map((v) => +v.toFixed(6) + 0)).toEqual([0, 0.25, 0.75, 1]);
   });
 
   it('resizes an RGB patch the same way', () => {

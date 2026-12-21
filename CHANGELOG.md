@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Fixed
+
+- SAM resizes the slice and the mask on pixel centres, as SAM 2.1 itself does. The image the model saw
+  was shifted by part of a pixel against your prompts, so masks spilled past thin vessels (#236).
+
 ## [0.20.0] — Restore your work, SAM with a live preview, a new logo and installer
 
 This release keeps masks you have not exported yet and offers them back after a reload or a crash,
