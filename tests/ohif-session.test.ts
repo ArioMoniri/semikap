@@ -545,7 +545,8 @@ describe('OHIF session recovery', () => {
 /**
  * #234: closing a study with segmentations asks in the app (lib/ui/ask.ts),
  * not with window.confirm (the macOS desktop app answers that with Cancel
- * without showing it). Nothing closes before the answer; Cancel changes nothing.
+ * without showing it). Nothing closes, is fetched or opens before the
+ * answer; Cancel changes nothing. The question names what is being opened.
  */
 describe('closing a study with segmentations asks in the app (#234)', () => {
   const two = [{ id: 'a' }, { id: 'b' }] as never;
@@ -556,21 +557,26 @@ describe('closing a study with segmentations asks in the app (#234)', () => {
   };
 
   beforeEach(async () => {
-    useAsk.setState({ question: null, answer: null });
+    useAsk.setState({ pending: [], question: null, answer: null });
     fake.state.opens = 0;
     fake.state.failOpen = false;
     fake.state.openError = null;
+    fake.state.idcShown = false;
+    fake.state.idcOpens = [];
+    fake.state.idcError = null;
+    preflight.calls = [];
+    preflight.error = null;
     session.closeStudy();
     await session.openLocalFiles([file]);
     useAppStore.getState().setSegmentations(two);
   });
 
-  it('asks plainly, the action button says Close study', async () => {
-    const answer = session.confirmCloseStudy('Opening another study');
+  it('asks plainly, naming what is opened; the action button says Close study', async () => {
+    const answer = session.confirmCloseStudy('Open chest_ct.nii.gz');
     const q = await asked();
     expect(q.id).toBe('close-study');
-    expect(q.title).toBe('Close the open study?');
-    expect(q.description).toBe('The open study has 2 segmentations. Opening another study closes them; export what you need first.');
+    expect(q.title).toBe('Open chest_ct.nii.gz and close the open study?');
+    expect(q.description).toBe('The open study has 2 segmentations. They are closed too; export what you need first.');
     expect(q.confirmLabel).toBe('Close study');
     useAsk.getState().answer!(true);
     await expect(answer).resolves.toBe(true);
@@ -579,14 +585,14 @@ describe('closing a study with segmentations asks in the app (#234)', () => {
 
   it('does not ask when there is nothing to lose', async () => {
     useAppStore.getState().setSegmentations([]);
-    await expect(session.confirmCloseStudy('Signing out')).resolves.toBe(true);
+    await expect(session.confirmCloseStudy('Sign out')).resolves.toBe(true);
     expect(useAsk.getState().question).toBeNull();
   });
 
   it('opening another study waits for the answer; Cancel keeps the open study and its segmentations', async () => {
     const before = useAppStore.getState().volume;
-    const opening = session.openLocalStudy([file]);
-    await asked();
+    const opening = session.openLocalStudy([{ name: 'chest_ct.nii.gz', bytes: new Uint8Array(8) } as never]);
+    expect((await asked()).title).toBe('Open chest_ct.nii.gz and close the open study?');
     // Nothing is opened, closed or reset while the question is open.
     expect(fake.state.opens).toBe(1);
     expect(useAppStore.getState().volume).toBe(before);
@@ -595,6 +601,13 @@ describe('closing a study with segmentations asks in the app (#234)', () => {
     expect(fake.state.opens).toBe(1);
     expect(useAppStore.getState().volume).toBe(before);
     expect(useAppStore.getState().segmentations).toHaveLength(2);
+  });
+
+  it('several files are named by their count', async () => {
+    const opening = session.openLocalStudy([file, { name: 'b.dcm', bytes: new Uint8Array(8) } as never]);
+    expect((await asked()).title).toBe('Open 2 files and close the open study?');
+    useAsk.getState().answer!(false);
+    await opening;
   });
 
   it('Close study opens the new study', async () => {
@@ -608,7 +621,7 @@ describe('closing a study with segmentations asks in the app (#234)', () => {
 
   it('converting the study as another modality asks too; Cancel keeps it as it is', async () => {
     const converting = session.convertLocalStudyAs('MR');
-    await asked();
+    expect((await asked()).title).toBe('Open the study as MR and close the open study?');
     useAsk.getState().answer!(false);
     await converting;
     expect(fake.state.opens).toBe(1);
@@ -618,5 +631,38 @@ describe('closing a study with segmentations asks in the app (#234)', () => {
     await again;
     expect(fake.state.opens).toBe(2);
     expect(fake.state.modalities.at(-1)).toBe('MR');
+  });
+
+  it('an IDC series waits for the answer: Cancel fetches and opens nothing, Close study opens it', async () => {
+    const opening = session.openIdcSeries('ST', 'IDC-CT', 'CT (133 images)');
+    expect((await asked()).title).toBe('Open CT (133 images) and close the open study?');
+    // Nothing is checked with the image proxy or asked of the viewer before the answer.
+    expect(preflight.calls).toEqual([]);
+    expect(fake.state.idcOpens).toEqual([]);
+    useAsk.getState().answer!(false);
+    await opening;
+    expect(preflight.calls).toEqual([]);
+    expect(fake.state.idcOpens).toEqual([]);
+    expect(useAppStore.getState().segmentations).toHaveLength(2);
+    const again = session.openIdcSeries('ST', 'IDC-CT', 'CT (133 images)');
+    await asked();
+    useAsk.getState().answer!(true);
+    await again;
+    expect(preflight.calls).toEqual([['ST', 'IDC-CT']]);
+    expect(fake.state.idcOpens).toEqual([['IDC-CT']]);
+  });
+
+  it('two opens ask in turn: each question is answered by its own dialog (#234 review)', async () => {
+    const first = session.openLocalStudy([{ name: 'first.nii.gz', bytes: new Uint8Array(8) } as never]);
+    const second = session.openIdcSeries('ST', 'IDC-CT', 'CT (133 images)');
+    expect((await asked()).title).toBe('Open first.nii.gz and close the open study?');
+    // The IDC question waits behind it; it does not take the first one over.
+    useAsk.getState().answer!(false);
+    await expect(first).resolves.toEqual({ opened: false, warnings: [] });
+    expect((await asked()).title).toBe('Open CT (133 images) and close the open study?');
+    expect(fake.state.idcOpens).toEqual([]);
+    useAsk.getState().answer!(true);
+    await second;
+    expect(fake.state.idcOpens).toEqual([['IDC-CT']]);
   });
 });

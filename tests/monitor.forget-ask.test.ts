@@ -13,7 +13,7 @@ async function asked() {
 }
 
 describe('Forget records asks in the app (#234)', () => {
-  beforeEach(() => useAsk.setState({ question: null, answer: null }));
+  beforeEach(() => useAsk.setState({ pending: [], question: null, answer: null }));
 
   it('says how many records go and that the audit log keeps a note; the action button says Forget records', async () => {
     const answer = askToForgetRecords(2);
