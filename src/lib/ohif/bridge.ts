@@ -74,6 +74,7 @@ import {
 import { geometryFromImagePlanes, sliceSpacingWarning, type ImagePlane, type Vec3, type VolumeGeometry } from './geometry';
 import { resetToolsAfterMpr } from './mpr-tools';
 import { nextTask } from './next-task';
+import { createCanvasReader, type CanvasReader } from './canvas-readback';
 import { applySegmentOrigins, lo, SegmentProvenance, type SegmentAlgorithm, type SegmentOrigin } from './seg-provenance';
 import type { SegmentLabelRef } from '../labels/dicom';
 import type { LabelList } from '../labels/lists';
@@ -747,17 +748,6 @@ const DRAW_POLL_MS = 150;
 
 type ViewportCanvas = NonNullable<ReturnType<NonNullable<NonNullable<OhifWindowLike['services']>['cornerstoneViewportService']>['getCornerstoneViewport']>>['canvas'];
 
-/** A copy of the canvas at w × h, made by the browser off the page's task; null where it cannot (#240). */
-async function smallCopy(canvas: NonNullable<ViewportCanvas>, w: number, h: number): Promise<ImageBitmap | null> {
-  const make = (globalThis as { createImageBitmap?: typeof createImageBitmap }).createImageBitmap;
-  if (!make) return null;
-  try {
-    return await make(canvas as unknown as ImageBitmapSource, { resizeWidth: w, resizeHeight: h, resizeQuality: 'low' });
-  } catch {
-    return null;
-  }
-}
-
 /** Counts the animation frames a viewer window runs (none in a background tab). */
 interface FrameBeat {
   frames(): number;
@@ -883,6 +873,8 @@ export class OhifBridge {
   drawLoadMs = 15_000;
   /** Reused for a small copy of the viewport canvas. */
   private drawSample: { canvas: OffscreenCanvas; ctx: OffscreenCanvasRenderingContext2D } | null = null;
+  /** The draw check's copy on the graphics side; null where there is no WebGL 2, undefined until first used (#240). */
+  private canvasReader: CanvasReader | null | undefined = undefined;
 
   constructor(
     private readonly getWindow: () => OhifWindowLike | null,
@@ -1485,11 +1477,10 @@ export class OhifBridge {
    * where the browser can make one (reading a 4K canvas every poll would
    * copy tens of megabytes), else the canvas itself.
    *
-   * Where the browser has createImageBitmap, the small copy is made by it,
-   * off the page's task: reading the viewer's canvas back at once made the
-   * page wait for the graphics process to finish the viewer's frame, a
-   * long task on a busy machine (#240). Its pixels are read in the task
-   * after.
+   * Where the browser has WebGL 2, the small copy is made on the graphics
+   * side and fetched once it is done (lib/ohif/canvas-readback.ts): reading
+   * the viewer's canvas back on the page, even through createImageBitmap,
+   * made the page's task wait for the viewer's frame, 215 ms on CI (#240).
    */
   private async canvasPixels(canvas: NonNullable<ViewportCanvas>): Promise<ArrayLike<number> | null> {
     const Offscreen = (globalThis as { OffscreenCanvas?: typeof OffscreenCanvas }).OffscreenCanvas;
@@ -1497,6 +1488,14 @@ export class OhifBridge {
       const scale = Math.min(1, 128 / Math.max(canvas.width, canvas.height));
       const w = Math.max(1, Math.round(canvas.width * scale));
       const h = Math.max(1, Math.round(canvas.height * scale));
+      if (this.canvasReader === undefined) {
+        this.canvasReader = createCanvasReader(
+          (cw, ch) => new Offscreen(cw, ch) as unknown as { getContext(kind: 'webgl2'): unknown },
+          () => new Promise((r) => setTimeout(r, 4))
+        );
+      }
+      const copy = await this.canvasReader?.read(canvas as unknown as TexImageSource, w, h);
+      if (copy) return copy;
       try {
         let sample = this.drawSample;
         if (!sample || sample.canvas.width !== w || sample.canvas.height !== h) {
@@ -1506,12 +1505,8 @@ export class OhifBridge {
           this.drawSample = sample;
         }
         if (sample) {
-          const bitmap = await smallCopy(canvas, w, h);
           sample.ctx.clearRect?.(0, 0, w, h);
-          if (bitmap) {
-            sample.ctx.drawImage(bitmap, 0, 0, w, h);
-            bitmap.close();
-          } else sample.ctx.drawImage(canvas as unknown as CanvasImageSource, 0, 0, w, h);
+          sample.ctx.drawImage(canvas as unknown as CanvasImageSource, 0, 0, w, h);
           return sample.ctx.getImageData(0, 0, w, h).data;
         }
       } catch {
