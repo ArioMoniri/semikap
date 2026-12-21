@@ -17,8 +17,8 @@
  *    fresh page "Starting viewer…" stayed on for minutes).
  * However many files come in, one document is given {@link ATTEMPT_CAP_MS},
  * and the whole start, the automatic reload included, {@link START_DEADLINE_MS}:
- * by then (about 10 minutes, at worst one look later) the viewer is ready or
- * says it did not start.
+ * counted from the start's first document: by then (10 minutes, at worst a
+ * look or two later) the viewer is ready or says it did not start.
  *
  * Time is counted per look, each look as the time since the last one but at
  * most {@link MAX_STEP_TICKS} looks' worth: the timers of a busy page run late
@@ -241,8 +241,14 @@ export class ViewerStart {
   private failedShown = false;
   private token = 0;
   private abortCurrent: () => void = () => undefined;
-  /** The current start's time; kept across its automatic reload. */
+  /**
+   * The current start's time, from its first document (the shell mounting the
+   * viewer, Try again, or a restart once the viewer was ready) to ready: kept
+   * across the automatic reload and across each document's load event, which
+   * begins again too (OhifViewer).
+   */
   private span: StartSpan = { elapsedMs: 0 };
+  private spanOpen = false;
   private readonly bounds: ViewerStartBounds;
   private readonly now: () => number;
   private readonly tickMs: number;
@@ -271,8 +277,9 @@ export class ViewerStart {
       signal.aborted = true;
       end();
     };
-    // A new start, unless this is the document of its automatic reload (or of a start that failed).
-    if (!this.autoReloaded && !this.failedShown) this.span = { elapsedMs: 0 };
+    // A new start, unless one is under way (its automatic reload, a document's load event, a start that failed).
+    if (!this.spanOpen) this.span = { elapsedMs: 0 };
+    this.spanOpen = true;
     const attempt = this.autoReloaded ? 2 : 1;
     const clock = newAttemptClock(this.span, this.now(), this.d.progress().resources);
     let said = '';
@@ -321,6 +328,7 @@ export class ViewerStart {
         // The next start (a restart for another study) gets its own automatic reload.
         this.autoReloaded = false;
         this.failedShown = false;
+        this.spanOpen = false;
         this.d.onPhase('ready');
       },
       async (e: unknown) => {
@@ -354,6 +362,7 @@ export class ViewerStart {
   retry(): ViewerStartAttempt {
     this.autoReloaded = false;
     this.failedShown = false;
+    this.spanOpen = false;
     this.d.reload();
     return this.begin();
   }

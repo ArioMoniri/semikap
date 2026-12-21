@@ -418,6 +418,22 @@ describe('ViewerStart (#190)', () => {
     expect(h.phases).toEqual(['starting', 'ready']);
   });
 
+  it('the deadline counts from the start\'s first document: a load event that begins again does not restart it', async () => {
+    vi.useFakeTimers();
+    const h = harness();
+    h.start.begin();
+    const drip = setInterval(() => h.doc.resources++, 1_000);
+    // The document's load event begins again (OhifViewer), now and then: the start's time goes on.
+    for (let i = 0; i < 4; i++) {
+      await vi.advanceTimersByTimeAsync(ATTEMPT_CAP - 60_000);
+      h.start.begin();
+    }
+    clearInterval(drip);
+    expect(h.phases.at(-1)).toBe('failed');
+    expect(h.decisions.find((d) => d.decision === 'did not start')!.elapsedMs).toBeLessThanOrEqual(DEADLINE + 1_000);
+    h.start.stop();
+  });
+
   it('after "did not start", a document that loads late is waited for quietly: no "starting" again, no second message', async () => {
     vi.useFakeTimers();
     const h = harness();
