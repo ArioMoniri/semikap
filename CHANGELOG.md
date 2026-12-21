@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Fixed
+
+- Opening a study no longer holds the page while the viewer's graphics catch up: the check that the image was drawn reads its small copy in a worker. Where a worker cannot read it (Safari before 16.4), the page reads it as before (#240).
+
 ## [0.21.0] — App dialogs on macOS, a viewer that says when it did not start, closer SAM masks
 
 This release makes the macOS app ask before it closes a study with unsaved work, deletes a profile
@@ -34,7 +38,6 @@ longer loses a Next press after a large import. TAMIAS is a research tool, not a
 
 ### Fixed
 
-- The check that the viewer drew a study it opens reads the image only once the viewer has not drawn for two frames, and one message channel serves the open's waits instead of a new one each time (#240).
 - The viewer draws voxels with no value (NaN) as the image's lowest value, as background, instead of white (#233).
 - In the macOS app, closing a study with unsaved work, deleting a profile and Monitoring's Forget
   records answered Cancel without asking. They now ask in a dialog of the app, as on every other

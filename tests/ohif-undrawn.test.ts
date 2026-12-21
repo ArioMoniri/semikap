@@ -60,8 +60,6 @@ describe('looksUndrawn', () => {
 });
 
 interface Viewer {
-  /** The viewport says it drew (cornerstone's IMAGE_RENDERED on its element) on this animation frame. */
-  renders?: () => boolean;
   /** The viewport draws its image. */
   draws?: () => boolean;
   /** The viewer document produces animation frames. */
@@ -80,10 +78,8 @@ afterEach(() => {
 });
 
 /** The smallest OHIF window an IDC open needs, with a viewport whose canvas the test controls. */
-function viewer({ renders, draws = () => true, frames = () => true, visible = () => true, viewport = () => true, loaded = () => true }: Viewer) {
-  const state = { restarts: 0, pushed: 0, fullReads: 0, frame: 0, renderedOn: [] as number[], readOn: [] as number[] };
-  // With `renders`, the viewport has an element that says when it drew.
-  const element = renders ? new EventTarget() : undefined;
+function viewer({ draws = () => true, frames = () => true, visible = () => true, viewport = () => true, loaded = () => true }: Viewer) {
+  const state = { restarts: 0, pushed: 0, fullReads: 0 };
   const ds = { displaySetInstanceUID: 'DS1', StudyInstanceUID: 'ST', SeriesInstanceUID: 'SE', Modality: 'CT', imageIds: ['img:0'] };
   const pubsub = { subscribe: () => ({ unsubscribe: () => undefined }) };
   // Animation frames run while `frames()` says so, as in a visible tab.
@@ -91,11 +87,6 @@ function viewer({ renders, draws = () => true, frames = () => true, visible = ()
   timers.push(
     setInterval(() => {
       if (!frames() || !visible()) return;
-      state.frame++;
-      if (renders?.()) {
-        state.renderedOn.push(state.frame);
-        element!.dispatchEvent(new Event('CORNERSTONE_IMAGE_RENDERED'));
-      }
       const run = queued;
       queued = [];
       for (const cb of run) cb();
@@ -127,7 +118,6 @@ function viewer({ renders, draws = () => true, frames = () => true, visible = ()
         getCornerstoneViewport: () =>
           viewport()
             ? {
-                ...(element ? { element } : {}),
                 getCurrentImageId: () => 'img:0',
                 csImage: { imageId: loaded() ? 'img:0' : 'img:loading', rows: 64, columns: 64, getPixelData: () => ramp, preScale: { scaled: true } },
                 getProperties: () => ({ voiRange: { lower: 0, upper: 255 } }),
@@ -137,7 +127,6 @@ function viewer({ renders, draws = () => true, frames = () => true, visible = ()
                   getContext: () => ({
                     getImageData: () => {
                       state.fullReads++;
-                      state.readOn.push(state.frame);
                       return { data: canvasOf(draws() ? 120 : 0) };
                     },
                   }),
@@ -317,35 +306,74 @@ describe('OhifBridge: an opened study that is not drawn', () => {
     expect(closed).toBe(made.length);
   });
 
-  it('reads the canvas only once the viewer has not drawn for two of its frames (#240)', async () => {
-    // The viewer draws on each frame for ~300 ms (images arriving), then stops.
-    const until = Date.now() + 300;
-    const { bridge, state } = viewer({ renders: () => Date.now() < until });
+  it('has a worker read the pixels of the copy, so the page never reads them itself (#240)', async () => {
+    const { pageReads, posted, bridge, state } = withPixelWorker({ grey: 120 });
     await bridge.openIdcStudy('ST', ['SE'], { jumpToMiddle: false });
-    expect(state.renderedOn.length).toBeGreaterThan(5);
-    expect(state.readOn.length).toBeGreaterThan(0);
-    // No read while it was drawing: each read came two or more frames after the last draw before it.
-    for (const at of state.readOn) {
-      const lastDraw = Math.max(0, ...state.renderedOn.filter((f) => f <= at));
-      expect(at - lastDraw).toBeGreaterThanOrEqual(2);
-    }
-    expect(state.restarts).toBe(0);
+    expect(state).toMatchObject({ restarts: 0, fullReads: 0 });
+    expect(posted()).toBeGreaterThan(0);
+    expect(pageReads()).toBe(0);
   });
 
-  it('reads it anyway when the viewer never stops drawing, and still finds a black canvas (#112, #240)', async () => {
-    const { bridge, state } = viewer({ renders: () => true, draws: () => false });
-    bridge.drawLoadMs = 200;
+  it('still finds a canvas that stays black when the worker reads it (#112, #240)', async () => {
+    const { pageReads, posted, bridge, state } = withPixelWorker({ grey: 0, draws: () => false });
     await expect(bridge.openIdcStudy('ST', ['SE'], { jumpToMiddle: false })).rejects.toThrow(NOT_DRAWN);
-    expect(state.fullReads).toBeGreaterThan(0);
     expect(state.restarts).toBe(1);
+    expect(posted()).toBeGreaterThan(0);
+    expect(pageReads()).toBe(0);
   });
 
-  it('puts each step of its canvas read on the performance timeline, by step name only (#240)', async () => {
-    performance.clearMeasures();
-    const { bridge } = viewer({});
+  it('reads the copy on the page when the worker cannot (no OffscreenCanvas in it, as in Safari before 16.4)', async () => {
+    const { pageReads, posted, bridge, state } = withPixelWorker({ grey: 120, workerCanvas: false });
     await bridge.openIdcStudy('ST', ['SE'], { jumpToMiddle: false });
-    const steps = performance.getEntriesByType('measure').filter((e) => e.name.startsWith('tamias:draw-check:'));
-    expect(steps.map((e) => e.name)).toContain('tamias:draw-check:read-canvas');
-    for (const e of steps) expect(e.name).toMatch(/^tamias:draw-check:[a-z-]+$/);
+    expect(state.restarts).toBe(0);
+    expect(posted()).toBe(1);
+    expect(pageReads()).toBeGreaterThan(0);
   });
 });
+
+/**
+ * A viewer (above) with createImageBitmap and OffscreenCanvas on the page, and
+ * a pixel worker in this thread that reads the copy as `grey`.
+ */
+function withPixelWorker(opts: { grey: number; workerCanvas?: boolean; draws?: () => boolean }) {
+  let pageReads = 0;
+  let posted = 0;
+  vi.stubGlobal(
+    'OffscreenCanvas',
+    class {
+      constructor(
+        public width: number,
+        public height: number
+      ) {}
+      getContext() {
+        const { width, height } = this;
+        return {
+          clearRect: () => undefined,
+          drawImage: () => undefined,
+          getImageData: () => {
+            pageReads++;
+            return { data: canvasOf(opts.grey, width, height) };
+          },
+        };
+      }
+    }
+  );
+  vi.stubGlobal('createImageBitmap', async (_s: unknown, o?: ImageBitmapOptions) => ({ width: o?.resizeWidth, height: o?.resizeHeight, close: () => undefined }));
+  vi.stubGlobal('Worker', class {});
+  const v = viewer(opts.draws ? { draws: opts.draws } : {});
+  const listeners: ((e: { data: unknown }) => void)[] = [];
+  v.bridge.makePixelWorker = () =>
+    ({
+      addEventListener: (type: string, l: (e: { data: unknown }) => void) => void (type === 'message' && listeners.push(l)),
+      terminate: () => undefined,
+      postMessage: (m: { id: number; width: number; height: number }) => {
+        posted++;
+        const data =
+          opts.workerCanvas === false
+            ? { id: m.id, error: 'unsupported' }
+            : { id: m.id, rgba: canvasOf(opts.grey, m.width, m.height).buffer };
+        setTimeout(() => listeners.forEach((l) => l({ data })), 1);
+      },
+    }) as unknown as Worker;
+  return { ...v, pageReads: () => pageReads, posted: () => posted };
+}

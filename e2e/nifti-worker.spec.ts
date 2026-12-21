@@ -214,11 +214,6 @@ test('CT_AVM opens without long tasks on the page, the same way round, with the 
     marks: window.__openMarks ?? {},
     handlers: window.__workerHandlers ?? [],
     progress: window.__progress ?? [],
-    // The app's draw check times its steps (src/lib/ohif/bridge.ts, canvasPixels): which one a long task was in (#240).
-    drawCheck: performance
-      .getEntriesByType('measure')
-      .filter((e) => e.name.startsWith('tamias:draw-check:'))
-      .map((e) => ({ step: e.name.slice('tamias:draw-check:'.length), start: e.startTime, duration: e.duration })),
   }));
   const progress = seen.progress;
   const tasks = seen.tasks.filter((t) => t.start >= t0 && t.start <= tStudy);
@@ -231,7 +226,6 @@ test('CT_AVM opens without long tasks on the page, the same way round, with the 
     marks: Object.fromEntries(Object.entries(seen.marks).map(([k, v]) => [k, at(v)])),
     longTasks: tasks.map((t) => ({ start: at(t.start), duration: round(t.duration), name: t.name, attribution: t.attribution })),
     workerHandlers: seen.handlers.filter((h) => h.start >= t0).map((h) => ({ type: h.type, start: at(h.start), duration: round(h.duration) })),
-    drawCheckSteps: seen.drawCheck.filter((m) => m.start >= t0 && m.start <= tStudy).map((m) => ({ step: m.step, start: at(m.start), duration: round(m.duration) })),
   };
   const measure = {
     throttle,

@@ -74,6 +74,7 @@ import {
 import { geometryFromImagePlanes, sliceSpacingWarning, type ImagePlane, type Vec3, type VolumeGeometry } from './geometry';
 import { resetToolsAfterMpr } from './mpr-tools';
 import { nextTask } from './next-task';
+import { createPixelReader, type PixelReader } from './canvas-read';
 import { applySegmentOrigins, lo, SegmentProvenance, type SegmentAlgorithm, type SegmentOrigin } from './seg-provenance';
 import type { SegmentLabelRef } from '../labels/dicom';
 import type { LabelList } from '../labels/lists';
@@ -619,8 +620,6 @@ const STROKE_REFUSED = 'A brush stroke in the viewer has not ended; nothing was 
 /** The name every scratch layer has in OHIF's own panel, whatever the tool asked for. */
 const SCRATCH_NAME = 'Preview (not saved)';
 
-/** Animation frames of the viewer with no draw before its canvas is read (#240). */
-const QUIET_FRAMES = 2;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** A segment a plane write added: enough to take it out on undo and put it back on redo. */
@@ -754,36 +753,9 @@ async function smallCopy(canvas: NonNullable<ViewportCanvas>, w: number, h: numb
   const make = (globalThis as { createImageBitmap?: typeof createImageBitmap }).createImageBitmap;
   if (!make) return null;
   try {
-    // The call itself and the wait for its promise are timed apart: on CI the time is inside the call (#240).
-    const asked = timed('copy-call', () => make(canvas as unknown as ImageBitmapSource, { resizeWidth: w, resizeHeight: h, resizeQuality: 'low' }));
-    const start = performance.now();
-    const bitmap = await asked;
-    measureStep('copy-wait', start);
-    return bitmap;
+    return await make(canvas as unknown as ImageBitmapSource, { resizeWidth: w, resizeHeight: h, resizeQuality: 'low' });
   } catch {
     return null;
-  }
-}
-
-/**
- * The draw check's steps on the page's performance timeline, as
- * `tamias:draw-check:<step>` measures (the e2e test reads them, #240). Step
- * names only: nothing about the study.
- */
-function measureStep(step: string, start: number): void {
-  try {
-    performance.measure(`tamias:draw-check:${step}`, { start, end: performance.now() });
-  } catch {
-    /* no user timing here */
-  }
-}
-
-function timed<T>(step: string, run: () => T): T {
-  const start = performance.now();
-  try {
-    return run();
-  } finally {
-    measureStep(step, start);
   }
 }
 
@@ -912,6 +884,17 @@ export class OhifBridge {
   drawLoadMs = 15_000;
   /** Reused for a small copy of the viewport canvas. */
   private drawSample: { canvas: OffscreenCanvas; ctx: OffscreenCanvasRenderingContext2D } | null = null;
+  /** The worker that reads the draw check's pixels, made on first use (#240). */
+  private pixels: PixelReader | null = null;
+  /** The worker cannot read them here (none, or no OffscreenCanvas in it): the page does. */
+  private pixelsOnPage = false;
+  /** Makes the pixel worker; tests replace it. */
+  makePixelWorker: () => Worker | null = () =>
+    new Worker(new URL('../../workers/canvas-read.worker.ts', import.meta.url), { type: 'module', name: 'canvas-read' });
+
+  private pixelReader(): PixelReader {
+    return (this.pixels ??= createPixelReader(() => this.makePixelWorker()));
+  }
 
   constructor(
     private readonly getWindow: () => OhifWindowLike | null,
@@ -1463,11 +1446,9 @@ export class OhifBridge {
    * What the active viewport shows: `drawn`; `blank` (its image is loaded
    * but nothing is drawn); `missing` (no viewport: OHIF is building it, or
    * it is gone); `loading` (the image of its slice is not loaded yet);
-   * `unknown` (a viewer that cannot tell, or a colour image); `rendering`
-   * (the canvas would be read now, but `readNow` says the viewer drew it
-   * too recently: reading it then makes the page wait for that frame, #240).
+   * `unknown` (a viewer that cannot tell, or a colour image).
    */
-  private async drawState(readNow: () => boolean = () => true): Promise<'drawn' | 'blank' | 'missing' | 'loading' | 'unknown' | 'rendering'> {
+  private async drawState(): Promise<'drawn' | 'blank' | 'missing' | 'loading' | 'unknown'> {
     let s: OhifWindowLike['services'];
     try {
       s = this.getWindow()?.services;
@@ -1490,7 +1471,6 @@ export class OhifBridge {
     if (csImage.color || csImage.rgba) return 'unknown';
     const props = vp.getProperties();
     if (!props?.voiRange || !canvas.width || !canvas.height) return 'loading';
-    if (!readNow()) return 'rendering';
     try {
       const rgba = await this.canvasPixels(canvas);
       if (!rgba) return 'unknown';
@@ -1517,11 +1497,12 @@ export class OhifBridge {
    * where the browser can make one (reading a 4K canvas every poll would
    * copy tens of megabytes), else the canvas itself.
    *
-   * Where the browser has createImageBitmap, the small copy is made by it,
-   * off the page's task: reading the viewer's canvas back at once made the
-   * page wait for the graphics process to finish the viewer's frame, a
-   * long task on a busy machine (#240). Its pixels are read in the task
-   * after.
+   * The small copy is an ImageBitmap the browser makes (createImageBitmap
+   * with a size); its pixels are read in a worker (lib/ohif/canvas-read.ts):
+   * reading them on the page made the page's task wait ~100 ms for the
+   * graphics process on CI (#240). No answer from the worker in time: null
+   * (`unknown`, not judged this time). No worker, or one that cannot read:
+   * the page reads the copy itself, as before.
    */
   private async canvasPixels(canvas: NonNullable<ViewportCanvas>): Promise<ArrayLike<number> | null> {
     const Offscreen = (globalThis as { OffscreenCanvas?: typeof OffscreenCanvas }).OffscreenCanvas;
@@ -1529,6 +1510,14 @@ export class OhifBridge {
       const scale = Math.min(1, 128 / Math.max(canvas.width, canvas.height));
       const w = Math.max(1, Math.round(canvas.width * scale));
       const h = Math.max(1, Math.round(canvas.height * scale));
+      if (typeof Worker !== 'undefined' && !this.pixelsOnPage) {
+        const bitmap = await smallCopy(canvas, w, h);
+        if (bitmap) {
+          const read = await this.pixelReader().read(bitmap, w, h);
+          if (read !== 'unsupported') return read;
+          this.pixelsOnPage = true;
+        }
+      }
       try {
         let sample = this.drawSample;
         if (!sample || sample.canvas.width !== w || sample.canvas.height !== h) {
@@ -1539,19 +1528,18 @@ export class OhifBridge {
         }
         if (sample) {
           const bitmap = await smallCopy(canvas, w, h);
-          const ctx = sample.ctx;
-          ctx.clearRect?.(0, 0, w, h);
+          sample.ctx.clearRect?.(0, 0, w, h);
           if (bitmap) {
-            timed('draw-copy', () => ctx.drawImage(bitmap, 0, 0, w, h));
+            sample.ctx.drawImage(bitmap, 0, 0, w, h);
             bitmap.close();
-          } else timed('draw-canvas', () => ctx.drawImage(canvas as unknown as CanvasImageSource, 0, 0, w, h));
-          return timed('read-copy', () => ctx.getImageData(0, 0, w, h).data);
+          } else sample.ctx.drawImage(canvas as unknown as CanvasImageSource, 0, 0, w, h);
+          return sample.ctx.getImageData(0, 0, w, h).data;
         }
       } catch {
         // Fall back to reading the canvas itself.
       }
     }
-    return timed('read-canvas', () => canvas.getContext('2d')?.getImageData(0, 0, canvas.width, canvas.height).data ?? null);
+    return canvas.getContext('2d')?.getImageData(0, 0, canvas.width, canvas.height).data ?? null;
   }
 
   /**
@@ -1584,37 +1572,6 @@ export class OhifBridge {
     let liveMs = 0;
     let blankMs = 0;
     let missingMs = 0;
-    let renderingMs = 0;
-    // The canvas is read only once the viewer has not drawn into it for
-    // QUIET_FRAMES of its animation frames: a read while its frame is still
-    // being drawn makes the page wait for it, 215 ms on CI's software
-    // graphics (#240). The viewer says each draw (cornerstone's
-    // IMAGE_RENDERED on the viewport element); before the first one it
-    // hears, a watch counts as a draw. A viewer that keeps drawing is read
-    // anyway after drawLoadMs.
-    let watched: EventTarget | null = null;
-    let drawnAt = 0;
-    // The frame being drawn now: the draw may come before or after this watch's own frame count moves.
-    const onRendered = () => void (drawnAt = (beat?.frames() ?? 0) + 1);
-    const renderedEvent = () => this.getWindow()?.cornerstone?.Enums?.Events?.IMAGE_RENDERED ?? 'CORNERSTONE_IMAGE_RENDERED';
-    const watch = () => {
-      let el: EventTarget | null = null;
-      try {
-        el = (this.activeViewport()?.element as EventTarget | undefined) ?? null;
-      } catch {
-        el = null;
-      }
-      if (el === watched) return;
-      watched?.removeEventListener?.(renderedEvent(), onRendered);
-      watched = el;
-      if (typeof el?.addEventListener !== 'function') {
-        watched = null;
-        return;
-      }
-      el.addEventListener(renderedEvent(), onRendered);
-      onRendered();
-    };
-    const quiet = () => !watched || !beat || beat.frames() - drawnAt >= QUIET_FRAMES || renderingMs >= this.drawLoadMs;
     try {
       for (;;) {
         this.checkCurrent(seq);
@@ -1629,8 +1586,7 @@ export class OhifBridge {
           beat = frameBeat(current);
           seen = beat?.frames() ?? 0;
         }
-        watch();
-        const state = await this.drawState(quiet);
+        const state = await this.drawState();
         if (state === 'drawn' || state === 'unknown') return true;
         // Without requestAnimationFrame (a viewer that cannot tell), every poll counts.
         const frames = beat ? beat.frames() : seen + 1;
@@ -1643,17 +1599,13 @@ export class OhifBridge {
           liveMs += step;
           blankMs = state === 'blank' ? blankMs + step : 0;
           missingMs = state === 'missing' ? missingMs + step : 0;
-          // All the time it kept drawing, not only the latest stretch: once that is drawLoadMs, every poll reads.
-          if (state === 'rendering') renderingMs += step;
           if (blankMs >= this.undrawnMs || missingMs >= this.drawLoadMs) return false;
           if (state === 'loading' && liveMs > this.drawLoadMs) return true;
         }
-        // While the viewer is drawing, look again on its next frames, not a whole poll later.
-        await sleep(state === 'rendering' ? 16 : DRAW_POLL_MS);
+        await sleep(DRAW_POLL_MS);
       }
     } finally {
       beat?.stop();
-      (watched as EventTarget | null)?.removeEventListener?.(renderedEvent(), onRendered);
     }
   }
 
