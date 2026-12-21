@@ -173,3 +173,90 @@ export async function recordLayout(page: Page, note: string): Promise<{ dump(): 
         .catch(() => undefined),
   };
 }
+
+/** Page ms since {@link noteOnScreen}'s `start()`; null: not yet. */
+export interface NoteTimes {
+  /** The panel the shell closed is on screen again. */
+  back: number | null;
+  /** The note is off the screen. */
+  gone: number | null;
+  /** The note is on the screen again after it went. */
+  again: number | null;
+}
+
+/**
+ * Where the shell's note is on screen, read in the page in one go (#222).
+ *
+ * `width()` is the widest element `getByText(note, { exact: true })` would
+ * match (0: none). Listing the matches and then measuring each one is two
+ * steps: a note dismissed in between leaves a measure that waits for an
+ * element that is gone, until the test's own timeout.
+ *
+ * `start()` begins a clock in the page; `times()` then says, in page ms
+ * since `start()`, when the panel matched by `panel` was first on screen
+ * again (`back`), when the note was first off it (`gone`) and when it was
+ * first on it again after that (`again`), or null. They are read where the
+ * reader sees them, as the page draws or changes: on a busy machine (CI)
+ * the test's own calls to the page come late, but these times do not.
+ * `stop()` ends the clock.
+ */
+export async function noteOnScreen(
+  page: Page,
+  note: string,
+  panel: string
+): Promise<{ width(): Promise<number>; start(): Promise<void>; times(): Promise<NoteTimes>; stop(): Promise<void> }> {
+  await page.evaluate(
+    ({ said, panel }) => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const w = window as any;
+      const norm = (t: string | null) => (t ?? '').replace(/\s+/g, ' ').trim();
+      const widest = () => {
+        let max = 0;
+        for (const el of Array.from(document.querySelectorAll('body *'))) {
+          if (norm(el.textContent) !== said || Array.from(el.children).some((c) => norm(c.textContent) === said)) continue;
+          max = Math.max(max, el.getBoundingClientRect().width);
+        }
+        return max;
+      };
+      const panelShown = () => Array.from(document.querySelectorAll(panel)).some((el) => el.getBoundingClientRect().width > 2);
+      const clock = { t0: 0, back: null as number | null, gone: null as number | null, again: null as number | null, on: false };
+      const look = () => {
+        if (!clock.on) return;
+        const now = performance.now() - clock.t0;
+        if (clock.back === null && panelShown()) clock.back = now;
+        const shown = widest() >= 2;
+        if (clock.gone === null && !shown) clock.gone = now;
+        else if (clock.gone !== null && clock.again === null && shown) clock.again = now;
+      };
+      const frame = () => {
+        look();
+        if (clock.on) requestAnimationFrame(frame);
+      };
+      const observer = new MutationObserver(look);
+      w.__noteOnScreen = {
+        width: widest,
+        start: () => {
+          Object.assign(clock, { t0: performance.now(), back: null, gone: null, again: null, on: true });
+          observer.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true });
+          requestAnimationFrame(frame);
+        },
+        times: () => ({ back: clock.back, gone: clock.gone, again: clock.again }),
+        stop: () => {
+          clock.on = false;
+          observer.disconnect();
+        },
+      };
+    },
+    { said: note, panel }
+  );
+  return {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    width: () => page.evaluate(() => (window as any).__noteOnScreen.width() as number),
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    start: () => page.evaluate(() => (window as any).__noteOnScreen.start()),
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    times: () => page.evaluate(() => (window as any).__noteOnScreen.times() as NoteTimes),
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    stop: () => page.evaluate(() => (window as any).__noteOnScreen.stop()).catch(() => undefined),
+  };
+}
