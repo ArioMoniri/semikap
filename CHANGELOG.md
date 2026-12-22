@@ -28,6 +28,8 @@ tool, not a medical device.
   for the new background read when a study opens (#240).
 - Segment with SAM on one slice of the example CT angiogram overlaps the vessel at 72 %. The image is
   shrunk to SAM's size without smoothing, which loses thin edges (#249).
+- After "Save everything for a demo" says it is ready, the viewer can, rarely, fail to load one of
+  its files offline and stay on "Starting viewer…". Reload once while online and save again (#255).
 
 ### Fixed
 
