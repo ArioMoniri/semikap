@@ -6,6 +6,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.21.1] — The brush paints into your own segmentation; no pause when a study opens
+
+A small release with two fixes from the 0.21.0 Known limits. With only a tool's preview on the
+image, the brush now paints into a segmentation of your own, which you can save and export. Opening
+a study no longer pauses the page while the viewer checks it drew the image. TAMIAS is a research
+tool, not a medical device.
+
+### Before you update
+
+- **From 0.21.0, 0.20.0, 0.19.0, 0.18.0 or 0.17.0:** nothing to do. Your profiles, models and
+  results stay.
+- **From 0.16.x:** follow "Before you update" in the 0.18.0 notes (export your results from 0.16.2
+  first).
+- Installs from `.deb`, `.rpm` or `.msi` do not update themselves: download the new installer.
+
+### Known limits
+
+- The macOS app's questions (close a study with unsaved work, delete a profile, forget Monitoring
+  records) are tested in the browser (Chromium), not yet in the app on a Mac (#234). The same goes
+  for the new background read when a study opens (#240).
+- Segment with SAM on one slice of the example CT angiogram overlaps the vessel at 72 %. The image is
+  shrunk to SAM's size without smoothing, which loses thin edges (#249).
+
 ### Fixed
 
 - Viewer: with only a tool's preview on the image, picking the brush (or eraser, scissors) makes an
@@ -13,7 +36,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   exported. It stays one segmentation when you switch to MPR, and is not offered for export while it
   is empty. Measurement and SAM prompt tools are not affected. Undoing a tool's write that re-added a
   segment you had deleted removes that segment again (#186).
-- Opening a study no longer holds the page while the viewer's graphics catch up: the check that the image was drawn reads its small copy in a worker. Where a worker cannot read it (Safari before 16.4), the page reads it as before (#240).
+- Opening a study no longer pauses the page while the viewer's graphics catch up: the check that the
+  image was drawn now reads its small copy in a background worker. Where a worker cannot read it
+  (Safari before 16.4), the page reads it as before (#240).
 
 ## [0.21.0] — App dialogs on macOS, a viewer that says when it did not start, closer SAM masks
 
