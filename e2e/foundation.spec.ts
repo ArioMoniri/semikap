@@ -67,8 +67,10 @@ test('toy encoders: load from local files, compare by kNN, probe and CKA', async
   await page.getByTestId('foundation-bench-run').click();
   const results = page.getByTestId('foundation-bench-encoder-results');
   await expect(results).toContainText('24 images, 3 classes (bone, colon, lung)');
-  // Leave-one-out kNN accuracy of encoder A matches the NumPy reference (22 of 24).
-  await expect(results.getByTestId('foundation-bench-knn').first()).toHaveText('0.917');
+  // Leave-one-out kNN accuracy of each encoder matches the NumPy reference (k 5, cosine, τ 0.07, run with
+  // onnxruntime on the same 24 patches): encoder A 24 of 24, its int8 copy 24 of 24, encoder B 22 of 24.
+  await expect(results.getByTestId('foundation-bench-knn').first()).toHaveText('1.000');
+  await expect(results.getByTestId('foundation-bench-knn')).toHaveText(['1.000', '1.000', '0.917']);
   await expect(results.getByTestId('foundation-bench-probe')).toHaveCount(3);
   await expect(results.getByTestId('foundation-bench-pooling').first()).toHaveText('none');
   const pairs = page.getByTestId('foundation-bench-pairs');

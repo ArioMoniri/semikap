@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Changed
+
+- Examples and tests use real images (#143). Library's example dataset is now "Example: chest CT", the
+  real chest CT that ships with the app, instead of the drawn CT. The Foundation toy demo's 24 images
+  and 4-frame clip are now crops of the shipped chest CT and colon H&E slide (labels lung, bone,
+  colon), listed in `examples/foundation/SOURCES.json`; the encoders are still made up and the app
+  says so. The Readers vs AI end-to-end tests cut their reader masks from the real chest CT.
+
 ## [0.21.1] — The brush paints into your own segmentation; no pause when a study opens
 
 A small release with two fixes from the 0.21.0 Known limits. With only a tool's preview on the

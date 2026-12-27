@@ -183,8 +183,9 @@ test.describe('with no third-party hosts', () => {
     await expect(results).toContainText('Toy encoder B (toy demo)');
     // The labels are the toy demo's own, not a file the user chose.
     await expect(bench).toContainText('Using the toy demo labels (lung, bone, colon tissue).');
-    // Leave-one-out kNN accuracy of encoder A, as in e2e/foundation.spec.ts.
-    await expect(results.getByTestId('foundation-bench-knn').first()).toHaveText('0.917');
+    // Leave-one-out kNN accuracy of encoder A (24 of 24) and B (22 of 24), as in e2e/foundation.spec.ts.
+    await expect(results.getByTestId('foundation-bench-knn').first()).toHaveText('1.000');
+    await expect(results.getByTestId('foundation-bench-knn')).toHaveText(['1.000', '0.917']);
     await expect(page.getByTestId('foundation-bench-pairs').locator('tbody tr')).toHaveCount(1);
     expect(external).toEqual([]);
     expect(errors).toEqual([]);
