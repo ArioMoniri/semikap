@@ -84,7 +84,7 @@ export interface ComparisonViews {
 
 function Shell({ titleId, children }: { titleId: string; children: ReactNode }) {
   return (
-    <div role="region" aria-labelledby={titleId} className="mx-auto max-w-[1280px] space-y-4 px-6 py-5">
+    <div role="region" aria-labelledby={titleId} className="max-w-page space-y-4 px-6 py-5">
       {children}
     </div>
   );

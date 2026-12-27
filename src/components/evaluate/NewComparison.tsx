@@ -124,7 +124,7 @@ function CheckLine({ check }: { check: ModelCheck }) {
 /** A preview card: long names wrap to two lines (the full text in a tooltip) rather than cut at 1024 px. */
 function Kpi({ label, value, note }: { label: string; value: string | number; note?: string | null }) {
   return (
-    <div className="min-w-0 rounded-sm border border-line bg-panel px-3 py-2">
+    <div className="min-w-0 px-3 py-2">
       <div className="text-body-sm text-muted">{label}</div>
       <div
         className={cn(
@@ -632,7 +632,7 @@ export function NewComparison({
         ))}
       </fieldset>
       <div className="space-y-1 text-body-sm text-muted">
-        <div className="text-caption font-semibold uppercase tracking-wide text-subtle">Not available yet</div>
+        <h3 className="text-body-sm font-medium text-muted">Not available yet</h3>
         {TYPE_OPTIONS.filter((o) => !isAvailable(o.id)).map((o) => (
           <p key={o.id}>
             <span className="text-fg">{o.title}.</span> {o.unavailable}{' '}
@@ -1096,7 +1096,8 @@ export function NewComparison({
               </span>
             </div>
           )}
-          <div className="grid grid-cols-2 gap-2">
+          {/* Back or Cancel at its own width; the next step takes the rest, so its label always fits. */}
+          <div className="flex gap-2">
             {running && draft.source === 'images' ? (
               <Button size="md" onClick={() => (cancelRef.current = true)}>
                 Stop
@@ -1109,13 +1110,14 @@ export function NewComparison({
             <Button
               size="md"
               variant="primary"
+              className="min-w-0 flex-1"
               onClick={next}
               disabled={running || !!wait}
               aria-describedby={wait ? waitId : undefined}
               aria-keyshortcuts={IS_MAC ? 'Meta+Enter' : 'Control+Enter'}
             >
               {nextLabel}
-              <kbd aria-hidden="true" className="hidden rounded-sm border border-current px-1 text-caption font-normal opacity-70 xl:inline">
+              <kbd aria-hidden="true" className="hidden rounded-sm border border-current px-1 font-sans text-caption font-normal opacity-70 xl:inline">
                 {shortcut} ↵
               </kbd>
             </Button>
@@ -1124,12 +1126,12 @@ export function NewComparison({
       </div>
 
       <div className={cn('min-h-0 min-w-0 flex-1 overflow-y-auto bg-canvas', NARROW_CONTENT)}>
-        <div className="mx-auto max-w-[1040px] space-y-4 px-6 py-5">
+        <div className="max-w-page space-y-4 px-6 py-5">
           <div className="flex items-baseline justify-between gap-3">
             <h2 className="text-title font-semibold text-fg">Preview</h2>
             <span className="text-body-sm text-muted">Updates as you choose</span>
           </div>
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-3 divide-x divide-line rounded-sm border border-line bg-panel">
             <Kpi label="Cases" value={preview.cases ?? '—'} note={preview.casesNote} />
             <Kpi label="Models" value={preview.models.length || '—'} note={preview.models.length ? suggestedName(preview.models) : null} />
             <Kpi

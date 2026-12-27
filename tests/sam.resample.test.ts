@@ -1,3 +1,7 @@
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import jpeg from 'jpeg-js';
 import { describe, expect, it } from 'vitest';
 import { preprocessSliceForSam } from '../src/lib/sam/preprocess';
 import { preprocessRgbPatchForSam } from '../src/lib/sam/preprocess-rgb';
@@ -13,6 +17,8 @@ import { upsampleSamMask } from '../src/lib/sam/postprocess';
  * On CT_AVM slice 78 with one point, the official SAM 2.1 Tiny gives 263 px; the
  * same weights with corner alignment 281 px, spilling past the vessel (#236).
  */
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 const MEAN = [0.485, 0.456, 0.406];
 const STD = [0.229, 0.224, 0.225];
@@ -67,5 +73,67 @@ describe('SAM resampling matches the SAM 2.1 reference (pixel centres, #236)', (
     // torch: [[-3, 1], [-3, 1]] → 4×4 columns -3, -2, 0, 1: only the last is > 0.
     const { mask } = upsampleSamMask(Float32Array.from([-3, 1, -3, 1]), 2, 2, 4, 4);
     expect(Array.from(mask)).toEqual([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]);
+  });
+});
+
+/*
+ * Shrinking (#249): SAM 2.1's transforms resize with torchvision `Resize`, which
+ * is `F.interpolate(..., mode='bilinear', align_corners=False, antialias=True)`:
+ * each output pixel averages every source pixel under a triangle as wide as the
+ * scale, not just the 4 nearest. tests/fixtures/sam-antialias-refs.json holds
+ * that PyTorch output for the real pathology example (2560 × 1024 px), decoded
+ * with jpeg-js like here; scripts/build_sam_antialias_refs.py made it.
+ */
+describe('SAM shrinks a large image like the SAM 2.1 reference (antialiased, #249)', () => {
+  interface Case {
+    size: number;
+    block: { x: number; y: number; size: number; values: number[][] };
+    grid: { positions: number[]; values: number[][] };
+    channelMean: number[];
+    channelMeanAbs: number[];
+  }
+  const refs = JSON.parse(
+    readFileSync(join(ROOT, 'tests/fixtures/sam-antialias-refs.json'), 'utf8')
+  ) as { source: string; width: number; height: number; rgb: Case; gray: Case };
+  const img = jpeg.decode(readFileSync(join(ROOT, refs.source)), { useTArray: true });
+
+  function check(data: Float32Array, ref: Case): void {
+    const n = ref.size;
+    const at = (c: number, x: number, y: number): number => data[c * n * n + y * n + x]!;
+    let worst = 0;
+    for (let c = 0; c < 3; c++) {
+      const { x: bx, y: by, size, values } = ref.block;
+      for (let y = 0; y < size; y++)
+        for (let x = 0; x < size; x++)
+          worst = Math.max(worst, Math.abs(at(c, bx + x, by + y) - values[c]![y * size + x]!));
+      const p = ref.grid.positions;
+      p.forEach((y, j) =>
+        p.forEach((x, i) => {
+          worst = Math.max(worst, Math.abs(at(c, x, y) - ref.grid.values[c]![j * p.length + i]!));
+        })
+      );
+    }
+    expect(worst, 'largest difference from PyTorch').toBeLessThan(1e-5);
+    for (let c = 0; c < 3; c++) {
+      let sum = 0;
+      let sumAbs = 0;
+      for (let i = c * n * n; i < (c + 1) * n * n; i++) {
+        sum += data[i]!;
+        sumAbs += Math.abs(data[i]!);
+      }
+      expect(sum / (n * n), `channel ${c} mean`).toBeCloseTo(ref.channelMean[c]!, 4);
+      expect(sumAbs / (n * n), `channel ${c} mean |v|`).toBeCloseTo(ref.channelMeanAbs[c]!, 4);
+    }
+  }
+
+  it('resizes the RGB slide 2560 × 1024 to 1024 × 1024 like PyTorch', () => {
+    expect([img.width, img.height]).toEqual([refs.width, refs.height]);
+    check(preprocessRgbPatchForSam(img.data, img.width, img.height, 1024).data, refs.rgb);
+  });
+
+  it('resizes a grey slice shrunk along both axes (2560 × 1024 to 1008²) like PyTorch', () => {
+    const green = new Float32Array(img.width * img.height);
+    for (let i = 0; i < green.length; i++) green[i] = img.data[i * 4 + 1]!;
+    check(preprocessSliceForSam(green, img.width, img.height, 1008).data, refs.gray);
   });
 });

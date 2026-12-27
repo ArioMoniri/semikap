@@ -132,7 +132,9 @@ export function EmptyStateActions({
  * Empty state (spec 5.8, UX spec §8.1): a title that says what will be here,
  * one sentence on what to do, the primary action, then "Try with example
  * data" and "Download a template" when the screen takes files. No forms and
- * no illustrations.
+ * no illustrations. On a page it starts at the page's left edge like the
+ * rest of the page, with no box around it; `centered` is for the middle of
+ * the image area of a viewer, where nothing else is.
  */
 export function EmptyState({
   title,
@@ -142,6 +144,7 @@ export function EmptyState({
   template,
   className,
   compact,
+  centered,
 }: {
   title: ReactNode;
   children?: ReactNode;
@@ -150,13 +153,15 @@ export function EmptyState({
   example?: EmptyStateExample;
   template?: EmptyStateTemplate;
   className?: string;
-  /** Left-aligned, for use inside a panel group. */
+  /** Tight spacing, for use inside a panel group. */
   compact?: boolean;
+  /** In the middle of a viewer's image area. */
+  centered?: boolean;
 }) {
   return (
     <div
       className={cn(
-        compact ? 'space-y-1 py-1' : 'mx-auto max-w-[44ch] space-y-2 py-8 text-center',
+        compact ? 'space-y-1 py-1' : centered ? 'mx-auto max-w-[44ch] space-y-2 py-8 text-center' : 'max-w-[60ch] space-y-2 py-6',
         className
       )}
     >
@@ -166,7 +171,7 @@ export function EmptyState({
         actions={actions}
         example={example}
         template={template}
-        className={compact ? undefined : 'justify-center'}
+        className={centered ? 'justify-center' : undefined}
       />
     </div>
   );

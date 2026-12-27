@@ -19,7 +19,7 @@ export interface DeLongResult {
   variance: number;
   /** Standard error of (auc1 − auc2) = √variance. */
   se: number;
-  /** (1 − α) CI of auc1 − auc2: aucDiff ± z_{1−α/2}·se (as pROC roc.test). */
+  /** (1 − α) CI of auc1 − auc2: aucDiff ± z_{1−α/2}·se (as pROC roc.test), clipped to [−1, 1]. */
   ciLow: number;
   ciHigh: number;
   /** 1 − α. */
@@ -36,6 +36,13 @@ export interface DeLongResult {
   nPos: number;
   nNeg: number;
 }
+
+/**
+ * Fewest positive and fewest negative cases DeLong accepts by default. With one
+ * case in a class its variance term is 0 and the test looks far more certain
+ * than it is (one positive gave p = 0.046). Callers can ask for more.
+ */
+const DELONG_MIN_PER_CLASS = 2;
 
 /** Average (mid) ranks, 1-based, tie-corrected. */
 function midranks(x: readonly number[]): number[] {
@@ -76,11 +83,19 @@ export function deLongTest(
   labels: readonly number[],
   scores1: readonly number[],
   scores2: readonly number[],
-  alpha = 0.05
+  alpha = 0.05,
+  /** `minPerClass`: fewest positive and fewest negative cases accepted (default 2). */
+  opts: { minPerClass?: number } = {}
 ): DeLongResult {
   const n = labels.length;
   if (n !== scores1.length || n !== scores2.length) {
     throw new Error('deLongTest: labels and both score vectors must be the same length.');
+  }
+  for (const s of [scores1, scores2]) {
+    for (let i = 0; i < n; i++) {
+      // NaN never equals itself, so the tie loop in midranks would never end.
+      if (!Number.isFinite(s[i])) throw new Error(`deLongTest: score ${s[i]} at case ${i} is not a finite number.`);
+    }
   }
   const posIdx: number[] = [];
   const negIdx: number[] = [];
@@ -91,7 +106,12 @@ export function deLongTest(
   }
   const m = posIdx.length;
   const nn = negIdx.length;
-  if (m === 0 || nn === 0) throw new Error('deLongTest: need at least one positive and one negative case.');
+  const minPerClass = Math.max(2, opts.minPerClass ?? DELONG_MIN_PER_CLASS);
+  if (m < minPerClass || nn < minPerClass) {
+    throw new Error(
+      `The DeLong test needs at least ${minPerClass} positive and ${minPerClass} negative cases (this has ${m} and ${nn}); with fewer, the variance cannot be estimated.`,
+    );
+  }
 
   const models = [scores1, scores2];
   const aucs: number[] = [];
@@ -146,8 +166,9 @@ export function deLongTest(
     aucDiff,
     variance,
     se,
-    ciLow: aucDiff - q * se,
-    ciHigh: aucDiff + q * se,
+    // A difference of two AUCs lies in [-1, 1]; the normal interval can overshoot.
+    ciLow: Math.max(-1, aucDiff - q * se),
+    ciHigh: Math.min(1, aucDiff + q * se),
     confLevel: 1 - alpha,
     auc1Se: Math.sqrt(Math.max(0, s00)),
     auc2Se: Math.sqrt(Math.max(0, s11)),

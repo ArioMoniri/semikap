@@ -185,7 +185,7 @@ export function defaultRuleName(rule: RuleDraft): string {
 
 /**
  * Problems with a draft, in the words the sheet shows; empty when it can be
- * saved. The name goes into the audit log, which cannot be edited, so one
+ * saved. The name goes into the audit log, where changes can be detected, so one
  * that looks like it holds a patient identifier is refused.
  */
 export function ruleDraftErrors(d: RuleDraft): string[] {
