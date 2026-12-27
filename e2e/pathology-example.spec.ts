@@ -292,7 +292,7 @@ test.describe('the example in one request', () => {
     await expect(details).toContainText('Source: CPTAC-COAD, NCI Imaging Data Commons (IDC)');
     await expect(details).toContainText('Licence: CC BY 4.0');
     await expectLicenceLink(details.getByRole('link', { name: 'CC BY 4.0', exact: true }));
-    await expect(details).toContainText('4.0000 µm/px (from the sidecar file)');
+    await expect(details).toContainText('4.0000 µm/px (≈ 2.5× objective), from the sidecar file');
     expect(errors).toEqual([]);
   });
 

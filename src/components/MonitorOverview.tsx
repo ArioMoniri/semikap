@@ -46,7 +46,7 @@ export function MonitorOverview({
             </StatusDot>
             <div className="text-body-sm text-muted">{m.reasons.length ? m.reasons.join('; ') : 'No alerts and no drift warnings.'}</div>
           </div>
-          <dl className="grid min-w-[14rem] flex-1 grid-cols-[auto_1fr] gap-x-3 text-body-sm">
+          <dl className="grid min-w-[14rem] flex-[2] grid-cols-[auto_1fr] gap-x-3 text-body-sm">
             <dt className="text-muted">Latest {RECENT_DAYS} days of data</dt>
             <dd className="text-fg">
               <span className="whitespace-nowrap" data-testid="monitor-last30">

@@ -347,7 +347,7 @@ test('local files: pyramidal OME-TIFF, uncalibrated JPEG and the visible-region 
   // Slide info is in Details (the top bar toggle).
   await page.getByRole('button', { name: 'Show details' }).click();
   await expect(page.getByText('L2: 512 × 384 px')).toBeVisible();
-  await expect(page.getByText(/0\.2500 µm\/px \(from the slide file\)/)).toBeVisible();
+  await expect(page.getByText(/0\.2500 µm\/px \(≈ 40× objective\), from the slide file/)).toBeVisible();
 
   // The example image opened as a plain file (without its sidecar) has no
   // calibration: running is blocked until a resolution is entered.

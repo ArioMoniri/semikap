@@ -198,21 +198,22 @@ test('Agreement leads with PPA and NPA, warns about bias, and counts failed AI o
   // Default: the 10 failures count as negative calls and are not in "Excluded".
   await expect(value('Failed AI outputs')).toHaveText('10, counted as negative (a miss when the read is positive)');
   await expect(summary.getByLabel('Failed AI outputs')).toHaveValue('as-miss');
-  await expect(value('Exams analysed')).toContainText(/^200 /);
+  // The sample has exams with no read or an uncertain one; those stay out either way.
+  const analysed = Number((await value('Exams analysed').textContent())!.match(/^(\d+) /)![1]);
   const ppaDefault = (await value('Sensitivity vs read (PPA, 95% CI)').textContent())!;
   const rows = await summary.locator('tbody tr td:first-child').allInnerTexts();
   expect(rows.indexOf('Sensitivity vs read (PPA, 95% CI)')).toBeLessThan(rows.indexOf('Overall agreement (95% CI)'));
 
   // Readers saw the AI result for most of the sample: Agreement says so.
   await expect(panel(page).getByTestId('agreement-caution')).toHaveText(
-    /^Readers saw the AI result before reading for \d+ of 200 exams \(\d+%\); not recorded for \d+\. Agreement with their reads may be higher than the AI's accuracy\.$/,
+    /^Readers saw the AI result before reading for \d+ of \d+ exams \(\d+%\); not recorded for \d+\. Agreement with their reads may be higher than the AI's accuracy\.$/,
   );
 
   // The exclude-failures view, labelled as such.
   await summary.getByLabel('Failed AI outputs').selectOption('exclude');
   await expect(summary).toContainText('Exclude-failures view: failed AI outputs are left out');
   await expect(value('Failed AI outputs')).toHaveText('10, excluded');
-  await expect(value('Exams analysed')).toContainText(/^190 /);
+  await expect(value('Exams analysed')).toContainText(new RegExp(`^${analysed - 10} `));
   await expect(value('Sensitivity vs read (PPA, 95% CI)')).not.toHaveText(ppaDefault);
 
   // Against adjudicated truth on a subset, the caution names the subset.
