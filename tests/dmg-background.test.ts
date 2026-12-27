@@ -179,25 +179,44 @@ describe('macOS installer window', () => {
     expect(dmg.appPosition.x + dmg.applicationFolderPosition.x).toBe(width);
   });
 
-  it('draws one arrow that starts at the app icon and ends at Applications', () => {
+  it('draws one curved arrow that starts at the app icon and ends at Applications', () => {
     const svg = art('background.svg').toString('utf8');
-    const shaft = /<path d="M(\d+) (\d+) H (\d+)"\/>/.exec(svg);
-    const head = /<path d="M(\d+) (\d+) L (\d+) (\d+) L (\d+) (\d+)"\/>/.exec(svg);
-    expect(shaft && head).toBeTruthy();
-    const [, x0, y0, x1] = shaft!.map(Number);
-    const tip = { x: Number(head![3]), y: Number(head![4]) };
+    const num = (id: string) => {
+      const d = new RegExp(`<path id="${id}" d="([^"]+)"`).exec(svg)?.[1];
+      expect(d, id).toBeTruthy();
+      return d!.match(/-?\d+(\.\d+)?/g)!.map(Number);
+    };
+    // The shaft: one cubic curve, M x0 y0 C c1 c2 tip.
+    const [x0, y0, , , cx2, cy2, tx, ty] = num('arrow');
+    const head = num('arrow-head');
+    // The head is drawn through the tip, and points the way the curve ends.
+    expect([head[2], head[3]]).toEqual([tx, ty]);
+    const along = Math.atan2(ty! - cy2!, tx! - cx2!);
+    for (const [hx, hy] of [
+      [head[0]!, head[1]!],
+      [head[4]!, head[5]!],
+    ]) {
+      const back = Math.atan2(ty! - hy, tx! - hx);
+      expect(Math.abs(back - along)).toBeLessThan((40 * Math.PI) / 180);
+    }
     const y = dmg.appPosition.y;
-    expect(y0).toBe(y);
-    expect(tip.y).toBe(y);
-    expect(tip.x).toBeGreaterThanOrEqual(x1);
+    expect(Math.abs(y0! - y)).toBeLessThanOrEqual(12);
+    expect(Math.abs(ty! - y)).toBeLessThanOrEqual(12);
     const appEdge = dmg.appPosition.x + ICON / 2;
     const folderEdge = dmg.applicationFolderPosition.x - ICON / 2;
     // Clear of both icons, within a short gap of each, and centred between them.
-    expect(x0 - appEdge).toBeGreaterThan(0);
-    expect(x0 - appEdge).toBeLessThanOrEqual(40);
-    expect(folderEdge - tip.x).toBeGreaterThan(0);
-    expect(folderEdge - tip.x).toBeLessThanOrEqual(40);
-    expect(Math.abs((x0 + tip.x) / 2 - dmg.windowSize.width / 2)).toBeLessThanOrEqual(2);
+    expect(x0! - appEdge).toBeGreaterThan(0);
+    expect(x0! - appEdge).toBeLessThanOrEqual(40);
+    expect(folderEdge - tx!).toBeGreaterThan(0);
+    expect(folderEdge - tx!).toBeLessThanOrEqual(40);
+    expect(Math.abs((x0! + tx!) / 2 - dmg.windowSize.width / 2)).toBeLessThanOrEqual(2);
+    // The drag path under it, from icon to folder, stays above the labels' band.
+    const guide = num('guide');
+    expect(guide[0]! - appEdge).toBeGreaterThanOrEqual(0);
+    expect(folderEdge - guide[guide.length - 2]!).toBeGreaterThanOrEqual(0);
+    expect(Math.max(...guide.filter((_, i) => i % 2 === 1))).toBeLessThan(
+      dmg.appPosition.y + ICON / 2
+    );
   });
 
   it('keeps the text clear of the icons and their labels', () => {
@@ -206,16 +225,18 @@ describe('macOS installer window', () => {
       y: Number(m[1]),
       size: Number(m[2]),
     }));
-    expect(ys).toHaveLength(2);
+    // The overline, the heading and the note.
+    expect(ys).toHaveLength(3);
     const iconTop = dmg.appPosition.y - ICON / 2;
     const labelBottom = dmg.appPosition.y + LABEL_BOTTOM;
-    expect(ys[0].y).toBeLessThan(iconTop - 20);
-    expect(ys[1].y - ys[1].size).toBeGreaterThan(labelBottom + 20);
+    expect(ys[0].y).toBeLessThan(ys[1].y - ys[1].size);
+    expect(ys[1].y).toBeLessThan(iconTop - 20);
+    expect(ys[2].y - ys[2].size).toBeGreaterThan(labelBottom + 20);
     // Centred in the part Finder shows: the space above the heading's capitals matches the
     // space under the last line.
     const visible = dmg.windowSize.height - TITLE_BAR;
     const above = ys[0].y - ys[0].size * 0.73;
-    const below = visible - ys[1].y;
+    const below = visible - ys[2].y;
     expect(below).toBeGreaterThanOrEqual(30);
     expect(Math.abs(above - below)).toBeLessThanOrEqual(8);
     expect(svg).toContain('Not a medical device');
@@ -311,6 +332,7 @@ describe('macOS installer window', () => {
     const svg = art('background.svg').toString('utf8');
     const texts = [...svg.matchAll(/<text\b[^>]*>([^<]*)<\/text>/g)].map((m) => m[1]);
     expect(texts).toEqual([
+      'INSTALL',
       `Drag ${conf.productName.toUpperCase()} to Applications`,
       'Research use only. Not a medical device.',
     ]);
@@ -330,8 +352,9 @@ describe('macOS installer window', () => {
           w = Math.min(w, contrast(luminance(img.rgb(x, y)), ink(text)));
       return w;
     };
-    // The heading, dark on the light paper; the note, white on the band under the icons.
-    expect(worst(36, 56, 0)).toBeGreaterThanOrEqual(7);
-    expect(worst(320, 334, 1)).toBeGreaterThanOrEqual(4.5);
+    // The overline in the accent and the heading in navy, on the light paper; the note, white on the band.
+    expect(worst(30, 46, 0)).toBeGreaterThanOrEqual(4.5);
+    expect(worst(52, 72, 1)).toBeGreaterThanOrEqual(7);
+    expect(worst(320, 334, 2)).toBeGreaterThanOrEqual(4.5);
   });
 });

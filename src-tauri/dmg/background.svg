@@ -2,26 +2,31 @@
   <!--
     Background of the macOS installer window (the DMG). Original artwork, flat, in the
     colours of TAMIAS's light theme: the paper (#F5F6F8), the navy of the app icon's tile
-    (#0B1D3A) and a mid blue from the accent family (#4C74B8).
+    (#0B1D3A), the light theme's accent (#1F62D0) for the small overline, and a mid blue
+    from the accent family (#4C74B8). The arrow is one drawn curve over a dotted drag path,
+    the path the install guide's animation follows (scripts/make-install-animation.py).
     660 x 400 pt, the window size in src-tauri/tauri.conf.json (bundle.macOS.dmg). Finder
     draws the real app icon at appPosition (180, 180) and the Applications link at
     applicationFolderPosition (480, 180) on top, so no icon is drawn here.
     Finder counts its title bar (about 32 pt) in the window size: only the top 368 pt show.
     The icons stand on the edge of the blue band (y 246). Their labels fall on the band,
     whose mid blue keeps Finder's label text readable both ways: black in light mode
-    (4.5:1) and white in dark mode (4.7:1). The heading and the arrow sit on the paper.
+    (4.5:1) and white in dark mode (4.7:1). The overline, the heading and the arrow sit on the paper.
     Rebuild the PNGs and the TIFF with: node scripts/build-dmg-background.mjs
   -->
   <rect width="660" height="400" fill="#F5F6F8"/>
   <rect y="246" width="660" height="154" fill="#4C74B8"/>
   <rect y="246" width="660" height="2" fill="#3D62A3"/>
-  <!-- the arrow, from the app to Applications -->
-  <g fill="none" stroke="#0B1D3A" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M272 180 H 386"/>
-    <path d="M374 168 L 388 180 L 374 192"/>
+  <!-- the drag path, dotted, under the arrow -->
+  <path id="guide" d="M256 198 C 300 210, 360 210, 404 198" fill="none" stroke="#B4C0D6" stroke-width="2" stroke-linecap="round" stroke-dasharray="0.5 7"/>
+  <!-- the arrow, one drawn curve from the app to Applications, and its head -->
+  <g fill="none" stroke="#0B1D3A" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+    <path id="arrow" d="M272 178 C 296 150, 358 144, 388 174"/>
+    <path id="arrow-head" d="M374.5 170.4 L 388 174 L 384.4 160.5"/>
   </g>
   <g font-family="Inter Variable, Inter, -apple-system, Helvetica Neue, Arial, sans-serif" text-anchor="middle">
-    <text x="330" y="54" font-size="20" font-weight="600" fill="#0B1D3A">Drag TAMIAS to Applications</text>
-    <text x="330" y="330" font-size="12" font-weight="500" fill="#FFFFFF">Research use only. Not a medical device.</text>
+    <text x="330" y="42" font-size="11" font-weight="600" letter-spacing="1.6" fill="#1F62D0">INSTALL</text>
+    <text x="330" y="68" font-size="20" font-weight="600" fill="#0B1D3A">Drag TAMIAS to Applications</text>
+    <text x="330" y="334" font-size="12" font-weight="500" fill="#FFFFFF">Research use only. Not a medical device.</text>
   </g>
 </svg>
