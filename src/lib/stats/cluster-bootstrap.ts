@@ -20,6 +20,10 @@
  * - A bootstrap p-value of 0 is reported as "below 1/(valid draws)".
  * - Fewer than 2 patients is not estimable; fewer than MIN_RELIABLE_CLUSTERS
  *   gives the #259 warning.
+ *
+ * {@link clusterRowsBootstrap} does the same for a statistic that is not a
+ * ratio of sums (an AUC, a difference of AUCs): each draw passes the drawn
+ * patients' units to the statistic.
  */
 
 import { byCodePoint } from '../plan/canonical';

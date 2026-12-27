@@ -24,6 +24,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   and paired differences, an exact Poisson interval for false alarms per exam, slide or mm², and a
   seeded, row-order-independent patient-cluster bootstrap for ratios with strata and a count of
   degenerate draws. No screen uses them yet.
+- Results engine for locked-plan studies (#258, S2): per exam or per slide, sensitivity, specificity and
+  false alarms per negative exam and per 100 exams, with Wilson and patient-cluster bootstrap intervals;
+  intention-to-diagnose with exclusion as a labelled sensitivity analysis; exact McNemar on positives and
+  on negatives separately; a guarded paired DeLong test and a patient-cluster interval for the AUC
+  difference. Every parameter comes from the locked plan, and shuffled rows give identical numbers. No
+  screen shows them yet.
 - A slice map under the viewer: on which slices each label is drawn, its gaps and the slice on screen.
   Click a slice, or press Enter on it, to go there; "Show as table" lists first, last, count, gaps and
   origin per label. Closed until you open it, remembered per profile (#129).
