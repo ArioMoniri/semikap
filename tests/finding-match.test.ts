@@ -446,7 +446,11 @@ describe('boxes on the shipped chest CT (lung boxes from coco-chest-ct.json)', a
   const lungs = coco.findings.filter((f) => f.finding.label === 'lung');
   const imageKeys = [...new Set(lungs.map((f) => (f.finding.image as { imageKey: string }).imageKey))];
   const cases: MatchCaseInput[] = ct.images.map((im, n) => {
-    const refs = lungs.filter((f) => (f.finding.image as { imageKey: string }).imageKey === imageKeys[n]).map((f, j) => ({ ...f.finding, id: `r${pad(j)}` }));
+    const refs = lungs.filter((f) => (f.finding.image as { imageKey: string }).imageKey === imageKeys[n]).map((f, j) => {
+      // The lung's COCO box (the bbox of its run-length mask, as pycocotools gives it).
+      const s = f.finding.shape;
+      return { ...f.finding, id: `r${pad(j)}`, shape: s.kind === 'mask' ? s.bbox : s };
+    });
     const image = refs[0]!.image;
     return {
       caseId: `case-${n}`,
@@ -485,7 +489,7 @@ describe('boxes on the shipped chest CT (lung boxes from coco-chest-ct.json)', a
 
   it('centre-in-box eligibility equals the closed-interval test', () => {
     cases.forEach((c, n) => {
-      const got = eligiblePairs(c.preds, c.refs, rule({ criterion: 'centre-in-box', threshold: 0, unit: 'mm' }), spacing).map((e) => [e.pred, e.ref]);
+      const got = eligiblePairs(c.preds, c.refs, rule({ criterion: 'centre-in-box', threshold: 0, unit: 'mm' }), spacing).map((e) => [Number(e.pred.slice(1)), Number(e.ref.slice(1))]);
       const exp: number[][] = [];
       ct.centreInBox[n]!.eligible.forEach((row, i) => row.forEach((v, j) => v && exp.push([i, j])));
       expect(got.sort((a, b) => a[0]! - b[0]! || a[1]! - b[1]!)).toEqual(exp);
