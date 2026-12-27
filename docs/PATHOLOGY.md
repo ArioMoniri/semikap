@@ -323,6 +323,47 @@ at `result.mpp`. The slide SHA-256 is computed in the background when the
 slide opens, a few megabytes at a time, without a second copy of the file;
 an export made before it finishes waits for it.
 
+## Slide lists for a product evaluation
+
+A locked-plan product evaluation (#258) of a pathology product reads three
+kinds of table (CSV, TSV or .xlsx), on this device. There is no screen for
+it yet; the plan and results pages come later.
+
+- **Slide list**, one row per slide: `slide_id` (required), `patient_id`,
+  and optionally `case_id` (part), `block_id`, `site`, `scanner`,
+  `scanner_model`, `stain`, `stain_batch`, `specimen` (biopsy, resection,
+  cytology, excision or other), `tissue`, `magnification`, `mpp` (or
+  `mpp_x` and `mpp_y`, 0.05 to 20 µm/px), `slide_sha256` and `size`.
+- **Reference**: `slide_id` and `reference` (1 or 0; empty when a slide has
+  none, which is counted and never read as negative).
+- **Scores**: one file per product, `slide_id` and `score`. An empty score is
+  "no output" for that slide, counted and handled by the plan's failure rule.
+- Optionally an **exclusion list** of `patient_id` (for example a product's
+  training patients). Those patients' slides are left out and counted.
+
+Ids must already be pseudonyms. A slide, patient, case or block id that looks
+like an accession number (`S24-012345`), a barcode, a name (`DOE^JANE`) or a
+date is refused, with the whole file: nothing of it is kept. Every id is
+replaced by a salted pseudonym before anything is stored; other columns are
+not read.
+
+The plan says whether patient ids are the department's own (one patient at
+two sites is one patient, and is listed) or only unique within a site, and
+whether a slide without a patient is refused or counted as its own patient.
+Before the lock the data check shows counts only: slides, patients, parts,
+sites, reference positives and negatives, slides without output per product,
+and rows that give a slide twice, list one slide file under two slide ids
+(the same SHA-256) or are not in the slide list. The last three keep the plan
+from being locked. The plan's aggregation rule (highest or mean slide score,
+or any slide positive) says how slides make one result per part or patient.
+
+The slide pixels are not hashed at lock: the slide list's `slide_sha256`
+column is. When you open a slide whose file name (without the extension) is
+a slide id in a locked study's slide list, or whose SHA-256 is in it, the
+Open panel says whether it matches. A file under a listed slide id with
+another SHA-256 shows "This file is not the slide the locked study was
+planned on".
+
 ## Limits
 
 - Slides are read into browser memory; very large SVS or NDPI files may

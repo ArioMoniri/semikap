@@ -139,7 +139,7 @@ class RefusalList {
 }
 
 /** The patient key of a raw patient id under the plan's id scope. */
-export async function patientKeyOf(salt: string, ids: SlideIdPlan, patientId: string, site: string | null): Promise<string> {
+async function patientKeyOf(salt: string, ids: SlideIdPlan, patientId: string, site: string | null): Promise<string> {
   if (ids.patientIdScope === 'per-site') return slidePseudonym(salt, 'patient', `${site ?? ''}\u0000${patientId}`);
   return slidePseudonym(salt, 'patient', patientId);
 }

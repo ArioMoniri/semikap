@@ -9,7 +9,7 @@
  * Python standard library only:
  *   python3 -I tests/fixtures/pathology-eval/fingerprint_reference.py
  */
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { createHash, createHmac } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { checkOpenedSlide, openedSlideText, slideIdOfFileName } from '../src/lib/pathology/eval/slide-check';
@@ -394,5 +394,30 @@ describe('the plan holds the slide id rules and the aggregation rule', () => {
     const { changeClassOfPath } = await import('../src/lib/plan/plan');
     expect(changeClassOfPath(['slideIds'])).toBe('amendment');
     expect(changeClassOfPath(['aggregation'])).toBe('amendment');
+  });
+});
+
+describe('the e2e fixture', () => {
+  /** The salt the e2e test gives the profile. */
+  const E2E_SALT = 'fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210';
+  const E2E_STUDY = 'e2e/fixtures/pathology-locked-study.json';
+
+  it('is the fixture study locked with the e2e salt (regenerate with UPDATE_E2E_FIXTURE=1)', async () => {
+    const ids = GLOBAL;
+    const p = plan();
+    const s = joinSlideStudy(
+      {
+        manifest: await parseSlideManifest(picked('slides.csv'), E2E_SALT, ids),
+        reference: await parseSlideReference(picked('reference.csv'), E2E_SALT),
+        outputs: [await parseSlideScores(picked('product-a.csv'), E2E_SALT, 'A'), await parseSlideScores(picked('product-b.tsv'), E2E_SALT, 'B')],
+      },
+      p,
+    );
+    const at = { ...ctx, actor: 'e2e' };
+    const locked = await lockStudy(await createStudy(p, { ...at, id: 'study_e2e_pathology_d2' }), s.fingerprint!, at);
+    const json = `${JSON.stringify({ salt: E2E_SALT, study: locked }, null, 2)}\n`;
+    if (process.env.UPDATE_E2E_FIXTURE === '1') writeFileSync(E2E_STUDY, json);
+    expect(readFileSync(E2E_STUDY, 'utf8')).toBe(json);
+    for (const id of new Set(RAW_IDS)) expect(json, id).not.toContain(id);
   });
 });

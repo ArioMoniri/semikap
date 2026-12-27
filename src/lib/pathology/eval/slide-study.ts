@@ -25,6 +25,7 @@ import type { DataFingerprint, SlideHash } from '../../plan/fingerprint';
 import { buildDataFingerprint } from '../../plan/fingerprint';
 import type { AggregationPlan, AnalysisPlan } from '../../plan/plan';
 import { byCodePoint } from '../../plan/canonical';
+import { maxOf } from '../../stats/extent';
 import type { EvalUnit, EvalReference } from '../../study/eval-unit';
 import type { ParsedExclusions, ParsedSlideManifest, SlideRecord } from './slide-manifest';
 import type { ParsedSlideReference, ParsedSlideScores } from './slide-scores';
@@ -294,7 +295,7 @@ export function aggregateSlides(units: readonly EvalUnit[], slides: readonly Sli
     for (const p of products) {
       const xs = us.map((u) => u.scores[p] ?? null);
       if (xs.some((x) => x === null)) scores[p] = null;
-      else scores[p] = rule.rule === 'mean' ? (xs as number[]).reduce((a, b) => a + b, 0) / xs.length : Math.max(...(xs as number[]));
+      else scores[p] = rule.rule === 'mean' ? (xs as number[]).reduce((a, b) => a + b, 0) / xs.length : maxOf(xs as number[]);
     }
     const strata: Record<string, string> = {};
     for (const [k, v] of Object.entries(us[0]!.strata)) if (us.every((u) => u.strata[k] === v)) strata[k] = v;

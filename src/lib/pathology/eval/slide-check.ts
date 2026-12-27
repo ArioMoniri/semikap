@@ -15,6 +15,8 @@
  */
 import { checkSlideSha256 } from '../../plan/fingerprint';
 import type { Study } from '../../plan/study';
+import { studyStore } from '../../state/study-store';
+import { profileSalt } from '../../workspace/profiles';
 import { slidePseudonym } from './ids';
 
 export interface OpenedSlideCheck {
@@ -59,4 +61,20 @@ export function openedSlideText(c: OpenedSlideCheck | null): string | null {
     return 'This file is not the slide the locked study was planned on: its SHA-256 differs from the one in the study’s slide list. Check that you opened the right file.';
   }
   return 'This file matches the slide list of a locked study.';
+}
+
+/**
+ * Check an opened slide against the locked studies of a profile. Null when
+ * the profile has none that list the slide, or its studies cannot be read
+ * (the viewer then shows nothing; the study pages report storage problems).
+ */
+export async function checkAgainstProfileStudies(profileId: string, slide: { name: string; sha256: string }): Promise<OpenedSlideCheck | null> {
+  let studies: Study[];
+  try {
+    studies = await studyStore().list(profileId);
+  } catch {
+    return null;
+  }
+  if (!studies.some((s) => s.versions.length > 0)) return null;
+  return checkOpenedSlide(studies, slide, profileSalt(profileId));
 }

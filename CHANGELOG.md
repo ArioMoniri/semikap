@@ -8,6 +8,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- Pathology slide lists for locked-plan evaluation (#258, D2): a slide list (slide, part, block,
+  patient, site, scanner, stain, specimen, mpp, slide SHA-256), slide reference and per-product
+  score files, pseudonyms for every id and refusal of accession-, barcode- or name-like ids, a
+  declared patient id scope, a check for one patient at two sites and one slide file under two ids,
+  and the slide-to-case or slide-to-patient rule as a plan field. An opened slide is checked against
+  a locked study's slide list. No screen yet beyond that message.
 - Locked analysis plans, storage layer (#258): a plan schema that holds every parameter a result
   uses, a data fingerprint of per-file byte and content hashes (computed in a worker), a lock with
   an append-only version chain, amendments with a written reason, refusal of changes that need a
