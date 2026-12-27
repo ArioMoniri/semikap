@@ -46,14 +46,14 @@ export function bilinearTaps(inSize: number, outSize: number): Taps {
 // Output pixel i reads `count[i]` source pixels from `start[i]`, with weights
 // `w[i * stride + j]`.
 
-export interface Kernel {
+interface Kernel {
   start: Int32Array;
   count: Int32Array;
   stride: number;
   w: Float32Array;
 }
 
-export function resizeKernel(inSize: number, outSize: number): Kernel {
+function resizeKernel(inSize: number, outSize: number): Kernel {
   const start = new Int32Array(outSize);
   const count = new Int32Array(outSize);
   if (inSize <= outSize) {
