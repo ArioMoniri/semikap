@@ -1,0 +1,149 @@
+{
+ "source": "pycocotools 2 (toBbox, area) and Shapely 2 (area, contains_xy at pixel centres)",
+ "annotations": [
+  {
+   "id": 1,
+   "kind": "mask",
+   "bbox": [
+    50.0,
+    32.0,
+    68.0,
+    122.0
+   ],
+   "area": 3623
+  },
+  {
+   "id": 2,
+   "kind": "mask",
+   "bbox": [
+    142.0,
+    53.0,
+    65.0,
+    108.0
+   ],
+   "area": 2232
+  },
+  {
+   "id": 3,
+   "kind": "polygon",
+   "bbox": [
+    50.0,
+    32.0,
+    68.0,
+    122.0
+   ],
+   "polygonArea": 4905.0,
+   "pixelCentresInside": 4892,
+   "pixelCentresCovered": 4918
+  },
+  {
+   "id": 4,
+   "kind": "mask",
+   "bbox": [
+    50.0,
+    32.0,
+    157.0,
+    129.0
+   ],
+   "polygonArea": 9000.5,
+   "pixelCentresInside": 8984,
+   "pixelCentresCovered": 9017
+  },
+  {
+   "id": 5,
+   "kind": "mask",
+   "bbox": [
+    52.0,
+    36.0,
+    73.0,
+    116.0
+   ],
+   "area": 3762
+  },
+  {
+   "id": 6,
+   "kind": "mask",
+   "bbox": [
+    141.0,
+    38.0,
+    64.0,
+    122.0
+   ],
+   "area": 2725
+  },
+  {
+   "id": 7,
+   "kind": "polygon",
+   "bbox": [
+    52.0,
+    36.0,
+    73.0,
+    116.0
+   ],
+   "polygonArea": 4562.5,
+   "pixelCentresInside": 4557,
+   "pixelCentresCovered": 4568
+  },
+  {
+   "id": 8,
+   "kind": "mask",
+   "bbox": [
+    52.0,
+    36.0,
+    153.0,
+    124.0
+   ],
+   "polygonArea": 9758.5,
+   "pixelCentresInside": 9740,
+   "pixelCentresCovered": 9777
+  },
+  {
+   "id": 9,
+   "kind": "mask",
+   "bbox": [
+    53.0,
+    40.0,
+    72.0,
+    113.0
+   ],
+   "area": 3838
+  },
+  {
+   "id": 10,
+   "kind": "mask",
+   "bbox": [
+    134.0,
+    40.0,
+    68.0,
+    118.0
+   ],
+   "area": 3158
+  },
+  {
+   "id": 11,
+   "kind": "polygon",
+   "bbox": [
+    53.0,
+    40.0,
+    72.0,
+    112.0
+   ],
+   "polygonArea": 5929.0,
+   "pixelCentresInside": 5925,
+   "pixelCentresCovered": 5933
+  },
+  {
+   "id": 12,
+   "kind": "mask",
+   "bbox": [
+    53.0,
+    40.0,
+    149.0,
+    118.0
+   ],
+   "polygonArea": 11835.5,
+   "pixelCentresInside": 11818,
+   "pixelCentresCovered": 11853
+  }
+ ]
+}

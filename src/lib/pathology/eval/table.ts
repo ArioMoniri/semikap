@@ -7,7 +7,7 @@
  * Messages name the file by its role ("slide list"), never by its file name,
  * which can hold an accession number.
  */
-import { fingerprintFile, type ContentFormat, type FileFingerprint, type FileRole } from '../../plan/fingerprint';
+import { fingerprintFile, type FileFingerprint, type FileRole } from '../../plan/fingerprint';
 import { normalizeHeader, readTableFile, TableImportError, type Table } from '../../stats/table-import';
 
 /** What a file is to a pathology study. */
@@ -67,7 +67,7 @@ export async function readSlideTable(file: PickedTable, role: SlideFileRole): Pr
 }
 
 /** The content form used for a table's content hash; `bytes` where TAMIAS has none (.xlsx, semicolons). */
-function formatOf(table: Table): ContentFormat {
+function formatOf(table: Table): 'csv' | 'tsv' | 'bytes' {
   if (table.format === 'xlsx') return 'bytes';
   if (table.delimiter === '\t') return 'tsv';
   if (table.delimiter === ',' || table.delimiter === undefined) return 'csv';

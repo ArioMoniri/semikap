@@ -1,0 +1,5 @@
+{
+ "images": [{"id": 1, "file_name": "chest_ct_z018.png", "width": 512, "height": 512, "exam_id": "EX-01000"}],
+ "categories": [{"id": 1, "name": "lung"}],
+ "annotations": [{"id": 1, "image_id": 1, "category_id": 1, "bbox": [100, 64, 136, 244]}]
+}

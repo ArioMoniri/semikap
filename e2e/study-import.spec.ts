@@ -75,3 +75,30 @@ test('lists refused identifier columns and warns about ids that look like record
   expect(text).not.toContain('Doe');
   expect(text).not.toContain('1234567');
 });
+
+test('reads COCO reference boxes on the real chest CT, and names the file, row and fix of a box outside the image', async ({ page }) => {
+  // tests/fixtures/geometry: lung outlines drawn from slices 18, 21 and 24 of the shipped chest CT
+  // (COCO), and a TAMIAS box file whose row 5 reaches 4 px past the 256-pixel-wide image.
+  const geo = (name: string, mimeType: string) => ({ name, mimeType, buffer: readFileSync(`tests/fixtures/geometry/${name}`) });
+  await page.goto('/#/evaluate/study');
+  await page.getByTestId('study-cases').setInputFiles(file('cases.csv'));
+  await page.getByTestId('study-reference').setInputFiles(file('reference.tsv', 'text/tab-separated-values'));
+  await page.getByLabel('Outputs of product 1').setInputFiles(file('product-a.csv'));
+  await page.getByRole('button', { name: 'Add reference boxes' }).click();
+  await page.getByLabel('Reference boxes').setInputFiles(geo('coco-chest-ct.json', 'application/json'));
+  const report = page.getByTestId('same-exams-report');
+  const files = report.getByRole('table', { name: 'Checks per file' });
+  await expect(files.getByRole('row', { name: /^Reference boxes — 0 0 0$/ })).toBeVisible();
+  // No geometry message names the COCO file: it has no error and no warning.
+  expect(await report.innerText()).not.toMatch(/Reference boxes[,:]/);
+  // The COCO image file names are not shown or kept.
+  expect(await page.locator('main[data-view="evaluate"]').innerText()).not.toContain('chest_ct_z018');
+
+  await page.getByRole('button', { name: 'Add boxes for product 1' }).click();
+  await page.getByLabel('Boxes of product 1').setInputFiles(geo('errors/e04-outside-image.csv', 'text/csv'));
+  await expect(page.getByTestId('study-blocking')).toContainText(
+    'Boxes of Product A, row 5: the box lies outside the image (4 px beyond its 256 × 196 pixels). Check the image size and the frame (px or normalized, xyxy or xywh).',
+  );
+  await expect(page.getByTestId('study-warnings')).toContainText('Boxes of Product A, row 4: the box lies up to 0.5 px outside the image; it was clipped to the image.');
+  await expect(files.getByRole('row', { name: /^Boxes of Product A — 0 0 .*5/ })).toBeVisible();
+});
