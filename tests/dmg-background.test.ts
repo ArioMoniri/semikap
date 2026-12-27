@@ -358,3 +358,60 @@ describe('macOS installer window', () => {
     expect(worst(320, 334, 2)).toBeGreaterThanOrEqual(4.5);
   });
 });
+
+describe('macOS install guide animation', () => {
+  const lottie = JSON.parse(readFileSync(join(root, 'site', 'anim', 'install-mac.json'), 'utf8'));
+  const layer = (name: string) => lottie.layers.find((l: { nm: string }) => l.nm === name);
+  const first = (prop: { a: number; k: unknown }) =>
+    prop.a ? (prop.k as { s: number[] }[])[0]!.s : (prop.k as number[]);
+
+  it('is the installer window, at its size, made to loop', () => {
+    expect(lottie.w).toBe(dmg.windowSize.width);
+    expect(lottie.h).toBe(dmg.windowSize.height - TITLE_BAR);
+    expect(lottie.fr).toBe(30);
+    expect(lottie.op - lottie.ip).toBeLessThanOrEqual(6 * 30);
+    // Drawn from scratch, with text as outlines: no images, fonts or expressions.
+    expect(lottie.assets).toEqual([]);
+    expect(lottie.fonts).toBeUndefined();
+    expect(JSON.stringify(lottie)).not.toMatch(/"x":"|"ty":5/);
+  });
+
+  it('starts as the still window: icon in place, nothing dragged, no caption (the reduced-motion frame)', () => {
+    expect(first(layer('app icon').ks.p).slice(0, 2)).toEqual([
+      dmg.appPosition.x,
+      dmg.appPosition.y,
+    ]);
+    expect(first(layer('dragged icon').ks.o)).toEqual([0]);
+    expect(first(layer('caption').ks.o)).toEqual([0]);
+    // The drag ends at the folder, and the caption shows before the loop starts again.
+    const path = layer('dragged icon').ks.p.k as { s: number[] }[];
+    expect(path.at(-1)!.s[0]).toBe(dmg.applicationFolderPosition.x);
+    const caption = (layer('caption').ks.o.k as { t: number; s: number[] }[]).map((k) => k.s[0]);
+    expect(Math.max(...caption)).toBe(100);
+    expect(caption.at(-1)).toBe(0);
+  });
+
+  it('is small, and the README GIF is under 1 MB', () => {
+    expect(readFileSync(join(root, 'site', 'anim', 'install-mac.json')).length).toBeLessThan(
+      200_000
+    );
+    const gif = readFileSync(join(root, 'docs', 'assets', 'screenshots', 'readme-install.gif'));
+    expect(gif.subarray(0, 6).toString('latin1')).toBe('GIF89a');
+    expect(gif.length).toBeLessThan(1_000_000);
+    // Loops for ever (NETSCAPE2.0 application extension).
+    expect(gif.includes(Buffer.from('NETSCAPE2.0'))).toBe(true);
+    const readme = readFileSync(join(root, 'README.md'), 'utf8');
+    expect(readme).toMatch(
+      /prefers-reduced-motion: reduce\)" srcset="docs\/assets\/screenshots\/readme-dmg.png"/
+    );
+    expect(readme).toContain('docs/assets/screenshots/readme-install.gif');
+  });
+
+  it('on the site, stops on the still frame when less motion is asked for', () => {
+    const js = readFileSync(join(root, 'site', 'install-mac.js'), 'utf8');
+    expect(js).toContain("matchMedia('(prefers-reduced-motion: reduce)')");
+    expect(js).toMatch(/if \(reduce\.matches\) anim\.goToAndStop\(STILL, true\)/);
+    expect(js).toContain('autoplay: false');
+    expect(js).not.toMatch(/https?:\/\//);
+  });
+});
