@@ -12,8 +12,8 @@ standard viewer, then compare models with paired statistics. Your images never l
 
 <img src="docs/assets/tamias-hero.gif" width="400" alt="The example chest CT that comes with the app: the right lung is outlined in blue, then the left lung in orange, and both are lightly filled">
 
-<sub>The example chest CT, with both lungs outlined from the image (air below −400 HU), not by a model.
-The same animation is on the <a href="https://ariomoniri.github.io/semikap/">project page</a>.</sub>
+<p><small>The example chest CT, with both lungs outlined from the image (air below −400 HU), not by a
+model. The same animation is on the <a href="https://ariomoniri.github.io/semikap/">project page</a>.</small></p>
 
 <p>
   <a href="https://github.com/ArioMoniri/semikap/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/ArioMoniri/semikap?style=flat-square&label=latest%20release"></a>
@@ -29,7 +29,8 @@ The same animation is on the <a href="https://ariomoniri.github.io/semikap/">pro
   <a href="https://github.com/ArioMoniri/semikap/releases/latest/download/Tamias_amd64.AppImage"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/buttons/download-linux-dark.svg"><img alt="Download the Linux AppImage" src="docs/assets/buttons/download-linux-light.svg" height="44"></picture></a>
 </p>
 
-<sub>CT · MR · pathology slides · ONNX models — free · private, images stay on your computer · macOS 10.13 or later, Apple silicon and Intel · Windows x64 · Linux x86-64</sub>
+<p><small>CT · MR · pathology slides · ONNX models — free · private, images stay on your computer ·
+macOS 10.13 or later, Apple silicon and Intel · Windows x64 · Linux x86-64</small></p>
 
 Each button downloads the release currently marked latest; its version is in the badge above.
 Other formats: [Windows .msi](https://github.com/ArioMoniri/semikap/releases/latest/download/Tamias_x64_en-US.msi) ·
