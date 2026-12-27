@@ -51,6 +51,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   on negatives separately; a guarded paired DeLong test and a patient-cluster interval for the AUC
   difference. Every parameter comes from the locked plan, and shuffled rows give identical numbers. No
   screen shows them yet.
+- Finding matcher for locked-plan studies (#258, G2): pairs product boxes, points and regions with the
+  reference by IoU, centre in box, centre distance in mm or µm, or point in a region grown by a
+  distance (75 µm, CAMELYON style); greedy by score or the most pairs; areas marked "ignore", regions
+  not annotated, an operating point and an "exam positive from findings" rule from the plan; per case
+  the matched pairs, misses and false alarms, the same whatever the order of the files. 50 000 by
+  50 000 findings on one slide take well under a second in a worker. No screen shows them yet.
 - A slice map under the viewer: on which slices each label is drawn, its gaps and the slice on screen.
   Click a slice, or press Enter on it, to go there; "Show as table" lists first, last, count, gaps and
   origin per label. Closed until you open it, remembered per profile (#129).
