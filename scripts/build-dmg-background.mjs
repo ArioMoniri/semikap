@@ -29,7 +29,14 @@ const conf = JSON.parse(readFileSync(join(root, 'src-tauri', 'tauri.conf.json'),
 const { width, height } = conf.bundle.macOS.dmg.windowSize;
 
 const font = pathToFileURL(
-  join(root, 'node_modules', '@fontsource-variable', 'inter', 'files', 'inter-latin-wght-normal.woff2')
+  join(
+    root,
+    'node_modules',
+    '@fontsource-variable',
+    'inter',
+    'files',
+    'inter-latin-wght-normal.woff2'
+  )
 ).href;
 const fontFace = `@font-face { font-family: 'Inter Variable'; src: url('${font}') format('woff2'); font-weight: 100 900; }`;
 

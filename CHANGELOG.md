@@ -36,6 +36,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- The macOS installer window is redrawn: flat and light, the app icon's navy for the heading and the arrow, and a mid-blue band under the icons so Finder's labels read in light and dark mode. `node scripts/build-dmg-background.mjs --preview` renders the window for the README.
 - The top bar, the rail, the status bar, menus, popovers, the command palette, dialogs and sheets
   are frosted glass. Menus, popovers, the palette and dialogs are solid while a viewer is on screen,
   and every one of them is solid where the system asks for less transparency, more contrast or less

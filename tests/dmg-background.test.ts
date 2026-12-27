@@ -231,6 +231,15 @@ describe('macOS installer window', () => {
     expect(svg).toContain(`width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"`);
   });
 
+  it('has a README preview of the whole window, at 2x', () => {
+    const { width, height } = dmg.windowSize;
+    const shot = readFileSync(join(root, 'docs', 'assets', 'screenshots', 'readme-dmg.png'));
+    expect(pngSize(shot)).toEqual({ width: width * 2, height: height * 2 });
+    expect(readFileSync(join(root, 'README.md'), 'utf8')).toContain(
+      'docs/assets/screenshots/readme-dmg.png'
+    );
+  });
+
   it('packs both into one TIFF Finder can pick the retina page from', () => {
     const { width, height } = dmg.windowSize;
     expect(tiffPages(art('background.tiff'))).toEqual([
@@ -317,7 +326,8 @@ describe('macOS installer window', () => {
     const worst = (y0: number, y1: number, text: number) => {
       let w = Infinity;
       for (let y = y0; y <= y1; y += 2)
-        for (const x of [24, 100, 560, 636]) w = Math.min(w, contrast(luminance(img.rgb(x, y)), ink(text)));
+        for (const x of [24, 100, 560, 636])
+          w = Math.min(w, contrast(luminance(img.rgb(x, y)), ink(text)));
       return w;
     };
     // The heading, dark on the light paper; the note, white on the band under the icons.
