@@ -1,5 +1,6 @@
 import { RotateCcw, SunMedium } from 'lucide-react';
 import { Button } from '../ui/Button';
+import { Checkbox } from '../ui/Input';
 import {
   adjustmentsAtDefault,
   adjustmentSummary,
@@ -36,27 +37,25 @@ export function SlideDisplayControls({ settings, hasProfile, planLocked, onChang
         <SunMedium className="h-3 w-3" />
         Display
       </legend>
-      <label className={`flex items-start gap-2 ${hasProfile && !planLocked ? '' : 'text-muted'}`}>
-        <input
-          type="checkbox"
+      <div>
+        <Checkbox
           role="switch"
-          className="mt-0.5"
+          className="text-body-sm"
+          label="Apply the slide's colour profile"
           checked={hasProfile && settings.colourProfile}
-          disabled={!hasProfile || planLocked}
           aria-checked={hasProfile && settings.colourProfile}
+          aria-describedby="pathology-colour-profile-note"
+          disabled={!hasProfile || planLocked}
           onChange={(e) => onChange({ ...settings, colourProfile: e.target.checked })}
         />
-        <span>
-          Apply the slide&apos;s colour profile
-          <span className="block text-caption text-muted" data-testid="colour-profile-note">
-            {!hasProfile
-              ? 'This file has no colour profile.'
-              : planLocked
-                ? 'Set by the locked study plan.'
-                : 'Converts the stored colours to sRGB with the profile in the file.'}
-          </span>
-        </span>
-      </label>
+        <p id="pathology-colour-profile-note" className="ml-6 text-caption text-muted" data-testid="colour-profile-note">
+          {!hasProfile
+            ? 'This file has no colour profile.'
+            : planLocked
+              ? 'Set by the locked study plan.'
+              : 'Converts the stored colours to sRGB with the profile in the file.'}
+        </p>
+      </div>
       {SLIDERS.map(({ key, label, text }) => {
         const { min, max, step } = DISPLAY_LIMITS[key];
         const id = `pathology-display-${key}`;
