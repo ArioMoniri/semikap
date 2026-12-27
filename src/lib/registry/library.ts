@@ -97,14 +97,15 @@ const COMES_WITH_APP = 'Comes with the app';
 
 function fromRegistry(e: RegistryEntry): LibraryModel {
   const modality = e.modality && e.modality !== 'Other' ? `, ${e.modality}` : '';
+  const boxes = e.task === 'detection';
   return {
     key: e.hash,
     family: 'task',
-    kind: 'segmentation',
+    kind: boxes ? 'detection' : 'segmentation',
     viewer: 'radiology',
     name: e.name,
     version: e.version,
-    what: `Segmentation${modality}`,
+    what: `${boxes ? 'Box detection' : 'Segmentation'}${modality}`,
     license: e.license || 'Not stated',
     licenseFlags: flagsFromSpdx(e.license ?? ''),
     sourceLabel: MODEL_SOURCE_LABELS[entrySource(e)],

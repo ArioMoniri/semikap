@@ -224,7 +224,10 @@ function profilesFrom(manifest: ModelManifest): Pick<RegistryEntry, 'preprocessi
     postprocessing: {
       outputType: manifest.output.type,
       labels: manifest.output.labels,
-      steps: 'argmax over output channels, then nearest-neighbour resampling to the source grid',
+      steps:
+        manifest.output.type === 'detection'
+          ? `${manifest.output.decoder} box decoding on each image: top ${manifest.output.topK}, score above ${manifest.output.scoreThreshold}, boxes mapped back to image pixels`
+          : 'argmax over output channels, then nearest-neighbour resampling to the source grid',
     },
   };
 }

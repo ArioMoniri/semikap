@@ -81,7 +81,9 @@ export function RadiologyInspector() {
               ['Name', model.manifest.name],
               ['Version', model.manifest.version],
               ['Modality', model.manifest.modality],
-              ['Input spacing', mm(model.manifest.spacing)],
+              model.manifest.inference.type === 'slice'
+                ? ['Input', `each image, ${model.manifest.inference.inputSize.join(' × ')} px`]
+                : ['Input spacing', mm(model.manifest.spacing)],
               ['Labels', Object.values(labels).join(', ') || 'None'],
               ['SHA-256', <span className="font-mono" title={model.hash}>{model.hash.slice(0, 12)}</span>],
             ]}

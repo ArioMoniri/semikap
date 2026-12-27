@@ -123,6 +123,9 @@ async function sha256(bytes: Uint8Array): Promise<string> {
   return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+/** Box decoders as the check names them. */
+const DECODER_NAME = { 'rf-detr': 'RF-DETR', 'deformable-detr': 'Deformable DETR', detr: 'DETR' } as const;
+
 /** Said for an ensemble manifest chosen from files. */
 const ENSEMBLE_FROM_FILES = 'This is an ensemble of several models. Add it from Add a model › Download.';
 
@@ -235,7 +238,10 @@ export async function checkModelFiles(files: readonly ChosenFile[], foundation?:
       viewer: 'pathology',
       name: manifest.name,
       version: manifest.version,
-      what: `Pathology ${manifest.output.type} model, ${manifest.mpp} µm per pixel`,
+      what:
+        manifest.output.type === 'detection' && 'decoder' in manifest.output
+          ? `Pathology box detector (${DECODER_NAME[manifest.output.decoder]}), ${manifest.mpp} µm per pixel, ${manifest.patch.join(' × ')} px patches`
+          : `Pathology ${manifest.output.type} model, ${manifest.mpp} µm per pixel`,
       record: { fileName: model.name, bytes, hash, manifest },
       validation,
       lines: onnxCheckLines(validation, label),
@@ -253,7 +259,10 @@ export async function checkModelFiles(files: readonly ChosenFile[], foundation?:
     viewer: 'radiology',
     name: manifest.name,
     version: manifest.version,
-    what: `Radiology segmentation model${modality}`,
+    what:
+      manifest.output.type === 'detection'
+        ? `Radiology box detector (${DECODER_NAME[manifest.output.decoder]})${modality}, on each image at ${manifest.inference.type === 'slice' ? manifest.inference.inputSize.join(' × ') : ''} px`
+        : `Radiology segmentation model${modality}`,
     hash,
     bytes,
     manifest,

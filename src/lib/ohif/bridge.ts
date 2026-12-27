@@ -47,6 +47,8 @@ import {
   measurementText,
   measurementValues,
   worldToVoxel,
+  boxAnnotations,
+  type DrawnBox,
 } from './bridge-core';
 import type { DicomJsonManifest } from './dicom-json';
 import { proxyFailure, type IdcProxyError } from '../idc/proxy-errors';
@@ -270,7 +272,14 @@ export interface OhifWindowLike {
   cornerstoneTools?: {
     segmentation: { triggerSegmentationEvents: { triggerSegmentationDataModified(id: string): void } };
     annotation: {
-      state: { getAllAnnotations(): AnnotationLike[]; removeAnnotation?(annotationUID: string): void };
+      state: {
+        getAllAnnotations(): AnnotationLike[];
+        removeAnnotation?(annotationUID: string): void;
+        /** Add an annotation to the group of a frame of reference (or an element). */
+        addAnnotation?(annotation: Record<string, unknown>, group: unknown): string;
+      };
+      /** Locked annotations cannot be moved or edited in the viewer. */
+      locking?: { setAnnotationLocked?(annotationUID: string, locked?: boolean): void };
       /** Per-annotation drawing styles (`textBoxVisibility` and the like). */
       config?: { style?: { setAnnotationStyles?(annotationUID: string, styles: Record<string, unknown>): void } };
     };
@@ -2601,6 +2610,51 @@ export class OhifBridge {
     }
   }
 
+  /**
+   * The images of a display set as the viewer shows them, for a 2D model:
+   * one x-fastest stack (i along a row, j down a column, k the image index),
+   * values with the modality rescale applied, and each image's SOP Instance
+   * UID. Unlike {@link getVolume} it needs no patient geometry (a DX or CR
+   * image has none); every image must have the same size.
+   */
+  async getImageStack(displaySetInstanceUID?: string): Promise<{
+    voxels: Float32Array;
+    dims: [number, number, number];
+    sopInstanceUids: string[];
+    displaySetInstanceUID: string;
+  }> {
+    const cs = this.win().cornerstone;
+    if (!cs) throw new Error('cornerstone is not available in the OHIF window');
+    const ds = this.displaySet(displaySetInstanceUID);
+    const imageIds = ds.imageIds ?? [];
+    if (!imageIds.length) throw new Error('This series has no images.');
+    let voxels: Float32Array | null = null;
+    let w = 0;
+    let h = 0;
+    const uids: string[] = [];
+    for (let k = 0; k < imageIds.length; k++) {
+      const id = imageIds[k]!;
+      const image = await cs.imageLoader.loadAndCacheImage(id);
+      const px = image.getPixelData();
+      const cols = image.columns ?? 0;
+      const rows = image.rows ?? 0;
+      if (!voxels) {
+        w = cols;
+        h = rows;
+        voxels = new Float32Array(w * h * imageIds.length);
+      } else if (cols !== w || rows !== h) {
+        throw new Error(`The images of this series differ in size (${w} × ${h}, then ${cols} × ${rows}); open one image at a time.`);
+      }
+      const slope = image.preScale?.scaled ? 1 : (image.slope ?? 1);
+      const intercept = image.preScale?.scaled ? 0 : (image.intercept ?? 0);
+      const base = k * w * h;
+      for (let i = 0; i < w * h; i++) voxels[base + i] = Number(px[i]) * slope + intercept;
+      const sop = cs.metaData.get('sopCommonModule', id) as { sopInstanceUID?: string } | undefined;
+      uids.push(sop?.sopInstanceUID ?? `image-${k}`);
+    }
+    return { voxels: voxels!, dims: [w, h, imageIds.length], sopInstanceUids: uids, displaySetInstanceUID: ds.displaySetInstanceUID };
+  }
+
   /** Read a display set (default: active viewport) as one x-fastest volume in LPS. */
   async getVolume(displaySetInstanceUID?: string): Promise<OhifVolume> {
     const w = this.win();
@@ -3935,6 +3989,41 @@ export class OhifBridge {
     }
     if (n) this.renderActive();
     return n;
+  }
+
+  /** Uids of the model boxes drawn last (drawBoxes), taken out before the next are drawn. */
+  private drawnBoxes: string[] = [];
+
+  /**
+   * Draw a box model's boxes on a display set, read-only: one locked
+   * rectangle per box on the image it names (`slice`, the index goToSlice
+   * takes), corners in continuous pixels of that image with the origin at the
+   * top-left corner of its top-left pixel (src/lib/boxes/coords.ts). The boxes
+   * drawn before are taken out first; `[]` only takes them out. Their ROI
+   * statistics are hidden: the text is the label. Returns how many were drawn.
+   */
+  async drawBoxes(boxes: readonly DrawnBox[], displaySetInstanceUID?: string): Promise<number> {
+    const w = this.win();
+    if (this.drawnBoxes.length) this.removeAnnotations(this.drawnBoxes);
+    this.drawnBoxes = [];
+    if (!boxes.length) return 0;
+    const state = w.cornerstoneTools?.annotation.state;
+    if (!state?.addAnnotation) throw new Error('The viewer cannot draw boxes (its rectangle tool is not loaded).');
+    const ds = this.displaySet(displaySetInstanceUID);
+    const cs = w.cornerstone!;
+    const run = `tamias-box-${Date.now().toString(36)}`;
+    const planeOf = (id: string) => cs.metaData.get('imagePlaneModule', id) as (ImagePlane & { frameOfReferenceUID?: string }) | undefined;
+    const anns = boxAnnotations(boxes, ds.imageIds ?? [], planeOf, (n) => `${run}-${n}`);
+    for (const a of anns) {
+      const uid = a.annotationUID as string;
+      const meta = a.metadata as { FrameOfReferenceUID?: string };
+      state.addAnnotation(a, meta.FrameOfReferenceUID);
+      w.cornerstoneTools?.annotation.locking?.setAnnotationLocked?.(uid, true);
+      this.drawnBoxes.push(uid);
+    }
+    this.hideAnnotationText(this.drawnBoxes);
+    this.renderActive();
+    return anns.length;
   }
 
   /**

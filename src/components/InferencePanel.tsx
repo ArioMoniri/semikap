@@ -49,6 +49,7 @@ import { holdFocus } from '../lib/ui/focus';
 import { getEntry } from '../lib/registry/registry';
 import { modelRunIdentity, modelRunInputs, recordedRun, ttaFor } from '../lib/inference/run-inputs';
 import { Checkbox } from './ui/Input';
+import { BoxRunPanel } from './BoxRunPanel';
 
 /** The mapping a run uses: the rows the reader confirmed, and the list they are for. */
 interface RunMapping {
@@ -131,8 +132,10 @@ export function InferencePanel({ onOpenData }: Props = {}) {
 
   // The label mapping of this model under the active label list.
   const list = useLabelSchemaStore((s) => activeList(s.record));
+  // A box detector draws boxes, not label maps: no label mapping.
+  const detector = model?.manifest.output.type === 'detection';
   const modelLabels = model?.manifest.output.labels;
-  const mappingList = modelLabels && mappingApplies(modelLabels, list) ? list : null;
+  const mappingList = modelLabels && !detector && mappingApplies(modelLabels, list) ? list : null;
   const mappingKey = model && mappingList ? `${profileId ?? ''}|${model.hash}|${mappingList.id}` : null;
   /** The saved mapping, with the model and list it was read for. */
   const [saved, setSaved] = useState<{ key: string; mapping: SavedMapping | null } | null>(null);
@@ -308,7 +311,7 @@ export function InferencePanel({ onOpenData }: Props = {}) {
    * one is out of date, the sheet opens first.
    */
   const requestRun = useCallback(async () => {
-    if (!volume || !model || asking.current) return;
+    if (!volume || !model || asking.current || model.manifest.output.type === 'detection') return;
     if (!mappingList || !mappingKey) return handleRun();
     asking.current = true;
     try {
@@ -405,6 +408,8 @@ export function InferencePanel({ onOpenData }: Props = {}) {
             ? 'Open a series in the Open step, then choose a model above.'
             : 'Choose a model above, or add one to Library.'}
         </EmptyState>
+      ) : detector ? (
+        <BoxRunPanel model={model} />
       ) : (
         <Button
           ref={runButton}
