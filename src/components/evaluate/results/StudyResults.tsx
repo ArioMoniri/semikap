@@ -15,7 +15,7 @@ import { formatLocalMinute } from '../../../lib/ui/format';
 import { InlineMessage } from '../../ui/Panel';
 
 /** Red banners for amendments made after results were seen. Every result page shows them. */
-export function AmendmentBanners({ banners }: { banners: readonly string[] }) {
+function AmendmentBanners({ banners }: { banners: readonly string[] }) {
   if (banners.length === 0) return null;
   return (
     <div className="space-y-1 rounded-sm border border-danger bg-danger/10 p-2" data-result="banners" data-testid="amendment-banners">
@@ -29,7 +29,7 @@ export function AmendmentBanners({ banners }: { banners: readonly string[] }) {
 }
 
 /** One version's results. Placeholder until the results engine (S2) lands. */
-export function VersionResults({ version }: { version: ResultsVersionView }) {
+function VersionResults({ version }: { version: ResultsVersionView }) {
   return (
     <section
       className="space-y-1 rounded-sm border border-line bg-raised p-3"

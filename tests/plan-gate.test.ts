@@ -215,9 +215,10 @@ describe('result components carry data-result', () => {
   for (const f of files) {
     it(f, () => {
       const src = readFileSync(join(dir, f), 'utf8');
-      const exported = [...src.matchAll(/export function (\w+)/g)].map((m) => m[1]);
+      const components = [...src.matchAll(/^(?:export )?function ([A-Z]\w*)\(/gm)].map((m) => m[1]);
       const tagged = (src.match(/data-result=/g) ?? []).length;
-      expect(tagged, `${f}: one data-result per exported component`).toBeGreaterThanOrEqual(exported.length);
+      expect(components.length).toBeGreaterThan(0);
+      expect(tagged, `${f}: one data-result per component`).toBeGreaterThanOrEqual(components.length);
     });
   }
 });

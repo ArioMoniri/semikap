@@ -62,10 +62,10 @@ export function PlanEditor({ plan, onChange, idPrefix = 'plan' }: { plan: Analys
         <Field label="Title">
           <Input value={plan.title} maxLength={120} onChange={(e) => set({ title: e.target.value })} />
         </Field>
-        <Field label="Intended use" help="What the product is used for, as the vendor states it.">
+        <Field label="Intended use" help="What the product is used for, as the vendor states it." className="md:col-span-2">
           <Input value={plan.intendedUse} maxLength={300} onChange={(e) => set({ intendedUse: e.target.value })} />
         </Field>
-        <Field label="Population" help="Who is in scope, and who is excluded.">
+        <Field label="Population" help="Who is in scope, and who is excluded." className="md:col-span-2">
           <Input
             value={plan.population.description}
             maxLength={300}
@@ -93,11 +93,11 @@ export function PlanEditor({ plan, onChange, idPrefix = 'plan' }: { plan: Analys
       <div className="space-y-2">
         {plan.products.map((p) => (
           <div key={p.id} className="flex flex-wrap items-end gap-3" data-testid="plan-product">
-            <div className="w-48 min-w-0">
-              <span className="block text-body-sm text-muted">Product {p.id}</span>
+            <div className="w-48 min-w-0 pb-1.5">
               <span className="block truncate text-body text-fg" title={p.name}>
                 {p.name}
               </span>
+              <span className="block text-caption text-subtle">Plan id {p.id}</span>
             </div>
             <Field label={`Version of ${p.name}`} className="w-40">
               <Input
@@ -111,7 +111,7 @@ export function PlanEditor({ plan, onChange, idPrefix = 'plan' }: { plan: Analys
         ))}
         <p className="text-body-sm text-muted">An exam is positive when its score is at or above the threshold.</p>
       </div>
-      <div className="grid gap-3 md:grid-cols-3">
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         {plan.products.length > 1 && (
           <Field label="Product under test">
             <Select value={plan.productUnderTest} onChange={(e) => onChange(withProductUnderTest(plan, e.target.value))}>
