@@ -17,7 +17,9 @@ describe('image label CSV', () => {
   it('reads the committed toy labels', () => {
     const rows = parseImageLabels(readFileSync(new URL('../examples/foundation/images/labels.csv', import.meta.url), 'utf8'));
     expect(rows.size).toBe(24);
-    expect(rows.get('left_00.png')).toBe('left');
+    expect(rows.get('lung_00.png')).toBe('lung');
+    expect(rows.get('bone_00.png')).toBe('bone');
+    expect(rows.get('colon_00.png')).toBe('colon');
   });
 
   it('accepts common header names, quotes, CRLF and a BOM', () => {

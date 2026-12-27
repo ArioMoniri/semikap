@@ -56,8 +56,8 @@ test('embedding drift: two image folders, alarms with the other drift alarms, sa
   await openTab(page, 'Inputs');
   const drift = panel.getByTestId('monitoring-embedding-drift');
   await expect(drift.getByLabel('Image encoder')).toContainText('Toy encoder A');
-  await drift.getByTestId('embedding-reference-folder').setInputFiles(imageFolder('central', ['central_'], 3));
-  await drift.getByTestId('embedding-current-folder').setInputFiles(imageFolder('edges', ['left_', 'upper_'], 2));
+  await drift.getByTestId('embedding-reference-folder').setInputFiles(imageFolder('central', ['lung_'], 3));
+  await drift.getByTestId('embedding-current-folder').setInputFiles(imageFolder('edges', ['bone_', 'colon_'], 2));
   await expect(drift.getByTestId('embedding-expected')).toContainText(/^Expected time: .*56 images to embed/);
   await drift.getByRole('button', { name: /^Options/ }).click();
   await drift.getByLabel('Permutations').fill('200');
@@ -257,7 +257,7 @@ test('Inputs: "Use the example encoder and images" runs offline and leaves Alert
   await drift.getByRole('button', { name: 'Use the example encoder and images' }).click();
   const result = drift.getByTestId('embedding-drift-result');
   await expect(result.getByTestId('image-verdict')).toBeVisible({ timeout: 60_000 });
-  await expect(drift.getByTestId('embedding-example-note')).toContainText('8 and 16 toy images, each repeated to reach the 20-image minimum');
+  await expect(drift.getByTestId('embedding-example-note')).toContainText('8 and 16 real image patches, each repeated to reach the 20-image minimum');
   await expect(drift.getByTestId('embedding-example-note')).toContainText('not saved to the audit log');
   // The example is not a check of real images: nothing to save, nothing listed.
   await expect(drift.getByRole('button', { name: /^Save (reference|current) set$/ })).toHaveCount(0);
@@ -278,7 +278,7 @@ test('Inputs: "Use the example encoder and images" runs offline and leaves Alert
 
   // Changing a set ends the example: its note goes with it.
   await openTab(page, 'Inputs');
-  await drift.getByTestId('embedding-reference-folder').setInputFiles(imageFolder('central-only', ['central_'], 3));
+  await drift.getByTestId('embedding-reference-folder').setInputFiles(imageFolder('central-only', ['lung_'], 3));
   await expect(drift.getByTestId('embedding-example-note')).toHaveCount(0);
   expect(requests).toEqual([]);
 });
