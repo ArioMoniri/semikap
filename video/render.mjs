@@ -4,17 +4,18 @@
  * the three files the README uses, in docs/assets/video/:
  *
  *   tamias-launch.mp4         H.264, 1920 × 1080, 30 fps, no sound
- *   tamias-launch-preview.gif 1280 × 720 loop of the opening flows
+ *   tamias-launch-preview.gif 1280 × 720 loop of the whole video, without the zoom
  *   tamias-launch-poster.png  1920 × 1080, the CT with its mask and a play mark
  *
  *   cd video && npm ci && node capture.mjs && node render.mjs
  *
+ * `node render.mjs --reuse` keeps the renders already in out/.
  * CHROME_PATH picks the Chrome Remotion renders with (for example
  * /opt/pw-browsers/chromium); without it Remotion uses its own.
  * Needs ffmpeg on the PATH for the final encode and the GIF.
  */
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, statSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -23,6 +24,8 @@ const ROOT = join(HERE, '..');
 const OUT = join(HERE, 'out');
 const DOCS = join(ROOT, 'docs', 'assets', 'video');
 const CHROME = process.env.CHROME_PATH;
+/** --reuse: keep renders already in out/ (after a change to the encode steps only). */
+const REUSE = process.argv.includes('--reuse');
 /** The README file must stay under 10 MB: the encode steps up the CRF until it fits. */
 const MP4_LIMIT = 9.5 * 1024 * 1024;
 const GIF_LIMIT = 3.9 * 1024 * 1024;
@@ -43,29 +46,41 @@ copyFileSync(
 );
 copyFileSync(join(ROOT, 'docs', 'design', 'logo', 'kit', 'tamias-lockup-horizontal.svg'), join(HERE, 'public', 'logo', 'tamias-lockup-horizontal.svg'));
 
+// Editing copies of the footage: 2304 × 1440 (enough for the 1.6× zoom at 1536 px wide),
+// a keyframe every second, so Remotion's frame extraction stays fast.
+const timeline = JSON.parse(readFileSync(join(HERE, 'public', 'capture', 'timeline.json'), 'utf8'));
+mkdirSync(join(HERE, 'public', 'capture', 'edit'), { recursive: true });
+for (const s of Object.values(timeline)) {
+  if (!s || typeof s !== 'object' || !('video' in s)) continue;
+  const to = join(HERE, 'public', 'capture', 'edit', `${s.name}.mp4`);
+  if (REUSE && existsSync(to)) continue;
+  run('ffmpeg', ['-y', '-loglevel', 'error', '-i', join(HERE, 'public', s.video), '-vf', 'scale=2304:1440:flags=lanczos', '-c:v', 'libx264', '-preset', 'fast', '-crf', '15', '-g', '30', '-pix_fmt', 'yuv420p', to]);
+}
+
 mkdirSync(OUT, { recursive: true });
 mkdirSync(DOCS, { recursive: true });
 const browser = CHROME ? [`--browser-executable=${CHROME}`] : [];
 const master = join(OUT, 'launch-master.mp4');
-run('npx', ['remotion', 'render', 'src/index.ts', 'Launch', master, '--codec=h264', '--crf=10', '--concurrency=4', ...browser]);
+if (!(REUSE && existsSync(master))) run('npx', ['remotion', 'render', 'src/index.ts', 'Launch', master, '--codec=h264', '--crf=10', '--concurrency=3', '--timeout=120000', ...browser]);
 run('npx', ['remotion', 'still', 'src/index.ts', 'Poster', join(OUT, 'poster.png'), ...browser]);
 
 // The MP4: x264 at the lowest CRF that fits.
 const mp4 = join(DOCS, 'tamias-launch.mp4');
-for (let crf = 24; ; crf += 2) {
+for (let crf = 20; ; crf += 1) {
   run('ffmpeg', ['-y', '-loglevel', 'error', '-i', master, '-an', '-c:v', 'libx264', '-preset', 'veryslow', '-crf', String(crf), '-profile:v', 'high', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', mp4]);
   console.log(`mp4 at CRF ${crf}: ${mb(size(mp4))}`);
   if (size(mp4) <= MP4_LIMIT || crf >= 36) break;
 }
 
-// The GIF: the opening flows at 720p, 10 fps, one palette for the clip.
+// The GIF: the whole video without the zoom (a still camera keeps GIF frames small), 1280 × 720.
+const previewMaster = join(OUT, 'preview-master.mp4');
+if (!(REUSE && existsSync(previewMaster))) run('npx', ['remotion', 'render', 'src/index.ts', 'Preview', previewMaster, '--codec=h264', '--crf=12', '--concurrency=3', '--timeout=120000', '--scale=0.6667', ...browser]);
 const gif = join(DOCS, 'tamias-launch-preview.gif');
-const GIF_FROM = Number(process.env.GIF_FROM ?? 3.2);
-for (let [secs, fps] = [Number(process.env.GIF_SECONDS ?? 14), 10]; ; secs -= 2) {
-  const vf = `fps=${fps},scale=1280:720:flags=lanczos,split[a][b];[a]palettegen=max_colors=128:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle`;
-  run('ffmpeg', ['-y', '-loglevel', 'error', '-ss', String(GIF_FROM), '-t', String(secs), '-i', master, '-vf', vf, '-loop', '0', gif]);
-  console.log(`gif ${secs} s: ${mb(size(gif))}`);
-  if (size(gif) <= GIF_LIMIT || secs <= 6) break;
+for (const [fps, colors] of [[8, 128], [6, 96], [5, 64], [4, 64]]) {
+  const vf = `fps=${fps},split[a][b];[a]palettegen=max_colors=${colors}:stats_mode=diff[p];[b][p]paletteuse=dither=none:diff_mode=rectangle`;
+  run('ffmpeg', ['-y', '-loglevel', 'error', '-i', previewMaster, '-vf', vf, '-loop', '0', gif]);
+  console.log(`gif at ${fps} fps, ${colors} colours: ${mb(size(gif))}`);
+  if (size(gif) <= GIF_LIMIT) break;
 }
 
 // The poster, as a PNG with fewer colours when pngquant is there.

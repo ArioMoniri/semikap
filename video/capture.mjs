@@ -139,8 +139,13 @@ class Scene {
 
   /** Click the middle of `locator`, logging where, so the editor can draw the cursor and zoom there. */
   async click(locator, { zoom = 1.6, pause = 450 } = {}) {
+    // Scroll first and let it settle: the editor moves the cursor in the 0.65 s before the click,
+    // to where the target is after the scroll.
+    const before = await locator.boundingBox();
     await locator.scrollIntoViewIfNeeded();
     const box = await locator.boundingBox();
+    if (before && box && Math.abs(before.y - box.y) > 1) await sleep(500);
+    pause = Math.max(pause, 700);
     if (!box) throw new Error(`${this.name}: nothing to click`);
     const x = box.x + box.width / 2;
     const y = box.y + box.height / 2;
@@ -325,9 +330,12 @@ const SCENES = {
     const turn = tools.getByRole('button', { name: 'Turn right' });
     if ((await turn.count()) > 0) {
       s.caption('Turn and mirror the slide; the mask stays on the tissue');
+      // Each turn redraws every tile, slowly in this software renderer: the redraw is cut.
       await s.click(turn, { zoom: 1.25 });
-      await sleep(1600);
+      await s.skip(() => sleep(2600), { lead: 0.5, tail: 0.3 });
+      await sleep(1500);
       await s.click(tools.getByRole('button', { name: 'Mirror' }), { zoom: 1.25 });
+      await s.skip(() => sleep(2600), { lead: 0.5, tail: 0.3 });
       await sleep(2200);
     } else {
       console.warn('pathology: no Turn right button in this build; the scene ends after the run.');

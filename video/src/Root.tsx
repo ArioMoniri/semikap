@@ -83,10 +83,10 @@ function Cursor({ x, y, press }: { x: number; y: number; press: number }) {
 }
 
 /** One flow: its kept clips, the camera on the clicks, the cursor, its caption. */
-function SceneView({ scene }: { scene: Scene }) {
+function SceneView({ scene, zoom }: { scene: Scene; zoom: boolean }) {
   const frame = useCurrentFrame();
   const t = frame / FPS;
-  const keys = cameraKeys(scene.clicks, scene.frames / FPS);
+  const keys = zoom ? cameraKeys(scene.clicks, scene.frames / FPS) : [{ t: 0, s: 1, x: APP.width / 2, y: APP.height / 2 }];
   const cam = cameraAt(keys, t);
   const cur = cursorAt(scene.clicks, t);
   const tx = WIN.width / 2 - cam.x * K * cam.s;
@@ -102,7 +102,7 @@ function SceneView({ scene }: { scene: Scene }) {
           {scene.clips.map((c, i) => (
             <Sequence key={i} from={c.start} durationInFrames={c.frames} layout="none">
               <OffthreadVideo
-                src={staticFile(scene.video)}
+                src={staticFile(`capture/edit/${scene.name}.mp4`)}
                 muted
                 trimBefore={Math.round(c.from * FPS)}
                 playbackRate={c.rate}
@@ -147,7 +147,8 @@ function WindowFrame() {
   return <AbsoluteFill style={{ opacity: o }}><Frame /></AbsoluteFill>;
 }
 
-export function Launch() {
+/** `zoom: false` keeps the camera still: the README's GIF preview, whose frames then differ only where the app changes. */
+export function Launch({ zoom = true }: { zoom?: boolean }) {
   useFont();
   let at = INTRO;
   return (
@@ -163,7 +164,7 @@ export function Launch() {
         at += s.frames;
         return (
           <Sequence key={s.name} from={from} durationInFrames={s.frames}>
-            <SceneView scene={s} />
+            <SceneView scene={s} zoom={zoom} />
           </Sequence>
         );
       })}
@@ -183,7 +184,7 @@ export function Poster() {
     <AbsoluteFill style={{ background: BG }}>
       <Frame />
       <div style={{ position: 'absolute', left: WIN.x, top: WIN.y, width: WIN.width, height: WIN.height, overflow: 'hidden', borderRadius: 12 }}>
-        <OffthreadVideo src={staticFile(review.video)} muted trimBefore={Math.round((last.to - 0.3) * FPS)} style={{ width: WIN.width, height: WIN.height }} />
+        <OffthreadVideo src={staticFile('capture/edit/review.mp4')} muted trimBefore={Math.round((last.to - 0.3) * FPS)} style={{ width: WIN.width, height: WIN.height }} />
       </div>
       <AbsoluteFill style={{ alignItems: 'center', justifyContent: 'center' }}>
         <div style={{ width: 132, height: 132, borderRadius: 66, background: 'rgba(11, 29, 58, 0.82)', display: 'grid', placeItems: 'center' }}>
@@ -203,6 +204,7 @@ export function Root() {
   return (
     <>
       <Composition id="Launch" component={Launch} durationInFrames={TOTAL} fps={FPS} width={W} height={H} />
+      <Composition id="Preview" component={Launch} defaultProps={{ zoom: false }} durationInFrames={TOTAL} fps={FPS} width={W} height={H} />
       <Composition id="Poster" component={Poster} durationInFrames={1} fps={FPS} width={W} height={H} />
     </>
   );
