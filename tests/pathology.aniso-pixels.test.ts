@@ -16,6 +16,7 @@ import { buildResultSidecar } from '../src/lib/pathology/export';
 import { slideMppText } from '../src/lib/pathology/mpp-source';
 import { pathologyRunAudit } from '../src/lib/pathology/neutral-name';
 import { summarizePathologyRun } from '../src/lib/ui/pathology-summary';
+import { tileBoxes } from '../src/lib/boxes/coords';
 import type { PathologyManifest, PathologyRunOutput, TileLoader } from '../src/types';
 
 const DIR = 'tests/fixtures/pathology';
@@ -121,6 +122,12 @@ describe('a slide with non-square pixels', () => {
     } finally {
       loader.dispose();
     }
+  });
+
+  it('takes boxes found in a patch to level 0 on each axis', () => {
+    // A 4 µm/px model on the 4 × 8 µm slide: a result pixel is 1 slide column and half a slide row.
+    const [box] = tileBoxes([{ x0: 10, y0: 20, x1: 30, y1: 60, label: 0, score: 0.9, query: 0 }], { x: 100, y: 200, scale: 1, scaleY: 2 }, { 0: 'nucleus' });
+    expect(box!.shape).toEqual({ kind: 'box2d', x0: 110, y0: 210, x1: 130, y1: 230 });
   });
 
   it('takes both values of an entered or sidecar resolution', () => {
