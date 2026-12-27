@@ -37,10 +37,10 @@ import { appendRecord, listRecords, clearRecords } from '../lib/benchmark/store'
 import { readNiftiMask } from '../lib/datasets/nifti-mask';
 import { alignToPrediction } from '../lib/metrics/align';
 import { diffVolume, maxDisagreementSlice, type DiffSlice } from '../lib/metrics/mask-diff';
-import { isDicomSeg } from '../lib/datasets/dicom-seg-import';
-import { readDicomSegInWorker } from '../lib/datasets/dicom-seg-runner';
+import { readDicomReferenceInWorker } from '../lib/datasets/dicom-seg-runner';
 import { readRtStruct } from '../lib/datasets/rtstruct-import';
-import { legacyNoOrientationMaskProblem, segReferenceProblem } from '../lib/datasets/seg-reference';
+import { legacyNoOrientationMaskProblem } from '../lib/datasets/seg-reference';
+import type { VolumeGeometry } from '../lib/ohif/geometry';
 import { OLD_DICOM_REFERENCE_LINE, REFERENCE_READER_VERSION, oldDicomReferenceLine } from '../lib/benchmark/reference-reader';
 import { isRoutePanel, navToHash, selectRoute, type NavState, type PanelId } from '../lib/ui/workspace';
 import { comparisonPath, parseComparisonPath, parseSetupPath, setupPath, type SetupStep } from '../lib/ui/evaluate-route';
@@ -889,18 +889,24 @@ export function BenchmarkWorkspace({
           seriesInstanceUID: volume.seriesInstanceUID,
           frameOfReferenceUID: frameOfReferenceOf(ohifBridge.findDisplaySetForSeries(volume.seriesInstanceUID)?.instance),
         };
-        if (open) {
-          const problem = segReferenceProblem(bytes, open);
-          if (problem) {
-            setError(problem);
-            return;
-          }
+        // A DICOM-SEG is placed by its own geometry onto the grid of the open series (issue #174).
+        const ds = volume ? ohifBridge.findDisplaySetForSeries(volume.seriesInstanceUID) ?? ohifBridge.tryActiveDisplaySet() : null;
+        let target: VolumeGeometry | undefined;
+        let noGrid: unknown = null;
+        try {
+          target = ds ? await ohifBridge.geometryOf(ds) : undefined;
+        } catch (e) {
+          noGrid = e;
         }
-        if (isDicomSeg(bytes)) {
-          // Placed by its own geometry onto the grid of the open series (issue #174).
-          const ds = volume ? ohifBridge.findDisplaySetForSeries(volume.seriesInstanceUID) ?? ohifBridge.tryActiveDisplaySet() : null;
-          // Read in a worker: a large SEG would hold the page for seconds (#188).
-          out = await readDicomSegInWorker(bytes, ds ? await ohifBridge.geometryOf(ds) : undefined, open || undefined);
+        // Checked, parsed and read in a worker: a large SEG would hold the page for seconds (#188).
+        const read = await readDicomReferenceInWorker(bytes, target, open || undefined);
+        if (read.kind === 'problem') {
+          setError(read.message);
+          return;
+        }
+        if (read.kind === 'seg') {
+          if (noGrid) throw noGrid;
+          out = read.seg;
         } else {
           if (!volume) throw new Error('RTSTRUCT needs the reference image loaded first (for its grid).');
           const rt = readRtStruct(bytes, {

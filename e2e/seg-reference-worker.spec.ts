@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { expect, test, type Page } from '@playwright/test';
-import { addModelInReview, captureSaves, dropFiles, example, ohifFrame, savedFile, viewportInk, waitForViewer } from './fixtures/ohif';
+import { addModelInReview, captureSaves, dataTransferOf, dropFiles, example, ohifFrame, savedFile, viewportInk, waitForViewer } from './fixtures/ohif';
 import { answerQuestions } from './fixtures/ask';
 import { segFile, type SegFrameSpec } from '../tests/fixtures/dicom-seg-file';
 
@@ -127,8 +127,16 @@ async function toScoreCases(page: Page): Promise<void> {
   await expect(page.getByRole('heading', { name: 'Score cases', level: 1 })).toBeVisible();
 }
 
-/** Load `seg` as the reference; with `watch`, the page's long tasks while it loads. Returns them (ms). */
+/**
+ * Load `seg` as the reference; with `watch`, the page's own long tasks while
+ * it loads (ms). The file is made in the page before the watch starts and
+ * then picked in one call, so Playwright's own work of putting the file in
+ * the page is not counted as the app's (as e2e/nifti-worker.spec.ts does, #240).
+ */
 async function loadSegReference(page: Page, name: string, seg: Uint8Array | Buffer, watch = false): Promise<number[]> {
+  const input = page.getByLabel('Ground-truth mask file');
+  const files = await dataTransferOf(page, [{ name, base64: Buffer.from(seg).toString('base64') }]);
+  const el = await input.elementHandle();
   if (watch) {
     await page.evaluate(() => {
       const w = window as unknown as { __segTasks: number[]; __segObs?: PerformanceObserver };
@@ -140,7 +148,13 @@ async function loadSegReference(page: Page, name: string, seg: Uint8Array | Buff
       w.__segObs.observe({ type: 'longtask' });
     });
   }
-  await page.getByLabel('Ground-truth mask file').setInputFiles({ name, mimeType: 'application/dicom', buffer: Buffer.from(seg) });
+  await page.evaluate(
+    ([i, dt]) => {
+      (i as HTMLInputElement).files = dt.files;
+      i!.dispatchEvent(new Event('change', { bubbles: true }));
+    },
+    [el, files] as const
+  );
   await expect(page.getByText(`Loaded DICOM reference "${name}"`, { exact: false })).toBeVisible({ timeout: 120_000 });
   if (!watch) return [];
   // Long-task entries arrive after the task; give the observer a moment.

@@ -2,8 +2,9 @@ import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readDicomSeg } from '../src/lib/datasets/dicom-seg-import';
-import { readDicomSegInWorker, type SegReadMessage, type SegReadRequest } from '../src/lib/datasets/dicom-seg-runner';
+import { readDicomReferenceInWorker, type DicomReferenceOutcome, type SegReadMessage, type SegReadRequest } from '../src/lib/datasets/dicom-seg-runner';
 import type { VolumeGeometry } from '../src/lib/ohif/geometry';
+import { segReferenceProblem } from '../src/lib/datasets/seg-reference';
 import { segFile, type SegFrameSpec } from './fixtures/dicom-seg-file';
 
 /**
@@ -76,6 +77,20 @@ function fineSeg(g: VolumeGeometry, truth: Uint8Array, f: V3): Uint8Array {
   });
 }
 
+/** The same file with its Modality value ("SEG") replaced by `to` (same length). */
+function modality(bytes: Uint8Array, to: string): Uint8Array {
+  const out = new Uint8Array(bytes);
+  // (0008,0060) CS, explicit little endian: tag, "CS", length 4, "SEG ".
+  for (let i = 132; i < out.length - 12; i++) {
+    if (out[i] === 0x08 && out[i + 1] === 0 && out[i + 2] === 0x60 && out[i + 3] === 0 && out[i + 4] === 0x43 && out[i + 5] === 0x53) {
+      const v = (to + '    ').slice(0, out[i + 6]!);
+      for (let k = 0; k < v.length; k++) out[i + 8 + k] = v.charCodeAt(k);
+      return out;
+    }
+  }
+  throw new Error('no Modality element');
+}
+
 function dice(a: ArrayLike<number>, b: ArrayLike<number>): number {
   let x = 0;
   let y = 0;
@@ -123,6 +138,12 @@ async function fakeWorker() {
   return { worker, terminated: () => terminated, moved };
 }
 
+/** The SEG the outcome holds (fails the test for any other outcome). */
+function segOf(o: DicomReferenceOutcome) {
+  if (o.kind !== 'seg') throw new Error(`expected a SEG, got ${o.kind}`);
+  return o.seg;
+}
+
 const CTS = [
   { name: 'chest_ct', path: 'examples/real/chest_ct.nii.gz', threshold: (v: number) => v > 150, fine: [2, 2, 3] as V3 },
   { name: 'CT_AVM', path: 'examples/CT_AVM.nii.gz', threshold: (v: number) => v / 255 > 0.5, fine: [2, 2, 2] as V3 },
@@ -136,7 +157,7 @@ describe('DICOM-SEG reference in a worker (#188)', () => {
       const page = readDicomSeg(bytes, geometry);
       const fw = await fakeWorker();
       const before = bytes.slice();
-      const off = await readDicomSegInWorker(bytes, geometry, undefined, { makeWorker: () => fw.worker });
+      const off = segOf(await readDicomReferenceInWorker(bytes, geometry, undefined, { makeWorker: () => fw.worker }));
       // The page keeps its own copy of the file.
       expect(bytes.byteLength).toBe(before.byteLength);
       expect(Buffer.from(bytes).equals(Buffer.from(before))).toBe(true);
@@ -159,7 +180,9 @@ describe('DICOM-SEG reference in a worker (#188)', () => {
 
   it('a file the reader refuses: the same sentence from the worker', async () => {
     const { geometry, truth } = load(CTS[0]!.path, CTS[0]!.threshold);
-    const bytes = fineSeg(geometry, truth, [1, 1, 1]).slice(0, 4000);
+    const whole = fineSeg(geometry, truth, [1, 1, 1]);
+    // Cut short in the pixel data: the header reads, the frames do not.
+    const bytes = whole.slice(0, whole.length - 2000);
     let inPage = '';
     try {
       readDicomSeg(bytes, geometry);
@@ -168,13 +191,41 @@ describe('DICOM-SEG reference in a worker (#188)', () => {
     }
     expect(inPage).not.toBe('');
     const fw = await fakeWorker();
-    await expect(readDicomSegInWorker(bytes, geometry, undefined, { makeWorker: () => fw.worker })).rejects.toThrow(inPage);
+    await expect(readDicomReferenceInWorker(bytes, geometry, undefined, { makeWorker: () => fw.worker })).rejects.toThrow(inPage);
+  });
+
+  it('the worker says what the page said: a SEG of another series, and a file that is not a SEG', async () => {
+    const { geometry, truth } = load(CTS[0]!.path, CTS[0]!.threshold);
+    const ofSeries = segFile({
+      type: 'LABELMAP',
+      bits: 8,
+      rle: true,
+      rows: geometry.dims[1],
+      columns: geometry.dims[0],
+      frames: [{ position: [...geometry.origin], pixels: truth.subarray(0, geometry.dims[0] * geometry.dims[1]) }],
+      segments: [{ number: 1, label: 'bright_voxels' }],
+      pixelSpacing: [geometry.spacing[1], geometry.spacing[0]],
+      sharedOrientation: geometry.direction.slice(0, 6),
+      referencedSeries: '2.25.1',
+    });
+    const fw = await fakeWorker();
+    const other = await readDicomReferenceInWorker(ofSeries, geometry, { seriesInstanceUID: '2.25.2' }, { makeWorker: () => fw.worker });
+    expect(other.kind).toBe('problem');
+    expect(other).toEqual({ kind: 'problem', message: segReferenceProblem(ofSeries, { seriesInstanceUID: '2.25.2' }) });
+    // Same series: read.
+    const fw2 = await fakeWorker();
+    expect((await readDicomReferenceInWorker(ofSeries, geometry, { seriesInstanceUID: '2.25.1' }, { makeWorker: () => fw2.worker })).kind).toBe('seg');
+    // A CT slice is DICOM but not a SEG: left to the page (RTSTRUCT and the rest).
+    const ct = new Uint8Array(ofSeries);
+    const fw3 = await fakeWorker();
+    const notSeg = await readDicomReferenceInWorker(modality(ct, 'CT'), geometry, undefined, { makeWorker: () => fw3.worker });
+    expect(notSeg).toEqual({ kind: 'not-seg' });
   });
 
   it('where no worker starts, the reader runs in the page', async () => {
     const { geometry, truth } = load(CTS[0]!.path, CTS[0]!.threshold);
     const bytes = fineSeg(geometry, truth, [1, 1, 1]);
-    const out = await readDicomSegInWorker(bytes, geometry, undefined, { makeWorker: () => null });
+    const out = segOf(await readDicomReferenceInWorker(bytes, geometry, undefined, { makeWorker: () => null }));
     expect(Buffer.from(out.mask).equals(Buffer.from(readDicomSeg(bytes, geometry).mask))).toBe(true);
   });
 });

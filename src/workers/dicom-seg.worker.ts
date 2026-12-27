@@ -1,12 +1,12 @@
 /// <reference lib="webworker" />
 /**
- * DICOM-SEG reference worker (issue #188): decodes one DICOM-SEG and places
- * it on the open series' grid, off the main thread, with the same reader the
- * page would run (lib/datasets/dicom-seg-import.ts). The mask moves to the
- * page (transferred, not copied). One file per worker; the page ends it.
+ * DICOM reference worker (issue #188): checks that a DICOM-SEG picked in
+ * Score cases belongs to the open series, then decodes it and places it on
+ * that series' grid, off the main thread, with the steps the page would run
+ * (`readDicomReference`, lib/datasets/dicom-seg-runner.ts). The mask moves to
+ * the page (transferred, not copied). One file per worker; the page ends it.
  */
-import { readDicomSeg } from '../lib/datasets/dicom-seg-import';
-import type { SegReadMessage, SegReadRequest } from '../lib/datasets/dicom-seg-runner';
+import { readDicomReference, type SegReadMessage, type SegReadRequest } from '../lib/datasets/dicom-seg-runner';
 
 const scope = self as unknown as DedicatedWorkerGlobalScope;
 const post = (m: SegReadMessage, transfer: Transferable[] = []) => scope.postMessage(m, transfer);
@@ -15,8 +15,8 @@ scope.onmessage = (e: MessageEvent<SegReadRequest>) => {
   const { bytes, target, open } = e.data;
   post({ type: 'started' });
   try {
-    const result = readDicomSeg(bytes, target, open);
-    post({ type: 'done', result }, [result.mask.buffer as ArrayBuffer]);
+    const outcome = readDicomReference(bytes, target, open);
+    post({ type: 'done', outcome }, outcome.kind === 'seg' ? [outcome.seg.mask.buffer as ArrayBuffer] : []);
   } catch (err) {
     post({ type: 'error', message: err instanceof Error ? err.message : String(err) });
   }
