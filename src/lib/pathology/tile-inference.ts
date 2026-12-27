@@ -144,9 +144,9 @@ export async function runTileInference(args: TileInferenceArgs): Promise<TileInf
         const t = inputTransform({ width: pw, height: ph }, { width: pw, height: ph }, 'fit');
         const found = decodeSolo(outs, segmenter, t).filter((d) => segmenter.labels[d.label] !== undefined && d.mask.length > 0);
         instanceTiles.push({
-          tile: { x0: srcX, y0: srcY, x1: srcX + pw / scale, y1: srcY + ph / scale },
+          tile: { x0: srcX, y0: srcY, x1: srcX + pw / scaleX, y1: srcY + ph / scaleY },
           boxes: found.map((d) => ({
-            shape: { kind: 'box2d', x0: srcX + d.x0 / scale, y0: srcY + d.y0 / scale, x1: srcX + d.x1 / scale, y1: srcY + d.y1 / scale },
+            shape: { kind: 'box2d', x0: srcX + d.x0 / scaleX, y0: srcY + d.y0 / scaleY, x1: srcX + d.x1 / scaleX, y1: srcY + d.y1 / scaleY },
             labelIndex: d.label,
             score: d.score,
             rx: dstX + d.x0,
@@ -169,8 +169,8 @@ export async function runTileInference(args: TileInferenceArgs): Promise<TileInf
         const spec = { activation: activationOf(detector.decoder), scoreThreshold: detector.scoreThreshold, topK: detector.topK };
         const decoded = decodeDetr(outs[names.boxes]!, outs[names.logits]!, spec, t);
         tiles.push({
-          tile: { x0: srcX, y0: srcY, x1: srcX + pw / scale, y1: srcY + ph / scale },
-          boxes: tileBoxes(decoded, { x: srcX, y: srcY, scale }, detector.labels),
+          tile: { x0: srcX, y0: srcY, x1: srcX + pw / scaleX, y1: srcY + ph / scaleY },
+          boxes: tileBoxes(decoded, { x: srcX, y: srcY, scale: scaleX, scaleY }, detector.labels),
         });
         done++;
         args.onProgress?.(done, total);
@@ -221,23 +221,25 @@ export async function runTileInference(args: TileInferenceArgs): Promise<TileInf
     }
   }
 
+  // One result pixel, in level-0 pixels: how close to a patch edge a box counts as cut.
+  const seamTol = Math.max(1 / scaleX, 1 / scaleY);
   if (detector) {
     const region = { x0: roi.x, y0: roi.y, x1: roi.x + roi.width, y1: roi.y + roi.height };
-    for (const b of mergeTileBoxes(tiles, region, detector.mergeOverlap, 1 / scale)) {
+    for (const b of mergeTileBoxes(tiles, region, detector.mergeOverlap, seamTol)) {
       const s = b.shape;
       // Only boxes centred inside the region run (the last patches reach past it).
       const cx = (s.x0 + s.x1) / 2;
       const cy = (s.y0 + s.y1) / 2;
       if (cx < region.x0 || cy < region.y0 || cx >= region.x1 || cy >= region.y1) continue;
       patches.push({ x: s.x0, y: s.y0, width: s.x1 - s.x0, height: s.y1 - s.y0, label: b.labelIndex, score: b.score });
-      outlineRect(buffer, resultW, resultH, (s.x0 - roi.x) * scale, (s.y0 - roi.y) * scale, (s.x1 - roi.x) * scale, (s.y1 - roi.y) * scale, Math.min(DETECTION_EMPTY - 1, b.labelIndex));
+      outlineRect(buffer, resultW, resultH, (s.x0 - roi.x) * scaleX, (s.y0 - roi.y) * scaleY, (s.x1 - roi.x) * scaleX, (s.y1 - roi.y) * scaleY, Math.min(DETECTION_EMPTY - 1, b.labelIndex));
     }
   }
 
   const instances: NonNullable<PathologyRunOutput['instances']> = [];
   if (segmenter) {
     const region = { x0: roi.x, y0: roi.y, x1: roi.x + roi.width, y1: roi.y + roi.height };
-    for (const b of mergeTileBoxes(instanceTiles, region, segmenter.mergeOverlap, 1 / scale)) {
+    for (const b of mergeTileBoxes(instanceTiles, region, segmenter.mergeOverlap, seamTol)) {
       const s = b.shape;
       const cx = (s.x0 + s.x1) / 2;
       const cy = (s.y0 + s.y1) / 2;
