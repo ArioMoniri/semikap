@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Fixed
+
+- Score cases: results now record which reference reader scored them, and the Leaderboard says
+  when a result was scored against a DICOM file before the DICOM-SEG fix (#174), so you know to
+  score it again if it was a DICOM-SEG. A DICOM-SEG reference is now read in a worker, so a large
+  one no longer holds the page while it loads (#188).
+
 ## [0.21.1] — The brush paints into your own segmentation; no pause when a study opens
 
 A small release with two fixes from the 0.21.0 Known limits. With only a tool's preview on the

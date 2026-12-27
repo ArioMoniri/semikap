@@ -37,9 +37,11 @@ import { appendRecord, listRecords, clearRecords } from '../lib/benchmark/store'
 import { readNiftiMask } from '../lib/datasets/nifti-mask';
 import { alignToPrediction } from '../lib/metrics/align';
 import { diffVolume, maxDisagreementSlice, type DiffSlice } from '../lib/metrics/mask-diff';
-import { isDicomSeg, readDicomSeg } from '../lib/datasets/dicom-seg-import';
+import { isDicomSeg } from '../lib/datasets/dicom-seg-import';
+import { readDicomSegInWorker } from '../lib/datasets/dicom-seg-runner';
 import { readRtStruct } from '../lib/datasets/rtstruct-import';
 import { legacyNoOrientationMaskProblem, segReferenceProblem } from '../lib/datasets/seg-reference';
+import { OLD_DICOM_REFERENCE_LINE, REFERENCE_READER_VERSION, oldDicomReferenceLine } from '../lib/benchmark/reference-reader';
 import { isRoutePanel, navToHash, selectRoute, type NavState, type PanelId } from '../lib/ui/workspace';
 import { comparisonPath, parseComparisonPath, parseSetupPath, setupPath, type SetupStep } from '../lib/ui/evaluate-route';
 import { useComparisonStore } from '../lib/state/comparisonStore';
@@ -473,6 +475,13 @@ function LeaderboardResults({
   // counts and the exports read the same records.
   const counted = useMemo(() => countedRecords(shown, chosenKey.split('|')), [shown, chosenKey]);
   const paired = usePairedComparison(counted.records);
+  // Results scored against a DICOM file before the DICOM-SEG fix: one line, nothing migrated (#188).
+  const oldDicom = useMemo(() => shown.some((r) => oldDicomReferenceLine(r) !== null), [shown]);
+  const oldDicomLine = oldDicom ? (
+    <div data-testid="leaderboard-old-dicom-reference">
+      <InlineMessage tone="warning">{OLD_DICOM_REFERENCE_LINE}</InlineMessage>
+    </div>
+  ) : null;
   const files = showsFileChoice(sets) ? (
     <div className="space-y-1.5" data-testid="leaderboard-files">
       <p className="flex flex-wrap items-center gap-x-2 text-body-sm text-muted">
@@ -524,7 +533,14 @@ function LeaderboardResults({
       entries={entries}
       dicomDataset={dicomDataset}
       onClear={onClear}
-      files={files}
+      files={
+        files || oldDicomLine ? (
+          <>
+            {oldDicomLine}
+            {files}
+          </>
+        ) : null
+      }
       countedFrom={showsFileChoice(sets) ? countingText(sets, resolved.chosen) : undefined}
     />
   );
@@ -883,7 +899,8 @@ export function BenchmarkWorkspace({
         if (isDicomSeg(bytes)) {
           // Placed by its own geometry onto the grid of the open series (issue #174).
           const ds = volume ? ohifBridge.findDisplaySetForSeries(volume.seriesInstanceUID) ?? ohifBridge.tryActiveDisplaySet() : null;
-          out = readDicomSeg(bytes, ds ? await ohifBridge.geometryOf(ds) : undefined, open || undefined);
+          // Read in a worker: a large SEG would hold the page for seconds (#188).
+          out = await readDicomSegInWorker(bytes, ds ? await ohifBridge.geometryOf(ds) : undefined, open || undefined);
         } else {
           if (!volume) throw new Error('RTSTRUCT needs the reference image loaded first (for its grid).');
           const rt = readRtStruct(bytes, {
@@ -1035,6 +1052,8 @@ export function BenchmarkWorkspace({
           caseId: volume?.name ?? 'current-case',
           imageName: volume?.name ?? 'current-case',
           referenceName: reference.label,
+          // Which reader read the reference: records without it may predate the DICOM-SEG fix (#174, #188).
+          referenceReader: REFERENCE_READER_VERSION,
           ...(caseKey ? { caseKey } : {}),
           ...(reference.consensus ? { referenceFingerprint: reference.consensus.fingerprint } : {}),
           ...(caseMeta ? { meta: caseMeta } : {}),
