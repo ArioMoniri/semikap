@@ -1,0 +1,506 @@
+/**
+ * The analysis plan of a locked-plan study, `tamias.plan.v1` (#258, decision 1).
+ *
+ * Every parameter a result depends on is a field here, and the whole plan is
+ * hashed with {@link canonicalV2}, so a parameter cannot change without the
+ * hash changing. There are no optional keys: a field that does not apply is
+ * `null`, never missing, and a key the schema does not know is refused. The
+ * results engine only ever sees a locked plan through `gate.ts`, which throws
+ * when a results function reads a field that is not in the plan.
+ *
+ * One schema table ({@link PLAN_SCHEMA_TABLE}) drives validation, the list of
+ * fields and the amendment rules, so they cannot drift apart.
+ *
+ * Pure module: no DOM, no storage, no network.
+ */
+import type { EvalUnitLevel } from '../study/eval-unit';
+import type { ToleranceUnit } from '../geometry/types';
+
+export const PLAN_SCHEMA = 'tamias.plan.v1' as const;
+
+/**
+ * What changing a field means once the plan is locked (decision 1).
+ * - `new-study`: the change needs a new study, linked to this one.
+ * - `amendment`: a new locked version with a written reason.
+ * - `administrative`: an amendment that changes no analysis parameter (text only).
+ * - `fixed`: set by TAMIAS at lock (the schema id).
+ */
+export type ChangeClass = 'new-study' | 'amendment' | 'administrative' | 'fixed';
+
+export interface ProductRef {
+  /** Short id used by the other plan fields, for example `A`. */
+  id: string;
+  /** Product name as the vendor gives it. */
+  name: string;
+  /** Product version under test. */
+  version: string;
+}
+
+export type EndpointMetric =
+  /** True positives over reference-positive units. */
+  | 'sensitivity'
+  /** True negatives over reference-negative units. */
+  | 'specificity'
+  /** False alarms per reference-negative unit (1 − specificity, counted). */
+  | 'false-alarm-rate'
+  /** False alarms per 100 units, all units. */
+  | 'false-alarms-per-100'
+  /** Area under the ROC curve of the unit-level score. */
+  | 'auc'
+  /** Matched reference findings over all reference findings. */
+  | 'finding-sensitivity'
+  /** Unmatched product findings per unit. */
+  | 'false-findings-per-unit';
+
+export interface Endpoint {
+  /** Unique within the plan, for example `primary`. */
+  id: string;
+  metric: EndpointMetric;
+  /** The product the endpoint is measured on. */
+  productId: string;
+}
+
+export interface ThresholdRule {
+  productId: string;
+  /** The operating point on the product's unit-level score. */
+  threshold: number;
+  /** When a unit counts as positive. */
+  positiveWhen: 'score>=threshold' | 'score>threshold';
+}
+
+export interface FailureHandling {
+  /**
+   * The primary rule for a unit with no product output (a technical failure).
+   * `intention-to-diagnose` (default): the failure counts against the product,
+   * as a miss on a reference-positive unit and a false alarm on a
+   * reference-negative one. `exclude`: the unit is left out.
+   */
+  primary: 'intention-to-diagnose' | 'exclude';
+  /** Also report the other rule, labelled as a sensitivity analysis. */
+  sensitivityAnalysis: 'exclude' | 'none';
+  /** Units with no usable reference are always left out and counted. */
+  missingReference: 'exclude';
+}
+
+export interface SubgroupPlan {
+  /** The stratum field the subgroup is read from, for example `sex`. */
+  field: string;
+  groupA: string;
+  groupB: string;
+  metric: 'sensitivity' | 'specificity';
+  productId: string;
+  /** Non-inferiority margin δ, as a proportion (0.05 = 5 points). */
+  margin: number;
+  /**
+   * The fixed verdict rule. `newcombe-lower-above-minus-margin`: group B is not
+   * worse than group A when the lower bound of the (B − A) interval is above −δ.
+   */
+  verdictRule: 'newcombe-lower-above-minus-margin';
+  /** How the (B − A) interval is computed. */
+  interval: 'newcombe-independent' | 'cluster-bootstrap';
+  /** Fewest units per group (in the metric's denominator) before a verdict is given. */
+  minN: number;
+}
+
+export interface CaseMixPlan {
+  /** Stratum fields to standardise over, for example `['site', 'scanner']`. */
+  strata: string[];
+  /** The standard population: the pooled study population. */
+  standard: 'pooled';
+  method: 'direct-standardisation';
+  crossCheck: 'mantel-haenszel' | 'none';
+}
+
+export interface VendorPair {
+  a: string;
+  b: string;
+  tests: ('mcnemar-exact' | 'delong-paired')[];
+}
+
+export interface MatchingPlan {
+  criterion: 'iou' | 'centre-in-box' | 'centre-distance' | 'point-in-dilated-polygon';
+  /** IoU threshold (unit `ratio`) or distance (unit mm, um or px). */
+  threshold: number;
+  unit: 'ratio' | ToleranceUnit;
+  assignment: 'greedy-score' | 'max-cardinality';
+  tieBreak: 'score-desc-then-iou-desc-then-id';
+  duplicates: 'false-alarm' | 'ignore';
+  /** Slide resolution used for µm tolerances; required when unit is `um`, else null. */
+  mpp: { x: number; y: number; source: 'file' | 'sidecar' | 'manual' } | null;
+}
+
+export interface AggregationPlan {
+  /** How slide scores become one patient-level score (pathology). */
+  slideToPatient: 'max' | 'mean' | 'any-positive';
+}
+
+export interface BootstrapPlan {
+  /** Number of resamples, B. */
+  resamples: number;
+  /** Seed of the resampling generator (unsigned 32-bit). */
+  seed: number;
+  /** What is resampled: whole patients (default) or single units. */
+  cluster: 'patient' | 'unit';
+}
+
+export interface AnalysisPlan {
+  schema: typeof PLAN_SCHEMA;
+  title: string;
+  /** Free text. Never patient identifiers. */
+  notes: string;
+  domain: 'radiology' | 'pathology';
+  unitLevel: EvalUnitLevel;
+  intendedUse: string;
+  population: { description: string; sites: string[] };
+  /** Id of the product under test, one of `products`. */
+  productUnderTest: string;
+  products: ProductRef[];
+  endpoints: { primary: Endpoint; secondary: Endpoint[] };
+  thresholds: ThresholdRule[];
+  failureHandling: FailureHandling;
+  /** The one pre-specified subgroup comparison, or none. */
+  subgroup: SubgroupPlan | null;
+  caseMix: CaseMixPlan | null;
+  vendorPairs: VendorPair[];
+  matching: MatchingPlan | null;
+  aggregation: AggregationPlan | null;
+  bootstrap: BootstrapPlan;
+  /** Two-sided alpha; intervals are (1 − alpha) intervals. */
+  alpha: number;
+  /** TAMIAS version the plan was locked with. Null in a draft; set at lock. */
+  appVersion: string | null;
+  /** `STATS_MODULE_VERSION` the plan was locked with. Null in a draft; set at lock. */
+  statsVersion: string | null;
+  /** SHA-256 of the data fingerprint (`fingerprint.ts`). Null in a draft; set at lock. */
+  dataSha256: string | null;
+}
+
+// ---------------------------------------------------------------------------
+// Schema table
+// ---------------------------------------------------------------------------
+
+type Spec =
+  | { t: 'string'; nonEmpty?: boolean }
+  | { t: 'number'; min?: number; max?: number; int?: boolean; above?: number; below?: number }
+  | { t: 'enum'; values: readonly string[] }
+  | { t: 'sha256' }
+  | { t: 'array'; of: Spec; min?: number; max?: number }
+  | { t: 'object'; fields: Record<string, Field> }
+  | { t: 'nullable'; of: Spec };
+
+/** A field: its value spec and what changing it means after the lock. */
+interface Field {
+  spec: Spec;
+  change: ChangeClass;
+}
+
+const str = (nonEmpty = true): Spec => ({ t: 'string', nonEmpty });
+const en = (...values: string[]): Spec => ({ t: 'enum', values });
+const obj = (fields: Record<string, Field>): Spec => ({ t: 'object', fields });
+const f = (spec: Spec, change: ChangeClass): Field => ({ spec, change });
+/** Fields inside an object take their parent's class. */
+const inner = (spec: Spec): Field => ({ spec, change: 'amendment' });
+
+const endpointSpec = obj({
+  id: inner(str()),
+  metric: inner(en('sensitivity', 'specificity', 'false-alarm-rate', 'false-alarms-per-100', 'auc', 'finding-sensitivity', 'false-findings-per-unit')),
+  productId: inner(str()),
+});
+
+/**
+ * The plan schema. Top-level fields carry the change class; nested fields
+ * belong to their top-level field. `products` is classified per product in
+ * `lock.ts`: a changed name or version of a declared product is a new study,
+ * adding or removing another product is an amendment.
+ */
+export const PLAN_SCHEMA_TABLE: Readonly<Record<keyof AnalysisPlan, Field>> = {
+  schema: f(en(PLAN_SCHEMA), 'fixed'),
+  title: f(str(), 'administrative'),
+  notes: f(str(false), 'administrative'),
+  domain: f(en('radiology', 'pathology'), 'new-study'),
+  unitLevel: f(en('exam', 'slide'), 'new-study'),
+  intendedUse: f(str(), 'new-study'),
+  population: f(obj({ description: inner(str()), sites: inner({ t: 'array', of: str(), min: 1 }) }), 'new-study'),
+  productUnderTest: f(str(), 'new-study'),
+  products: f({ t: 'array', of: obj({ id: inner(str()), name: inner(str()), version: inner(str()) }), min: 1 }, 'amendment'),
+  endpoints: f(obj({ primary: f(endpointSpec, 'new-study'), secondary: f({ t: 'array', of: endpointSpec }, 'amendment') }), 'amendment'),
+  thresholds: f(
+    {
+      t: 'array',
+      of: obj({ productId: inner(str()), threshold: inner({ t: 'number' }), positiveWhen: inner(en('score>=threshold', 'score>threshold')) }),
+    },
+    'amendment',
+  ),
+  failureHandling: f(
+    obj({
+      primary: inner(en('intention-to-diagnose', 'exclude')),
+      sensitivityAnalysis: inner(en('exclude', 'none')),
+      missingReference: inner(en('exclude')),
+    }),
+    'amendment',
+  ),
+  subgroup: f(
+    {
+      t: 'nullable',
+      of: obj({
+        field: inner(str()),
+        groupA: inner(str()),
+        groupB: inner(str()),
+        metric: inner(en('sensitivity', 'specificity')),
+        productId: inner(str()),
+        margin: inner({ t: 'number', min: 0, below: 1 }),
+        verdictRule: inner(en('newcombe-lower-above-minus-margin')),
+        interval: inner(en('newcombe-independent', 'cluster-bootstrap')),
+        minN: inner({ t: 'number', int: true, min: 1 }),
+      }),
+    },
+    'amendment',
+  ),
+  caseMix: f(
+    {
+      t: 'nullable',
+      of: obj({
+        strata: inner({ t: 'array', of: str(), min: 1 }),
+        standard: inner(en('pooled')),
+        method: inner(en('direct-standardisation')),
+        crossCheck: inner(en('mantel-haenszel', 'none')),
+      }),
+    },
+    'amendment',
+  ),
+  vendorPairs: f(
+    { t: 'array', of: obj({ a: inner(str()), b: inner(str()), tests: inner({ t: 'array', of: en('mcnemar-exact', 'delong-paired'), min: 1 }) }) },
+    'amendment',
+  ),
+  matching: f(
+    {
+      t: 'nullable',
+      of: obj({
+        criterion: inner(en('iou', 'centre-in-box', 'centre-distance', 'point-in-dilated-polygon')),
+        threshold: inner({ t: 'number', min: 0 }),
+        unit: inner(en('ratio', 'mm', 'um', 'px')),
+        assignment: inner(en('greedy-score', 'max-cardinality')),
+        tieBreak: inner(en('score-desc-then-iou-desc-then-id')),
+        duplicates: inner(en('false-alarm', 'ignore')),
+        mpp: inner({
+          t: 'nullable',
+          of: obj({ x: inner({ t: 'number', above: 0 }), y: inner({ t: 'number', above: 0 }), source: inner(en('file', 'sidecar', 'manual')) }),
+        }),
+      }),
+    },
+    'amendment',
+  ),
+  aggregation: f({ t: 'nullable', of: obj({ slideToPatient: inner(en('max', 'mean', 'any-positive')) }) }, 'amendment'),
+  bootstrap: f(
+    obj({
+      resamples: inner({ t: 'number', int: true, min: 1, max: 1_000_000 }),
+      seed: inner({ t: 'number', int: true, min: 0, max: 0xffffffff }),
+      cluster: inner(en('patient', 'unit')),
+    }),
+    'amendment',
+  ),
+  alpha: f({ t: 'number', above: 0, max: 0.5 }, 'amendment'),
+  appVersion: f({ t: 'nullable', of: str() }, 'amendment'),
+  statsVersion: f({ t: 'nullable', of: str() }, 'amendment'),
+  dataSha256: f({ t: 'nullable', of: { t: 'sha256' } }, 'new-study'),
+};
+
+/** The change class of a top-level plan field. */
+export function changeClassOf(field: keyof AnalysisPlan): ChangeClass {
+  return PLAN_SCHEMA_TABLE[field].change;
+}
+
+/** The change class of a nested path, for fields whose parts differ (only `endpoints`). */
+export function changeClassOfPath(path: readonly string[]): ChangeClass {
+  const top = PLAN_SCHEMA_TABLE[path[0] as keyof AnalysisPlan];
+  if (!top) return 'new-study';
+  if (top.spec.t === 'object' && path.length > 1) {
+    const sub = top.spec.fields[path[1]!];
+    if (sub && sub.change !== 'amendment') return sub.change;
+  }
+  return top.change;
+}
+
+/**
+ * Every field path the schema allows, with `[]` for array elements, for
+ * example `subgroup.margin`, `thresholds[].threshold`. A results function may
+ * read only these.
+ */
+export function planFieldPaths(): string[] {
+  const out: string[] = [];
+  const walk = (spec: Spec, path: string) => {
+    if (spec.t === 'nullable') return walk(spec.of, path);
+    if (spec.t === 'array') {
+      out.push(path);
+      return walk(spec.of, `${path}[]`);
+    }
+    if (spec.t === 'object') {
+      if (path) out.push(path);
+      for (const [k, fl] of Object.entries(spec.fields)) walk(fl.spec, path ? `${path}.${k}` : k);
+      return;
+    }
+    out.push(path);
+  };
+  walk(obj(PLAN_SCHEMA_TABLE as Record<string, Field>), '');
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Validation
+// ---------------------------------------------------------------------------
+
+const SHA256 = /^[0-9a-f]{64}$/;
+
+function checkSpec(spec: Spec, v: unknown, path: string, out: string[]): void {
+  switch (spec.t) {
+    case 'nullable':
+      if (v !== null) checkSpec(spec.of, v, path, out);
+      return;
+    case 'string':
+      if (typeof v !== 'string') out.push(`${path} must be text`);
+      else if (spec.nonEmpty && v.trim() === '') out.push(`${path} must not be empty`);
+      return;
+    case 'sha256':
+      if (typeof v !== 'string' || !SHA256.test(v)) out.push(`${path} must be a SHA-256 hex digest`);
+      return;
+    case 'enum':
+      if (typeof v !== 'string' || !spec.values.includes(v)) out.push(`${path} must be one of ${spec.values.join(', ')}`);
+      return;
+    case 'number': {
+      if (typeof v !== 'number' || !Number.isFinite(v)) {
+        out.push(`${path} must be a finite number`);
+        return;
+      }
+      if (spec.int && !Number.isInteger(v)) out.push(`${path} must be a whole number`);
+      if (spec.min !== undefined && v < spec.min) out.push(`${path} must be at least ${spec.min}`);
+      if (spec.max !== undefined && v > spec.max) out.push(`${path} must be at most ${spec.max}`);
+      if (spec.above !== undefined && !(v > spec.above)) out.push(`${path} must be above ${spec.above}`);
+      if (spec.below !== undefined && !(v < spec.below)) out.push(`${path} must be below ${spec.below}`);
+      return;
+    }
+    case 'array':
+      if (!Array.isArray(v)) {
+        out.push(`${path} must be a list`);
+        return;
+      }
+      if (spec.min !== undefined && v.length < spec.min) out.push(`${path} needs at least ${spec.min} item${spec.min === 1 ? '' : 's'}`);
+      if (spec.max !== undefined && v.length > spec.max) out.push(`${path} allows at most ${spec.max} items`);
+      v.forEach((x, i) => checkSpec(spec.of, x, `${path}[${i}]`, out));
+      return;
+    case 'object': {
+      if (!v || typeof v !== 'object' || Array.isArray(v)) {
+        out.push(`${path} must be an object`);
+        return;
+      }
+      const o = v as Record<string, unknown>;
+      for (const k of Object.keys(o)) {
+        if (!(k in spec.fields)) out.push(`${path ? `${path}.` : ''}${k} is not a plan field`);
+      }
+      for (const [k, fl] of Object.entries(spec.fields)) {
+        const p = path ? `${path}.${k}` : k;
+        if (!(k in o) || o[k] === undefined) out.push(`${p} is missing (use null when it does not apply)`);
+        else checkSpec(fl.spec, o[k], p, out);
+      }
+    }
+  }
+}
+
+const dupes = (xs: string[]) => xs.filter((x, i) => xs.indexOf(x) !== i);
+
+/**
+ * Problems that keep a plan from being locked; empty when it can be. With
+ * `locked`, the fields TAMIAS fills at lock (versions, data hash) must be set.
+ * Messages name plan fields, never data values.
+ */
+export function validatePlan(plan: unknown, opts: { locked?: boolean } = {}): string[] {
+  const out: string[] = [];
+  checkSpec(obj(PLAN_SCHEMA_TABLE as Record<string, Field>), plan, '', out);
+  if (out.length > 0) return out;
+  const p = plan as AnalysisPlan;
+  const ids = p.products.map((x) => x.id);
+  const has = (id: string) => ids.includes(id);
+  for (const d of new Set(dupes(ids))) out.push(`products: the id ${JSON.stringify(d)} is used twice`);
+  if (!has(p.productUnderTest)) out.push('productUnderTest must be one of products');
+  const endpoints = [p.endpoints.primary, ...p.endpoints.secondary];
+  for (const d of new Set(dupes(endpoints.map((e) => e.id)))) out.push(`endpoints: the id ${JSON.stringify(d)} is used twice`);
+  if (p.endpoints.primary.productId !== p.productUnderTest) out.push('endpoints.primary must be measured on the product under test');
+  endpoints.forEach((e) => {
+    if (!has(e.productId)) out.push(`endpoints: ${JSON.stringify(e.id)} names a product that is not in products`);
+  });
+  const thresholdIds = p.thresholds.map((t) => t.productId);
+  for (const d of new Set(dupes(thresholdIds))) out.push(`thresholds: product ${JSON.stringify(d)} has two thresholds`);
+  thresholdIds.forEach((id) => {
+    if (!has(id)) out.push(`thresholds: product ${JSON.stringify(id)} is not in products`);
+  });
+  const scored = new Set<string>();
+  for (const e of endpoints) if (e.metric !== 'auc' && e.metric !== 'finding-sensitivity' && e.metric !== 'false-findings-per-unit') scored.add(e.productId);
+  if (p.subgroup) scored.add(p.subgroup.productId);
+  for (const v of p.vendorPairs) if (v.tests.includes('mcnemar-exact')) [v.a, v.b].forEach((id) => scored.add(id));
+  for (const id of scored) if (!thresholdIds.includes(id)) out.push(`thresholds: product ${JSON.stringify(id)} needs a threshold`);
+  if (p.subgroup) {
+    if (!has(p.subgroup.productId)) out.push('subgroup.productId is not in products');
+    if (p.subgroup.groupA === p.subgroup.groupB) out.push('subgroup.groupA and subgroup.groupB must differ');
+  }
+  p.vendorPairs.forEach((v, i) => {
+    if (!has(v.a) || !has(v.b)) out.push(`vendorPairs[${i}] names a product that is not in products`);
+    if (v.a === v.b) out.push(`vendorPairs[${i}] compares a product with itself`);
+    if (dupes(v.tests).length) out.push(`vendorPairs[${i}].tests lists a test twice`);
+  });
+  if (p.caseMix && dupes(p.caseMix.strata).length) out.push('caseMix.strata lists a field twice');
+  const m = p.matching;
+  if (m) {
+    if ((m.criterion === 'iou') !== (m.unit === 'ratio')) out.push('matching: an IoU threshold uses unit ratio, and a distance uses mm, um or px');
+    if (m.unit === 'ratio' && m.threshold > 1) out.push('matching.threshold: an IoU threshold is at most 1');
+    if (m.unit === 'um' && !m.mpp) out.push('matching.mpp is required for a tolerance in µm');
+    if (m.unit !== 'um' && m.mpp) out.push('matching.mpp is only used for a tolerance in µm; set it to null');
+  }
+  if (p.domain === 'pathology' && p.unitLevel !== 'slide') out.push('unitLevel must be slide for pathology');
+  if (p.domain === 'radiology' && p.unitLevel !== 'exam') out.push('unitLevel must be exam for radiology');
+  if (p.domain === 'radiology' && p.aggregation) out.push('aggregation is for pathology; set it to null');
+  if (opts.locked) {
+    if (p.appVersion === null) out.push('appVersion is set when the plan is locked');
+    if (p.statsVersion === null) out.push('statsVersion is set when the plan is locked');
+    if (p.dataSha256 === null) out.push('dataSha256 is set when the plan is locked');
+  }
+  return out;
+}
+
+/** Failure handling unless the plan says otherwise: intention-to-diagnose, with exclusion as a sensitivity analysis. */
+export const DEFAULT_FAILURE_HANDLING: FailureHandling = { primary: 'intention-to-diagnose', sensitivityAnalysis: 'exclude', missingReference: 'exclude' };
+
+/**
+ * A new draft with the defaults filled in: sensitivity on the product under
+ * test as the primary endpoint and specificity as a secondary one,
+ * intention-to-diagnose, 2000 patient-cluster resamples, alpha 0.05. The
+ * thresholds are left empty on purpose: the plan cannot be locked until each
+ * scored product has one.
+ */
+export function draftPlan(init: Pick<AnalysisPlan, 'title' | 'domain' | 'intendedUse' | 'population' | 'products' | 'productUnderTest'>): AnalysisPlan {
+  return {
+    schema: PLAN_SCHEMA,
+    title: init.title,
+    notes: '',
+    domain: init.domain,
+    unitLevel: init.domain === 'pathology' ? 'slide' : 'exam',
+    intendedUse: init.intendedUse,
+    population: structuredClone(init.population),
+    productUnderTest: init.productUnderTest,
+    products: structuredClone(init.products),
+    endpoints: {
+      primary: { id: 'primary', metric: 'sensitivity', productId: init.productUnderTest },
+      secondary: [{ id: 'specificity', metric: 'specificity', productId: init.productUnderTest }],
+    },
+    thresholds: [],
+    failureHandling: { ...DEFAULT_FAILURE_HANDLING },
+    subgroup: null,
+    caseMix: null,
+    vendorPairs: [],
+    matching: null,
+    aggregation: null,
+    bootstrap: { resamples: 2000, seed: 20261227, cluster: 'patient' },
+    alpha: 0.05,
+    appVersion: null,
+    statsVersion: null,
+    dataSha256: null,
+  };
+}
