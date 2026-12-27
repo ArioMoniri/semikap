@@ -1,4 +1,5 @@
 import type { BenchmarkRecord } from './types';
+import { wilsonInterval } from '../stats/proportions';
 
 /**
  * A single AI-vs-reference outcome pair for one case.
@@ -22,28 +23,8 @@ export interface ConcordanceResult {
   discordantCaseIds: string[];
 }
 
-const Z_95 = 1.959964;
-
-/** Clamp `x` into the closed unit interval [0, 1]. */
-function clamp01(x: number): number {
-  if (x < 0) return 0;
-  if (x > 1) return 1;
-  return x;
-}
-
-/**
- * Wilson score interval for `successes` out of `n` (default 95%). Returns
- * NaN bounds when n is 0. Shared by the monitoring analytics.
- */
-export function wilsonInterval(successes: number, n: number, z = Z_95): { low: number; high: number } {
-  if (n <= 0) return { low: NaN, high: NaN };
-  const p = successes / n;
-  const z2 = z * z;
-  const denom = 1 + z2 / n;
-  const center = (p + z2 / (2 * n)) / denom;
-  const margin = (z / denom) * Math.sqrt((p * (1 - p)) / n + z2 / (4 * n * n));
-  return { low: clamp01(center - margin), high: clamp01(center + margin) };
-}
+// The Wilson interval moved to the stats library (#258); re-exported so callers keep working.
+export { wilsonInterval };
 
 /**
  * computeConcordance — count case-sensitive (trimmed) AI/reference agreement

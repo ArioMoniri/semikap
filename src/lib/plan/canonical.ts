@@ -33,7 +33,7 @@ export function canonical(v: unknown): string {
 }
 
 /** Compare two strings by Unicode code point (not by UTF-16 code unit). */
-function byCodePoint(a: string, b: string): number {
+export function byCodePoint(a: string, b: string): number {
   const x = [...a];
   const y = [...b];
   const n = Math.min(x.length, y.length);

@@ -8,6 +8,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- Stats library for locked-plan evaluation (#258, S1): an α-aware Wilson interval (moved to
+  `src/lib/stats/proportions.ts`, same numbers for existing callers), Newcombe intervals for independent
+  and paired differences, an exact Poisson interval for false alarms per exam, slide or mm², and a
+  seeded, row-order-independent patient-cluster bootstrap for ratios with strata and a count of
+  degenerate draws. No screen uses them yet.
 - A slice map under the viewer: on which slices each label is drawn, its gaps and the slice on screen.
   Click a slice, or press Enter on it, to go there; "Show as table" lists first, last, count, gaps and
   origin per label. Closed until you open it, remembered per profile (#129).
