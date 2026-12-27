@@ -39,7 +39,7 @@ function VersionResults({ version }: { version: ResultsVersionView }) {
       aria-label={`Results of version ${version.version}`}
     >
       <h3 className="text-body font-medium text-fg">
-        Version {version.version}: {version.label}
+        {version.label.startsWith('Version ') ? version.label : `Version ${version.version}: ${version.label}`}
       </h3>
       <p className="text-body-sm text-muted">
         Locked {formatLocalMinute(version.lockedAt)}. Lock hash <code className="break-all font-mono text-caption">{version.lockSha256.slice(0, 16)}</code>
