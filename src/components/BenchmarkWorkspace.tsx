@@ -421,7 +421,7 @@ function Page({
       hidden={!active}
       role="region"
       aria-labelledby={titleId}
-      className="mx-auto max-w-[1280px] space-y-4 px-6 py-5"
+      className="max-w-page space-y-4 px-6 py-5"
     >
       <PageHeader title={title} description={description} titleId={titleId} />
       {shown && children}

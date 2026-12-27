@@ -464,7 +464,7 @@ who decided, which is the name of the open profile. A decision can be changed la
 decision is kept, and the latest one is the event's status. TAMIAS does not stop the model
 itself: it records what the people responsible decided.
 
-The reason goes into the audit log, which cannot be edited, so the form says "Don't type patient
+The reason goes into the audit log, where changes to it can be detected, so the form says "Don't type patient
 names or IDs." and runs the identifier scan on the reason before it is logged (`decisionEvent` in
 `stop-rules.ts`, `scanIdentifierText` in `src/lib/benchmark/network-log.ts`): record and NHS-style
 numbers (943 476 5919), dates (2024-03-11, 03/04/1980, 12.05.2023, 3 Apr 1980, April 3, 1980),

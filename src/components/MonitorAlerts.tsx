@@ -348,7 +348,7 @@ function CreateRuleSheet({
                 aria-pressed={preset === p.id}
                 onClick={() => choose(p.id)}
                 className={cn(
-                  'h-7 rounded-full border px-2.5 text-body-sm transition-colors motion-reduce:transition-none',
+                  'h-7 rounded-sm border px-2.5 text-body-sm transition-colors motion-reduce:transition-none',
                   preset === p.id
                     ? 'border-accent bg-accent-soft text-fg forced-colors:border-[Highlight]'
                     : 'border-line-control text-muted hover:border-muted hover:text-fg'

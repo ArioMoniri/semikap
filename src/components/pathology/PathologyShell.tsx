@@ -683,6 +683,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
         {!slide && (
           <div className="pointer-events-none absolute inset-0 grid place-items-center">
             <EmptyState
+              centered
               title="No slide open"
               className="pointer-events-auto"
               actions={

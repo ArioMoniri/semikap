@@ -97,12 +97,12 @@ describe('detectionMetrics', () => {
     void pred;
   });
 
-  it('no references → zeros, not NaN', () => {
+  it('no references → sensitivity not estimable (NaN), the rest zeros', () => {
     const r = detectionMetrics([b('c1', 0, 0, 10, 10, 0.9)], [], ['c1']);
     expect(r.tp).toBe(0);
     expect(r.fn).toBe(0);
     expect(r.fp).toBe(1);
-    expect(r.lesionSensitivity).toBe(0);
+    expect(r.lesionSensitivity).toBeNaN();
     expect(r.meanAp).toBe(0);
     expect(r.localizationErrorMean).toBe(0);
     expect(r.fpPerImage).toBe(1);

@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from 'react';
-import { Camera, FileJson, Image as ImageIcon, Layers, PenTool, Sparkles } from 'lucide-react';
+import { Camera, FileJson, Image as ImageIcon, Layers, PenTool, Shapes } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { saveBytes } from '../../lib/fs/filesystem';
 import { markWorkSaved, PATHOLOGY_WORK } from '../../lib/state/unsaved-work';
@@ -257,7 +257,7 @@ export function PathologyExportPanel({
         <ExportButton icon={<PenTool />} disabled={!slide} onClick={saveAnnotations}>
           Brush mask and measurement
         </ExportButton>
-        <ExportButton icon={<Sparkles />} disabled={!samMask} onClick={saveSam}>
+        <ExportButton icon={<Shapes />} disabled={!samMask} onClick={saveSam}>
           SAM mask PNG and JSON
         </ExportButton>
         <ExportButton icon={<Camera />} disabled={!slide} onClick={saveView}>

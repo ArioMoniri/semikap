@@ -252,8 +252,20 @@ export interface PairedScores {
 /**
  * Pair model A's and model B's rows by case ID, in A's order. A case whose
  * label differs between the two is refused: the two files disagree on the truth.
+ * A case ID repeated within one file is refused too.
  */
 export function pairScoresByCase(a: readonly CaseLabel[], b: readonly CaseLabel[]): PairedScores {
+  // A repeated case ID would pair the wrong scores; refuse it. Name the count, not the IDs.
+  for (const [rows, who] of [[a, 'A'], [b, 'B']] as const) {
+    const seen = new Set<string>();
+    const repeated = new Set<string>();
+    for (const r of rows) (seen.has(r.caseId) ? repeated : seen).add(r.caseId);
+    if (repeated.size > 0) {
+      throw new Error(
+        `${repeated.size} case ID${repeated.size === 1 ? ' appears' : 's appear'} more than once in model ${who}'s file. Each case needs one row.`,
+      );
+    }
+  }
   const bByCase = new Map(b.map((r) => [r.caseId, r]));
   const out: PairedScores = { caseIds: [], labels: [], scoresA: [], scoresB: [], onlyA: [], onlyB: [] };
   for (const ra of a) {
