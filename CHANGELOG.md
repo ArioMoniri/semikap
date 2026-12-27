@@ -58,6 +58,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   on negatives separately; a guarded paired DeLong test and a patient-cluster interval for the AUC
   difference. Every parameter comes from the locked plan, and shuffled rows give identical numbers. No
   screen shows them yet.
+- Finding matcher for locked-plan studies (#258, G2): pairs product boxes, points and regions with the
+  reference by IoU, centre in box, centre distance in mm or µm, or point in a region grown by a
+  distance (75 µm, CAMELYON style); greedy by score or the most pairs; areas marked "ignore", regions
+  not annotated, an operating point and an "exam positive from findings" rule from the plan; per case
+  the matched pairs, misses and false alarms, the same whatever the order of the files. 50 000 by
+  50 000 findings on one slide take well under a second in a worker. No screen shows them yet.
 - A slice map under the viewer: on which slices each label is drawn, its gaps and the slice on screen.
   Click a slice, or press Enter on it, to go there; "Show as table" lists first, last, count, gaps and
   origin per label. Closed until you open it, remembered per profile (#129).
@@ -86,6 +92,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- Evaluate › Product evaluation: an edit to the analysis plan draft made just before a reload or a
+  closed tab is no longer lost. Each edit is kept at once and saved to the study store after a reload,
+  the plan shows when the draft is saved, and the lock waits until the plan on screen is saved (#258).
 - Pathology docs: the audit log records a run's slide by its neutral name and SHA-256, not its file name. The ruler e2e check is exact to 0.5 %, the current-view PNG check compares its size and pixels with the view, and the optional real-slide e2e takes slides over 50 MB (#287).
 - Clinical wording and defaults (#263). Monitor Overview leads with sensitivity and specificity
   against the read (PPA, NPA), each with its 95% CI and n; overall agreement comes second. Failed AI

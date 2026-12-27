@@ -83,6 +83,9 @@ function plan(): AnalysisPlan {
       tieBreak: 'score-desc-then-iou-desc-then-id',
       duplicates: 'false-alarm',
       mpp: null,
+      ignoreLabels: ['ignore'],
+      region: 'whole-image',
+      unitFromFindings: { minFindings: 1, minImages: 1 },
     },
   };
 }
@@ -133,6 +136,13 @@ describe('plan schema', () => {
     expect(validatePlan({ ...p, matching: { ...p.matching!, criterion: 'iou' } })).toContain(
       'matching: an IoU threshold uses unit ratio, and a distance uses mm, um or px',
     );
+    expect(validatePlan({ ...p, matching: { ...p.matching!, criterion: 'centre-in-box', threshold: 2 } })).toContain(
+      'matching.threshold: centre-in-box has no tolerance; set it to 0',
+    );
+    expect(validatePlan({ ...p, matching: { ...p.matching!, unitFromFindings: { minFindings: 1, minImages: 2 } } })).toContain(
+      'matching.unitFromFindings: minFindings must be at least minImages',
+    );
+    expect(validatePlan({ ...p, matching: { ...p.matching!, ignoreLabels: ['ignore', 'ignore'] } })).toContain('matching.ignoreLabels lists a label twice');
     expect(validatePlan({ ...p, alpha: 0 })).toContain('alpha must be above 0');
     expect(validatePlan({ ...p, bootstrap: { ...p.bootstrap, seed: 1.5 } })).toContain('bootstrap.seed must be a whole number');
     expect(validatePlan({ ...p, unitLevel: 'slide' })).toContain('unitLevel must be exam for radiology');
