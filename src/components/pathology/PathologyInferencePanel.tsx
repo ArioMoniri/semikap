@@ -19,6 +19,8 @@ import { ActionButton, Button } from '../ui/Button';
 import { Progress } from '../ui/Progress';
 import { summarizePathologyRun, type PathologySummary } from '../../lib/ui/pathology-summary';
 import { appendAudit } from '../../lib/fs/audit';
+import { isBundledSlide } from '../../lib/fs/bundled-examples';
+import { pathologyRunAudit } from '../../lib/pathology/neutral-name';
 import { watchWorker } from '../../lib/diagnostics/crash-log';
 import { offlineExplanation } from '../../lib/offline/assets';
 import { InlineMessage } from '../ui/Panel';
@@ -30,6 +32,8 @@ interface Props {
   mpp: SlideCalibration | null;
   model: PathologyModelRecord | null;
   onManualMpp(mpp: number): void;
+  /** SHA-256 of the slide file, computed in the background on open. */
+  slideHash: Promise<string> | null;
   /** Level-0 rectangle currently on screen. */
   getVisibleRegion(): PathologyROI | null;
   /** Display window on screen, for slides with more than 8 bits per sample. */
@@ -51,7 +55,7 @@ export interface PathologyInferenceHandle {
 }
 
 export const PathologyInferencePanel = forwardRef<PathologyInferenceHandle, Props>(function PathologyInferencePanel(
-  { slide, meta, mpp, model, onManualMpp, getVisibleRegion, getDisplayRange, onResult },
+  { slide, meta, mpp, model, onManualMpp, slideHash, getVisibleRegion, getDisplayRange, onResult },
   ref
 ) {
   // One run at a time, shared with the example's "Next step" (run-state.ts).
@@ -116,20 +120,23 @@ export const PathologyInferencePanel = forwardRef<PathologyInferenceHandle, Prop
         onResult({ ...out, calibration }, model);
         const o = model.manifest.output;
         setSummary(summarizePathologyRun(out, o.type === 'heatmap' ? o.label : o.labels));
-        void appendAudit({
-          kind: 'inference',
-          message: `Pathology inference completed (${out.kind})`,
-          details: {
-            slide: slide.name,
-            model: model.manifest.name,
-            modelHash: model.hash,
-            roi,
-            slideMpp: calibration.x,
-            mppSource: calibration.source,
-            provider: out.provider,
-            durationMs: Math.round(performance.now() - startedAt),
-          },
-        });
+        const durationMs = performance.now() - startedAt;
+        // The slide by its neutral name and hash, never its file name (#262).
+        void (slideHash ? slideHash.catch(() => null) : Promise.resolve(null)).then((sha256) =>
+          appendAudit(
+            pathologyRunAudit({
+              slide,
+              sha256,
+              example: isBundledSlide(slide),
+              model: { name: model.manifest.name, hash: model.hash },
+              kind: out.kind,
+              roi,
+              calibration,
+              provider: out.provider,
+              durationMs,
+            })
+          )
+        );
       } catch (e) {
         // Drawing or recording the result went wrong (the run itself is answered above).
         setPathologyRun({ error: pathologyRunError(null, e) });
@@ -141,7 +148,7 @@ export const PathologyInferencePanel = forwardRef<PathologyInferenceHandle, Prop
         worker.terminate();
       }
     },
-    [slide, model, mpp, onResult, getDisplayRange]
+    [slide, model, mpp, onResult, getDisplayRange, slideHash]
   );
 
   const runFull = useCallback(() => {

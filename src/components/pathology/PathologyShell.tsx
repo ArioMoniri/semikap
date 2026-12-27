@@ -46,6 +46,7 @@ import { labelBufferToRgba, resolveLabelColors } from '../../lib/pathology/overl
 import { roiAround } from '../../lib/pathology/sam-roi';
 import { sha256Streamed } from '../../lib/pathology/sha256';
 import { mppIgnoredText, mppSourceText, type MppSource } from '../../lib/pathology/mpp-source';
+import { slideRecentFile } from '../../lib/pathology/neutral-name';
 import { buildModelRecord } from '../../lib/pathology/model-record';
 import { BUNDLED_SLIDE, bundledPathologyExample, isBundledSlide } from '../../lib/fs/bundled-examples';
 import { updateChecklist, withStepDone, type StepId } from '../../lib/ui/getting-started';
@@ -195,15 +196,8 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
       useAppStore
         .getState()
         .setSamPathology({ roi: null, embedding: null, preview: null, prompts: [] });
-      useAppStore.getState().addRecentFile({
-        id: `${Date.now()}-slide-${s.name.slice(-12)}`,
-        kind: 'image',
-        name: s.name,
-        path: s.hint || s.name,
-        bytes: s.bytes.byteLength,
-        loadedAt: new Date().toISOString(),
-        workspace: 'pathology',
-      });
+      // By its format and size: the file name and path stay on screen while the slide is open (#262).
+      useAppStore.getState().addRecentFile(slideRecentFile(s, v.meta, { example: isBundledSlide(s) }));
       return true;
     },
     [dragMode, brushLabel, brushRadius]
@@ -565,6 +559,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
                 mpp={mpp}
                 model={model}
                 onManualMpp={handleManualMpp}
+                slideHash={slideHash}
                 getVisibleRegion={() => viewer()?.getVisibleRegion() ?? null}
                 getDisplayRange={() => viewer()?.display?.current() ?? null}
                 onResult={handleResult}
@@ -678,7 +673,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
               <div className="text-muted">
                 {meta.width.toLocaleString('en')} × {meta.height.toLocaleString('en')} px · {meta.levels}{' '}
                 level{meta.levels === 1 ? '' : 's'} ·{' '}
-                {mpp ? `${mpp.x.toFixed(3)} µm/px ${mppSourceText(mpp.source)}` : 'resolution unknown'}
+                {mpp ? `${mpp.x.toFixed(3)} µm/px (${mppSourceText(mpp.source)})` : 'resolution unknown'}
                 {meta.vendor ? ` · ${meta.vendor}` : ''}
               </div>
             </div>

@@ -232,7 +232,7 @@ export async function createOmeTiffTileLoader(
  *  tagged as label, macro or overview never take part. The shape rules are
  *  the second safeguard: an untagged macro with the slide's aspect ratio
  *  still has a size no downsample of the base gives (#262). */
-export function pyramidLevels<L extends { width: number; height: number; associated: boolean }>(all: L[]): L[] {
+function pyramidLevels<L extends { width: number; height: number; associated: boolean }>(all: L[]): L[] {
   const byArea = all
     .filter((l) => !l.associated && l.width > 0 && l.height > 0)
     .sort((a, b) => b.width * b.height - a.width * a.height);
