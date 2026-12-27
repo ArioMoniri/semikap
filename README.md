@@ -7,11 +7,12 @@
 
 <!-- Launch video: video/capture.mjs records the app, video/render.mjs edits it with Remotion. -->
 <video src="https://github.com/ArioMoniri/semikap/raw/main/docs/assets/video/tamias-launch.mp4" poster="docs/assets/video/tamias-launch-poster.png" controls muted playsinline width="720">
-  <a href="docs/assets/video/tamias-launch.mp4"><img src="docs/assets/video/tamias-launch-preview.gif" width="720" alt="TAMIAS in use: a chest CT opened from Home and segmented by the example model, two models compared on 24 example cases, the colon slide with its tissue mask turned and mirrored, a product evaluation plan locked, and Monitor's overview"></a>
+  <a href="docs/assets/video/tamias-launch.mp4"><img src="docs/assets/video/tamias-launch-preview.gif" width="720" alt="TAMIAS in use: the example chest CT with the example model's mask and its volume, the verdict of two models compared on 24 example cases, and the colon slide with its tissue mask, turned and mirrored. Opens the full video."></a>
 </video>
 
-[Watch the launch video](docs/assets/video/tamias-launch.mp4) (MP4, about a minute, no sound).
-Everything in it is the real app on the examples that come with it.
+[Watch the launch video](docs/assets/video/tamias-launch.mp4) (MP4, 66 s, 8.5 MB, no sound): open a CT
+and run a model, compare two models, run a model on a slide, lock a product evaluation plan, and
+monitor a model in use. Everything in it is the real app on the examples that come with it.
 
 **Test medical imaging AI on your own images, on your own computer.**
 

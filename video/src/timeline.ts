@@ -4,6 +4,7 @@
  * timeline, the camera's zoom keyframes and the cursor's path.
  */
 import raw from '../public/capture/timeline.json';
+import edit from './edit.json';
 
 export const FPS = 30;
 /** The app's window in CSS pixels, as recorded (at 2× density). */
@@ -47,10 +48,10 @@ export interface Scene {
   captions: { t: number; text: string }[];
 }
 
-/** Playback rate per scene: waits are already cut; long forms play a little faster. */
-const RATE: Record<string, number> = { review: 1, compare: 1.2, pathology: 1.2, study: 1.35, monitor: 1 };
+/** Playback rate per scene (edit.json): waits are already cut; long forms play a little faster. */
+const RATE: Record<string, number> = edit.rate;
 /** The order of the video. */
-const ORDER = ['review', 'compare', 'pathology', 'study', 'monitor'];
+const ORDER: string[] = edit.order;
 
 function build(s: RawScene): Scene {
   const rate = RATE[s.name] ?? 1;

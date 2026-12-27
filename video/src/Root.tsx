@@ -11,6 +11,7 @@ import {
   staticFile,
   useCurrentFrame,
 } from 'remotion';
+import edit from './edit.json';
 import { APP, FPS, SCENES, cameraAt, cameraKeys, cursorAt, type Scene } from './timeline';
 
 const W = 1920;
@@ -23,8 +24,8 @@ const MUTED = '#5B6678';
 const BG = '#EEF1F5';
 const FONT = "'Inter Variable', 'Inter', system-ui, sans-serif";
 
-const INTRO = 3 * FPS;
-const OUTRO = Math.round(4.5 * FPS);
+const INTRO = Math.round(edit.introSeconds * FPS);
+const OUTRO = Math.round(edit.outroSeconds * FPS);
 const FADE = 8;
 
 function useFont(): void {
@@ -175,6 +176,15 @@ export function Launch({ zoom = true }: { zoom?: boolean }) {
   );
 }
 
+/** The README's GIF preview (render.mjs keeps three flows of it): the video at 1280 × 720 with the camera still. */
+export function Preview() {
+  return (
+    <AbsoluteFill style={{ width: W, height: H, transform: `scale(${1280 / W})`, transformOrigin: '0 0' }}>
+      <Launch zoom={false} />
+    </AbsoluteFill>
+  );
+}
+
 /** The README poster: the chest CT with its mask, the logo and a plain play mark. */
 export function Poster() {
   useFont();
@@ -204,7 +214,7 @@ export function Root() {
   return (
     <>
       <Composition id="Launch" component={Launch} durationInFrames={TOTAL} fps={FPS} width={W} height={H} />
-      <Composition id="Preview" component={Launch} defaultProps={{ zoom: false }} durationInFrames={TOTAL} fps={FPS} width={W} height={H} />
+      <Composition id="Preview" component={Preview} durationInFrames={TOTAL} fps={FPS} width={1280} height={720} />
       <Composition id="Poster" component={Poster} durationInFrames={1} fps={FPS} width={W} height={H} />
     </>
   );

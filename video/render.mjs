@@ -4,7 +4,7 @@
  * the three files the README uses, in docs/assets/video/:
  *
  *   tamias-launch.mp4         H.264, 1920 × 1080, 30 fps, no sound
- *   tamias-launch-preview.gif 1280 × 720 loop of the whole video, without the zoom
+ *   tamias-launch-preview.gif 1280 × 720 loop of three flows, without the zoom
  *   tamias-launch-poster.png  1920 × 1080, the CT with its mask and a play mark
  *
  *   cd video && npm ci && node capture.mjs && node render.mjs
@@ -61,24 +61,39 @@ mkdirSync(OUT, { recursive: true });
 mkdirSync(DOCS, { recursive: true });
 const browser = CHROME ? [`--browser-executable=${CHROME}`] : [];
 const master = join(OUT, 'launch-master.mp4');
-if (!(REUSE && existsSync(master))) run('npx', ['remotion', 'render', 'src/index.ts', 'Launch', master, '--codec=h264', '--crf=10', '--concurrency=3', '--timeout=120000', ...browser]);
+if (!(REUSE && existsSync(master))) run('npx', ['remotion', 'render', 'src/index.ts', 'Launch', master, '--codec=h264', '--crf=10', '--concurrency=2', '--timeout=120000', '--offthreadvideo-cache-size-in-bytes=1500000000', ...browser]);
 run('npx', ['remotion', 'still', 'src/index.ts', 'Poster', join(OUT, 'poster.png'), ...browser]);
 
 // The MP4: x264 at the lowest CRF that fits.
 const mp4 = join(DOCS, 'tamias-launch.mp4');
-for (let crf = 20; ; crf += 1) {
+// CRF 23 was the lowest that fitted for the first cut (8.5 MB); a re-render starts there.
+for (let crf = Number(process.env.MP4_CRF ?? 23); ; crf += 1) {
+  if (REUSE && existsSync(mp4) && size(mp4) <= MP4_LIMIT && statSync(mp4).mtimeMs > statSync(master).mtimeMs) break;
   run('ffmpeg', ['-y', '-loglevel', 'error', '-i', master, '-an', '-c:v', 'libx264', '-preset', 'veryslow', '-crf', String(crf), '-profile:v', 'high', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', mp4]);
   console.log(`mp4 at CRF ${crf}: ${mb(size(mp4))}`);
   if (size(mp4) <= MP4_LIMIT || crf >= 36) break;
 }
 
-// The GIF: the whole video without the zoom (a still camera keeps GIF frames small), 1280 × 720.
+// The GIF: the video without the zoom (a still camera keeps GIF frames small), 1280 × 720.
 const previewMaster = join(OUT, 'preview-master.mp4');
-if (!(REUSE && existsSync(previewMaster))) run('npx', ['remotion', 'render', 'src/index.ts', 'Preview', previewMaster, '--codec=h264', '--crf=12', '--concurrency=3', '--timeout=120000', '--scale=0.6667', ...browser]);
+if (!(REUSE && existsSync(previewMaster))) run('npx', ['remotion', 'render', 'src/index.ts', 'Preview', previewMaster, '--codec=h264', '--crf=12', '--concurrency=2', '--timeout=120000', '--offthreadvideo-cache-size-in-bytes=1500000000', ...browser]);
 const gif = join(DOCS, 'tamias-launch-preview.gif');
-for (const [fps, colors] of [[8, 128], [6, 96], [5, 64], [4, 64]]) {
-  const vf = `fps=${fps},split[a][b];[a]palettegen=max_colors=${colors}:stats_mode=diff[p];[b][p]paletteuse=dither=none:diff_mode=rectangle`;
-  run('ffmpeg', ['-y', '-loglevel', 'error', '-i', previewMaster, '-vf', vf, '-loop', '0', gif]);
+// Where each flow is in the video (the same sums as src/timeline.ts).
+const edit = JSON.parse(readFileSync(join(HERE, 'src', 'edit.json'), 'utf8'));
+const at = {};
+let t = Math.round(edit.introSeconds * 30);
+for (const name of edit.order) {
+  const frames = timeline[name].keep.reduce((n, k) => n + Math.max(1, Math.round(((k.to - k.from) / edit.rate[name]) * 30)), 0);
+  at[name] = [t / 30, (t + frames) / 30];
+  t += frames;
+}
+// A whole-video GIF is far over 4 MB at 720p: the preview loops the CT, the verdict and the slide.
+const parts = [at.review, [at.compare[1] - 4.5, at.compare[1]], at.pathology];
+const trims = parts.map(([a, b], i) => `[0]trim=${a.toFixed(3)}:${b.toFixed(3)},setpts=PTS-STARTPTS[s${i}]`).join(';');
+const joined = parts.map((_, i) => `[s${i}]`).join('');
+for (const [fps, colors] of [[8, 64], [6, 64], [6, 48]]) {
+  const graph = `${trims};${joined}concat=n=${parts.length}:v=1,fps=${fps},split[a][b];[a]palettegen=max_colors=${colors}:stats_mode=diff[p];[b][p]paletteuse=dither=none:diff_mode=rectangle`;
+  run('ffmpeg', ['-y', '-loglevel', 'error', '-i', previewMaster, '-filter_complex', graph, '-loop', '0', gif]);
   console.log(`gif at ${fps} fps, ${colors} colours: ${mb(size(gif))}`);
   if (size(gif) <= GIF_LIMIT) break;
 }
