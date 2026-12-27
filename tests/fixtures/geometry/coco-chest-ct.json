@@ -1,0 +1,520 @@
+{
+ "info": {
+  "description": "Lung outlines on three axial slices of the TAMIAS example chest CT, drawn from the image (HU < -400). For tests."
+ },
+ "images": [
+  {
+   "id": 1,
+   "file_name": "chest_ct_z018.png",
+   "width": 256,
+   "height": 196,
+   "exam_id": "EX-01000"
+  },
+  {
+   "id": 2,
+   "file_name": "chest_ct_z021.png",
+   "width": 256,
+   "height": 196,
+   "exam_id": "EX-01021"
+  },
+  {
+   "id": 3,
+   "file_name": "chest_ct_z024.png",
+   "width": 256,
+   "height": 196,
+   "exam_id": "EX-01042"
+  }
+ ],
+ "categories": [
+  {
+   "id": 1,
+   "name": "lung"
+  },
+  {
+   "id": 2,
+   "name": "lung outline"
+  }
+ ],
+ "annotations": [
+  {
+   "id": 1,
+   "image_id": 1,
+   "category_id": 1,
+   "bbox": [
+    50.0,
+    32.0,
+    68.0,
+    122.0
+   ],
+   "area": 3623.0,
+   "iscrowd": 1,
+   "segmentation": {
+    "size": [
+     196,
+     256
+    ],
+    "counts": "We9:b5<H;F6J4M3MO]KeN52R4[1QLhNi3[1WLgNe3[1[LfNb3\\1^L`NINe3e1_L[NKO1Oe3i1_LYNKN3Oa3m1`LVNg3T2N2bLhMn2Z2RMfMm2Z2TMfMj2Z2XMfMg2\\2WMhMe2Q1oL01oNOL17l2X2SMTNj2W2VMVM26f2e2]M\\Ma2U2ZMeM095M_2W2\\MaM11076M\\2Z2`MbM165KY2^2bM`M341OZ2]2ZNcMd1]2]NcMb1]2`NbM`1m1cM]Nn0D`1P2dMZN^3f1cLXN]3j1cLUN]3l1bLTN]3b1_L`N4N\\3b1cL_N1M]3d1cL_NNM`3d1bL_NNJb3h1`L^Nf3a1\\L\\Nf3c1[L\\Nf3^1UL_N80d3c1`0002N1N11ROoKFR46WLEi38_LCb3;U1M2O1O2N002N100O1N201O0O100O2NS\\j0"
+   }
+  },
+  {
+   "id": 2,
+   "image_id": 1,
+   "category_id": 1,
+   "bbox": [
+    142.0,
+    53.0,
+    65.0,
+    108.0
+   ],
+   "area": 2232.0,
+   "iscrowd": 1,
+   "segmentation": {
+    "size": [
+     196,
+     256
+    ],
+    "counts": "UZk05o52N2O0O2OO01N200O0011HYJOg5O\\J1c5O\\J2_5KaJ=^5DbJ6OK`5OaJ;^5FaJ;_55OEbJ1`5I_J18OK0^5OgJ3IN\\53kJ3V5LbJ034[5LbJ123a4JUL2XO<c4CUL0XO90Gb42XL;i3EWL;h3E_KLb01A3L3b4I_K1039MH219c4D[K57NH138c4LcK1I3d4MbK1LOb40bK2IOf4OaK9IAf46`K`0a4_O[KHOh0b4XO^K71g0`4SO_KX1\\4gNfK1MU1OkN]42eKW1OgN[43fKW1\\4jNcKW1[4kNeKU1Y4lNgKT1o2hNRN6POk0NnNR35jM1XOQ1P3RO`M0@1M<U3MoLLLKO=X3T1hLkNZ3n13L4L3N3QOYL[Ok3]13L6J5K5J6J6J8Da0_OXY9"
+   }
+  },
+  {
+   "id": 3,
+   "image_id": 1,
+   "category_id": 2,
+   "bbox": [
+    50.0,
+    32.0,
+    68.0,
+    122.0
+   ],
+   "iscrowd": 0,
+   "segmentation": [
+    [
+     98.0,
+     32.0,
+     87.0,
+     34.0,
+     77.0,
+     40.0,
+     72.0,
+     45.0,
+     63.0,
+     58.0,
+     54.0,
+     77.0,
+     51.0,
+     87.0,
+     50.0,
+     105.0,
+     57.0,
+     134.0,
+     60.0,
+     139.0,
+     74.0,
+     153.0,
+     78.0,
+     154.0,
+     81.0,
+     154.0,
+     82.0,
+     152.0,
+     118.0,
+     39.0,
+     117.0,
+     37.0
+    ]
+   ]
+  },
+  {
+   "id": 4,
+   "image_id": 1,
+   "category_id": 2,
+   "bbox": [
+    50.0,
+    32.0,
+    157.0,
+    129.0
+   ],
+   "iscrowd": 0,
+   "segmentation": [
+    [
+     98.0,
+     32.0,
+     87.0,
+     34.0,
+     77.0,
+     40.0,
+     72.0,
+     45.0,
+     63.0,
+     58.0,
+     54.0,
+     77.0,
+     51.0,
+     87.0,
+     50.0,
+     105.0,
+     57.0,
+     134.0,
+     60.0,
+     139.0,
+     74.0,
+     153.0,
+     78.0,
+     154.0,
+     81.0,
+     154.0,
+     82.0,
+     152.0,
+     118.0,
+     39.0,
+     117.0,
+     37.0
+    ],
+    [
+     188.0,
+     53.0,
+     142.0,
+     141.0,
+     142.0,
+     146.0,
+     146.0,
+     153.0,
+     162.0,
+     161.0,
+     176.0,
+     160.0,
+     184.0,
+     156.0,
+     194.0,
+     145.0,
+     199.0,
+     137.0,
+     205.0,
+     122.0,
+     207.0,
+     108.0,
+     205.0,
+     84.0,
+     197.0,
+     62.0,
+     194.0,
+     57.0,
+     190.0,
+     53.0
+    ]
+   ]
+  },
+  {
+   "id": 5,
+   "image_id": 2,
+   "category_id": 1,
+   "bbox": [
+    52.0,
+    36.0,
+    73.0,
+    116.0
+   ],
+   "area": 3762.0,
+   "iscrowd": 1,
+   "segmentation": {
+    "size": [
+     196,
+     256
+    ],
+    "counts": "bQ:f0W5;F8K6J5K5L3L5L6J3M5K3M3MHgLjMW3T2fLfM38T3i1iLXN6GJ6U3k1lLSNOL1068k2j1oLQN=MB7P3k1RMoMO2O066h2j1SMnM05OK51O0h2R2UMnM03_3P2aLlM020N]3V2eLmMMN]3V2fLPNY3Q2fLoMZ3R2dLoM\\3k0dLO0VO]3Q2cLnM]3\\21dNcL0]32bLL_3[12QN`LY1`3e01O00100VO_LeNl3Q1ULhN40l3X1d01O1O2[KcN_4c1NO1O10000O101M2E]KSOe4i0=J6L4N2N2N3N1O1O2N100O2N100O2O0O100O101MTQi0"
+   }
+  },
+  {
+   "id": 6,
+   "image_id": 2,
+   "category_id": 1,
+   "bbox": [
+    141.0,
+    38.0,
+    64.0,
+    122.0
+   ],
+   "area": 2725.0,
+   "iscrowd": 1,
+   "segmentation": {
+    "size": [
+     196,
+     256
+    ],
+    "counts": "STk05o51O2N100O1O001O1O0O2NG\\J5b57O10I`JJ_5O`J24M\\50bJ10MO3d5O]J5b5M]J4a5KaJ4g5JVJ5f4J[L9X1IN2cNMXO8W2IM7_NJ[O00N01Y21L7XNGG>V2CL8VNHE1O9Z2GDNWN87JENO<Z2GBNYN2LO;OEOO<[2G^O0]NOK0;OG;Y2H[O1^NJL11181GM2:Z2KXO3^NIN0127OH017\\2NUO3]NH012O60J1O6^2NRO6bNEO051J104`2OnN7fNBM241K2O4b2NkN7mNFI0M=c2FhN8oN>FSOe29bN6TO`0[2[O]N6TO@Lo0e2[OQN=[O]OOj0g2^OVMI2o02oN1j0f2V1WMmMO5O`0m2]1UMoMO3Oa0n2\\1TMWNN<Q3[1QMnNQ3Q1oLnNS32kLn0W3POjLn0Z3mNfLDOT1]3VOcLH1P1_3UOaLLO20:b38^L]O0;d3c13M3M3hNSL3Q4n03L4L4L5J7I8H7H=[O\\JNRk9"
+   }
+  },
+  {
+   "id": 7,
+   "image_id": 2,
+   "category_id": 2,
+   "bbox": [
+    52.0,
+    36.0,
+    73.0,
+    116.0
+   ],
+   "iscrowd": 0,
+   "segmentation": [
+    [
+     90.0,
+     36.0,
+     80.0,
+     41.0,
+     69.0,
+     53.0,
+     59.0,
+     71.0,
+     54.0,
+     85.0,
+     52.0,
+     98.0,
+     52.0,
+     120.0,
+     62.0,
+     144.0,
+     70.0,
+     152.0,
+     72.0,
+     152.0,
+     125.0,
+     43.0,
+     124.0,
+     41.0,
+     110.0,
+     37.0
+    ]
+   ]
+  },
+  {
+   "id": 8,
+   "image_id": 2,
+   "category_id": 2,
+   "bbox": [
+    52.0,
+    36.0,
+    153.0,
+    124.0
+   ],
+   "iscrowd": 0,
+   "segmentation": [
+    [
+     90.0,
+     36.0,
+     80.0,
+     41.0,
+     69.0,
+     53.0,
+     59.0,
+     71.0,
+     54.0,
+     85.0,
+     52.0,
+     98.0,
+     52.0,
+     120.0,
+     62.0,
+     144.0,
+     70.0,
+     152.0,
+     72.0,
+     152.0,
+     125.0,
+     43.0,
+     124.0,
+     41.0,
+     110.0,
+     37.0
+    ],
+    [
+     163.0,
+     38.0,
+     141.0,
+     148.0,
+     146.0,
+     154.0,
+     152.0,
+     158.0,
+     159.0,
+     160.0,
+     169.0,
+     160.0,
+     183.0,
+     154.0,
+     197.0,
+     138.0,
+     204.0,
+     119.0,
+     205.0,
+     104.0,
+     201.0,
+     82.0,
+     193.0,
+     65.0,
+     173.0,
+     41.0
+    ]
+   ]
+  },
+  {
+   "id": 9,
+   "image_id": 3,
+   "category_id": 1,
+   "bbox": [
+    53.0,
+    40.0,
+    72.0,
+    113.0
+   ],
+   "area": 3838.0,
+   "iscrowd": 1,
+   "segmentation": {
+    "size": [
+     196,
+     256
+    ],
+    "counts": "gW:<d59H7J5PKQOc4\\1K3M4M2L4M3M3N2M4M3L2N_O[LhNc3X1^LiN_3X1aLjN\\3W1dLkNZ3U1eLcN0IY3f1gLlNW3U1iL_N0LV3a1jLfN1KS3R2mLnMR3P1mLUO0M10P3P1oLRO0H3IN2O6P3V1QMoN0I7KH21Om2_1TMkNNJ<MEOl2n0TM^O2MMJ<OEMl2Q1TM[O3MMI:2FNj2Q1WMWO2MOK63HNi2R1XMTO3MNK54JOg2S1XMRO4IKN3140O4b2R1[MQO3HK020`04U2T1[MoN9IG0?7S2R1]MjNNL?OE108OJM1f2U1dMkN9MA8OG05b2k0QNRO2:\\OJa2j0nNYOcNN_2h0nN@]NIe2h0lNRO`Nb0d29]MWOZ1OeN`0e27_M[OU1c0^11ZMHN@l0h0m1i0RNXOn1a0ZMeNk0:ROH05k2S1YNQOlNE52h2U1ZNoNU2P1kMTOR2k0oMUOQ2i0RNVOn1i0TNVOl1h0VNZOg1d0]N_O_1=eNB]1;dNE]19eNF\\18fNF\\19dNG^18bNF`19aNDb1;_NDb1;`NCb1;T201N1O2M200O1O1OPQi0"
+   }
+  },
+  {
+   "id": 10,
+   "image_id": 3,
+   "category_id": 1,
+   "bbox": [
+    134.0,
+    40.0,
+    68.0,
+    118.0
+   ],
+   "area": 3158.0,
+   "iscrowd": 1,
+   "segmentation": {
+    "size": [
+     196,
+     256
+    ],
+    "counts": "Zhi01R61O2O0O2O001O0mJKW45iKMU44kKLT44lKMT42lKOS41nKOk1K@5eN0j1M@3fN1i1M@2gN1i1MA1fN3h1MA0gNLVO30N`24COjN1c10CNfNMZO5]21CLeN9h1KCLdN;i1IBLdN4\\ON^22BLaN7_OL]22BKaNO_O6OO_22AKbNMB<\\2K_ONhN7i1L^OMiN8h1L^OLjN8i1L\\OMgNJ]O>a2KZOLhNL]O=a2MhNGSO35>Q2HbNOTOK78AHc2<SN3[O_OO0a0:_OHd2a0\\MZO8T1KlN:d0X2`1\\MPN:a0[2\\1]MTN7`0]2e1aM]N`2R1\\McN0<f2o0[MhNK:j2h0VMbN6W1f25]MbNGW1n27XMdNJU1o27UMcNL96;k2HoL?5C15l2NnL^O4>08MMS33UM@KX1Q3[OPMXO4m0G^OW3b0VM=l2CnLTOJX1Y30fLO\\3d0dLgN^3X1cLfN`3m12SO]LVOf3b13L4M3dNPL>T4g03L4L4L5K5J7I7I8DiW:"
+   }
+  },
+  {
+   "id": 11,
+   "image_id": 3,
+   "category_id": 2,
+   "bbox": [
+    53.0,
+    40.0,
+    72.0,
+    112.0
+   ],
+   "iscrowd": 0,
+   "segmentation": [
+    [
+     97.0,
+     40.0,
+     88.0,
+     43.0,
+     73.0,
+     60.0,
+     63.0,
+     76.0,
+     53.0,
+     99.0,
+     53.0,
+     111.0,
+     57.0,
+     134.0,
+     66.0,
+     146.0,
+     75.0,
+     152.0,
+     93.0,
+     152.0,
+     110.0,
+     134.0,
+     116.0,
+     124.0,
+     125.0,
+     45.0,
+     108.0,
+     40.0
+    ]
+   ]
+  },
+  {
+   "id": 12,
+   "image_id": 3,
+   "category_id": 2,
+   "bbox": [
+    53.0,
+    40.0,
+    149.0,
+    118.0
+   ],
+   "iscrowd": 0,
+   "segmentation": [
+    [
+     97.0,
+     40.0,
+     88.0,
+     43.0,
+     73.0,
+     60.0,
+     63.0,
+     76.0,
+     53.0,
+     99.0,
+     53.0,
+     111.0,
+     57.0,
+     134.0,
+     66.0,
+     146.0,
+     75.0,
+     152.0,
+     93.0,
+     152.0,
+     110.0,
+     134.0,
+     116.0,
+     124.0,
+     125.0,
+     45.0,
+     108.0,
+     40.0
+    ],
+    [
+     152.0,
+     40.0,
+     147.0,
+     42.0,
+     134.0,
+     115.0,
+     142.0,
+     148.0,
+     151.0,
+     155.0,
+     166.0,
+     158.0,
+     175.0,
+     156.0,
+     184.0,
+     151.0,
+     194.0,
+     139.0,
+     201.0,
+     122.0,
+     202.0,
+     102.0,
+     197.0,
+     83.0,
+     187.0,
+     64.0,
+     168.0,
+     45.0,
+     160.0,
+     41.0
+    ]
+   ]
+  }
+ ]
+}
