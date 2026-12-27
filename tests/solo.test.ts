@@ -56,7 +56,7 @@ function refPixels(r: RefInstance, width: number): Set<number> {
       shift = 0;
     }
   }
-  const [x0, y0, x1, y1] = r.bbox;
+  const [x0, y0, , y1] = r.bbox;
   const h = y1 - y0;
   const set = new Set<number>();
   let p = 0;

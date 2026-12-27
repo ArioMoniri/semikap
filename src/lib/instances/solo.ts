@@ -67,7 +67,7 @@ export interface DecodedInstance {
 }
 
 /** Output names each layout needs, for the error that lists what the model has. */
-export function soloOutputNames(spec: Pick<SoloDecodeSpec, 'decoder' | 'export' | 'grids'>): string[] {
+function soloOutputNames(spec: Pick<SoloDecodeSpec, 'decoder' | 'export' | 'grids'>): string[] {
   if (spec.export === 'post-processed') return ['masks', 'scores', 'labels'];
   const L = spec.grids.length;
   const lv = (p: string) => Array.from({ length: L }, (_, l) => `${p}_${l}`);

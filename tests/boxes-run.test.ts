@@ -66,7 +66,7 @@ describe('box detector manifests', () => {
     // A segmentation model cannot ask for slices.
     expect(() =>
       parseManifest({ ...radiology(), spacing: [1, 1, 1], output: { type: 'segmentation', labels: { 0: 'bg', 1: 'x' } } })
-    ).toThrow(/"slice" is for box detectors/);
+    ).toThrow(/"slice" is for 2D image models: box detectors/);
   });
 
   it('reads a pathology box detector, and keeps point detectors as they were', () => {
