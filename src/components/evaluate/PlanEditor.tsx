@@ -35,7 +35,7 @@ function withProductUnderTest(plan: AnalysisPlan, id: string): AnalysisPlan {
 
 /** The scale a target is typed in: percent for sensitivity and specificity, as stored otherwise. */
 function targetScale(metric: EndpointMetric): { label: string; factor: number } {
-  if (metric === 'sensitivity' || metric === 'specificity') return { label: 'Target, % (optional)', factor: 100 };
+  if (metric === 'sensitivity' || metric === 'specificity') return { label: 'Target in percent (optional)', factor: 100 };
   if (metric === 'false-alarms-per-100') return { label: 'Target, false alarms per 100 exams at most (optional)', factor: 1 };
   if (metric === 'auc') return { label: 'Target AUC (optional)', factor: 1 };
   return { label: 'Target (optional)', factor: 1 };

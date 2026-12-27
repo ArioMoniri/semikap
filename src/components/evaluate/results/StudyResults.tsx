@@ -30,7 +30,7 @@ import type { StudyFileHash } from '../../../lib/study/import';
 import { Button } from '../../ui/Button';
 import { InlineMessage } from '../../ui/Panel';
 import { ReloadFiles } from './ReloadFiles';
-import { VersionResults } from './VersionResults';
+import { VersionPending, VersionResults } from './VersionResults';
 
 /** The import still on the page (radiology, the same visit as the lock). */
 export interface LiveRows {
@@ -141,9 +141,9 @@ export function StudyResults({
       )}
       {error && <InlineMessage tone="danger">{error}</InlineMessage>}
       {rows && !computed && !error && !buildChanged && <p className="text-body-sm text-muted">Computing the results from the locked plan…</p>}
-      {computed?.map((c) => (
-        <VersionResults key={c.page.version} page={c.page} digest={c.digest} />
-      ))}
+      {computed
+        ? computed.map((c) => <VersionResults key={c.page.version} page={c.page} digest={c.digest} />)
+        : view.order.map((v) => <VersionPending key={v.version} version={v.version} label={v.label} banner={v.banner} primary={v.primary} />)}
     </div>
   );
 }

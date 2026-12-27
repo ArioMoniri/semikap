@@ -156,3 +156,26 @@ export function VersionResults({ page, digest }: { page: PageVersion; digest: st
     </section>
   );
 }
+
+/** A version before its numbers are computed (or while its files are loaded again): its label and banner only. */
+export function VersionPending({ version, label, banner, primary }: { version: number; label: string; banner: string | null; primary: boolean }) {
+  return (
+    <section
+      className="space-y-2 rounded-sm border border-line bg-raised p-3"
+      data-result="version"
+      data-version={version}
+      data-primary={primary ? 'true' : 'false'}
+      aria-label={`Results of version ${version}`}
+    >
+      {banner && (
+        <div className="rounded-sm border border-danger bg-danger/10 p-2" data-result="version-banner">
+          <InlineMessage tone="danger" role="note">
+            {banner}
+          </InlineMessage>
+        </div>
+      )}
+      <h3 className="text-body font-medium text-fg">{label.startsWith('Version ') ? label : `Version ${version}: ${label}`}</h3>
+      <p className="text-body-sm text-muted">Not computed yet: the results need the study’s files.</p>
+    </section>
+  );
+}
