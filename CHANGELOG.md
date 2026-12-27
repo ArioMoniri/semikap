@@ -76,6 +76,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   the across value for both. The slide information shows both values, and the result JSON gives the
   slide resolution the run used on each axis (`result.slideMpp`) (#282).
 - Readers vs AI: a comparison open on a table of reads no longer starts its interval again when the list of reads is read again (after any save). A cancelled interval stays cancelled, a worked-out one stays shown, and "Work it out" is no longer swapped for Cancel under the pointer (#293).
+- A DICOM whole-slide image chosen in Pathology is recognised as DICOM before TIFF (IDC files carry
+  a TIFF header too) and refused with a plain message, instead of a JPEG 2000 codec error. DICOM
+  whole-slide images are not supported yet in any view, and the docs no longer say the DICOM viewer
+  opens them (#283).
+- Slides with several channels or focal planes say which one is shown ("Channel 1 of 3 (DAPI)
+  shown", "Focal plane 1 of 5 shown"): the filter list of a fluorescence MRXS, CZI channels and
+  focal planes, OME-TIFF channels and `SizeZ`, and NDPI focal planes, of which the one at the scan's
+  focus is shown. A model runs on such a slide only when its manifest names the channel or plane it
+  takes (new optional `inputChannel`, `inputFocalPlane`) (#284).
 - UI test round 1 (#270): Home's "Try the example comparison" and the palette's "Compare the two
   example models" open the 24-case example, which gives a verdict ("Run two test models on the
   chest CT" keeps the one-case example). At 1024 px the Radiology top bar keeps the series size and
