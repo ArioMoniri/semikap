@@ -51,13 +51,29 @@ describe('built site', () => {
   });
 
   it('ships the animations the script plays, with their licences', () => {
-    for (const name of ['hero', 'arrow']) {
+    for (const name of ['hero', 'icon-apple', 'icon-windows', 'icon-linux']) {
       const anim = JSON.parse(readFileSync(join(out, 'anim', `${name}.json`), 'utf8'));
       expect(anim.layers.length).toBeGreaterThan(0);
       expect(anim.op).toBeGreaterThan(anim.ip);
     }
     expect(readFileSync(join(out, 'vendor/lottie-web-LICENSE.md'), 'utf8')).toMatch(/MIT License/);
     expect(readFileSync(join(out, 'fonts/Inter-OFL-1.1.txt'), 'utf8')).toMatch(/Open Font License/);
+  });
+
+  it('gives every download button its platform mark and a lift animation that main.js plays to its end', () => {
+    const icons = [...html().matchAll(/<a class="dl"[^>]*data-icon="([a-z]+)"/g)].map((m) => m[1]);
+    expect(icons).toEqual(['apple', 'apple', 'windows', 'linux']);
+    const liftEnd = Number(/LIFT_END = (\d+)/.exec(readFileSync(join(out, 'main.js'), 'utf8'))?.[1]);
+    for (const icon of new Set(icons)) {
+      const anim = JSON.parse(readFileSync(join(out, 'anim', `icon-${icon}.json`), 'utf8'));
+      expect(anim.op).toBe(liftEnd + 1);
+      expect([anim.w, anim.h]).toEqual([22, 22]);
+    }
+  });
+
+  it('makes the site buttons as wide as the README buttons', () => {
+    const svgWidth = Number(/width="(\d+)"/.exec(readFileSync(join(out, 'assets/buttons/download-linux-light.svg'), 'utf8'))?.[1]);
+    expect(css()).toContain(`width: ${svgWidth}px;`);
   });
 
   it('keeps the still hero frame inside the animation', () => {

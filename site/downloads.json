@@ -1,14 +1,14 @@
 {
-  "$comment": "The download buttons in README.md and site/index.html. asset is the versionless name the release workflow's alias step uploads (.github/workflows/tauri-release.yml); scripts/check-downloads.mjs checks that README.md, the site and the workflow agree.",
+  "$comment": "The download buttons in README.md and site/index.html. asset is the versionless name the release workflow's alias step uploads (.github/workflows/tauri-release.yml); scripts/check-downloads.mjs checks that README.md, the site and the workflow agree. icon picks the mark drawn on the button (scripts/make-buttons.py).",
   "primary": [
-    { "id": "download-macos-arm64", "asset": "Tamias_aarch64.dmg", "top": "Download for Mac", "bottom": "Apple silicon", "label": "Download the Mac DMG for Apple silicon" },
-    { "id": "download-macos-x64", "asset": "Tamias_x64.dmg", "top": "Download for Mac", "bottom": "Intel", "label": "Download the Mac DMG for Intel" },
-    { "id": "download-windows", "asset": "Tamias_x64-setup.exe", "top": "Download for", "bottom": "Windows", "label": "Download the Windows installer" },
-    { "id": "download-linux", "asset": "Tamias_amd64.AppImage", "top": "Download for Linux", "bottom": "AppImage", "label": "Download the Linux AppImage" }
+    {"id": "download-macos-arm64", "asset": "Tamias_aarch64.dmg", "top": "Download for Mac", "bottom": "Apple silicon", "label": "Download the Mac DMG for Apple silicon", "icon": "apple"},
+    {"id": "download-macos-x64", "asset": "Tamias_x64.dmg", "top": "Download for Mac", "bottom": "Intel", "label": "Download the Mac DMG for Intel", "icon": "apple"},
+    {"id": "download-windows", "asset": "Tamias_x64-setup.exe", "top": "Download for", "bottom": "Windows", "label": "Download the Windows installer", "icon": "windows"},
+    {"id": "download-linux", "asset": "Tamias_amd64.AppImage", "top": "Download for Linux", "bottom": "AppImage", "label": "Download the Linux AppImage", "icon": "linux"}
   ],
   "other": [
-    { "asset": "Tamias_x64_en-US.msi", "label": "Windows .msi" },
-    { "asset": "Tamias_amd64.deb", "label": "Linux .deb" },
-    { "asset": "Tamias_x86_64.rpm", "label": "Linux .rpm" }
+    {"asset": "Tamias_x64_en-US.msi", "label": "Windows .msi"},
+    {"asset": "Tamias_amd64.deb", "label": "Linux .deb"},
+    {"asset": "Tamias_x86_64.rpm", "label": "Linux .rpm"}
   ]
 }

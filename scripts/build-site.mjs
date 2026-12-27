@@ -64,7 +64,10 @@ export function buildSite(root, out) {
     if (/^(https?:)?\/\//.test(p) || p.startsWith('data:')) problems.push(`loads ${p} from outside the site`);
     else if (!existsSync(join(out, p))) problems.push(`loads ${p}, which is not in the built site`);
   }
-  for (const f of ['anim/hero.json', 'anim/arrow.json']) {
+  // main.js plays anim/hero.json and, for each button, anim/icon-<data-icon>.json.
+  const icons = [...new Set([...html.matchAll(/data-icon="([a-z]+)"/g)].map((m) => m[1]))];
+  if (icons.length === 0) problems.push('no download button names its icon (data-icon)');
+  for (const f of ['anim/hero.json', ...icons.map((i) => `anim/icon-${i}.json`)]) {
     try {
       JSON.parse(readFileSync(join(out, f), 'utf8'));
     } catch (e) {

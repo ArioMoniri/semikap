@@ -54,6 +54,26 @@ describe('README and site', () => {
     expect(checkDownloads(root)).toEqual([]);
   });
 
+  it('centres the README button row and the line under it', () => {
+    const readme = read('README.md');
+    expect(readme).toMatch(/<p align="center">\n<!-- buttons:start[^>]*-->\n {2}<a href="[^"]+Tamias_aarch64\.dmg">/);
+    expect(readme).toMatch(/<p align="center"><small>CT · MR/);
+  });
+
+  it('draws each platform mark on its button, all buttons one width', () => {
+    const svg = (id: string) => read(`docs/assets/buttons/${id}-light.svg`);
+    const apple = svg('download-macos-arm64');
+    // Simple Icons' Apple path starts like this; its Tux path like the second.
+    expect(apple).toContain('d="M12.152 6.896c');
+    expect(svg('download-macos-x64')).toContain('d="M12.152 6.896c');
+    expect(svg('download-linux')).toContain('d="M12.504 0c');
+    expect(svg('download-windows')).toContain('d="M10 3.5V13');
+    const widths = ['download-macos-arm64', 'download-macos-x64', 'download-windows', 'download-linux'].flatMap(
+      (id) => ['light', 'dark'].map((t) => /width="(\d+)"/.exec(read(`docs/assets/buttons/${id}-${t}.svg`))?.[1]),
+    );
+    expect(new Set(widths).size).toBe(1);
+  });
+
   it('reports a link to a name the release does not make', () => {
     const errors = checkDownloads(root, {
       readme: read('README.md').replace('Tamias_x64-setup.exe', 'Tamias_x64_setup.exe'),

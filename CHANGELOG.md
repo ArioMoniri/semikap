@@ -9,8 +9,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Added
 
 - README download buttons for the macOS (Apple silicon, Intel), Windows and Linux builds, drawn as
-  SVG in light and dark versions (docs/assets/buttons), with a line on what TAMIAS is and the
-  platforms it runs on. `scripts/check-downloads.mjs` checks every download link against the names
+  SVG in light and dark versions (docs/assets/buttons), centred, one width, with the Apple and Tux
+  marks from Simple Icons (CC0-1.0; Windows keeps a download arrow), and a line on what TAMIAS is
+  and the platforms it runs on. `scripts/check-downloads.mjs` checks every download link against the names
   the release workflow uploads.
 - A project page for GitHub Pages (site/), deployed by `.github/workflows/pages.yml` on each
   release, on changes to site/ or README.md on main, and by hand. It loads nothing from other

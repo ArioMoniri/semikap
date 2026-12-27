@@ -1,14 +1,17 @@
-// Lottie on the Pages site: the hero outline and the download-arrow hover.
-// With prefers-reduced-motion: reduce, both show a still frame and never play.
-// Everything is loaded from this site; nothing comes from another host.
+// Lottie on the Pages site: the hero outline, and each download button's
+// platform mark lifting a little on hover or keyboard focus.
+// With prefers-reduced-motion: reduce, the hero shows a still frame and the
+// marks stay put. Everything is loaded from this site; nothing from another host.
 (function () {
   'use strict';
   var lottie = window.lottie;
-  if (!lottie) return; // the still picture and the inline icons stay as they are
+  if (!lottie) return; // the still picture and the inline marks stay as they are
 
   var reduce = window.matchMedia('(prefers-reduced-motion: reduce)');
   // The hero's last fully drawn frame: both outlines traced and filled.
   var HERO_STILL = 150;
+  // icon-*.json: frames 0 to LIFT_END lift the mark; played back to 0 on leave.
+  var LIFT_END = 14;
 
   var hero = document.getElementById('hero-anim');
   if (hero) {
@@ -37,12 +40,20 @@
     if (reduce.addEventListener) reduce.addEventListener('change', sync);
   }
 
-  var icons = document.querySelectorAll('.dl-icon');
-  if (!icons.length) return;
-  fetch('anim/arrow.json')
-    .then(function (r) { return r.ok ? r.text() : Promise.reject(r.status); })
-    .then(function (text) {
-      icons.forEach(function (icon) {
+  var cache = {};
+  var load = function (icon) {
+    if (!cache[icon]) {
+      cache[icon] = fetch('anim/icon-' + icon + '.json').then(function (r) {
+        return r.ok ? r.text() : Promise.reject(r.status);
+      });
+    }
+    return cache[icon];
+  };
+
+  document.querySelectorAll('.dl[data-icon]').forEach(function (button) {
+    var icon = button.querySelector('.dl-icon');
+    load(button.getAttribute('data-icon'))
+      .then(function (text) {
         var holder = document.createElement('span');
         holder.setAttribute('data-anim', '');
         icon.appendChild(holder);
@@ -53,17 +64,32 @@
           autoplay: false,
           animationData: JSON.parse(text),
         });
+        var up = false;
+        var lift = function () {
+          if (up || reduce.matches) return;
+          up = true;
+          a.playSegments([Math.round(a.currentFrame), LIFT_END], true);
+        };
+        var settle = function () {
+          if (!up) return;
+          up = false;
+          if (reduce.matches) a.goToAndStop(0, true);
+          else a.playSegments([Math.round(a.currentFrame), 0], true);
+        };
         a.addEventListener('DOMLoaded', function () {
           a.goToAndStop(0, true);
-          // Draw the arrow in the button's text colour, as the inline icon is.
-          holder.querySelectorAll('path').forEach(function (p) { p.setAttribute('stroke', 'currentColor'); });
+          // Paint the mark in the button's text colour, as the inline mark is.
+          holder.querySelectorAll('path').forEach(function (p) {
+            if (p.getAttribute('fill') && p.getAttribute('fill') !== 'none') p.setAttribute('fill', 'currentColor');
+            if (p.getAttribute('stroke') && p.getAttribute('stroke') !== 'none') p.setAttribute('stroke', 'currentColor');
+          });
           icon.classList.add('is-live');
         });
-        var button = icon.closest('.dl');
-        var play = function () { if (!reduce.matches) a.goToAndPlay(0, true); };
-        button.addEventListener('mouseenter', play);
-        button.addEventListener('focus', play);
-      });
-    })
-    .catch(function () { /* keep the inline icons */ });
+        button.addEventListener('mouseenter', lift);
+        button.addEventListener('focus', lift);
+        button.addEventListener('mouseleave', function () { if (document.activeElement !== button) settle(); });
+        button.addEventListener('blur', settle);
+      })
+      .catch(function () { /* keep the inline mark */ });
+  });
 })();
