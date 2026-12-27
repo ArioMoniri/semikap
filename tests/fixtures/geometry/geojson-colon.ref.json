@@ -1,0 +1,45 @@
+{
+ "source": "Shapely 2 (Polygon.area), mpp 4.0 um/px from examples/pathology/colon_he_cptac_coad.json",
+ "points": 17,
+ "regions": [
+  {
+   "feature": 0,
+   "kind": "polygon",
+   "areaPx": 62976.0,
+   "areaMm2": 1.007616,
+   "holes": 0
+  },
+  {
+   "feature": 1,
+   "kind": "polygon",
+   "areaPx": 276062.0608,
+   "areaMm2": 4.416992972799999,
+   "holes": 1
+  },
+  {
+   "feature": 2,
+   "kind": "polygon",
+   "areaPx": 478720.0,
+   "areaMm2": 7.65952,
+   "holes": 0
+  },
+  {
+   "feature": 3,
+   "kind": "box2d",
+   "bbox": [
+    1200.0,
+    400.0,
+    1456.0,
+    592.0
+   ],
+   "areaPx": 49152.0,
+   "areaMm2": 0.786432
+  },
+  {
+   "feature": 10,
+   "kind": "multipolygon",
+   "areaPx": 12200.0,
+   "areaMm2": 0.1952
+  }
+ ]
+}

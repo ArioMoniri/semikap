@@ -81,6 +81,16 @@ async function pickFileVia(
   await (await chooser).setFiles({ ...file, mimeType: 'application/octet-stream' });
 }
 
+/**
+ * Choose a file on disk by its path. Playwright streams it, so a real slide
+ * over 50 MB can be chosen (a buffer is capped at 50 MB).
+ */
+async function pickPathVia(page: Page, button: RegExp | string, path: string) {
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: button }).click();
+  await (await chooser).setFiles(path);
+}
+
 /** Review › Pathology › Run: add a model through the Add model sheet; it is loaded at once. */
 async function addPathologyModel(page: Page, files: Array<{ name: string; buffer: Buffer }>) {
   await page.getByTestId('pathology-run-picker').getByTestId('run-add-model').click();
@@ -226,6 +236,9 @@ test('example kit: open, navigate, run the tissue model, measure and export', as
   expect((await overlayPixels(page)).green).toBeGreaterThan(1000);
 
   // Measurement: drag 200 screen px; the line and its length stay after release.
+  // The slide pixels at the two ends, from the cursor readout.
+  const rulerFrom = await probeAt(page, cx - 100, cy + 40);
+  const rulerTo = await probeAt(page, cx + 100, cy + 40);
   await page.getByRole('button', { name: 'Measure', exact: true }).click();
   await page.mouse.move(cx - 100, cy + 40);
   await page.mouse.down();
@@ -239,9 +252,12 @@ test('example kit: open, navigate, run the tissue model, measure and export', as
   await expect(ruler).toBeVisible();
   const rulerText = (await ruler.innerText()).trim();
   const microns = Number(/^([\d.]+) mm$/.exec(rulerText)?.[1]) * 1000;
-  // 200 screen px at fit covers fitSpan slide px at 4 µm/px.
-  expect(microns).toBeGreaterThan(fitSpan * SLIDE_MPP * 0.8);
-  expect(microns).toBeLessThan(fitSpan * SLIDE_MPP * 1.2);
+  // The ruler is exact: the length between the two slide pixels the cursor
+  // readout gave for its ends, at 4 µm/px. ±0.5 % covers the readout's
+  // rounding (0.01 mm, and whole pixels at the ends).
+  const expectedMicrons =
+    Math.hypot(rulerTo[0] - rulerFrom[0], rulerTo[1] - rulerFrom[1]) * SLIDE_MPP;
+  expect(Math.abs(microns - expectedMicrons) / expectedMicrons).toBeLessThan(0.005);
 
   // A brush stroke for the annotation export.
   await page.getByRole('button', { name: 'Brush', exact: true }).click();
@@ -309,6 +325,17 @@ test('example kit: open, navigate, run the tissue model, measure and export', as
   expect(sidecar.files.overlay).toBe(`${stem}__overlay.png`);
   // The file has the length in full; the readout is the same length to 0.01 mm.
   expect(`${(sidecar.measurement.microns / 1000).toFixed(2)} mm`).toBe(rulerText);
+  // In full, the length is within 0.5 % of the ends' readout, and is its
+  // length in pixels at 4 µm/px.
+  expect(Math.abs(sidecar.measurement.microns - expectedMicrons) / expectedMicrons).toBeLessThan(0.005);
+  expect(sidecar.measurement.microns).toBeCloseTo(sidecar.measurement.pixels * SLIDE_MPP, 6);
+  for (const [got, want] of [
+    [sidecar.measurement.start, rulerFrom],
+    [sidecar.measurement.end, rulerTo],
+  ] as Array<[[number, number], [number, number]]>) {
+    expect(Math.abs(got[0] - want[0])).toBeLessThanOrEqual(1);
+    expect(Math.abs(got[1] - want[1])).toBeLessThanOrEqual(1);
+  }
 
   const annotations = await saveDownload(
     page,
@@ -326,10 +353,62 @@ test('example kit: open, navigate, run the tissue model, measure and export', as
   expect(annJson.researchUseOnly).toBe(true);
   expect(annJson.mask.level0).toEqual({ x: 0, y: 0, width: SLIDE_W, height: SLIDE_H });
 
+  // Current view PNG: the slide and its layers as on screen, at the
+  // viewer's size in device pixels (DPR 1 here).
+  await page.mouse.move(box.x + 2, box.y + 2);
+  await page.waitForTimeout(400);
+  const screen = await page.screenshot({ clip: box, animations: 'disabled' });
   const [view] = await saveDownload(page, () =>
     page.getByRole('button', { name: /Current view PNG/ }).click()
   );
-  expect([...(await bytesOf(view!)).subarray(0, 8)]).toEqual(PNG_MAGIC);
+  const viewPng = await bytesOf(view!);
+  expect([...viewPng.subarray(0, 8)]).toEqual(PNG_MAGIC);
+  const viewSize = await page.evaluate(() => {
+    const c = document.querySelector('[data-testid="pathology-viewer"] [role="img"][aria-label="Slide"]')!;
+    const r = c.getBoundingClientRect();
+    return { width: Math.round(r.width * devicePixelRatio), height: Math.round(r.height * devicePixelRatio) };
+  });
+  expect(viewPng.readUInt32BE(16)).toBe(viewSize.width);
+  expect(viewPng.readUInt32BE(20)).toBe(viewSize.height);
+  // Its middle (clear of the tool bar, the readouts and the navigator) is
+  // the picture on screen, pixel for pixel, and holds tissue.
+  const match = await page.evaluate(
+    async ({ file, shot }) => {
+      const decode = async (b64: string) => {
+        const bytes = Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0));
+        const bmp = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+        const c = document.createElement('canvas');
+        c.width = bmp.width;
+        c.height = bmp.height;
+        const ctx = c.getContext('2d')!;
+        ctx.drawImage(bmp, 0, 0);
+        return { w: c.width, h: c.height, d: ctx.getImageData(0, 0, c.width, c.height).data };
+      };
+      const a = await decode(file);
+      const b = await decode(shot);
+      let diff = 0;
+      let n = 0;
+      let stained = 0;
+      for (let y = Math.round(a.h * 0.2); y < Math.round(a.h * 0.8); y++) {
+        for (let x = Math.round(a.w * 0.2); x < Math.round(a.w * 0.8); x++) {
+          const i = (y * a.w + x) * 4;
+          const j = (y * b.w + x) * 4;
+          for (let k = 0; k < 3; k++) diff += Math.abs(a.d[i + k]! - b.d[j + k]!);
+          n++;
+          // Tissue (stained, or tinted by the mask) is coloured; glass and
+          // the background around the slide are grey.
+          const r = a.d[i]!;
+          const g = a.d[i + 1]!;
+          const bl = a.d[i + 2]!;
+          if (Math.max(r, g, bl) - Math.min(r, g, bl) > 30) stained++;
+        }
+      }
+      return { meanDiff: diff / (n * 3), stained: stained / n };
+    },
+    { file: viewPng.toString('base64'), shot: screen.toString('base64') }
+  );
+  expect(match.meanDiff).toBeLessThan(2);
+  expect(match.stained).toBeGreaterThan(0.1);
 
   expect(errors).toEqual([]);
 });
@@ -761,7 +840,7 @@ test.describe('real slides', () => {
         if (m.type() === 'error' && /Tile .* failed/.test(m.text())) tileErrors.push(m.text());
       });
       await openPathology(page);
-      await pickFileVia(page, 'Open slide', { name: file, buffer: readFileSync(join(dir, file)) });
+      await pickPathVia(page, 'Open slide', join(dir, file));
       const meta = page.getByRole('status', { name: 'Slide metadata' });
       await expect(meta).toContainText(file);
       await expect(meta).toContainText(expected);
@@ -832,7 +911,7 @@ test.describe('real slides', () => {
         await page.getByRole('button', { name: 'Open folder' }).click();
         await (await chooser).setFiles(join(dir, file.replace(/\.mrxs$/i, '')));
       } else {
-        await pickFileVia(page, 'Open slide', { name: file, buffer: readFileSync(join(dir, file)) });
+        await pickPathVia(page, 'Open slide', join(dir, file));
       }
       await expect(meta.or(page.getByRole('alert').first())).toBeVisible({ timeout: 60_000 });
       if (await page.getByRole('alert').first().isVisible()) {
