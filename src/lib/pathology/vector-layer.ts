@@ -33,7 +33,7 @@ export const DENSITY_ABOVE = 20_000;
 /** Density cell size, CSS pixels. */
 const CELL_PX = 4;
 /** Point marker radius, CSS pixels. */
-export const MARKER_RADIUS = 4;
+const MARKER_RADIUS = 4;
 
 /** The point marker of a layer: another shape per layer, so colour is never the only cue. */
 export type Marker = 'circle' | 'square' | 'diamond' | 'triangle';
@@ -212,7 +212,7 @@ export class ShapeIndex {
 }
 
 /** CSS pixels per level-0 pixel of a view transform (the same along both axes). */
-export const viewScale = (m: Affine): number => Math.hypot(m.a, m.b);
+const viewScale = (m: Affine): number => Math.hypot(m.a, m.b);
 
 /**
  * The level-0 rectangle under a viewer of `width` × `height` CSS pixels,
