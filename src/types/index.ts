@@ -211,6 +211,8 @@ export type {
   PickedSlide,
   SlideDisplayWindow,
   SlideFile,
+  SlideChannels,
+  SlideFocalPlanes,
   SlideMetadata,
   TileBitmap,
   TileLoader,

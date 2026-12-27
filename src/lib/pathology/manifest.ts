@@ -127,6 +127,17 @@ export function parsePathologyManifest(raw: unknown): PathologyManifest {
   }
   const sha256 = typeof m.sha256 === 'string' ? m.sha256 : undefined;
 
+  // The channel and focal plane the model takes (#284), for slides with several.
+  if (m.inputChannel !== undefined && !(typeof m.inputChannel === 'string' && m.inputChannel.trim())) {
+    throw new Error('Manifest "inputChannel" must be a channel name or "all".');
+  }
+  const inputChannel = typeof m.inputChannel === 'string' ? m.inputChannel.trim() : undefined;
+  const plane = m.inputFocalPlane;
+  if (plane !== undefined && plane !== 'any' && !(typeof plane === 'number' && Number.isInteger(plane) && plane >= 1)) {
+    throw new Error('Manifest "inputFocalPlane" must be a plane number from 1, or "any".');
+  }
+  const inputFocalPlane = plane as PathologyManifest['inputFocalPlane'];
+
   return {
     name,
     version,
@@ -141,6 +152,8 @@ export function parsePathologyManifest(raw: unknown): PathologyManifest {
     output,
     preferredEP,
     ...(sha256 ? { sha256 } : {}),
+    ...(inputChannel ? { inputChannel } : {}),
+    ...(inputFocalPlane !== undefined ? { inputFocalPlane } : {}),
   };
 }
 
