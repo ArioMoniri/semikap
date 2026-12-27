@@ -66,7 +66,7 @@ test('embedding drift: two image folders, alarms with the other drift alarms, sa
   const result = drift.getByTestId('embedding-drift-result');
   await expect(result).toContainText('MMD²');
   await expect(result).toContainText('200 permutations');
-  await expect(result.locator('p').filter({ hasText: 'How well a classifier' })).toContainText(/: \d\.\d{3} \(\d\.\d{3}–\d\.\d{3}, 95% range\)$/);
+  await expect(result.locator('p').filter({ hasText: 'How well a classifier' })).toContainText(/: \d\.\d{3} \(\d\.\d{3}–\d\.\d{3}, 95% CI\)$/);
   await expect(result.getByRole('img', { name: /PC2/ })).toBeVisible();
 
   // The result leads with one sentence; the statistics wait under Details.

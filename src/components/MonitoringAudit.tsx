@@ -317,7 +317,7 @@ function FiringItem({ rule, decidedBy, onDecide, actions }: { rule: StopRuleEntr
             {comparing && (
               <p id={compareId} data-testid="firing-compare" className="break-words tabular-nums text-fg">
                 {compared
-                  ? `${compared.metric}, ${estimateText(compared.before)}; ${estimateText(compared.fired)}. Pooled over each period, with the 95% range.`
+                  ? `${compared.metric}, ${estimateText(compared.before)}; ${estimateText(compared.fired)}. Pooled over each period, with the 95% CI.`
                   : 'No exams in the periods just before, so there is nothing to compare.'}
               </p>
             )}

@@ -47,8 +47,9 @@ import { labelBufferToRgba, resolveLabelColors } from '../../lib/pathology/overl
 import { roiAround } from '../../lib/pathology/sam-roi';
 import { sha256Streamed } from '../../lib/pathology/sha256';
 import { UPRIGHT, type Orientation } from '../../lib/pathology/view-transform';
-import { mppIgnoredText, mppSourceText, type MppSource } from '../../lib/pathology/mpp-source';
+import { mppIgnoredText, slideMppText, type MppSource } from '../../lib/pathology/mpp-source';
 import { slideRecentFile } from '../../lib/pathology/neutral-name';
+import { checkAgainstProfileStudies, openedSlideText, type OpenedSlideCheck } from '../../lib/pathology/eval/slide-check';
 import { buildModelRecord } from '../../lib/pathology/model-record';
 import { BUNDLED_SLIDE, bundledPathologyExample, isBundledSlide } from '../../lib/fs/bundled-examples';
 import { updateChecklist, withStepDone, type StepId } from '../../lib/ui/getting-started';
@@ -133,6 +134,8 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
   const [error, setError] = useState<SlideProblem | null>(null);
   const [exampleOpening, setExampleOpening] = useState(false);
   const [slideHash, setSlideHash] = useState<Promise<string> | null>(null);
+  // The opened slide against the slide lists of locked studies (#258): shown only when it is in one.
+  const [lockedCheck, setLockedCheck] = useState<OpenedSlideCheck | null>(null);
   /** Display window of a slide with more than 8 bits per sample. */
   const [display, setDisplay] = useState<{ auto: DisplayRange; current: DisplayRange } | null>(
     null
@@ -177,6 +180,16 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
       const hash = sha256Streamed(s.bytes, { signal: ctrl.signal });
       hash.catch(() => undefined);
       setSlideHash(hash);
+      setLockedCheck(null);
+      const profileId = useBenchmarkStore.getState().currentProfileId;
+      if (profileId) {
+        void hash
+          .then((sha256) => checkAgainstProfileStudies(profileId, { name: s.name, sha256 }))
+          .then((c) => {
+            if (!ctrl.signal.aborted) setLockedCheck(c);
+          })
+          .catch(() => undefined);
+      }
       if (v.meta.mppX !== null && v.meta.mppY !== null) {
         setMpp({ x: v.meta.mppX, y: v.meta.mppY, source: 'file' });
       } else if (s.mpp !== undefined) {
@@ -550,6 +563,15 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
                 {problem}
               </Section>
             )}
+            {lockedCheck ? (
+              <p
+                role={lockedCheck.result === 'mismatch' ? 'alert' : 'status'}
+                data-testid="locked-slide-check"
+                className={`mx-3 mb-3 rounded-sm border border-line px-2.5 py-1.5 text-caption ${lockedCheck.result === 'mismatch' ? 'bg-danger text-danger' : 'text-muted'}`}
+              >
+                {openedSlideText(lockedCheck)}
+              </p>
+            ) : null}
             {display ? (
               <Section title="Display window">
                 <DisplayWindowControls auto={display.auto} current={display.current} onApply={handleDisplayRange} />
@@ -682,7 +704,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
               <div className="text-muted">
                 {meta.width.toLocaleString('en')} × {meta.height.toLocaleString('en')} px · {meta.levels}{' '}
                 level{meta.levels === 1 ? '' : 's'} ·{' '}
-                {mpp ? `${mpp.x.toFixed(3)} µm/px (${mppSourceText(mpp.source)})` : 'resolution unknown'}
+                {mpp ? slideMppText(mpp, 3) : 'resolution unknown'}
                 {meta.vendor ? ` · ${meta.vendor}` : ''}
               </div>
             </div>
@@ -782,7 +804,7 @@ function SlideInfo({
     <dl className="space-y-1 text-body-sm text-muted">
       <div>
         <dt className="inline text-subtle">Resolution: </dt>
-        <dd className="inline">{mpp ? `${mpp.x.toFixed(4)} µm/px (${mppSourceText(mpp.source)})` : 'unknown'}</dd>
+        <dd className="inline">{mpp ? slideMppText(mpp, 4) : 'unknown'}</dd>
       </div>
       {meta.mppIgnored ? <div className="text-warning">{mppIgnoredText(meta.mppIgnored)}</div> : null}
       {meta.vendor ? (

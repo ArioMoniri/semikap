@@ -23,12 +23,12 @@ const meta = (over: Partial<SlideMetadata> = {}): SlideMetadata => ({
 
 describe('the resolution a model run uses', () => {
   it('is the one entered, even when the file has its own', () => {
-    expect(runSlideMpp(meta({ mppX: 0.25 }), 4)).toBe(4);
+    expect(runSlideMpp(meta({ mppX: 0.25 }), { x: 4, y: 4 })).toEqual({ x: 4, y: 4 });
   });
 
   it('is the file value when nothing was entered', () => {
-    expect(runSlideMpp(meta({ mppX: 0.25 }), undefined)).toBe(0.25);
-    expect(runSlideMpp(meta({ mppX: 0.25 }), null)).toBe(0.25);
+    expect(runSlideMpp(meta({ mppX: 0.25 }), undefined)).toEqual({ x: 0.25, y: 0.25 });
+    expect(runSlideMpp(meta({ mppX: 0.25 }), null)).toEqual({ x: 0.25, y: 0.25 });
   });
 
   it('is unknown when neither gives one', () => {

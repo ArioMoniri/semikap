@@ -78,7 +78,7 @@ test('a 72 dpi slide asks for its resolution, and the run uses the value entered
   await expect(run).toBeDisabled();
   await panel(page).getByLabel('Resolution').fill('4');
   await panel(page).getByRole('button', { name: 'Apply' }).click();
-  await expect(slideMeta(page)).toContainText('4.000 µm/px (entered by you)');
+  await expect(slideMeta(page)).toContainText('4.000 µm/px (≈ 2.5× objective, entered by you)');
   await expect(box).toContainText('Scan resolution 4.0000 µm/px, entered by you.');
 
   await run.click();

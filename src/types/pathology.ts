@@ -14,6 +14,13 @@ import type { Bytes, DetectionOutputSpec, InstanceSegmentationOutputSpec } from 
  *  inference. */
 export type Mpp = number;
 
+/** Microns per pixel on each axis. Most scanners give square pixels, but
+ *  not all (#282). */
+export interface MppPair {
+  x: number;
+  y: number;
+}
+
 /** Pathology-mode source format. Drives which tile-source loader runs
  *  and what error message to show when the file is unsupported. */
 export type PathologyFormat =
@@ -282,8 +289,10 @@ export interface PathologyRunOutput {
   kind: PathologyOutputKind;
   /** ROI the run covered, level-0 source pixels. */
   roi: PathologyROI;
-  /** MPP the result is sampled at (= manifest.mpp). */
+  /** MPP the result is sampled at on both axes (= manifest.mpp). */
   mpp: Mpp;
+  /** Level-0 resolution of the slide the run resampled each axis by. */
+  slideMpp?: MppPair;
   /** Result image dimensions at `mpp`. */
   resultWidth: number;
   resultHeight: number;
