@@ -1,0 +1,1015 @@
+/**
+ * The results engine of a locked-plan study, `tamias.results.v1` (#258 slice
+ * S2; medical review P2 and P5; strict review T5 to T7).
+ *
+ * Input: one locked version of a study, as the gate in `plan/study.ts` hands
+ * it out ({@link LockedAnalysis}), and the study's units (`EvalUnit[]`, one
+ * per exam or per slide, from `joinStudy(input).units` or the pathology slide
+ * import). Output: plain JSON ({@link StudyResults}) with no rendering and no
+ * verdict text; the results page (S3) words and shows it.
+ *
+ * What it computes, per product and per failure rule:
+ * - the unit-level 2×2 table at the plan's threshold;
+ * - sensitivity, specificity, false alarms per reference-negative unit and
+ *   false alarms per 100 units, each with a Wilson interval and a
+ *   patient-cluster bootstrap interval (plan B, seed and α);
+ * - the AUC, when the plan has an AUC endpoint, with a DeLong interval and a
+ *   patient-cluster bootstrap interval;
+ * and per vendor pair in the plan:
+ * - exact McNemar on reference-positive units (paired sensitivity) and on
+ *   reference-negative units (paired specificity) separately, never on
+ *   accuracy, with the mid-p and the Newcombe paired difference;
+ * - a guarded paired DeLong test, and a patient-cluster bootstrap of ΔAUC.
+ *
+ * Rules:
+ * - Every parameter comes from the locked plan (a {@link strictPlan} view
+ *   throws on any other read). Fixed constants of the engine, such as
+ *   {@link DELONG_MIN_PER_CLASS}, belong to `STATS_MODULE_VERSION`, which the
+ *   plan records.
+ * - Failures (a unit a product gave no output for): the plan's primary rule,
+ *   normally intention-to-diagnose (the failure counts against the product:
+ *   a miss on a reference-positive unit, a false alarm on a reference-negative
+ *   one, the lowest or the highest rank in an AUC), and the other rule as a
+ *   labelled sensitivity analysis when the plan asks for one.
+ * - Units with no usable reference are always left out, and counted.
+ * - Order-independent: units are sorted by their NFC unit id first, so
+ *   shuffled rows (and reordered score columns) give identical numbers.
+ * - A number that cannot be estimated is `null`, with a reason, never 0.
+ *
+ * Pure: no DOM, no storage, no network, no platform branch. The bootstraps
+ * cost B × units; run it in a worker for large studies.
+ */
+import { byCodePoint, canonicalV2 } from '../plan/canonical';
+import { sha256Text } from '../plan/fingerprint';
+import type {
+  AnalysisPlan,
+  EndpointMetric,
+  ProductRef,
+  ThresholdRule,
+  VendorPair,
+} from '../plan/plan';
+import {
+  BuildChangedError,
+  isLockedAnalysis,
+  lockedAnalysis,
+  NotLockedError,
+  type LockedAnalysis,
+  type Study,
+  type VersionStatus,
+} from '../plan/study';
+import {
+  clusterRatioBootstrap,
+  clusterRowsBootstrap,
+  type ClusterBootstrapStat,
+} from '../stats/cluster-bootstrap';
+import { mcNemarMidP, mcNemarSensSpec } from '../stats/paired-tests';
+import { newcombePairedDiff, wilson } from '../stats/proportions';
+import { deLongTest } from '../stats/roc-compare';
+import { STATS_MODULE_VERSION } from '../stats/version';
+import type { EvalUnit, EvalUnitLevel } from '../study/eval-unit';
+
+export const RESULTS_SCHEMA = 'tamias.results.v1' as const;
+
+/**
+ * Fewest reference-positive and fewest reference-negative units for a DeLong
+ * interval or test (strict review T7 suggests 10). Below it the AUCs are given
+ * without a DeLong test. Part of the engine of `STATS_MODULE_VERSION`.
+ */
+export const DELONG_MIN_PER_CLASS = 10;
+
+export type FailureRule = 'intention-to-diagnose' | 'exclude';
+export type AnalysisRole = 'primary' | 'sensitivity-analysis';
+
+/** A results input the plan does not allow, or units that do not fit the plan. */
+export class ResultsInputError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ResultsInputError';
+  }
+}
+
+/** A patient-cluster (or unit) bootstrap interval. Null bounds when not estimable. */
+export interface BootstrapInterval {
+  method: 'cluster-bootstrap';
+  /** What was resampled, from the plan: whole patients, or single units. */
+  resampled: 'patient' | 'unit';
+  low: number | null;
+  high: number | null;
+  B: number;
+  seed: number;
+  prng: 'mulberry32';
+  alpha: number;
+  clusters: number;
+  units: number;
+  validDraws: number;
+  degenerateDraws: number;
+  /** Two-sided bootstrap p against 0 (ΔAUC only), else null. With `pBelow`, read it as "p < pValue". */
+  pValue: number | null;
+  pBelow: boolean;
+  estimable: boolean;
+  reason: string | null;
+  warnings: string[];
+}
+
+export interface WilsonInterval {
+  method: 'wilson';
+  low: number | null;
+  high: number | null;
+  /** Set when some patients have more than one unit: Wilson then assumes independence it does not have. */
+  note: string | null;
+}
+
+export type ProportionMetric =
+  | 'sensitivity'
+  | 'specificity'
+  | 'false-alarm-rate'
+  | 'false-alarms-per-100';
+
+/** A proportion of units, scaled (×100 for false alarms per 100 units). */
+export interface ProportionMeasure {
+  kind: 'proportion';
+  metric: ProportionMetric;
+  /** For example "Sensitivity", "False alarms per 100 exams". */
+  label: string;
+  /** What the denominator counts, for example "reference-positive exams". */
+  denominatorLabel: string;
+  unit: EvalUnitLevel;
+  scale: 1 | 100;
+  numerator: number;
+  denominator: number;
+  /** numerator / denominator × scale; null when the denominator is 0. */
+  estimate: number | null;
+  wilson: WilsonInterval;
+  bootstrap: BootstrapInterval;
+  /** Which interval to show first: the cluster bootstrap when some patient has more than one unit. */
+  primaryInterval: 'wilson' | 'cluster-bootstrap';
+  /** Why the estimate is null, else null. */
+  reason: string | null;
+}
+
+export interface AucMeasure {
+  kind: 'auc';
+  metric: 'auc';
+  label: 'AUC';
+  unit: EvalUnitLevel;
+  positives: number;
+  negatives: number;
+  /** Mann-Whitney AUC of the unit-level score; null when a class is empty. */
+  estimate: number | null;
+  /** DeLong interval; null below {@link DELONG_MIN_PER_CLASS} per class (see `delongReason`). */
+  delong: { low: number; high: number; se: number } | null;
+  delongReason: string | null;
+  bootstrap: BootstrapInterval;
+  primaryInterval: 'delong' | 'cluster-bootstrap';
+  reason: string | null;
+}
+
+/** An endpoint this engine does not compute (finding-level endpoints need box matching). */
+export interface NotComputedMeasure {
+  kind: 'not-computed';
+  metric: EndpointMetric;
+  reason: string;
+}
+
+export interface ConfusionTable {
+  tp: number;
+  fn: number;
+  fp: number;
+  tn: number;
+  /** Units in the table, and their patients. */
+  units: number;
+  clusters: number;
+  /**
+   * Units with no output from the product, by reference. Under
+   * intention-to-diagnose they are inside fn (positive) and fp (negative);
+   * when failures are excluded they are 0 here, and counted in `ProductResults.failures`.
+   */
+  failedPositive: number;
+  failedNegative: number;
+}
+
+export interface ProductAnalysis {
+  failureRule: FailureRule;
+  role: AnalysisRole;
+  label: string;
+  /** Null when the plan gives the product no threshold. */
+  table: ConfusionTable | null;
+  sensitivity: ProportionMeasure | null;
+  specificity: ProportionMeasure | null;
+  falseAlarmRate: ProportionMeasure | null;
+  falseAlarmsPer100: ProportionMeasure | null;
+  /** Null unless the plan has an AUC endpoint on this product. */
+  auc: AucMeasure | null;
+}
+
+export interface ProductResults {
+  productId: string;
+  name: string;
+  version: string;
+  threshold: { value: number; positiveWhen: ThresholdRule['positiveWhen'] } | null;
+  /** Units with a usable reference and no output from this product, by reference. */
+  failures: { positive: number; negative: number };
+  /** The primary analysis first, then the sensitivity analysis when the plan asks for one. */
+  analyses: ProductAnalysis[];
+}
+
+export interface EndpointResult {
+  id: string;
+  metric: EndpointMetric;
+  productId: string;
+  primary: boolean;
+  analyses: {
+    failureRule: FailureRule;
+    role: AnalysisRole;
+    label: string;
+    measure: ProportionMeasure | AucMeasure | NotComputedMeasure;
+  }[];
+}
+
+/** One side of the paired comparison: reference-positive units (sensitivity) or reference-negative (specificity). */
+export interface McNemarSide {
+  population: 'reference-positive' | 'reference-negative';
+  measure: 'sensitivity' | 'specificity';
+  n: number;
+  /** The 2×2 table of pairs: both right, only A right (b), only B right (c), both wrong. */
+  bothCorrect: number;
+  onlyA: number;
+  onlyB: number;
+  neither: number;
+  discordant: number;
+  /** Exact two-sided binomial p on the discordant pairs (always exact, never chi-squared). */
+  pExact: number;
+  /** Mid-p, a secondary value. */
+  pMid: number;
+  /** "No discordant pairs" when b + c = 0, else null. */
+  note: string | null;
+  /** A − B of the proportion right, Newcombe 1998b method 10 for paired data. */
+  difference: { estimate: number | null; low: number | null; high: number | null };
+}
+
+export interface PairedAuc {
+  positives: number;
+  negatives: number;
+  aucA: number | null;
+  aucB: number | null;
+  /** aucA − aucB. */
+  difference: number | null;
+  /** Null below {@link DELONG_MIN_PER_CLASS} per class; `pValue` null when the variance is 0. */
+  delong: { low: number; high: number; se: number; z: number | null; pValue: number | null } | null;
+  delongReason: string | null;
+  /** Patient-cluster bootstrap of aucA − aucB, with a bootstrap p against 0. */
+  bootstrap: BootstrapInterval;
+  primaryInterval: 'delong' | 'cluster-bootstrap';
+}
+
+export interface PairAnalysis {
+  failureRule: FailureRule;
+  role: AnalysisRole;
+  label: string;
+  /** Units in the comparison (with a usable reference; with outputs from both when failures are excluded). */
+  units: number;
+  /** Null when the plan does not ask for McNemar on this pair. */
+  mcnemar: { positives: McNemarSide | null; negatives: McNemarSide | null } | null;
+  /** Null when the plan does not ask for DeLong on this pair. */
+  auc: PairedAuc | null;
+}
+
+export interface PairResults {
+  a: string;
+  b: string;
+  tests: VendorPair['tests'];
+  analyses: PairAnalysis[];
+}
+
+export interface StudyResults {
+  schema: typeof RESULTS_SCHEMA;
+  studyId: string;
+  version: number;
+  lockSha256: string;
+  planSha256: string;
+  dataSha256: string;
+  status: VersionStatus;
+  build: LockedAnalysis['build'];
+  /** The stats module that computed these numbers. */
+  statsVersion: string;
+  unitLevel: EvalUnitLevel;
+  alpha: number;
+  bootstrap: { resamples: number; seed: number; cluster: 'patient' | 'unit'; prng: 'mulberry32' };
+  units: {
+    /** Units given. */
+    total: number;
+    /** Left out: no usable reference. */
+    noReference: number;
+    withReference: number;
+    positive: number;
+    negative: number;
+    /** Patients among the units with a reference. */
+    clusters: number;
+    severalUnitsPerCluster: boolean;
+  };
+  /** Which interval is primary, and why, in one sentence. */
+  intervalNote: string;
+  products: ProductResults[];
+  endpoints: EndpointResult[];
+  vendorPairs: PairResults[];
+}
+
+// ---------------------------------------------------------------------------
+
+/** A unit with a usable reference, its scores by plan product id. */
+interface Row {
+  id: string;
+  cluster: string;
+  positive: boolean;
+  scores: Record<string, number | null>;
+}
+
+interface Ctx {
+  plan: AnalysisPlan;
+  unit: EvalUnitLevel;
+  clusterOf: (r: Row) => string;
+  several: boolean;
+  B: number;
+  seed: number;
+  alpha: number;
+}
+
+const finite = (x: number): number | null => (Number.isFinite(x) ? x : null);
+const plural = (unit: EvalUnitLevel) => `${unit}s`;
+const article = (unit: EvalUnitLevel) => (unit === 'exam' ? 'an exam' : 'a slide');
+
+/** Which key of `EvalUnit.scores` holds a product: its plan id (pathology import) or its name (radiology import). */
+function scoreKey(p: ProductRef, units: readonly EvalUnit[]): string | null {
+  const seen = (k: string) => units.some((u) => Object.prototype.hasOwnProperty.call(u.scores, k));
+  const name = p.name.trim().normalize('NFC');
+  const byId = seen(p.id);
+  const byName = name !== p.id && seen(name);
+  if (byId && byName)
+    throw new ResultsInputError(
+      `The outputs name product "${p.name}" both by its id and by its name. Use one.`
+    );
+  return byId ? p.id : byName ? name : null;
+}
+
+function prepare(
+  plan: AnalysisPlan,
+  units: readonly EvalUnit[],
+  needed: ReadonlySet<string>
+): { rows: Row[]; noReference: number } {
+  const keys = new Map<string, string | null>();
+  for (const p of plan.products) {
+    const k = scoreKey(p, units);
+    if (k === null && needed.has(p.id) && units.length > 0) {
+      throw new ResultsInputError(
+        `No unit has outputs for product "${p.name}" (id ${p.id}). Import its outputs, or check the product name.`
+      );
+    }
+    keys.set(p.id, k);
+  }
+  const ids = new Set<string>();
+  const rows: Row[] = [];
+  let noReference = 0;
+  for (const u of units) {
+    if (u.level !== plan.unitLevel)
+      throw new ResultsInputError(
+        `The plan counts per ${plan.unitLevel}, but a unit is ${article(u.level)}.`
+      );
+    if (typeof u.unitId !== 'string' || u.unitId === '')
+      throw new ResultsInputError('A unit has no id.');
+    if (typeof u.clusterId !== 'string' || u.clusterId === '')
+      throw new ResultsInputError('A unit has no patient id. Give a unit without one its own id.');
+    const id = u.unitId.normalize('NFC');
+    if (ids.has(id))
+      throw new ResultsInputError(
+        `A ${plan.unitLevel} id appears twice. Each ${plan.unitLevel} must be one unit.`
+      );
+    ids.add(id);
+    const scores: Record<string, number | null> = {};
+    for (const [pid, k] of keys) {
+      const v = k === null ? null : (u.scores[k] ?? null);
+      if (v !== null && (typeof v !== 'number' || !Number.isFinite(v)))
+        throw new ResultsInputError('A score is not a finite number.');
+      scores[pid] = v;
+    }
+    const pos = u.reference.positive;
+    if (pos === null || pos === undefined) {
+      noReference++;
+      continue;
+    }
+    if (typeof pos !== 'boolean')
+      throw new ResultsInputError('A reference is neither positive, negative nor missing.');
+    rows.push({ id, cluster: u.clusterId.normalize('NFC'), positive: pos, scores });
+  }
+  rows.sort((a, b) => byCodePoint(a.id, b.id));
+  return { rows, noReference };
+}
+
+function bootInterval(
+  s: ClusterBootstrapStat,
+  resampled: 'patient' | 'unit',
+  scale = 1
+): BootstrapInterval {
+  return {
+    method: 'cluster-bootstrap',
+    resampled,
+    low: s.estimable ? finite(s.low * scale) : null,
+    high: s.estimable ? finite(s.high * scale) : null,
+    B: s.B,
+    seed: s.seed,
+    prng: s.prng,
+    alpha: s.alpha,
+    clusters: s.clusters,
+    units: s.units,
+    validDraws: s.validDraws,
+    degenerateDraws: s.degenerateDraws,
+    pValue: s.pValue,
+    pBelow: s.pBelow,
+    estimable: s.estimable,
+    reason: s.reason,
+    warnings: [...s.warnings],
+  };
+}
+
+function isPositiveCall(score: number, t: ThresholdRule): boolean {
+  return t.positiveWhen === 'score>threshold' ? score > t.threshold : score >= t.threshold;
+}
+
+/** The product's call on a row under a failure rule; a failure under intention-to-diagnose is the wrong call. */
+function callOf(r: Row, productId: string, t: ThresholdRule): boolean {
+  const s = r.scores[productId];
+  return s === null || s === undefined ? !r.positive : isPositiveCall(s, t);
+}
+
+function rowsFor(rows: readonly Row[], productIds: readonly string[], rule: FailureRule): Row[] {
+  return rule === 'intention-to-diagnose'
+    ? [...rows]
+    : rows.filter((r) => productIds.every((p) => r.scores[p] !== null));
+}
+
+function proportion(
+  c: Ctx,
+  rows: readonly Row[],
+  metric: ProportionMetric,
+  num: (r: Row) => number,
+  den: (r: Row) => number
+): ProportionMeasure {
+  const u = c.unit;
+  const label = {
+    sensitivity: 'Sensitivity',
+    specificity: 'Specificity',
+    'false-alarm-rate': `False alarms per negative ${u}`,
+    'false-alarms-per-100': `False alarms per 100 ${plural(u)}`,
+  }[metric];
+  const denominatorLabel = {
+    sensitivity: `reference-positive ${plural(u)}`,
+    specificity: `reference-negative ${plural(u)}`,
+    'false-alarm-rate': `reference-negative ${plural(u)}`,
+    'false-alarms-per-100': plural(u),
+  }[metric];
+  const scale = metric === 'false-alarms-per-100' ? 100 : 1;
+  let x = 0;
+  let n = 0;
+  for (const r of rows) {
+    x += num(r);
+    n += den(r);
+  }
+  const w = wilson(x, n, c.alpha);
+  const boot = clusterRatioBootstrap(rows, num, den, {
+    clusterOf: c.clusterOf,
+    B: c.B,
+    seed: c.seed,
+    alpha: c.alpha,
+  });
+  return {
+    kind: 'proportion',
+    metric,
+    label,
+    denominatorLabel,
+    unit: u,
+    scale,
+    numerator: x,
+    denominator: n,
+    estimate: n === 0 ? null : (x / n) * scale,
+    wilson: {
+      method: 'wilson',
+      low: finite(w.low * scale),
+      high: finite(w.high * scale),
+      note: c.several
+        ? `Assumes the ${plural(u)} are independent; some patients have more than one ${u}.`
+        : null,
+    },
+    bootstrap: bootInterval(boot, c.plan.bootstrap.cluster, scale),
+    primaryInterval:
+      c.several && c.plan.bootstrap.cluster === 'patient' ? 'cluster-bootstrap' : 'wilson',
+    reason: n === 0 ? `Not estimable: no ${denominatorLabel}.` : null,
+  };
+}
+
+/** Mann-Whitney AUC with mid-ranks: (Σ positive ranks − m(m + 1)/2) / (m·n). NaN when a class is empty. */
+function auc(labels: readonly boolean[], scores: readonly number[]): number {
+  const n = scores.length;
+  const order = Array.from({ length: n }, (_, i) => i).sort((a, b) => scores[a]! - scores[b]!);
+  const rank = new Array<number>(n);
+  let i = 0;
+  while (i < n) {
+    let j = i;
+    while (j < n && scores[order[j]!] === scores[order[i]!]) j++;
+    for (let t = i; t < j; t++) rank[order[t]!] = 0.5 * (i + j - 1) + 1;
+    i = j;
+  }
+  let m = 0;
+  let sum = 0;
+  for (let t = 0; t < n; t++) {
+    if (labels[t]) {
+      m++;
+      sum += rank[t]!;
+    }
+  }
+  const nn = n - m;
+  if (m === 0 || nn === 0) return NaN;
+  return (sum - (m * (m + 1)) / 2) / (m * nn);
+}
+
+/**
+ * Scores for an AUC under a failure rule. Intention-to-diagnose: a failed
+ * reference-positive unit ranks below every score and a failed
+ * reference-negative unit above every score (the worst place for the product).
+ * Only ranks matter, so any values outside the observed range give the same AUC.
+ */
+function aucScores(rows: readonly Row[], productId: string): number[] | null {
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const r of rows) {
+    const s = r.scores[productId];
+    if (s !== null && s !== undefined) {
+      if (s < lo) lo = s;
+      if (s > hi) hi = s;
+    }
+  }
+  if (lo === Infinity) return null;
+  return rows.map((r) => r.scores[productId] ?? (r.positive ? lo - 1 : hi + 1));
+}
+
+function classCounts(rows: readonly { positive: boolean }[]): {
+  positives: number;
+  negatives: number;
+} {
+  let positives = 0;
+  for (const r of rows) if (r.positive) positives++;
+  return { positives, negatives: rows.length - positives };
+}
+
+function delongShortReason(c: Ctx, positives: number, negatives: number): string | null {
+  const u = plural(c.unit);
+  return positives < DELONG_MIN_PER_CLASS || negatives < DELONG_MIN_PER_CLASS
+    ? `DeLong needs at least ${DELONG_MIN_PER_CLASS} reference-positive and ${DELONG_MIN_PER_CLASS} reference-negative ${u}; this has ${positives} and ${negatives}. The AUCs are given without a DeLong interval or test.`
+    : null;
+}
+
+function aucMeasure(c: Ctx, rows: readonly Row[], productId: string): AucMeasure {
+  const { positives, negatives } = classCounts(rows);
+  const scores = aucScores(rows, productId);
+  const labels = rows.map((r) => r.positive);
+  const est = scores ? finite(auc(labels, scores)) : null;
+  const scored = scores ? rows.map((r, i) => ({ ...r, s: scores[i]! })) : [];
+  const boot = clusterRowsBootstrap(
+    scored,
+    (d) =>
+      auc(
+        d.map((r) => r.positive),
+        d.map((r) => r.s)
+      ),
+    { clusterOf: c.clusterOf, unitKey: (r) => r.id, B: c.B, seed: c.seed, alpha: c.alpha }
+  );
+  let delong: AucMeasure['delong'] = null;
+  let delongReason = delongShortReason(c, positives, negatives);
+  if (scores && !delongReason) {
+    const d = deLongTest(
+      labels.map((p) => (p ? 1 : 0)),
+      scores,
+      scores,
+      c.alpha,
+      { minPerClass: DELONG_MIN_PER_CLASS }
+    );
+    delong = { low: d.auc1Ci[0], high: d.auc1Ci[1], se: d.auc1Se };
+  }
+  if (!scores) delongReason = 'No output from this product.';
+  return {
+    kind: 'auc',
+    metric: 'auc',
+    label: 'AUC',
+    unit: c.unit,
+    positives,
+    negatives,
+    estimate: est,
+    delong,
+    delongReason,
+    bootstrap: bootInterval(boot, c.plan.bootstrap.cluster),
+    primaryInterval:
+      c.several && c.plan.bootstrap.cluster === 'patient' ? 'cluster-bootstrap' : 'delong',
+    reason:
+      est === null
+        ? scores
+          ? `Not estimable: needs reference-positive and reference-negative ${plural(c.unit)}.`
+          : 'No output from this product.'
+        : null,
+  };
+}
+
+function ruleLabel(c: Ctx, rule: FailureRule, role: AnalysisRole): string {
+  const head = role === 'primary' ? 'Primary analysis' : 'Sensitivity analysis';
+  const body =
+    rule === 'intention-to-diagnose'
+      ? `intention-to-diagnose: ${article(c.unit)} with no output counts as a miss when the reference is positive, and as a false alarm when it is negative`
+      : `${plural(c.unit)} with no output left out`;
+  return `${head}, ${body}.`;
+}
+
+function analysesOf(plan: AnalysisPlan): { failureRule: FailureRule; role: AnalysisRole }[] {
+  const fh = plan.failureHandling;
+  const primary = fh.primary;
+  const out: { failureRule: FailureRule; role: AnalysisRole }[] = [
+    { failureRule: primary, role: 'primary' },
+  ];
+  // `sensitivityAnalysis` asks for the other rule, labelled as a sensitivity analysis.
+  if (fh.sensitivityAnalysis !== 'none')
+    out.push({
+      failureRule: primary === 'exclude' ? 'intention-to-diagnose' : 'exclude',
+      role: 'sensitivity-analysis',
+    });
+  return out;
+}
+
+function productAnalysis(
+  c: Ctx,
+  all: readonly Row[],
+  p: ProductRef,
+  t: ThresholdRule | undefined,
+  wantAuc: boolean,
+  rule: FailureRule,
+  role: AnalysisRole
+): ProductAnalysis {
+  const rows = rowsFor(all, [p.id], rule);
+  let table: ConfusionTable | null = null;
+  let measures: Pick<
+    ProductAnalysis,
+    'sensitivity' | 'specificity' | 'falseAlarmRate' | 'falseAlarmsPer100'
+  > = {
+    sensitivity: null,
+    specificity: null,
+    falseAlarmRate: null,
+    falseAlarmsPer100: null,
+  };
+  if (t) {
+    const cell = rows.map((r) => ({ r, call: callOf(r, p.id, t) }));
+    const count = (f: (x: { r: Row; call: boolean }) => boolean) => cell.filter(f).length;
+    const failed = (pos: boolean) =>
+      rows.filter((r) => r.positive === pos && r.scores[p.id] === null).length;
+    table = {
+      tp: count((x) => x.r.positive && x.call),
+      fn: count((x) => x.r.positive && !x.call),
+      fp: count((x) => !x.r.positive && x.call),
+      tn: count((x) => !x.r.positive && !x.call),
+      units: rows.length,
+      clusters: new Set(rows.map(c.clusterOf)).size,
+      failedPositive: failed(true),
+      failedNegative: failed(false),
+    };
+    const pos = (r: Row) => (r.positive ? 1 : 0);
+    const neg = (r: Row) => (r.positive ? 0 : 1);
+    const tp = (r: Row) => (r.positive && callOf(r, p.id, t) ? 1 : 0);
+    const tn = (r: Row) => (!r.positive && !callOf(r, p.id, t) ? 1 : 0);
+    const fp = (r: Row) => (!r.positive && callOf(r, p.id, t) ? 1 : 0);
+    measures = {
+      sensitivity: proportion(c, rows, 'sensitivity', tp, pos),
+      specificity: proportion(c, rows, 'specificity', tn, neg),
+      falseAlarmRate: proportion(c, rows, 'false-alarm-rate', fp, neg),
+      falseAlarmsPer100: proportion(c, rows, 'false-alarms-per-100', fp, () => 1),
+    };
+  }
+  return {
+    failureRule: rule,
+    role,
+    label: ruleLabel(c, rule, role),
+    table,
+    ...measures,
+    auc: wantAuc ? aucMeasure(c, rows, p.id) : null,
+  };
+}
+
+function mcnemarSides(
+  c: Ctx,
+  rows: readonly Row[],
+  pair: VendorPair,
+  ta: ThresholdRule,
+  tb: ThresholdRule
+): PairAnalysis['mcnemar'] {
+  const labels = rows.map((r) => (r.positive ? 1 : 0));
+  const ca = rows.map((r) => (callOf(r, pair.a, ta) ? 1 : 0));
+  const cb = rows.map((r) => (callOf(r, pair.b, tb) ? 1 : 0));
+  const exact = mcNemarSensSpec(labels, ca, cb, c.alpha);
+  const side = (positive: boolean): McNemarSide | null => {
+    const res = positive ? exact.sensitivity : exact.specificity;
+    if (!res) return null;
+    let both = 0;
+    let onlyA = 0;
+    let onlyB = 0;
+    let neither = 0;
+    rows.forEach((r, i) => {
+      if (r.positive !== positive) return;
+      const okA = (ca[i] === 1) === positive;
+      const okB = (cb[i] === 1) === positive;
+      if (okA && okB) both++;
+      else if (okA) onlyA++;
+      else if (okB) onlyB++;
+      else neither++;
+    });
+    const d = newcombePairedDiff(both, onlyA, onlyB, neither, c.alpha);
+    return {
+      population: positive ? 'reference-positive' : 'reference-negative',
+      measure: positive ? 'sensitivity' : 'specificity',
+      n: both + onlyA + onlyB + neither,
+      bothCorrect: both,
+      onlyA: res.b,
+      onlyB: res.c,
+      neither,
+      discordant: res.b + res.c,
+      pExact: res.pValueExact,
+      pMid: mcNemarMidP(res.b, res.c),
+      note:
+        res.b + res.c === 0
+          ? `No discordant pairs: the two products made the same call on every ${positive ? 'reference-positive' : 'reference-negative'} ${c.unit}, so the test cannot show a difference.`
+          : null,
+      difference: { estimate: finite(d.estimate), low: finite(d.low), high: finite(d.high) },
+    };
+  };
+  return { positives: side(true), negatives: side(false) };
+}
+
+function pairedAuc(c: Ctx, rows: readonly Row[], pair: VendorPair): PairedAuc {
+  const { positives, negatives } = classCounts(rows);
+  const sa = aucScores(rows, pair.a);
+  const sb = aucScores(rows, pair.b);
+  const labels = rows.map((r) => r.positive);
+  const aucA = sa ? finite(auc(labels, sa)) : null;
+  const aucB = sb ? finite(auc(labels, sb)) : null;
+  const scored = sa && sb ? rows.map((r, i) => ({ ...r, a: sa[i]!, b: sb[i]! })) : [];
+  const boot = clusterRowsBootstrap(
+    scored,
+    (d) => {
+      const l = d.map((r) => r.positive);
+      return (
+        auc(
+          l,
+          d.map((r) => r.a)
+        ) -
+        auc(
+          l,
+          d.map((r) => r.b)
+        )
+      );
+    },
+    {
+      clusterOf: c.clusterOf,
+      unitKey: (r) => r.id,
+      B: c.B,
+      seed: c.seed,
+      alpha: c.alpha,
+      nullValue: 0,
+    }
+  );
+  let delong: PairedAuc['delong'] = null;
+  let delongReason =
+    sa && sb
+      ? delongShortReason(c, positives, negatives)
+      : 'A product gave no output on any of these units.';
+  if (sa && sb && !delongReason) {
+    const d = deLongTest(
+      labels.map((p) => (p ? 1 : 0)),
+      sa,
+      sb,
+      c.alpha,
+      { minPerClass: DELONG_MIN_PER_CLASS }
+    );
+    const defined = d.variance > 0;
+    delong = {
+      low: d.ciLow,
+      high: d.ciHigh,
+      se: d.se,
+      z: defined ? d.z : null,
+      pValue: defined ? d.pValue : null,
+    };
+    if (!defined)
+      delongReason =
+        'The DeLong variance of the difference is 0 here, so the test is undefined: no p-value.';
+  }
+  return {
+    positives,
+    negatives,
+    aucA,
+    aucB,
+    difference: aucA !== null && aucB !== null ? aucA - aucB : null,
+    delong,
+    delongReason,
+    bootstrap: bootInterval(boot, c.plan.bootstrap.cluster),
+    primaryInterval:
+      c.several && c.plan.bootstrap.cluster === 'patient' ? 'cluster-bootstrap' : 'delong',
+  };
+}
+
+const FINDING_METRICS: ReadonlySet<EndpointMetric> = new Set([
+  'finding-sensitivity',
+  'false-findings-per-unit',
+]);
+
+/**
+ * Compute every result of one locked version. `analysis` must come from the
+ * gate (`lockedAnalysis` or `openResults` in `plan/study.ts`); anything else
+ * is refused with {@link NotLockedError}. A build other than the one the plan
+ * was locked with is refused with {@link BuildChangedError} unless
+ * `acceptBuildChange` (after `openResults` recorded it). This function records
+ * nothing: call `openResults` first, so `results.opened` is in the audit chain.
+ */
+export function computeResults(
+  analysis: LockedAnalysis,
+  units: readonly EvalUnit[],
+  opts: { acceptBuildChange?: boolean } = {}
+): StudyResults {
+  if (!isLockedAnalysis(analysis)) throw new NotLockedError();
+  const b = analysis.build;
+  if (!b.buildMatches && !opts.acceptBuildChange)
+    throw new BuildChangedError(
+      { app: b.lockedApp, stats: b.lockedStats },
+      { app: b.app, stats: b.stats }
+    );
+  const plan = analysis.plan;
+  if (plan.aggregation !== null) {
+    throw new ResultsInputError(
+      'This plan combines slides into cases or patients. This version of TAMIAS computes results per slide only; amend the plan, or wait for aggregation support.'
+    );
+  }
+  const unit = plan.unitLevel;
+  const endpoints = [
+    { e: plan.endpoints.primary, primary: true },
+    ...plan.endpoints.secondary.map((e) => ({ e, primary: false })),
+  ];
+  const thresholds = new Map<string, ThresholdRule>();
+  for (const t of plan.thresholds) thresholds.set(t.productId, t);
+  const aucProducts = new Set(
+    endpoints.filter((x) => x.e.metric === 'auc').map((x) => x.e.productId)
+  );
+  const pairs = [...plan.vendorPairs];
+  const needed = new Set<string>([
+    ...thresholds.keys(),
+    ...aucProducts,
+    ...pairs.flatMap((p) => [p.a, p.b]),
+  ]);
+
+  const { rows, noReference } = prepare(plan, units, needed);
+  const perCluster = new Map<string, number>();
+  for (const r of rows) perCluster.set(r.cluster, (perCluster.get(r.cluster) ?? 0) + 1);
+  const several = [...perCluster.values()].some((n) => n > 1);
+  const resampled = plan.bootstrap.cluster;
+  const c: Ctx = {
+    plan,
+    unit,
+    clusterOf: resampled === 'patient' ? (r) => r.cluster : (r) => r.id,
+    several,
+    B: plan.bootstrap.resamples,
+    seed: plan.bootstrap.seed,
+    alpha: plan.alpha,
+  };
+  const runs = analysesOf(plan);
+
+  const products: ProductResults[] = plan.products.map((p) => {
+    const t = thresholds.get(p.id);
+    const failed = (pos: boolean) =>
+      rows.filter((r) => r.positive === pos && r.scores[p.id] === null).length;
+    return {
+      productId: p.id,
+      name: p.name,
+      version: p.version,
+      threshold: t ? { value: t.threshold, positiveWhen: t.positiveWhen } : null,
+      failures: { positive: failed(true), negative: failed(false) },
+      analyses: runs.map((x) =>
+        productAnalysis(c, rows, p, t, aucProducts.has(p.id), x.failureRule, x.role)
+      ),
+    };
+  });
+
+  const endpointResults: EndpointResult[] = endpoints.map(({ e, primary }) => {
+    const pr = products.find((p) => p.productId === e.productId)!;
+    return {
+      id: e.id,
+      metric: e.metric,
+      productId: e.productId,
+      primary,
+      analyses: pr.analyses.map((a) => {
+        let measure: ProportionMeasure | AucMeasure | NotComputedMeasure | null;
+        if (FINDING_METRICS.has(e.metric)) measure = null;
+        else if (e.metric === 'auc') measure = a.auc;
+        else
+          measure = {
+            sensitivity: a.sensitivity,
+            specificity: a.specificity,
+            'false-alarm-rate': a.falseAlarmRate,
+            'false-alarms-per-100': a.falseAlarmsPer100,
+          }[e.metric as ProportionMetric];
+        return {
+          failureRule: a.failureRule,
+          role: a.role,
+          label: a.label,
+          measure: measure ?? {
+            kind: 'not-computed' as const,
+            metric: e.metric,
+            reason: FINDING_METRICS.has(e.metric)
+              ? 'Not computed: finding-level endpoints need box matching, which this results engine does not do.'
+              : 'Not computed: the plan gives this product no threshold.',
+          },
+        };
+      }),
+    };
+  });
+
+  const vendorPairs: PairResults[] = pairs.map((pair) => {
+    const tests = [...pair.tests];
+    const ta = thresholds.get(pair.a);
+    const tb = thresholds.get(pair.b);
+    return {
+      a: pair.a,
+      b: pair.b,
+      tests,
+      analyses: runs.map(({ failureRule, role }) => {
+        const rs = rowsFor(rows, [pair.a, pair.b], failureRule);
+        return {
+          failureRule,
+          role,
+          label: ruleLabel(c, failureRule, role),
+          units: rs.length,
+          mcnemar:
+            tests.includes('mcnemar-exact') && ta && tb ? mcnemarSides(c, rs, pair, ta, tb) : null,
+          auc: tests.includes('delong-paired') ? pairedAuc(c, rs, pair) : null,
+        };
+      }),
+    };
+  });
+
+  const positive = rows.filter((r) => r.positive).length;
+  const u = plural(unit);
+  const intervalNote =
+    resampled === 'unit'
+      ? `The plan resamples single ${u}, not patients, so the Wilson and DeLong intervals are primary.`
+      : several
+        ? `Some patients have more than one ${unit}, so the patient-level bootstrap interval is primary; Wilson and DeLong assume independent ${u}.`
+        : `One ${unit} per patient, so the Wilson and DeLong intervals are primary.`;
+  return {
+    schema: RESULTS_SCHEMA,
+    studyId: analysis.studyId,
+    version: analysis.version,
+    lockSha256: analysis.lockSha256,
+    planSha256: analysis.planSha256,
+    dataSha256: analysis.dataSha256,
+    status: { ...analysis.status },
+    build: { ...analysis.build },
+    statsVersion: STATS_MODULE_VERSION,
+    unitLevel: unit,
+    alpha: plan.alpha,
+    bootstrap: {
+      resamples: plan.bootstrap.resamples,
+      seed: plan.bootstrap.seed,
+      cluster: resampled,
+      prng: 'mulberry32',
+    },
+    units: {
+      total: units.length,
+      noReference,
+      withReference: rows.length,
+      positive,
+      negative: rows.length - positive,
+      clusters: perCluster.size,
+      severalUnitsPerCluster: several,
+    },
+    intervalNote,
+    products,
+    endpoints: endpointResults,
+    vendorPairs,
+  };
+}
+
+/**
+ * The gate and the engine in one call: throws {@link NotLockedError} when the
+ * study has no locked version. `version` defaults to the primary one. Records
+ * nothing (see {@link computeResults}).
+ */
+export function computeStudyResults(
+  study: Study,
+  units: readonly EvalUnit[],
+  ctx: { appVersion: string; statsVersion: string; version?: number; acceptBuildChange?: boolean }
+): StudyResults {
+  return computeResults(lockedAnalysis(study, ctx), units, ctx);
+}
+
+/** SHA-256 of the canonical JSON of a result: equal digests mean equal numbers, to the last digit. */
+export function resultsDigest(results: StudyResults): Promise<string> {
+  return sha256Text(canonicalV2(results));
+}

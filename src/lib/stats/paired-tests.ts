@@ -122,6 +122,46 @@ export function mcNemarSensSpec(
   return { sensitivity: run(pos), specificity: run(neg) };
 }
 
+/** num / 2^n as a double, for a non-negative bigint `num`, without overflow or underflow on the way. */
+function overPow2(num: bigint, n: number): number {
+  const bits = num === 0n ? 0 : num.toString(2).length;
+  const shift = Math.max(0, bits - 64);
+  let v = Number(num >> BigInt(shift));
+  let e = shift - n;
+  // Scale in steps so no intermediate power of two overflows or underflows.
+  while (e < -1000) {
+    v *= 2 ** -1000;
+    e += 1000;
+  }
+  while (e > 1000) {
+    v *= 2 ** 1000;
+    e -= 1000;
+  }
+  return v * 2 ** e;
+}
+
+/**
+ * Two-sided mid-p of the exact McNemar test (Fagerland, Lydersen & Laake 2013):
+ * min(1, 2·P(X ≤ k) − P(X = k)) for X ~ Binomial(b + c, ½) and k = min(b, c),
+ * computed with exact whole-number arithmetic, so every JavaScript engine gives
+ * the same double. A secondary value next to the exact p (medical review P5);
+ * b + c = 0 gives 1. Reference: SciPy `2·binom.cdf(k, n, .5) − binom.pmf(k, n, .5)`.
+ */
+export function mcNemarMidP(b: number, c: number): number {
+  if (!Number.isInteger(b) || !Number.isInteger(c) || b < 0 || c < 0) throw new RangeError('mcNemarMidP: b and c must be whole numbers ≥ 0.');
+  const n = b + c;
+  if (n === 0) return 1;
+  const k = Math.min(b, c);
+  let term = 1n; // C(n, 0)
+  let tail = 0n;
+  for (let i = 0; i <= k; i++) {
+    tail += term;
+    if (i < k) term = (term * BigInt(n - i)) / BigInt(i + 1);
+  }
+  // `term` is now C(n, k).
+  return Math.min(1, overPow2(2n * tail - term, n));
+}
+
 // --- Wilcoxon signed-rank (normal approximation, tie + continuity corr.) --
 
 export interface WilcoxonResult {

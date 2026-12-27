@@ -21,17 +21,45 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { buildDataFingerprint, type DataFingerprint, type FileFingerprint } from '../src/lib/plan/fingerprint';
+import {
+  buildDataFingerprint,
+  type DataFingerprint,
+  type FileFingerprint,
+} from '../src/lib/plan/fingerprint';
 import { draftPlan, type AnalysisPlan } from '../src/lib/plan/plan';
-import { BuildChangedError, createStudy, lockedAnalysis, lockStudy, NotLockedError, type Study, type StudyContext } from '../src/lib/plan/study';
-import { computeResults, computeStudyResults, DELONG_MIN_PER_CLASS, resultsDigest, type ProportionMeasure, type StudyResults } from '../src/lib/results/engine';
+import {
+  BuildChangedError,
+  createStudy,
+  lockedAnalysis,
+  lockStudy,
+  NotLockedError,
+  type Study,
+  type StudyContext,
+} from '../src/lib/plan/study';
+import {
+  computeResults,
+  computeStudyResults,
+  DELONG_MIN_PER_CLASS,
+  ResultsInputError,
+  resultsDigest,
+  type ProportionMeasure,
+  type StudyResults,
+} from '../src/lib/results/engine';
 import { mulberry32 } from '../src/lib/stats/paired-tests';
 import { STATS_MODULE_VERSION } from '../src/lib/stats/version';
 import type { EvalUnit } from '../src/lib/study/eval-unit';
 
 const FIX = join(__dirname, 'fixtures', 'results-engine');
 const UNITS = JSON.parse(readFileSync(join(FIX, 'units.json'), 'utf8')) as EvalUnit[];
-type Boot = { low: number; high: number; valid: number; degenerate: number; clusters?: number; pValue?: number | null; pBelow?: boolean };
+type Boot = {
+  low: number;
+  high: number;
+  valid: number;
+  degenerate: number;
+  clusters?: number;
+  pValue?: number | null;
+  pBelow?: boolean;
+};
 type Prop = { x: number; n: number; low: number; high: number; boot: Boot };
 type ProductRef = {
   units: number;
@@ -46,25 +74,53 @@ type ProductRef = {
   falseAlarmsPer100: Prop;
   auc: { estimate: number; boot: Boot };
 };
-type Side = { table: [number, number, number, number]; b: number; c: number; p: number; midP: number; difference: { estimate: number; low: number; high: number } };
+type Side = {
+  table: [number, number, number, number];
+  b: number;
+  c: number;
+  p: number;
+  midP: number;
+  difference: { estimate: number; low: number; high: number };
+};
 type PairRef = {
   units: number;
   mcnemar: { positives: Side; negatives: Side };
-  delong: { auc1: number; auc2: number; diff: number; se: number; z: number; p: number; low: number; high: number };
+  delong: {
+    auc1: number;
+    auc2: number;
+    diff: number;
+    se: number;
+    z: number;
+    p: number;
+    low: number;
+    high: number;
+  };
   deltaAucBoot: Boot;
 };
 const REFS = JSON.parse(readFileSync(join(FIX, 'refs.json'), 'utf8')) as {
   alpha: number;
   resamples: number;
   seed: number;
-  analyses: Record<'intention-to-diagnose' | 'exclude', Record<'Product A' | 'Product B', ProductRef>>;
+  analyses: Record<
+    'intention-to-diagnose' | 'exclude',
+    Record<'Product A' | 'Product B', ProductRef>
+  >;
   pairs: Record<'intention-to-diagnose' | 'exclude', PairRef>;
   mcnemarTables: { b: number; c: number; p: number; midP: number }[];
 };
 
 const h = (c: string) => c.repeat(64);
-const ctx: StudyContext = { actor: 'Dr A', now: '2026-12-01T10:00:00.000Z', appVersion: '0.22.0', statsVersion: STATS_MODULE_VERSION };
-const file = (role: FileFingerprint['role'], c: string, productId: string | null = null): FileFingerprint => ({
+const ctx: StudyContext = {
+  actor: 'Dr A',
+  now: '2026-12-01T10:00:00.000Z',
+  appVersion: '0.22.0',
+  statsVersion: STATS_MODULE_VERSION,
+};
+const file = (
+  role: FileFingerprint['role'],
+  c: string,
+  productId: string | null = null
+): FileFingerprint => ({
   role,
   productId,
   format: 'csv',
@@ -72,14 +128,25 @@ const file = (role: FileFingerprint['role'], c: string, productId: string | null
   bytesSha256: h(c),
   contentSha256: h(c),
 });
-const DATA: DataFingerprint = buildDataFingerprint([file('cases', 'a'), file('reference', 'b'), file('output', 'c', 'A'), file('output', 'd', 'B')]);
+const DATA: DataFingerprint = buildDataFingerprint([
+  file('cases', 'a'),
+  file('reference', 'b'),
+  file('output', 'c', 'A'),
+  file('output', 'd', 'B'),
+]);
 
-function plan(over: Partial<AnalysisPlan> = {}, domain: 'radiology' | 'pathology' = 'radiology'): AnalysisPlan {
+function plan(
+  over: Partial<AnalysisPlan> = {},
+  domain: 'radiology' | 'pathology' = 'radiology'
+): AnalysisPlan {
   const p = draftPlan({
     title: 'Chest X-ray triage, 2026 cohort',
     domain,
     intendedUse: 'Flag adult chest radiographs with a suspected nodule for priority reading.',
-    population: { description: 'Adults, consecutive outpatient exams', sites: ['site-1', 'site-2'] },
+    population: {
+      description: 'Adults, consecutive outpatient exams',
+      sites: ['site-1', 'site-2'],
+    },
     products: [
       { id: 'A', name: 'Product A', version: '3.1' },
       { id: 'B', name: 'Product B', version: '1.0' },
@@ -114,7 +181,10 @@ function plan(over: Partial<AnalysisPlan> = {}, domain: 'radiology' | 'pathology
 async function lockedStudy(p: AnalysisPlan = plan()): Promise<Study> {
   return lockStudy(await createStudy(p, { ...ctx, id: 'study_1' }), DATA, ctx);
 }
-async function results(units: readonly EvalUnit[] = UNITS, p: AnalysisPlan = plan()): Promise<StudyResults> {
+async function results(
+  units: readonly EvalUnit[] = UNITS,
+  p: AnalysisPlan = plan()
+): Promise<StudyResults> {
   return computeStudyResults(await lockedStudy(p), units, ctx);
 }
 
@@ -134,8 +204,9 @@ function expectProportion(m: ProportionMeasure | null, r: Prop, scale = 1) {
   expect(m!.numerator).toBe(r.x);
   expect(m!.denominator).toBe(r.n);
   expect(m!.estimate).toBe((r.x / r.n) * scale);
-  expect(m!.wilson.low).toBeCloseTo(r.low, 8);
-  expect(m!.wilson.high).toBeCloseTo(r.high, 8);
+  // Relative agreement of about 1e-9 (the scale is 100 for false alarms per 100 units).
+  expect(m!.wilson.low).toBeCloseTo(r.low, scale === 1 ? 8 : 6);
+  expect(m!.wilson.high).toBeCloseTo(r.high, scale === 1 ? 8 : 6);
   // The bootstrap is a ratio of whole numbers: identical to the last digit.
   expect(m!.bootstrap.low).toBe(r.boot.low);
   expect(m!.bootstrap.high).toBe(r.boot.high);
@@ -174,23 +245,53 @@ describe('the gate (decision 1 acceptance 1)', () => {
   it('every parameter comes from the plan: the threshold, seed, B and alpha all move the numbers', async () => {
     const base = await results();
     const sensOf = (r: StudyResults) => r.products[0]!.analyses[0]!.sensitivity!;
-    const t = await results(UNITS, plan({ thresholds: [{ productId: 'A', threshold: 0.8, positiveWhen: 'score>=threshold' }, plan().thresholds[1]!] }));
+    const t = await results(
+      UNITS,
+      plan({
+        thresholds: [
+          { productId: 'A', threshold: 0.8, positiveWhen: 'score>=threshold' },
+          plan().thresholds[1]!,
+        ],
+      })
+    );
     expect(sensOf(t).numerator).toBeLessThan(sensOf(base).numerator);
-    const seed = await results(UNITS, plan({ bootstrap: { resamples: REFS.resamples, seed: 7, cluster: 'patient' } }));
-    expect([sensOf(seed).bootstrap.low, sensOf(seed).bootstrap.high, seed.products[0]!.analyses[0]!.auc!.bootstrap.low]).not.toEqual([
+    const seed = await results(
+      UNITS,
+      plan({ bootstrap: { resamples: REFS.resamples, seed: 7, cluster: 'patient' } })
+    );
+    expect([
+      sensOf(seed).bootstrap.low,
+      sensOf(seed).bootstrap.high,
+      seed.products[0]!.analyses[0]!.auc!.bootstrap.low,
+    ]).not.toEqual([
       sensOf(base).bootstrap.low,
       sensOf(base).bootstrap.high,
       base.products[0]!.analyses[0]!.auc!.bootstrap.low,
     ]);
-    const b = await results(UNITS, plan({ bootstrap: { resamples: 50, seed: REFS.seed, cluster: 'patient' } }));
+    const b = await results(
+      UNITS,
+      plan({ bootstrap: { resamples: 50, seed: REFS.seed, cluster: 'patient' } })
+    );
     expect(sensOf(b).bootstrap.B).toBe(50);
     const a = await results(UNITS, plan({ alpha: 0.1 }));
     expect(sensOf(a).wilson.low!).toBeGreaterThan(sensOf(base).wilson.low!);
   });
   it('"score>threshold" and "score>=threshold" differ on a tie', async () => {
-    const tie: EvalUnit[] = UNITS.map((u) => (u.unitId === 'e001' ? { ...u, reference: { positive: true }, scores: { ...u.scores, 'Product A': 0.5 } } : u));
+    const tie: EvalUnit[] = UNITS.map((u) =>
+      u.unitId === 'e001'
+        ? { ...u, reference: { positive: true }, scores: { ...u.scores, 'Product A': 0.5 } }
+        : u
+    );
     const ge = await results(tie);
-    const gt = await results(tie, plan({ thresholds: [{ productId: 'A', threshold: 0.5, positiveWhen: 'score>threshold' }, plan().thresholds[1]!] }));
+    const gt = await results(
+      tie,
+      plan({
+        thresholds: [
+          { productId: 'A', threshold: 0.5, positiveWhen: 'score>threshold' },
+          plan().thresholds[1]!,
+        ],
+      })
+    );
     expect(ge.products[0]!.analyses[0]!.table!.tp - gt.products[0]!.analyses[0]!.table!.tp).toBe(1);
   });
 });
@@ -202,7 +303,14 @@ describe('exam-level sensitivity, specificity and false alarms (medical review P
         const r = await results();
         const ref = REFS.analyses[rule][name];
         const a = r.products[i]!.analyses.find((x) => x.failureRule === rule)!;
-        expect(a.table).toMatchObject({ tp: ref.tp, fn: ref.fn, fp: ref.fp, tn: ref.tn, units: ref.units, clusters: ref.clusters });
+        expect(a.table).toMatchObject({
+          tp: ref.tp,
+          fn: ref.fn,
+          fp: ref.fp,
+          tn: ref.tn,
+          units: ref.units,
+          clusters: ref.clusters,
+        });
         expectProportion(a.sensitivity, ref.sensitivity);
         expectProportion(a.specificity, ref.specificity);
         expectProportion(a.falseAlarmRate, ref.falseAlarmRate);
@@ -228,11 +336,22 @@ describe('exam-level sensitivity, specificity and false alarms (medical review P
     expect(p!.table).toMatchObject({ failedPositive: 2, failedNegative: 1 });
     expect(p!.table!.fn - s!.table!.fn).toBe(2);
     expect(p!.table!.fp - s!.table!.fp).toBe(1);
-    expect(r.products[0]!.failures).toEqual({ positive: 2, negative: 1, noReference: 0 });
+    expect(r.products[0]!.failures).toEqual({ positive: 2, negative: 1 });
   });
   it('a plan with exclusion as primary and no sensitivity analysis gives one analysis', async () => {
-    const r = await results(UNITS, plan({ failureHandling: { primary: 'exclude', sensitivityAnalysis: 'none', missingReference: 'exclude' } }));
-    expect(r.products[0]!.analyses.map((a) => [a.failureRule, a.role])).toEqual([['exclude', 'primary']]);
+    const r = await results(
+      UNITS,
+      plan({
+        failureHandling: {
+          primary: 'exclude',
+          sensitivityAnalysis: 'none',
+          missingReference: 'exclude',
+        },
+      })
+    );
+    expect(r.products[0]!.analyses.map((a) => [a.failureRule, a.role])).toEqual([
+      ['exclude', 'primary'],
+    ]);
   });
   it('units with no usable reference are left out and counted', async () => {
     const r = await results();
@@ -250,7 +369,10 @@ describe('exam-level sensitivity, specificity and false alarms (medical review P
     // Patient ids that sort in the same order as the exam ids.
     const one = UNITS.map((u) => ({ ...u, clusterId: `q${u.unitId}` }));
     const byPatient = await results(one);
-    const byExam = await results(one, plan({ bootstrap: { resamples: REFS.resamples, seed: REFS.seed, cluster: 'unit' } }));
+    const byExam = await results(
+      one,
+      plan({ bootstrap: { resamples: REFS.resamples, seed: REFS.seed, cluster: 'unit' } })
+    );
     const a = byPatient.products[0]!.analyses[0]!.sensitivity!;
     const b = byExam.products[0]!.analyses[0]!.sensitivity!;
     expect(a.primaryInterval).toBe('wilson');
@@ -267,7 +389,16 @@ describe('exam-level sensitivity, specificity and false alarms (medical review P
   });
   it('the endpoints list the plan order, each with its analyses, and a box endpoint is not computed here', async () => {
     const r = await results();
-    expect(r.endpoints.map((e) => e.id)).toEqual(['primary', 'spec', 'fa', 'fa100', 'auc-a', 'auc-b', 'sens-b', 'boxes']);
+    expect(r.endpoints.map((e) => e.id)).toEqual([
+      'primary',
+      'spec',
+      'fa',
+      'fa100',
+      'auc-a',
+      'auc-b',
+      'sens-b',
+      'boxes',
+    ]);
     expect(r.endpoints[0]!.primary).toBe(true);
     expect(r.endpoints[0]!.analyses[0]!.measure).toEqual(r.products[0]!.analyses[0]!.sensitivity);
     const boxes = r.endpoints.at(-1)!.analyses[0]!.measure;
@@ -282,16 +413,43 @@ describe('exam-level sensitivity, specificity and false alarms (medical review P
     expect(s.sensitivity!.unit).toBe('slide');
     expect(s.falseAlarmsPer100!.label).toBe('False alarms per 100 slides');
     expect(s.sensitivity!.estimate).toBe(exam.products[0]!.analyses[0]!.sensitivity!.estimate);
-    expect(s.sensitivity!.bootstrap.low).toBe(exam.products[0]!.analyses[0]!.sensitivity!.bootstrap.low);
+    expect(s.sensitivity!.bootstrap.low).toBe(
+      exam.products[0]!.analyses[0]!.sensitivity!.bootstrap.low
+    );
   });
   it('units of the wrong level, duplicate unit ids and unknown products are refused', async () => {
-    await expect(results(UNITS.map((u) => ({ ...u, level: 'slide' as const })))).rejects.toThrow(/exam/);
+    await expect(results(UNITS.map((u) => ({ ...u, level: 'slide' as const })))).rejects.toThrow(
+      ResultsInputError
+    );
+    await expect(results(UNITS.map((u) => ({ ...u, level: 'slide' as const })))).rejects.toThrow(
+      /exam/
+    );
     await expect(results([...UNITS, UNITS[0]!])).rejects.toThrow(/twice/);
-    await expect(results(UNITS.map((u) => ({ ...u, scores: { X: 0.1 } })))).rejects.toThrow(/Product A/);
-    await expect(results(UNITS.map((u, i) => (i === 0 ? { ...u, scores: { ...u.scores, 'Product A': Number.NaN } } : u)))).rejects.toThrow(/finite/);
+    await expect(results(UNITS.map((u) => ({ ...u, scores: { X: 0.1 } })))).rejects.toThrow(
+      /Product A/
+    );
+    await expect(
+      results(
+        UNITS.map((u, i) =>
+          i === 0 ? { ...u, scores: { ...u.scores, 'Product A': Number.NaN } } : u
+        )
+      )
+    ).rejects.toThrow(/finite/);
+  });
+  it('a plan that combines slides into patients is refused, not computed per slide', async () => {
+    const p = { ...plan({}, 'pathology'), aggregation: { slideToPatient: 'max' as const } };
+    await expect(
+      results(
+        UNITS.map((u) => ({ ...u, level: 'slide' as const })),
+        p
+      )
+    ).rejects.toThrow(/per slide only/);
   });
   it('scores keyed by plan product id (the pathology import) work the same as by product name', async () => {
-    const byId = UNITS.map((u) => ({ ...u, scores: { A: u.scores['Product A']!, B: u.scores['Product B']! } }));
+    const byId = UNITS.map((u) => ({
+      ...u,
+      scores: { A: u.scores['Product A']!, B: u.scores['Product B']! },
+    }));
     const a = await results(byId);
     const b = await results();
     expect(a.products).toEqual(b.products);
@@ -336,29 +494,48 @@ describe('paired comparison (medical review P5, strict review T6 and T7)', () =>
   function pairUnits(b: number, c: number, both = 5): EvalUnit[] {
     const out: EvalUnit[] = [];
     const add = (sa: number, sb: number, positive: boolean) =>
-      out.push({ unitId: `u${String(out.length).padStart(4, '0')}`, clusterId: `p${String(out.length).padStart(4, '0')}`, level: 'exam', strata: {}, reference: { positive }, scores: { 'Product A': sa, 'Product B': sb } });
+      out.push({
+        unitId: `u${String(out.length).padStart(4, '0')}`,
+        clusterId: `p${String(out.length).padStart(4, '0')}`,
+        level: 'exam',
+        strata: {},
+        reference: { positive },
+        scores: { 'Product A': sa, 'Product B': sb },
+      });
     for (let i = 0; i < b; i++) add(0.9, 0.1, true);
     for (let i = 0; i < c; i++) add(0.1, 0.9, true);
     for (let i = 0; i < both; i++) add(0.9, 0.9, true);
     for (let i = 0; i < both; i++) add(0.1, 0.1, false);
     return out;
   }
-  const mcPlan = () => plan({ vendorPairs: [{ a: 'A', b: 'B', tests: ['mcnemar-exact'] }], endpoints: { primary: { id: 'primary', metric: 'sensitivity', productId: 'A' }, secondary: [] } });
+  const mcPlan = () =>
+    plan({
+      vendorPairs: [{ a: 'A', b: 'B', tests: ['mcnemar-exact'] }],
+      endpoints: {
+        primary: { id: 'primary', metric: 'sensitivity', productId: 'A' },
+        secondary: [],
+      },
+    });
 
   for (const t of REFS.mcnemarTables) {
     it(`b = ${t.b}, c = ${t.c}: exact p = ${t.p} (statsmodels mcnemar exact=True), never chi-squared`, async () => {
-      const m = (await results(pairUnits(t.b, t.c), mcPlan())).vendorPairs[0]!.analyses[0]!.mcnemar!.positives!;
+      const m = (await results(pairUnits(t.b, t.c), mcPlan())).vendorPairs[0]!.analyses[0]!.mcnemar!
+        .positives!;
       expect([m.onlyA, m.onlyB]).toEqual([t.b, t.c]);
       expect(m.pExact).toBeCloseTo(t.p, 14);
       expect(m.pMid).toBeCloseTo(t.midP, 14);
     });
   }
   it('b = 30, c = 0 gives 2·0.5^30 = 1.8626e-9 (strict review T6)', async () => {
-    const m = (await results(pairUnits(30, 0), mcPlan())).vendorPairs[0]!.analyses[0]!.mcnemar!.positives!;
-    expect(m.pExact).toBe(2 * 0.5 ** 30);
+    const m = (await results(pairUnits(30, 0), mcPlan())).vendorPairs[0]!.analyses[0]!.mcnemar!
+      .positives!;
+    // 2·0.5^30 exactly is 1.862645149230957e-9; the #259 exact binomial (log-gamma) is within 1e-15 relative.
+    expect(Math.abs(m.pExact / (2 * 0.5 ** 30) - 1)).toBeLessThan(1e-14);
+    expect(m.pMid).toBe(0.5 ** 30); // whole-number arithmetic: exact
   });
   it('b + c = 0: p = 1 with the note "no discordant pairs"', async () => {
-    const m = (await results(pairUnits(0, 0), mcPlan())).vendorPairs[0]!.analyses[0]!.mcnemar!.positives!;
+    const m = (await results(pairUnits(0, 0), mcPlan())).vendorPairs[0]!.analyses[0]!.mcnemar!
+      .positives!;
     expect(m.pExact).toBe(1);
     expect(m.discordant).toBe(0);
     expect(m.note).toMatch(/no discordant pairs/i);
@@ -374,7 +551,14 @@ describe('paired comparison (medical review P5, strict review T6 and T7)', () =>
       [false, 0.1, 0.5],
       [false, 0.2, 0.1],
       [false, 0.3, 0.6],
-    ].map(([pos, a, b], i) => ({ unitId: `u${i}`, clusterId: `p${i}`, level: 'exam', strata: {}, reference: { positive: pos as boolean }, scores: { 'Product A': a as number, 'Product B': b as number } }));
+    ].map(([pos, a, b], i) => ({
+      unitId: `u${i}`,
+      clusterId: `p${i}`,
+      level: 'exam',
+      strata: {},
+      reference: { positive: pos as boolean },
+      scores: { 'Product A': a as number, 'Product B': b as number },
+    }));
     const d = (await results(few)).vendorPairs[0]!.analyses[0]!.auc!;
     expect(d.aucA).toBe(1);
     expect(d.delong).toBeNull();
@@ -384,8 +568,24 @@ describe('paired comparison (medical review P5, strict review T6 and T7)', () =>
     // A separates the classes perfectly and B gives every exam the same score: every structural component
     // of A is 1 and of B is 0.5, so the variance of the difference is 0 while the difference is 0.5.
     const units: EvalUnit[] = [];
-    for (let i = 0; i < 12; i++) units.push({ unitId: `p${i}`, clusterId: `c${i}`, level: 'exam', strata: {}, reference: { positive: true }, scores: { 'Product A': 0.9, 'Product B': 0.5 } });
-    for (let i = 0; i < 12; i++) units.push({ unitId: `n${i}`, clusterId: `d${i}`, level: 'exam', strata: {}, reference: { positive: false }, scores: { 'Product A': 0.1, 'Product B': 0.5 } });
+    for (let i = 0; i < 12; i++)
+      units.push({
+        unitId: `p${i}`,
+        clusterId: `c${i}`,
+        level: 'exam',
+        strata: {},
+        reference: { positive: true },
+        scores: { 'Product A': 0.9, 'Product B': 0.5 },
+      });
+    for (let i = 0; i < 12; i++)
+      units.push({
+        unitId: `n${i}`,
+        clusterId: `d${i}`,
+        level: 'exam',
+        strata: {},
+        reference: { positive: false },
+        scores: { 'Product A': 0.1, 'Product B': 0.5 },
+      });
     const d = (await results(units)).vendorPairs[0]!.analyses[0]!.auc!;
     expect(d.aucA).toBe(1);
     expect(d.aucB).toBe(0.5);
@@ -400,29 +600,50 @@ describe('order independence and web/desktop parity (strict review T5)', () => {
   it('shuffled rows give identical results, to the last digit', async () => {
     const a = await results();
     for (const seed of [1, 2, 3]) {
-      const rows = shuffled(UNITS, seed).map((u) => ({ ...u, scores: Object.fromEntries(shuffled(Object.entries(u.scores), seed + 10)) }));
+      const rows = shuffled(UNITS, seed).map((u) => ({
+        ...u,
+        scores: Object.fromEntries(shuffled(Object.entries(u.scores), seed + 10)),
+      }));
       expect(await results(rows)).toStrictEqual(a);
     }
   });
   it('patient ids in another Unicode form are the same patient', async () => {
-    const nfd = UNITS.map((u) => ({ ...u, clusterId: u.clusterId === 'p01' ? 'pé1'.normalize('NFD') : u.clusterId }));
-    const nfc = UNITS.map((u) => ({ ...u, clusterId: u.clusterId === 'p01' ? 'pé1'.normalize('NFC') : u.clusterId }));
+    const nfd = UNITS.map((u) => ({
+      ...u,
+      clusterId: u.clusterId === 'p01' ? 'pé1'.normalize('NFD') : u.clusterId,
+    }));
+    const nfc = UNITS.map((u) => ({
+      ...u,
+      clusterId: u.clusterId === 'p01' ? 'pé1'.normalize('NFC') : u.clusterId,
+    }));
     expect(await results(nfd)).toStrictEqual(await results(nfc));
   });
-  it('the results are plain JSON and have a stable digest (pinned: the web and desktop builds run this same code)', async () => {
+  it('the results are plain JSON with a pinned digest (the web and desktop builds run this same code)', async () => {
     const r = await results();
     expect(JSON.parse(JSON.stringify(r))).toStrictEqual(r);
-    // Recorded from this build. Every value is computed with IEEE-754 arithmetic and no platform branch; the
-    // check below keeps desktop-only code out of the engine. Update only with a STATS_MODULE_VERSION bump.
+    // Recorded under V8 (Node; the same engine as Chromium and the Windows desktop webview). There is no
+    // platform branch (next test). Counts, Wilson and every bootstrap bound use only +, −, ×, ÷ and √, which
+    // IEEE-754 rounds the same everywhere; the McNemar and DeLong p-values also use exp and log, which a
+    // different JavaScript engine (JavaScriptCore on macOS and Linux) may round differently in the last bit.
+    // Change this pin only together with a STATS_MODULE_VERSION bump.
     expect(await resultsDigest(r)).toBe(PINNED_DIGEST);
   });
   it('the engine and the stats it imports have no platform branch (no Tauri, window or navigator)', () => {
-    const files = ['src/lib/results/engine.ts', 'src/lib/stats/cluster-bootstrap.ts', 'src/lib/stats/proportions.ts', 'src/lib/stats/paired-tests.ts', 'src/lib/stats/roc-compare.ts', 'src/lib/stats/normal.ts'];
+    const files = [
+      'src/lib/results/engine.ts',
+      'src/lib/stats/cluster-bootstrap.ts',
+      'src/lib/stats/proportions.ts',
+      'src/lib/stats/paired-tests.ts',
+      'src/lib/stats/roc-compare.ts',
+      'src/lib/stats/normal.ts',
+    ];
     for (const f of files) {
       const src = readFileSync(join(__dirname, '..', f), 'utf8');
-      expect(src, f).not.toMatch(/@tauri-apps|__TAURI|isTauri|isDesktop|\bwindow\.|\bnavigator\.|\bdocument\./);
+      expect(src, f).not.toMatch(
+        /@tauri-apps|__TAURI|isTauri|isDesktop|\bwindow\.|\bnavigator\.|\bdocument\./
+      );
     }
   });
 });
 
-const PINNED_DIGEST = 'to be recorded';
+const PINNED_DIGEST = '466295add391188c5d0f2eb61817b86eaab8a829ef5265f520f1440f0cdaddf3';
