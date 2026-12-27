@@ -50,7 +50,7 @@ diagnoses.
 | `src/components/FoundationPanel.tsx` | Load a model, licence badge, run on the current series or a folder |
 | `src/components/FoundationBenchmarkPanel.tsx` | Compare models on a labelled image set, a VQA set or a clip |
 | `#/library/foundation` | Library › Foundation models, with both panels (`ModelsWorkspace.tsx`). The old `#/foundation` link still opens it |
-| `examples/foundation/` | Toy ONNX models, manifests and a 24-image labelled set (built by `scripts/build_foundation_fixtures.py`) |
+| `examples/foundation/` | Toy ONNX models and manifests (made up, built by `scripts/build_foundation_fixtures.py`), and a 24-image labelled set and a 4-frame clip of real image patches cut from the shipped chest CT and H&E slide (built by `scripts/build_foundation_images.py`, sources in `examples/foundation/SOURCES.json`) |
 
 ### Mounting in the viewer shell
 

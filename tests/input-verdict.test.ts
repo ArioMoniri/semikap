@@ -247,8 +247,8 @@ describe('review of #102', () => {
     for (const s of all) expect(last30.find((x) => x.field === s.field)!.values).toEqual(s.values);
   });
 
-  it('repeats only the bundled toy images, never real data', () => {
-    const toy = ['central', 'left', 'upper'].flatMap((p) => Array.from({ length: 8 }, (_, i) => new File(['x'], `${p}_0${i}.png`)));
+  it("repeats only the bundled toy demo patches, never a person's own images", () => {
+    const toy = ['lung', 'bone', 'colon'].flatMap((p) => Array.from({ length: 8 }, (_, i) => new File(['x'], `${p}_0${i}.png`)));
     const sets = toyExampleSets(toy);
     expect(sets.reference).toHaveLength(24);
     expect(sets.current).toHaveLength(32);

@@ -438,20 +438,20 @@ test.describe('Datasets', () => {
     await region.getByRole('button', { name: 'Use the example set' }).click();
     const row = region.getByTestId('dataset-row');
     await expect(row).toHaveCount(1);
-    await expect(row).toContainText('Example: synthetic CT');
+    await expect(row).toContainText('Example: chest CT');
     await expect(row.getByRole('cell').nth(1)).toHaveText('1');
     await expect(row).toContainText('Example');
 
-    await row.getByRole('button', { name: 'Example: synthetic CT' }).click();
-    await expect(row.getByRole('button', { name: 'Example: synthetic CT' })).toHaveAttribute('aria-current', 'true');
+    await row.getByRole('button', { name: 'Example: chest CT' }).click();
+    await expect(row.getByRole('button', { name: 'Example: chest CT' })).toHaveAttribute('aria-current', 'true');
     const info = details(page).getByTestId('dataset-details');
     await expect(info).toContainText('1 case');
     await expect(info).toContainText(/Version [0-9a-f]{6} · 1 case/);
     await expect(info).toContainText('Case list fingerprint');
-    await expect(info).toContainText('ABDOMEN');
+    await expect(info).toContainText('CHEST');
     await page.keyboard.press('Escape');
     await expect(info).toHaveCount(0);
-    await expect(row.getByRole('button', { name: 'Example: synthetic CT' })).toBeFocused();
+    await expect(row.getByRole('button', { name: 'Example: chest CT' })).toBeFocused();
 
     // The page survives a reload; the address is its own.
     await page.reload();

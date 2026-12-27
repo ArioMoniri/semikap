@@ -32,8 +32,8 @@ export async function addExampleResults(profileId: string | null): Promise<Loade
 }
 
 /**
- * Example results for Library's example set (the bundled synthetic CT, one
- * case): the two example models' scores on that case, made up like the
+ * Example results for Library's example set (the real chest CT that ships
+ * with the app, one case): the two example models' scores on that case, made up like the
  * rest. One case is too few for a verdict; it shows the steps end to end.
  */
 export async function addExampleDatasetResults(profileId: string | null): Promise<LoadedExample> {

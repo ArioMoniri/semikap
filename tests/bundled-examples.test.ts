@@ -204,7 +204,7 @@ describe('ensureBundledModel', () => {
 });
 
 describe('Foundation toy demo', () => {
-  it('holds the toy encoders and 24 labelled synthetic images, byte for byte', async () => {
+  it('holds the toy encoders and 24 labelled real image patches, byte for byte', async () => {
     const d = toyDemoFiles();
     expect(d.images).toHaveLength(24);
     expect(d.images.map((f) => f.name)).toEqual([...d.images.map((f) => f.name)].sort());
@@ -221,12 +221,12 @@ describe('Foundation toy demo', () => {
     // Every image has a label: the benchmark skips none.
     const set = pairImagesWithLabels(d.images, parseImageLabels(await d.labels.text()));
     expect(set.items).toHaveLength(24);
-    expect(set.classes).toEqual(['central', 'left', 'upper']);
+    expect(set.classes).toEqual(['bone', 'colon', 'lung']);
   });
 
   it('names the toy models and dataset so exports and reports say what they are', () => {
     expect(toyDemoManifests().map((m) => m.name)).toEqual(['Toy encoder A (toy demo)', 'Toy encoder B (toy demo)']);
-    expect(TOY_DATASET_NAME).toBe('Toy demo (synthetic, not real models)');
+    expect(TOY_DATASET_NAME).toBe('Toy demo (real image patches, not real models)');
     // The benchmark takes the dataset name from the label file's name.
     expect(toyDemoFiles().labels.name).toBe(`${TOY_DATASET_NAME}.csv`);
     for (const m of toyDemoManifests()) expect(isToyDemo(m)).toBe(true);
