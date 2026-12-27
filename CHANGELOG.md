@@ -29,6 +29,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- Clinical wording and defaults (#263). Monitor Overview leads with sensitivity and specificity
+  against the read (PPA, NPA), each with its 95% CI and n; overall agreement comes second. Failed AI
+  outputs count as negative calls (a miss on a positive exam) by default, with their count and an
+  "exclude failures" view on Agreement. Agreement warns when readers saw the AI result, or when
+  adjudicated truth covers only some exams. The classifier panel shows each rate with its 95% CI,
+  x of n and the prevalence, and marks a threshold picked on the same cases as "chosen on these
+  cases (optimistic)". "95% range" is now "95% CI"; the stop-rule decision "Retrain or escalate" is
+  "Inform the vendor / report an incident"; Home no longer promises which model is better.
+  Pathology: "Analysed area" with glass included, µm/px with its objective equivalent, the heatmap's
+  0.5 marked as a cut-off and not a calibrated probability, and the example model is "Tissue mask
+  (example model)".
 - SAM now smooths an image larger than its input before shrinking it, as SAM 2.1 does (antialiased
   bilinear), so thin structures in large radiographs and slide regions no longer alias in what the
   encoder sees (#249).

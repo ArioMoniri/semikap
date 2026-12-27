@@ -43,7 +43,7 @@ describe('exportStem', () => {
         ['colon_he_cptac_coad.jpg', 'Tissue mask (example model)'],
         new Date(Date.UTC(2026, 0, 2, 3, 4, 5))
       )
-    ).toBe('colon_he_cptac_coad__Tissue_mask_reference_manifest__2026-01-02T03-04-05');
+    ).toBe('colon_he_cptac_coad__Tissue_mask_example_model__2026-01-02T03-04-05');
     expect(exportStem(['slide.ome.tiff'], new Date(Date.UTC(2026, 0, 2)))).toBe(
       'slide__2026-01-02T00-00-00'
     );
