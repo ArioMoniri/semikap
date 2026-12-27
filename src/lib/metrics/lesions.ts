@@ -138,8 +138,13 @@ function maximumMatching(edges: readonly { a: number; b: number; n: number }[]):
   return out;
 }
 
-/** Maximum-weight assignment of rows to distinct columns (rows ≤ cols), Hungarian algorithm with potentials. */
-function hungarianMax(rows: number, cols: number, weight: (i: number, j: number) => number): [number, number][] {
+/**
+ * Maximum-weight assignment of rows to distinct columns (rows ≤ cols),
+ * Hungarian algorithm with potentials. Every row is assigned; a caller that
+ * wants only some pairs gives the others weight 0 and drops them. Pairs come
+ * in column order. Shared with the finding matcher (geometry/match.ts).
+ */
+export function hungarianMax(rows: number, cols: number, weight: (i: number, j: number) => number): [number, number][] {
   let maxW = 0;
   for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) maxW = Math.max(maxW, weight(i, j));
   const cost = (i: number, j: number) => maxW - weight(i, j);
