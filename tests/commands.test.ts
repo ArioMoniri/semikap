@@ -709,3 +709,25 @@ describe('a reopen request outlives a page that is not mounted yet', () => {
     }
   });
 });
+
+describe('the example comparisons (#270)', () => {
+  const byId = (id: string) => STATIC_COMMANDS.find((c) => c.id === id);
+  it('"Compare the two example models" builds the 24-case example, which gives a verdict', () => {
+    const c = byId('task:compare-examples')!;
+    expect(c.title).toBe('Compare the two example models');
+    expect(c.action).toEqual({ kind: 'go', to: { view: 'evaluate', panel: 'new', sub: 'review?example=segmentation' } });
+    expect(c.description).toMatch(/24 cases/);
+  });
+  it('one command per example: the made-up table is not offered twice', () => {
+    const subs = STATIC_COMMANDS.filter((c) => c.action.kind === 'go' && c.action.to.sub?.startsWith('review?example=')).map(
+      (c) => (c.action.kind === 'go' ? c.action.to.sub : '')
+    );
+    expect(new Set(subs).size).toBe(subs.length);
+  });
+  it('the example from the real chest CT stays in the palette, and says it gives no verdict', () => {
+    const c = byId('task:compare-example-ct')!;
+    expect(c.action).toEqual({ kind: 'go', to: { view: 'evaluate', panel: 'new', sub: 'review?example=chest-ct' } });
+    expect(c.description).toMatch(/too few for a verdict/);
+    expect(flat('chest ct').some((x) => x.id === 'task:compare-example-ct')).toBe(true);
+  });
+});

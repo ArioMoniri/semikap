@@ -1,54 +1,19 @@
 import { useCallback, useState } from 'react';
 import { FileImage, FolderOpen } from 'lucide-react';
-import { pickDirectoryFiles, pickFile, readDroppedFiles, type PickedFile } from '../../lib/fs/filesystem';
-import { slideFromFiles } from '../../lib/pathology/slide-files';
+import { readDroppedFiles } from '../../lib/fs/filesystem';
+import { useSlideChooser, type SlideChoice } from './useSlideChooser';
 import type { PickedSlide } from '../../types';
 import { Button } from '../ui/Button';
 import { Badge } from '../ui/Badge';
 import { cn } from '../../lib/ui/cn';
 
-const SLIDE_ACCEPT: Record<string, string[]> = {
-  'image/tiff': ['.tif', '.tiff'],
-  'image/png': ['.png'],
-  'image/jpeg': ['.jpg', '.jpeg'],
-  'image/jp2': ['.jp2', '.j2k'],
-  'application/octet-stream': ['.svs', '.ndpi', '.scn', '.mrxs', '.czi'],
-};
-
-interface Props {
-  onPicked(slide: PickedSlide): void;
-  /** A selection that is not one slide (several MRXS slides at once). */
-  onError(message: string): void;
+interface Props extends SlideChoice {
   current: PickedSlide | null;
 }
 
 export function PathologySlidePicker({ onPicked, onError, current }: Props) {
   const [dragOver, setDragOver] = useState(false);
-
-  const choose = useCallback(
-    (files: PickedFile[]) => {
-      let slide: PickedSlide | null;
-      try {
-        slide = slideFromFiles(files);
-      } catch (e) {
-        onError((e as Error).message);
-        return;
-      }
-      if (slide) onPicked(slide);
-    },
-    [onPicked, onError]
-  );
-
-  const handlePick = useCallback(async () => {
-    // Any file: the loader detects the format from the file header.
-    const file = await pickFile(SLIDE_ACCEPT, { anyFile: true });
-    if (file) choose([file]);
-  }, [choose]);
-
-  // MRXS slides are a .mrxs file and a folder: pick the folder holding both.
-  const handlePickFolder = useCallback(async () => {
-    choose(await pickDirectoryFiles());
-  }, [choose]);
+  const { choose, pick: handlePick, pickFolder: handlePickFolder } = useSlideChooser({ onPicked, onError });
 
   const handleDrop = useCallback(
     async (e: React.DragEvent) => {

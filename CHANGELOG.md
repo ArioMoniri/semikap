@@ -38,6 +38,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- UI test round 1 (#270): Home's "Try the example comparison" and the palette's "Compare the two
+  example models" open the 24-case example, which gives a verdict ("Run two test models on the
+  chest CT" keeps the one-case example). At 1024 px the Radiology top bar keeps the series size and
+  spacing on a second line, and the patient note opens on click, tap or Enter. Pathology's "Choose a
+  slide" opens the file picker. The only, active profile can't be deleted, and says why. Text links
+  such as More tasks, Details and case IDs are 24 px high to hit. Create profile, Run on visible area
+  and Score against reference say why they are off. Comparison tables keep model names whole, and the
+  Evaluate page list is narrower from 1024 to 1279 px. Close and Dismiss icons have tooltips. "More
+  examples" is hidden while the list shows. The tissue slide example stays on Home after the CT is
+  opened. Forget records, Choose model files and List collections are drawn as buttons.
 - Score cases: results now record which reference reader scored them, and the Leaderboard says
   when a result was scored against a DICOM file before the DICOM-SEG fix (#174), so you know to
   score it again if it was a DICOM-SEG. A DICOM-SEG reference is now read in a worker, so a large
