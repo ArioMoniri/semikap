@@ -16,8 +16,12 @@ export function objectiveEquivalent(mpp: number): string | null {
   return `≈ ${v}× objective`;
 }
 
-/** "4.000 µm/px (≈ 2.5× objective)" with the given decimals. */
-export function mppText(mpp: number, digits: number): string {
-  const eq = objectiveEquivalent(mpp);
-  return `${mpp.toFixed(digits)} µm/px${eq ? ` (${eq})` : ''}`;
+/**
+ * "4.000 µm/px (≈ 2.5× objective)" with the given decimals. A note, such as
+ * where the value came from, joins the same brackets:
+ * "0.250 µm/px (≈ 40× objective, from the slide file)".
+ */
+export function mppText(mpp: number, digits: number, note?: string): string {
+  const parts = [objectiveEquivalent(mpp), note].filter((p): p is string => !!p);
+  return `${mpp.toFixed(digits)} µm/px${parts.length ? ` (${parts.join(', ')})` : ''}`;
 }

@@ -294,6 +294,21 @@ describe('recent files', () => {
     expect(cached!.command.action).toMatchObject({ modelHash: 'abc', chooseAgain: { name: 'unet.onnx', from: 'file' } });
   });
 
+  it('a slide of one\'s own is named by its format and size, never its file name (#262)', () => {
+    const slide = file({ id: '1-slide-jpeg', name: 'JPEG slide (2,560 × 1,024 px)', path: 'JPEG slide (2,560 × 1,024 px)', workspace: 'pathology' });
+    const [entry] = recentEntries([slide], { now });
+    expect(entry!.command.action).toMatchObject({ chooseAgain: { name: 'JPEG slide (2,560 × 1,024 px)', from: 'slide' } });
+    expect(chooseAgainText({ name: 'JPEG slide (2,560 × 1,024 px)', from: 'slide' }, { desktop: false })).toBe(
+      'The browser no longer has access to this JPEG slide (2,560 × 1,024 px). Choose it again to open it.'
+    );
+    expect(chooseAgainText({ name: 'JPEG slide (2,560 × 1,024 px)', from: 'slide' }, { desktop: true })).toBe(
+      'Choose this JPEG slide (2,560 × 1,024 px) again to open it.'
+    );
+    // Radiology keeps its own names.
+    const ct = recentEntries([file({ name: 'CT_chest.nii.gz', workspace: 'radiology' })], { now })[0]!;
+    expect(ct.command.action).toMatchObject({ chooseAgain: { name: 'CT_chest.nii.gz', from: 'file' } });
+  });
+
   it('a catalogue model no longer stored is downloaded again, not chosen from disk (#152)', () => {
     const entry = file({ kind: 'model', name: 'TotalSegmentator lite (catalogue)', path: 'huggingface.co · org/model', hash: 'h1' });
     const [gone] = recentEntries([entry], { now, cachedModels: [] });

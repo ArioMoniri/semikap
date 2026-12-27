@@ -310,7 +310,7 @@ test('slide information is in Details', async ({ page }) => {
   await expect(details).toHaveCount(0);
   await page.getByRole('button', { name: 'Show details' }).click();
   await expect(details).toContainText('Pyramid levels');
-  await expect(details).toContainText('4.0000 µm/px (≈ 2.5× objective), from the sidecar file');
+  await expect(details).toContainText('4.0000 µm/px (≈ 2.5× objective, from the sidecar file)');
   await expect(details).toContainText('Tissue mask');
   // The toggle is shared with Radiology.
   await switchTo(page, 'Radiology');

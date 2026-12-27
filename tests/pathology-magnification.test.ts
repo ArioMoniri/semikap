@@ -20,5 +20,7 @@ describe('objectiveEquivalent', () => {
   it('writes µm/px first, then the equivalent', () => {
     expect(mppText(4, 3)).toBe('4.000 µm/px (≈ 2.5× objective)');
     expect(mppText(0.25, 4)).toBe('0.2500 µm/px (≈ 40× objective)');
+    expect(mppText(0.25, 3, 'from the slide file')).toBe('0.250 µm/px (≈ 40× objective, from the slide file)');
+    expect(mppText(NaN, 3, 'not known')).toBe('NaN µm/px (not known)');
   });
 });

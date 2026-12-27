@@ -42,6 +42,20 @@ export function recentWorkspace(f: Pick<RecentFile, 'id' | 'workspace'>): 'radio
   return /^\d+-(?:slide|pathmodel)-/.test(f.id) ? 'pathology' : 'radiology';
 }
 
+/**
+ * How a slide of one's own is listed (#262): its format and size, e.g.
+ * "SVS slide (2,560 × 1,024 px)". Its file name (often an accession number)
+ * is not kept.
+ */
+export function neutralSlideLabel(format: string, width: number, height: number): string {
+  return `${format} slide (${width.toLocaleString('en')} × ${height.toLocaleString('en')} px)`;
+}
+
+/** A pathology entry listed by `neutralSlideLabel`, not by a file name. */
+export function isNeutralSlideEntry(f: Pick<RecentFile, 'id' | 'kind' | 'name' | 'workspace'>): boolean {
+  return f.kind === 'image' && recentWorkspace(f) === 'pathology' && /^\S[^()]* slide \([\d,]+ × [\d,]+ px\)$/.test(f.name);
+}
+
 /** Base key, namespaced per profile. The same name without a profile was the old shared list. */
 export const RECENT_FILES_KEY = 'tamias.recentFiles.v1';
 const MAX_RECENT = 50;
