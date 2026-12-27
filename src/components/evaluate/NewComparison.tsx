@@ -349,12 +349,15 @@ export function NewComparison({
   draftRef.current = draft;
   /** A starting choice that would replace a setup in progress waits for a yes. */
   const [replacing, setReplacing] = useState<{ apply(): void } | null>(null);
+  /** The setup the 24-case example made, so opening the same example again does not ask (#270). */
+  const exampleDraft = useRef<string | null>(null);
   useEffect(() => {
     if (!ready || !pendingQuery || applied.current === queryKey) return;
     const example = query.example === 'segmentation';
     const imageExample = query.example === IMAGE_EXAMPLE;
     const current = draftRef.current;
-    const needsYes = current.type !== null && (example || imageExample || applyQuery(current, query) !== current);
+    const sameExample = example && exampleDraft.current === JSON.stringify(current);
+    const needsYes = current.type !== null && !sameExample && (example || imageExample || applyQuery(current, query) !== current);
     // Never ask over another view: the question waits until Evaluate is shown.
     if (needsYes && hidden) return;
     applied.current = queryKey;
@@ -386,7 +389,9 @@ export function NewComparison({
         setBusy('Adding the example results…');
         void addExampleResults(profileId)
           .then((ex) => {
-            setDraft({ ...EMPTY_DRAFT, type: 'segmentation', source: 'import', dataset: ex.dataset, models: ex.models });
+            const next = { ...EMPTY_DRAFT, type: 'segmentation' as const, source: 'import' as const, dataset: ex.dataset, models: ex.models };
+            exampleDraft.current = JSON.stringify(next);
+            setDraft(next);
             onStep('review', true);
           })
           .catch((e: Error) => {
@@ -1292,7 +1297,7 @@ export function NewComparison({
       {replacing && (
         <ConfirmDialog
           title="Replace the comparison you were setting up?"
-          description="Your choices so far are cleared. Keep them to carry on where you left off."
+          description="Opening this clears the choices you have made so far. Keep them to carry on where you left off."
           confirmLabel="Replace it"
           cancelLabel="Keep my choices"
           onClose={() => {

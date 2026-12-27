@@ -59,7 +59,8 @@ export function Tabs<T extends string>({
       ref={ref}
       role="tablist"
       aria-label={label}
-      className={cn('flex h-8 shrink-0 items-stretch gap-4 border-b border-line px-3', className)}
+      // 4 px above the tabs, so the 2 px focus ring is not cut by the panel's top edge (#270).
+      className={cn('flex h-8 shrink-0 items-stretch gap-4 border-b border-line px-3 pt-1', className)}
       onKeyDown={(e) =>
         moveFocus(e, activation === 'manual' ? null : (i) => onChange(items[i]!.id), items.length, current)
       }
@@ -78,7 +79,7 @@ export function Tabs<T extends string>({
             tabIndex={selected ? 0 : -1}
             onClick={() => onChange(t.id)}
             className={cn(
-              '-mb-px inline-flex items-center gap-1.5 border-b-2 text-body transition-colors',
+              '-mb-px inline-flex min-w-6 items-center justify-center gap-1.5 border-b-2 text-body transition-colors',
               selected ? 'border-accent text-fg' : 'border-transparent text-muted hover:text-fg'
             )}
           >
@@ -103,6 +104,14 @@ export function tabPanelProps(idBase: string, id: string, active: boolean) {
 /**
  * Segmented control (spec 5.5) for 2–4 mutually exclusive view options.
  * A radio group: arrow keys move the selection.
+ *
+ * Each segment is 26 px high (24 px target size, WCAG 2.5.8) with 2 px
+ * between segments. The selected one has the accent fill, at 3:1 or more
+ * against the track in both themes (WCAG 1.4.11; #270): a panel fill and a
+ * line border were only 1.0–1.2:1. Unselected segments have no fill or
+ * border, so the selected state is the only one marked. `fill` stretches the
+ * control across its row, every segment taking the same share of the spare
+ * room (the viewers' source controls).
  */
 export function Segmented<T extends string>({
   items,
@@ -110,19 +119,25 @@ export function Segmented<T extends string>({
   onChange,
   label,
   className,
+  fill = false,
 }: {
   items: readonly TabItem<T>[];
   value: T;
   onChange(id: T): void;
   label: string;
   className?: string;
+  fill?: boolean;
 }) {
   const current = Math.max(0, items.findIndex((t) => t.id === value));
   return (
     <div
       role="radiogroup"
       aria-label={label}
-      className={cn('inline-flex h-7 shrink-0 items-stretch rounded-sm border border-line bg-raised p-0.5', className)}
+      className={cn(
+        'inline-flex h-8 shrink-0 items-stretch gap-0.5 rounded-sm border border-line bg-raised p-0.5',
+        fill && 'flex w-full',
+        className
+      )}
       onKeyDown={(e) => {
         const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
         if (!step) return;
@@ -144,8 +159,11 @@ export function Segmented<T extends string>({
             tabIndex={selected ? 0 : -1}
             onClick={() => onChange(t.id)}
             className={cn(
-              'rounded-[3px] px-2 text-body-sm transition-colors',
-              selected ? 'border border-line bg-panel text-fg' : 'border border-transparent text-muted hover:text-fg'
+              'min-w-6 whitespace-nowrap rounded-[3px] border px-2 text-body-sm transition-colors',
+              fill && 'flex-auto',
+              selected
+                ? 'border-transparent bg-accent-fill font-medium text-accent-contrast'
+                : 'border-transparent text-muted hover:text-fg'
             )}
           >
             {t.label}

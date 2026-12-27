@@ -74,6 +74,10 @@ const PAIRS: Array<[string, string, number]> = [
   ['border-control', 'bg-panel', 3],
   ['border-control', 'bg-raised', 3],
   ['border-control', 'bg-hover', 3],
+  // The selected segment of a segmented control is the accent fill on the raised track (WCAG 1.4.11, #270).
+  ['accent-fill', 'bg-raised', 3],
+  // Focus ring around the selected segment, on the raised track.
+  ['focus', 'bg-raised', 3],
   // Chart series and reference lines are graphics: 3:1 against the surface.
   ...['data-1', 'data-2', 'data-3', 'data-4', 'data-5', 'data-6', 'data-ref'].flatMap(
     (d): Array<[string, string, number]> => [

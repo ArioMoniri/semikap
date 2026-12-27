@@ -821,6 +821,8 @@ export function MonitoringPanel({
       inputLabel="Import monitoring records (CSV or NDJSON)"
       hideLabel
       buttonLabel={compact ? 'Import other records…' : 'Import exam records…'}
+      // With no records yet, importing them is the one way forward (#270).
+      primary={!compact}
       accept=".csv,.tsv,.txt,.ndjson,.jsonl,.json"
       onFiles={(f) => void onFile(f[0])}
     />
