@@ -917,7 +917,9 @@ Evaluate › Product evaluation (#258) reads the files of a locked-plan product 
 covers the import only; the plan, its lock and the results come later, and until a plan is locked the
 page shows data checks only: no score, call, box count or outcome statistic.
 
-**Files.** All CSV, TSV or Excel (.xlsx, first sheet), read with the same reader as Import results.
+**Files.** All CSV, TSV or Excel (.xlsx, first sheet), read with the same reader as Import results. The page opens one step at a time: the
+reference once the case list is read, the products once the reference is read; each box file opens from its
+own button.
 
 | File | Columns | Notes |
 |---|---|---|

@@ -17,10 +17,16 @@ test('imports a case list, a reference and two products and shows the same-exams
   await page.goto('/#/evaluate/study');
   await expect(page.getByRole('heading', { name: 'Product evaluation', level: 1 })).toBeVisible();
 
+  // One step at a time: only the case list until it is read.
+  await expect(page.getByTestId('study-reference')).toHaveCount(0);
   await page.getByTestId('study-cases').setInputFiles(file('cases.csv'));
+  await expect(page.getByLabel('Outputs of product 1')).toHaveCount(0);
   await page.getByTestId('study-reference').setInputFiles(file('reference.tsv', 'text/tab-separated-values'));
   await page.getByLabel('Outputs of product 1').setInputFiles(file('product-a.csv'));
+  // Box files are optional: each opens from its own button.
+  await page.getByRole('button', { name: 'Add boxes for product 1' }).click();
   await page.getByLabel('Boxes of product 1').setInputFiles(file('product-a-boxes.csv'));
+  await page.getByRole('button', { name: 'Add a product' }).click();
   await page.getByLabel('Product 2 name').fill('Product B');
   await page.getByLabel('Outputs of product 2').setInputFiles(file('product-b.xlsx', XLSX));
 
