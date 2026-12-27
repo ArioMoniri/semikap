@@ -8,6 +8,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- Evaluate › Product evaluation: load a case list, reference labels and the exam-level outputs of
+  several products (CSV, TSV or .xlsx; optional box files with a declared frame). Each file gets a
+  bytes and a content SHA-256, identifier-like columns are refused, ids are kept as pseudonyms, and a
+  "same exams" check lists missing outputs, duplicate ids and ids not in the case list. No result is
+  shown yet (#258, D1).
 - A slice map under the viewer: on which slices each label is drawn, its gaps and the slice on screen.
   Click a slice, or press Enter on it, to go there; "Show as table" lists first, last, count, gaps and
   origin per label. Closed until you open it, remembered per profile (#129).

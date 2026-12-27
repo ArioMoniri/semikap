@@ -113,7 +113,7 @@ function contentKeys(header: readonly string[]): string[] {
  * TAMIAS with any JSON library that sorts keys by code point.
  */
 export function tableContent(table: Table): { schema: 'tamias.table-content.v1'; rows: Record<string, string | number | null>[] } {
-  const width = Math.max(table.header.length, ...table.rows.map((r) => r.length));
+  const width = table.rows.reduce((w, r) => Math.max(w, r.length), table.header.length);
   const header = [...table.header, ...Array.from({ length: width - table.header.length }, () => '')];
   const keys = contentKeys(header);
   const rows = table.rows.map((r) => Object.fromEntries(keys.map((k, i) => [k, contentCell(r[i], table.decimalComma)])));

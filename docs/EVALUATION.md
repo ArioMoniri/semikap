@@ -870,6 +870,44 @@ is easier than agreeing with one other reader, and a model above the range is no
 necessarily better than a reader. A fair reader-versus-model comparison scores each
 reader against a consensus of the others (leave-one-out) as well.
 
+## Product evaluation: study import
+
+Evaluate › Product evaluation (#258) reads the files of a locked-plan product evaluation. This part
+covers the import only; the plan, its lock and the results come later, and until a plan is locked the
+page shows data checks only: no score, call, box count or outcome statistic.
+
+**Files.** All CSV, TSV or Excel (.xlsx, first sheet), read with the same reader as Import results.
+
+| File | Columns | Notes |
+|---|---|---|
+| Case list | exam id (`exam_id`, `exam`, `case_id`, `accession`…), patient id (`patient_id`, `cluster`, `subject`…), then coded fields such as `site`, `scanner`, `care_setting`, `sex`, `age_band` | Without a patient column each exam is its own patient. |
+| Reference | exam id, label (`reference`, `label`, `truth`…) | `positive`/`negative`, `1`/`0`, `yes`/`no`; empty, `indeterminate` or `unknown` is "not known", never negative. |
+| Outputs, one file per product version | exam id, `score` and/or `call` (positive or negative), optional `version` | A version column with two values is refused. |
+| Boxes, optional | first line `# frame units=px order=xywh` (or `xyxy`, `normalized`), then exam id, the image (`sop_instance_uid`, or `image` with `image_width` and `image_height`), the box, optional `score` and `label`; or JSON `{"frame": {...}, "boxes": [...]}` | Stored as corners in image pixels, origin at the top-left corner of the top-left pixel (decision 3). A file with no frame is refused. |
+
+**Hashes.** Each file gets two SHA-256 values: of its bytes (what `sha256sum` prints) and of its
+content. The content form is canonicalV2 (`src/lib/plan/canonical.ts`) of
+`{"schema": "tamias.table-content.v1", "rows": [...]}`: one object per data row from header to cell,
+rows sorted by their JSON text by Unicode code point, strings NFC, empty and `NA` cells `null`, and
+decimal numbers as numbers (`0.10`, `0.1` and `1e-1` are one value; a whole number with a leading
+zero such as `0012` stays text, since it is usually an id). Row order, line endings, a byte-order mark,
+Unicode form and CSV against TSV or .xlsx do not change it. `tests/study-import.test.ts` pins it
+against a Python `json`/`hashlib` computation.
+
+**Identifiers.** Columns are refused, not imported, when their name is on Monitor's identifier list
+(`monitor/schema.ts`: names, record numbers, birth dates, ages in years, UIDs, report text) or reads as
+free text (notes, comments, findings), and when a coded column's values are long or many-word text,
+look like identifiers to the shared scan (dates, record or NHS numbers, names, phone numbers), or are
+nearly one per exam. Exam and patient ids are scanned too; a hit is a warning, since both are replaced
+at once by salted HMAC-SHA-256 pseudonyms under the profile's salt. Raw ids, headers and file names are
+never kept.
+
+**Same exams.** Every exam in the case list stays in the study. The check lists the exams every product
+has, the exams each product has no output for (counted as no output, never dropped), the ids that appear
+on more than one row (all their rows are refused, and the lock waits until they are fixed), and rows whose
+exam is not in the case list (not used). The reference's positive, negative and not-known counts are
+shown, because they are needed to judge feasibility.
+
 ## Verification
 
 Reference values are hardcoded in the unit tests:

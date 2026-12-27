@@ -83,6 +83,7 @@ const PANEL_INFO: { [W in WorkspaceId]: Record<PanelId<W>, { title: string; hint
     comparisons: { title: 'Comparisons', hint: 'Your saved comparisons' },
     score: { title: 'Score cases', hint: 'Reference, score, batch' },
     import: { title: 'Import results', hint: 'From a spreadsheet' },
+    study: { title: 'Product evaluation', hint: 'Cases, reference and product outputs' },
     leaderboard: { title: 'Leaderboard', hint: 'Paired comparison' },
     'many-models': { title: 'Many models', hint: 'Rank many models, across datasets' },
     tasks: { title: 'Classification and detection', hint: 'ROC, FROC' },
@@ -463,6 +464,7 @@ const PANEL_KEYWORDS: { [W in WorkspaceId]: Record<PanelId<W>, string[]> } = {
       'consensus',
     ],
     import: ['import results from a spreadsheet', 'csv', 'scores file'],
+    study: ['study', 'product', 'vendor', 'case list', 'reference labels', 'product outputs', 'same exams', 'boxes'],
     leaderboard: [
       'ranking',
       'summary',
