@@ -7,6 +7,7 @@
 import type { PathologyManifest, PathologyNormalization } from '../../types';
 import { isHexColor } from './overlay';
 import { isBoxDetectorOutput, parseDetectionOutput } from '../boxes/manifest';
+import { parseInstanceOutput } from '../instances/manifest';
 
 export function parsePathologyManifest(raw: unknown): PathologyManifest {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
@@ -97,6 +98,16 @@ export function parsePathologyManifest(raw: unknown): PathologyManifest {
       output = { type: outType, labels, ...(colors ? { colors } : {}) };
       break;
     }
+    case 'instance-segmentation': {
+      // A SOLO-family model: each patch is one model input, instances merged where patches overlap.
+      const merge = outObj.mergeOverlap ?? 0.5;
+      if (typeof merge !== 'number' || !(merge > 0 && merge <= 1)) throw new Error('Manifest "output.mergeOverlap" must be a number above 0 and up to 1.');
+      if (m.activation !== undefined) throw new Error('An instance segmenter takes no "activation": its "output.decoder" says how scores are read.');
+      const labels = parseLabels(outObj.labels, 'output.labels');
+      const colors = outObj.colors ? parseColors(outObj.colors, 'output.colors') : undefined;
+      output = { ...parseInstanceOutput(outObj, labels, colors), mergeOverlap: merge };
+      break;
+    }
     case 'heatmap':
       if (
         outObj.color !== undefined &&
@@ -112,7 +123,7 @@ export function parsePathologyManifest(raw: unknown): PathologyManifest {
       break;
     default:
       throw new Error(
-        'Manifest "output.type" must be segmentation|classification|detection|heatmap.'
+        'Manifest "output.type" must be segmentation|classification|detection|heatmap|instance-segmentation.'
       );
   }
 

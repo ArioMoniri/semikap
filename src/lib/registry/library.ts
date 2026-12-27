@@ -74,6 +74,7 @@ const PATHOLOGY_KIND: Record<PathologyRegistryEntry['task'], LibraryKind> = {
   classification: 'classification',
   heatmap: 'classification',
   detection: 'detection',
+  'instance-segmentation': 'segmentation',
 };
 
 const PATHOLOGY_WHAT: Record<PathologyRegistryEntry['task'], string> = {
@@ -81,6 +82,7 @@ const PATHOLOGY_WHAT: Record<PathologyRegistryEntry['task'], string> = {
   classification: 'Patch classification',
   heatmap: 'Patch heatmap',
   detection: 'Patch detection',
+  'instance-segmentation': 'Patch instance segmentation',
 };
 
 const FOUNDATION_WHAT: Record<FoundationRegistryEntry['task'], string> = {
@@ -102,10 +104,11 @@ function fromRegistry(e: RegistryEntry): LibraryModel {
     key: e.hash,
     family: 'task',
     kind: boxes ? 'detection' : 'segmentation',
+    // An instance segmenter is listed with the segmentation models.
     viewer: 'radiology',
     name: e.name,
     version: e.version,
-    what: `${boxes ? 'Box detection' : 'Segmentation'}${modality}`,
+    what: `${boxes ? 'Box detection' : e.task === 'instance-segmentation' ? 'Instance segmentation' : 'Segmentation'}${modality}`,
     license: e.license || 'Not stated',
     licenseFlags: flagsFromSpdx(e.license ?? ''),
     sourceLabel: MODEL_SOURCE_LABELS[entrySource(e)],

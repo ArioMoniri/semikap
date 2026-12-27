@@ -455,6 +455,11 @@ function SheetBody({ req }: { req: AddModelRequest }) {
                   <span className="font-mono">"decoder"</span>. Boxes can be saved for Evaluate, Detection.
                 </li>
                 <li>
+                  <span className="text-fg">Instance segmentation</span> (SOLO, Decoupled SOLO, SOLOv2). Finds each object and its outline,
+                  one segment per object. The manifest says <span className="font-mono">"type": "instance-segmentation"</span>, its{' '}
+                  <span className="font-mono">"decoder"</span> and which of the two ONNX layouts it has (<span className="font-mono">"export"</span>).
+                </li>
+                <li>
                   <span className="text-fg">Pathology patch models.</span> The manifest gives the µm per pixel the model was trained at.
                 </li>
               </ul>

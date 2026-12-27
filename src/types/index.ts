@@ -81,7 +81,7 @@ export type InferenceSpec =
       type: 'slice';
       /** Model input [width, height] in pixels. */
       inputSize: [number, number];
-      resize: 'stretch' | 'letterbox';
+      resize: 'stretch' | 'letterbox' | 'fit';
       mean: [number, number, number];
       std: [number, number, number];
     };
@@ -106,6 +106,34 @@ export interface DetectionOutputSpec {
   boxFormat: 'cxcywh-normalized';
   /** Output names, when they are not the RF-DETR ones (dets, labels) or the DETR ones (pred_boxes, logits). */
   outputs?: { boxes: string; logits: string };
+}
+
+/**
+ * A SOLO-family instance segmentation output (SOLO, Decoupled SOLO, SOLOv2),
+ * in one of two pinned ONNX layouts. See src/lib/instances/solo.ts and
+ * docs/MODEL_LOADING.md.
+ */
+export interface InstanceSegmentationOutputSpec {
+  type: 'instance-segmentation';
+  decoder: 'solo' | 'decoupled-solo' | 'solov2';
+  /** raw-heads: mmdetection 3.3.0's head outputs; post-processed: masks, scores and labels from the graph. */
+  export: 'raw-heads' | 'post-processed';
+  /** Class index → name. Instances of classes not named here are left out. */
+  labels: Record<number, string>;
+  colors?: Record<number, string>;
+  /** Grid cells and classes scoring this or less are not candidates (0..1). */
+  scoreThreshold: number;
+  /** A mask pixel is in when its probability is above this (0..1). */
+  maskThreshold: number;
+  /** At most this many instances per image. */
+  maxInstances: number;
+  nms:
+    | { type: 'matrix'; kernel: 'gaussian' | 'linear'; sigma: number; preTopK: number; filterThreshold: number }
+    | { type: 'mask'; iou: number; preTopK: number };
+  /** Grid size per level (raw heads). */
+  grids: number[];
+  /** Stride per level (raw heads). */
+  strides: number[];
 }
 
 /** A segmentation output: one channel per label, argmax per voxel. */
@@ -144,7 +172,7 @@ export interface ModelManifest {
   /** Patch size or whole-volume strategy. */
   inference: InferenceSpec;
   /** Output kind: a segmentation, or a box detector (with `inference.type` "slice"). */
-  output: SegmentationOutputSpec | DetectionOutputSpec;
+  output: SegmentationOutputSpec | DetectionOutputSpec | InstanceSegmentationOutputSpec;
   /** Optional preferred execution provider. Defaults to "auto". */
   preferredEP?: PreferredEP;
   /** Optional test-time augmentation. */

@@ -227,7 +227,9 @@ function profilesFrom(manifest: ModelManifest): Pick<RegistryEntry, 'preprocessi
       steps:
         manifest.output.type === 'detection'
           ? `${manifest.output.decoder} box decoding on each image: top ${manifest.output.topK}, score above ${manifest.output.scoreThreshold}, boxes mapped back to image pixels`
-          : 'argmax over output channels, then nearest-neighbour resampling to the source grid',
+          : manifest.output.type === 'instance-segmentation'
+            ? `${manifest.output.decoder} instance decoding on each image (${manifest.output.export}): score above ${manifest.output.scoreThreshold}, ${manifest.output.nms.type} NMS, masks resized to image pixels`
+            : 'argmax over output channels, then nearest-neighbour resampling to the source grid',
     },
   };
 }

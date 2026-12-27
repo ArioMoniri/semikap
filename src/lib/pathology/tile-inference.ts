@@ -10,6 +10,8 @@
 //   heatmap        positive-class (last channel) probability per pixel,
 //                  averaged where patches overlap
 //   classification one (label, probability) per patch, also painted
+//   instance-segmentation  SOLO-family instances: masks at the model µm/px,
+//                  boxes at level 0, merged where patches overlap, drawn as outlines
 //   detection      (x, y, score, class) rows, collected as points; with a
 //                  "decoder" (RF-DETR): boxes, taken to level 0, merged where
 //                  patches overlap and drawn as outlines
@@ -28,6 +30,8 @@ import { activationOf } from '../boxes/manifest';
 import { inputTransform } from '../boxes/preprocess';
 import { tileBoxes } from '../boxes/coords';
 import { mergeTileBoxes, type TileBoxes } from '../boxes/merge';
+import { maskRle } from '../boxes/coords';
+import { decodeSolo } from '../instances/solo';
 
 /** Largest result buffer on either axis. */
 const MAX_RESULT_SIDE = 16384;
@@ -59,6 +63,7 @@ export type TileInferenceResult = Pick<
   | 'buffer'
   | 'patches'
   | 'transparentLabel'
+  | 'instances'
 >;
 
 /** The manifest's activation, or the default for its output kind:
@@ -92,7 +97,7 @@ export async function runTileInference(args: TileInferenceArgs): Promise<TileInf
   const pad = parseHex(manifest.padColor ?? '#ffffff');
   // Detections are also painted as small markers so they show on the overlay.
   const buffer = new Uint8Array(resultW * resultH);
-  if (kind === 'detection') buffer.fill(DETECTION_EMPTY);
+  if (kind === 'detection' || kind === 'instance-segmentation') buffer.fill(DETECTION_EMPTY);
   const heatSum = kind === 'heatmap' ? new Float32Array(resultW * resultH) : null;
   const heatCount = kind === 'heatmap' ? new Uint16Array(resultW * resultH) : null;
   const patches: NonNullable<PathologyRunOutput['patches']> = [];
@@ -100,6 +105,19 @@ export async function runTileInference(args: TileInferenceArgs): Promise<TileInf
   const detector = out0.type === 'detection' && 'decoder' in out0 ? out0 : null;
   const tiles: TileBoxes<ReturnType<typeof tileBoxes>[number]>[] = [];
   let names: { boxes: string; logits: string } | null = null;
+  const segmenter = out0.type === 'instance-segmentation' ? out0 : null;
+  /** An instance in result pixels (its mask) and level 0 (its box). */
+  interface TileInstance {
+    shape: { kind: 'box2d'; x0: number; y0: number; x1: number; y1: number };
+    labelIndex: number;
+    score: number;
+    rx: number;
+    ry: number;
+    w: number;
+    h: number;
+    mask: Uint8Array;
+  }
+  const instanceTiles: TileBoxes<TileInstance>[] = [];
 
   let done = 0;
   for (let r = 0; r < rows; r++) {
@@ -111,6 +129,29 @@ export async function runTileInference(args: TileInferenceArgs): Promise<TileInf
       const srcY = roi.y + dstY / scale;
       const tile = await loader.readRegion(srcX, srcY, pw / scale, ph / scale, pw, ph);
       flattenOnto(tile.rgba, pad);
+      if (segmenter) {
+        // An instance segmenter: the patch is the model's input; instances are merged below by their boxes.
+        if (!args.runPatchOutputs) throw new Error('This run cannot read an instance segmenter\'s outputs.');
+        const outs = await args.runPatchOutputs(preprocessPatch(tile.rgba, pw, ph, manifest), [1, 3, ph, pw]);
+        const t = inputTransform({ width: pw, height: ph }, { width: pw, height: ph }, 'fit');
+        const found = decodeSolo(outs, segmenter, t).filter((d) => segmenter.labels[d.label] !== undefined && d.mask.length > 0);
+        instanceTiles.push({
+          tile: { x0: srcX, y0: srcY, x1: srcX + pw / scale, y1: srcY + ph / scale },
+          boxes: found.map((d) => ({
+            shape: { kind: 'box2d', x0: srcX + d.x0 / scale, y0: srcY + d.y0 / scale, x1: srcX + d.x1 / scale, y1: srcY + d.y1 / scale },
+            labelIndex: d.label,
+            score: d.score,
+            rx: dstX + d.x0,
+            ry: dstY + d.y0,
+            w: d.x1 - d.x0,
+            h: d.y1 - d.y0,
+            mask: d.mask,
+          })),
+        });
+        done++;
+        args.onProgress?.(done, total);
+        continue;
+      }
       if (detector) {
         // A box detector: the patch is the model's input; boxes go to level 0 and are merged below.
         if (!args.runPatchOutputs) throw new Error('This run cannot read a box detector\'s outputs.');
@@ -185,6 +226,20 @@ export async function runTileInference(args: TileInferenceArgs): Promise<TileInf
     }
   }
 
+  const instances: NonNullable<PathologyRunOutput['instances']> = [];
+  if (segmenter) {
+    const region = { x0: roi.x, y0: roi.y, x1: roi.x + roi.width, y1: roi.y + roi.height };
+    for (const b of mergeTileBoxes(instanceTiles, region, segmenter.mergeOverlap, 1 / scale)) {
+      const s = b.shape;
+      const cx = (s.x0 + s.x1) / 2;
+      const cy = (s.y0 + s.y1) / 2;
+      if (cx < region.x0 || cy < region.y0 || cx >= region.x1 || cy >= region.y1) continue;
+      patches.push({ x: s.x0, y: s.y0, width: s.x1 - s.x0, height: s.y1 - s.y0, label: b.labelIndex, score: b.score });
+      instances.push({ ...s, label: b.labelIndex, score: b.score, mask: { width: b.w, height: b.h, counts: maskRle(b.mask, b.w, b.h) } });
+      outlineMask(buffer, resultW, resultH, b.rx, b.ry, b.w, b.h, b.mask, Math.min(DETECTION_EMPTY - 1, b.labelIndex));
+    }
+  }
+
   if (heatSum && heatCount) {
     for (let i = 0; i < buffer.length; i++) {
       const n = heatCount[i] as number;
@@ -201,6 +256,7 @@ export async function runTileInference(args: TileInferenceArgs): Promise<TileInf
     buffer,
     transparentLabel: transparentLabelFor(manifest.output),
     ...(patches.length > 0 ? { patches } : {}),
+    ...(segmenter ? { instances } : {}),
   };
 }
 
@@ -330,6 +386,20 @@ function stitchHeatmap(
       const i = oy * outW + ox;
       sum[i] = (sum[i] as number) + v;
       count[i] = (count[i] as number) + 1;
+    }
+  }
+}
+
+/** The outline of a mask (its pixels next to a pixel outside it), at (`x`, `y`) of the buffer, clipped. */
+function outlineMask(buf: Uint8Array, outW: number, outH: number, x: number, y: number, w: number, h: number, mask: Uint8Array, value: number): void {
+  const at = (xx: number, yy: number) => xx >= 0 && yy >= 0 && xx < w && yy < h && mask[yy * w + xx] === 1;
+  for (let yy = 0; yy < h; yy++) {
+    for (let xx = 0; xx < w; xx++) {
+      if (!at(xx, yy)) continue;
+      if (at(xx - 1, yy) && at(xx + 1, yy) && at(xx, yy - 1) && at(xx, yy + 1)) continue;
+      const ox = x + xx;
+      const oy = y + yy;
+      if (ox >= 0 && oy >= 0 && ox < outW && oy < outH) buf[oy * outW + ox] = value;
     }
   }
 }

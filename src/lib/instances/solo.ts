@@ -341,10 +341,10 @@ function toImage(prob: Float64Array, w: number, h: number, t: InputTransform, th
     throw new Error(`The masks are ${w} × ${h}; for a ${t.inputWidth} × ${t.inputHeight} input SOLO gives a quarter of it. Check the manifest's inference.inputSize.`);
   }
   const big = resize(prob, w, h, t.inputWidth, t.inputHeight);
-  return inputMaskToImage(big, t.inputWidth, t.inputHeight, t, thr);
+  return inputMaskToImage(big, t.inputWidth, t, thr);
 }
 
-function inputMaskToImage(big: Float64Array, W: number, H: number, t: InputTransform, thr: number) {
+function inputMaskToImage(big: Float64Array, W: number, t: InputTransform, thr: number) {
   // The image inside the input (mmdet's img_shape), from the top-left (fit) or centred (letterbox).
   const cw = Math.round(t.imageWidth * t.scaleX);
   const ch = Math.round(t.imageHeight * t.scaleY);
@@ -448,7 +448,7 @@ function decodePostProcessed(outputs: Record<string, SoloTensor>, spec: SoloDeco
     if (!(score > spec.scoreThreshold)) continue;
     const big = new Float64Array(H * W);
     for (let i = 0; i < big.length; i++) big[i] = num(masks, n * H * W + i);
-    const m = inputMaskToImage(big, W, H, t, spec.maskThreshold);
+    const m = inputMaskToImage(big, W, t, spec.maskThreshold);
     if (m.mask.length) out.push({ label: Math.round(num(outputs.labels!, n)), score, ...m });
     if (spec.maxInstances > 0 && out.length >= spec.maxInstances) break;
   }

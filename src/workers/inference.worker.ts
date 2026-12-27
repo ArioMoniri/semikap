@@ -16,7 +16,8 @@ import { createSession, type CreatedSession, type Provider } from '../lib/infere
 import { SESSION_GONE } from '../lib/inference/session-gone';
 import type { ort as Ort } from '../lib/inference/ort-runtime';
 import { runSliceDetector } from '../lib/boxes/slice-run';
-import type { ProductRef, SliceBoxFinding } from '../lib/boxes/coords';
+import type { ProductRef, SliceBoxFinding, SliceMaskFinding } from '../lib/boxes/coords';
+import { runSliceInstances } from '../lib/instances/slice-run';
 
 export interface InferenceInputs {
   /** Raw voxel data of the loaded volume. */
@@ -67,7 +68,10 @@ export interface BoxRunInputs {
 }
 
 export interface BoxRunOutput {
+  /** A box detector's boxes. */
   findings: SliceBoxFinding[];
+  /** An instance segmenter's instances, best first. */
+  instances?: SliceMaskFinding[];
   provider: Provider;
   attempted: Provider[];
   nativeError?: string;
@@ -118,9 +122,10 @@ export interface InferenceApi {
     onProgress: (e: InferenceProgressEvent) => void
   ): Promise<Awaited<ReturnType<InferenceApi['run']>> | { sessionGone: true; voxels: InferenceInputs['voxels'] }>;
   /**
-   * A box detector (manifest `inference.type` "slice") on the images of the series shown:
-   * one input per image, boxes on the image (src/lib/boxes/slice-run.ts). The session is
-   * released after the run.
+   * A 2D image model (manifest `inference.type` "slice": a box detector or an instance
+   * segmenter) on the images of the series shown: one input per image, boxes or instance
+   * masks on the image (src/lib/boxes/slice-run.ts, src/lib/instances/slice-run.ts). The
+   * session is released after the run.
    */
   runBoxes(inputs: BoxRunInputs, onProgress: (e: InferenceProgressEvent) => void): Promise<BoxRunOutput>;
   /**
@@ -468,36 +473,45 @@ const api: InferenceApi = {
         const { ort } = await import('../lib/inference/ort-runtime');
         const session = created.session;
         const inputName = session.inputNames[0]!;
-        const findings = await runSliceDetector({
+        const run = async (input: Float32Array, dims: [1, 3, number, number]) => {
+          const tensor = new ort.Tensor('float32', input, dims);
+          let out: Ort.InferenceSession.OnnxValueMapType;
+          try {
+            out = await session.run({ [inputName]: tensor });
+          } catch (e) {
+            throw new Error(`The model did not run on a ${dims[3]} × ${dims[2]} image (the manifest's inference.inputSize): ${(e as Error).message}`);
+          } finally {
+            tensor.dispose?.();
+          }
+          // Copied out of the runtime's memory, as numbers (an int64 label output too).
+          const all: Record<string, { data: Float32Array; dims: readonly number[] }> = {};
+          for (const [name, t] of Object.entries(out)) {
+            const d = t.data as ArrayLike<number | bigint>;
+            const copy = new Float32Array(d.length);
+            for (let i = 0; i < d.length; i++) copy[i] = Number(d[i]);
+            all[name] = { data: copy, dims: [...t.dims] };
+            t.dispose?.();
+          }
+          return all;
+        };
+        const common = {
           voxels: inputs.voxels,
           dims: inputs.dims,
           manifest: inputs.manifest,
           model: inputs.model,
           ...(inputs.sopInstanceUids ? { sopInstanceUids: inputs.sopInstanceUids } : {}),
           ...(inputs.slices ? { slices: inputs.slices } : {}),
-          async run(input, dims) {
-            const tensor = new ort.Tensor('float32', input, dims);
-            let out: Ort.InferenceSession.OnnxValueMapType;
-            try {
-              out = await session.run({ [inputName]: tensor });
-            } catch (e) {
-              throw new Error(`The model did not run on a ${dims[3]} × ${dims[2]} image (the manifest's inference.inputSize): ${(e as Error).message}`);
-            } finally {
-              tensor.dispose?.();
-            }
-            const all: Record<string, { data: Float32Array; dims: readonly number[] }> = {};
-            for (const [name, t] of Object.entries(out)) {
-              all[name] = { data: Float32Array.from(t.data as Float32Array), dims: [...t.dims] };
-              t.dispose?.();
-            }
-            return all;
-          },
-          onProgress: (done, total) => onProgress({ stage: 'inference', fraction: done / total, message: `Image ${done} of ${total}` }),
-        });
+          run,
+          onProgress: (done: number, total: number) => onProgress({ stage: 'inference', fraction: done / total, message: `Image ${done} of ${total}` }),
+        };
+        const instancesRun = inputs.manifest.output.type === 'instance-segmentation';
+        const findings = instancesRun ? [] : await runSliceDetector(common);
+        const instances = instancesRun ? await runSliceInstances(common) : undefined;
         onProgress({ stage: 'done', fraction: 1 });
         const tEnd = performance.now();
         return {
           findings,
+          ...(instances ? { instances } : {}),
           provider: created.provider,
           attempted: created.attempted,
           ...(created.nativeError ? { nativeError: created.nativeError } : {}),

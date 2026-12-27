@@ -162,3 +162,103 @@ export function boxCornersAsIndices(s: Box2d): [number, number][] {
     [s.x1 - 0.5, s.y1 - 0.5],
   ];
 }
+
+/**
+ * Draft of geometry/types.ts `Shape` 'mask': the mask cropped to its box, as
+ * COCO run lengths (column-major, starting with a run of 0), and the box.
+ */
+export interface MaskShape {
+  kind: 'mask';
+  bbox: Box2d;
+  rle: { size: [number, number]; counts: number[] };
+}
+
+/** A radiology instance: its mask on one image of the series shown. */
+export interface SliceMaskFinding extends Omit<BoxFinding, 'shape'> {
+  shape: MaskShape;
+  slice: number;
+}
+
+/** COCO run lengths (column-major, first run of 0) of a row-major `w` × `h` 0/1 mask. */
+export function maskRle(mask: Uint8Array, w: number, h: number): number[] {
+  const counts: number[] = [];
+  let cur = 0;
+  let n = 0;
+  for (let x = 0; x < w; x++) {
+    for (let y = 0; y < h; y++) {
+      const v = mask[y * w + x] ? 1 : 0;
+      if (v !== cur) {
+        counts.push(n);
+        cur = v;
+        n = 0;
+      }
+      n++;
+    }
+  }
+  counts.push(n);
+  return counts;
+}
+
+/** The row-major 0/1 mask of COCO run lengths of a `w` × `h` crop. */
+export function rleMask(counts: readonly number[], w: number, h: number): Uint8Array {
+  const out = new Uint8Array(w * h);
+  let p = 0;
+  counts.forEach((len, k) => {
+    if (k % 2 === 1) for (let q = p; q < p + len; q++) out[(q % h) * w + Math.floor(q / h)] = 1;
+    p += len;
+  });
+  return out;
+}
+
+/** Decoded instances of one slice → findings on that image; classes the manifest does not name, and empty masks, are left out. */
+export function sliceInstanceFindings(
+  instances: readonly { label: number; score: number; x0: number; y0: number; x1: number; y1: number; mask: Uint8Array }[],
+  at: { slice: number; sopInstanceUid: string },
+  labels: Readonly<Record<number, string>>,
+  model: ProductRef
+): SliceMaskFinding[] {
+  const out: SliceMaskFinding[] = [];
+  for (const d of instances) {
+    const label = labels[d.label];
+    if (label === undefined || !(d.x1 > d.x0 && d.y1 > d.y0)) continue;
+    const w = d.x1 - d.x0;
+    const h = d.y1 - d.y0;
+    out.push({
+      id: `${at.slice}:${out.length}`,
+      image: { kind: 'dicom-instance', sopInstanceUid: at.sopInstanceUid },
+      slice: at.slice,
+      shape: { kind: 'mask', bbox: { kind: 'box2d', x0: d.x0, y0: d.y0, x1: d.x1, y1: d.y1 }, rle: { size: [h, w], counts: maskRle(d.mask, w, h) } },
+      label,
+      labelIndex: d.label,
+      score: d.score,
+      product: productOf(model),
+      version: model.sha256,
+      source: 'tamias-run',
+    });
+  }
+  return out;
+}
+
+/**
+ * Instances as a label map on the series shown ([columns, rows, images],
+ * i fastest): instance n is value n + 1, the better instance kept where two
+ * overlap. Findings must come best first.
+ */
+export function instanceLabelmap(findings: readonly SliceMaskFinding[], dims: [number, number, number]): Uint16Array {
+  const [w, h] = dims;
+  const out = new Uint16Array(dims[0] * dims[1] * dims[2]);
+  findings.forEach((f, n) => {
+    const b = f.shape.bbox;
+    const [mh, mw] = f.shape.rle.size;
+    const m = rleMask(f.shape.rle.counts, mw, mh);
+    const base = f.slice * w * h;
+    for (let y = 0; y < mh; y++) {
+      for (let x = 0; x < mw; x++) {
+        if (!m[y * mw + x]) continue;
+        const i = base + (b.y0 + y) * w + b.x0 + x;
+        if (out[i] === 0) out[i] = n + 1;
+      }
+    }
+  });
+  return out;
+}

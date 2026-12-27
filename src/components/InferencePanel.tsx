@@ -133,7 +133,7 @@ export function InferencePanel({ onOpenData }: Props = {}) {
   // The label mapping of this model under the active label list.
   const list = useLabelSchemaStore((s) => activeList(s.record));
   // A box detector draws boxes, not label maps: no label mapping.
-  const detector = model?.manifest.output.type === 'detection';
+  const detector = !!model && model.manifest.output.type !== 'segmentation';
   const modelLabels = model?.manifest.output.labels;
   const mappingList = modelLabels && !detector && mappingApplies(modelLabels, list) ? list : null;
   const mappingKey = model && mappingList ? `${profileId ?? ''}|${model.hash}|${mappingList.id}` : null;
@@ -311,7 +311,7 @@ export function InferencePanel({ onOpenData }: Props = {}) {
    * one is out of date, the sheet opens first.
    */
   const requestRun = useCallback(async () => {
-    if (!volume || !model || asking.current || model.manifest.output.type === 'detection') return;
+    if (!volume || !model || asking.current || model.manifest.output.type !== 'segmentation') return;
     if (!mappingList || !mappingKey) return handleRun();
     asking.current = true;
     try {

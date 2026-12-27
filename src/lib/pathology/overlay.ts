@@ -36,6 +36,7 @@ export function transparentLabelFor(output: PathologyManifest['output']): number
     case 'classification':
       return output.transparentLabel ?? null;
     case 'detection':
+    case 'instance-segmentation':
       return DETECTION_EMPTY;
     default:
       return null;

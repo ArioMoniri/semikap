@@ -220,7 +220,10 @@ export function PathologyExportPanel({
   }, [viewer, slide]);
 
   const isHeatmap = result?.output.kind === 'heatmap';
-  const boxModel = !!result && result.model.manifest.output.type === 'detection' && 'decoder' in result.model.manifest.output;
+  const boxModel =
+    !!result &&
+    ((result.model.manifest.output.type === 'detection' && 'decoder' in result.model.manifest.output) ||
+      result.model.manifest.output.type === 'instance-segmentation');
 
   /** A box detector's boxes as the JSON the box import reads: level-0 pixels, the slide's µm/px, a case key from the slide's SHA-256. */
   const saveBoxes = useCallback(async () => {

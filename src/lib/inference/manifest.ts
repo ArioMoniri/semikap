@@ -1,6 +1,7 @@
 import type { EnsembleMember, EnsembleSpec, ModelManifest, PaddingSpec } from '../../types';
 import { isModelOrientation } from './orientation';
 import { isBoxDetectorOutput, parseDetectionOutput } from '../boxes/manifest';
+import { parseInstanceOutput } from '../instances/manifest';
 import { IMAGENET_MEAN, IMAGENET_STD } from '../boxes/preprocess';
 
 /**
@@ -37,7 +38,10 @@ export function parseManifest(raw: unknown): ModelManifest {
   const modality = expectEnum(m, 'modality', ['CT', 'MR', 'PT', 'XR', 'US', 'Other'] as const);
   const outRaw = m.output;
   // A box detector runs on each 2D slice as shown, at its own input size: no resampling.
-  const detector = typeof outRaw === 'object' && outRaw !== null && isBoxDetectorOutput(outRaw as Record<string, unknown>);
+  const boxes = typeof outRaw === 'object' && outRaw !== null && isBoxDetectorOutput(outRaw as Record<string, unknown>);
+  const instances = typeof outRaw === 'object' && outRaw !== null && (outRaw as Record<string, unknown>).type === 'instance-segmentation';
+  // A 2D image model: a box detector or an instance segmenter.
+  const detector = boxes || instances;
   if (typeof outRaw === 'object' && outRaw !== null && (outRaw as Record<string, unknown>).type === 'detection' && !detector) {
     throw new Error('Manifest "output.decoder" is missing: a radiology detector must name its decoder (rf-detr, deformable-detr or detr).');
   }
@@ -118,18 +122,21 @@ export function parseManifest(raw: unknown): ModelManifest {
     };
     if (infObj.padding !== undefined) inference.padding = parsePadding(infObj.padding);
   } else if (infObj.type === 'slice') {
-    if (!detector) throw new Error('Manifest "inference.type": "slice" is for box detectors (an "output.type" "detection" with a "decoder").');
-    inference = parseSliceInference(infObj);
+    if (!detector) {
+      throw new Error('Manifest "inference.type": "slice" is for 2D image models: box detectors ("output.type" "detection" with a "decoder") and "instance-segmentation".');
+    }
+    inference = parseSliceInference(infObj, instances ? 'fit' : 'stretch');
   } else {
     throw new Error(`Manifest "inference.type" must be whole|sliding_window${detector ? '|slice' : ''}.`);
   }
   if (detector) {
-    if (inference.type !== 'slice') throw new Error('A box detector needs "inference": {"type": "slice", "inputSize": [width, height], ...}.');
+    const what = instances ? 'An instance segmenter' : 'A box detector';
+    if (inference.type !== 'slice') throw new Error(`${what} needs "inference": {"type": "slice", "inputSize": [width, height], ...}.`);
     if (normalization.type !== 'window' && normalization.type !== 'minmax') {
-      throw new Error('A box detector needs "normalization" window or minmax: it turns the slice into 0..1 grey before the RGB normalisation.');
+      throw new Error(`${what} needs "normalization" window or minmax: it turns the slice into 0..1 grey before the RGB normalisation.`);
     }
-    if (orientation !== 'native') throw new Error('A box detector runs on the slices as shown: leave "orientation" out (or "native").');
-    if (m.tta !== undefined || m.ensemble !== undefined) throw new Error('A box detector takes no "tta" or "ensemble".');
+    if (orientation !== 'native') throw new Error(`${what} runs on the slices as shown: leave "orientation" out (or "native").`);
+    if (m.tta !== undefined || m.ensemble !== undefined) throw new Error(`${what} takes no "tta" or "ensemble".`);
   }
 
   const out = m.output;
@@ -138,7 +145,7 @@ export function parseManifest(raw: unknown): ModelManifest {
   }
   const outObj = out as Record<string, unknown>;
   if (outObj.type !== 'segmentation' && !detector) {
-    throw new Error('Manifest "output.type" must be "segmentation" or "detection".');
+    throw new Error('Manifest "output.type" must be "segmentation", "detection" or "instance-segmentation".');
   }
   const labels = outObj.labels;
   if (typeof labels !== 'object' || labels === null) {
@@ -174,9 +181,11 @@ export function parseManifest(raw: unknown): ModelManifest {
     orientation,
     normalization,
     inference,
-    output: detector
+    output: boxes
       ? parseDetectionOutput(outObj, labelMap, colorMap)
-      : {
+      : instances
+        ? parseInstanceOutput(outObj, labelMap, colorMap)
+        : {
           type: 'segmentation',
           labels: labelMap,
           ...(colorMap ? { colors: colorMap } : {}),
@@ -219,13 +228,15 @@ export function parseManifest(raw: unknown): ModelManifest {
 /** Largest model input side a box detector may ask for. */
 const MAX_INPUT_SIDE = 4096;
 
-function parseSliceInference(o: Record<string, unknown>): Extract<ModelManifest['inference'], { type: 'slice' }> {
+function parseSliceInference(o: Record<string, unknown>, defaultResize: 'stretch' | 'fit'): Extract<ModelManifest['inference'], { type: 'slice' }> {
   const size = o.inputSize;
   if (!Array.isArray(size) || size.length !== 2 || !size.every((v) => Number.isInteger(v) && v >= 1 && v <= MAX_INPUT_SIDE)) {
     throw new Error(`Manifest "inference.inputSize" must be [width, height], whole numbers of pixels from 1 to ${MAX_INPUT_SIDE} (RF-DETR Nano: [384, 384]).`);
   }
-  const resize = o.resize ?? 'stretch';
-  if (resize !== 'stretch' && resize !== 'letterbox') throw new Error('Manifest "inference.resize" must be "stretch" (RF-DETR) or "letterbox".');
+  const resize = o.resize ?? defaultResize;
+  if (resize !== 'stretch' && resize !== 'letterbox' && resize !== 'fit') {
+    throw new Error('Manifest "inference.resize" must be "stretch" (RF-DETR), "letterbox" or "fit" (keep the shape, pad right and below: SOLO).');
+  }
   const triple = (key: 'mean' | 'std', fallback: readonly number[]): [number, number, number] => {
     const v = o[key];
     if (v === undefined) return [...fallback] as [number, number, number];
