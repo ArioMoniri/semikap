@@ -47,6 +47,7 @@ import {
   sharedTiffDecodePool,
   type GeotiffDecoderPool,
   type TiffDecodePool,
+  type TiffDecoderParameters,
 } from './tiff-decode-pool';
 
 interface LevelInfo {
@@ -63,6 +64,11 @@ interface LevelInfo {
   highBit: boolean;
   /** A label, macro or overview image by its tags, or another series. */
   associated: boolean;
+  /** 8-bit RGB or RGBA, interleaved, read as stored: tiles decoded on the
+   *  pool are put together here directly (readWindowRgba8). */
+  rgb8: boolean;
+  /** geotiff's decoder parameters for this level, once known. */
+  decoderParams?: Promise<{ compression: number; params: TiffDecoderParameters }>;
 }
 
 type FileDirectory = ReturnType<GeoTIFFImage['getFileDirectory']>;
@@ -175,6 +181,13 @@ export async function createOmeTiffTileLoader(
         AS_STORED_PHOTOMETRIC.has(photometric) &&
         (image.getBitsPerSample(0) > 8 || image.getSampleFormat(0) === 3),
       associated: associated.has(image),
+      rgb8:
+        AS_STORED_PHOTOMETRIC.has(photometric) &&
+        (image.getSamplesPerPixel() === 3 || image.getSamplesPerPixel() === 4) &&
+        Number(fd.getValue('PlanarConfiguration') ?? 1) === 1 &&
+        Array.from({ length: image.getSamplesPerPixel() }, (_, i) => i).every(
+          (i) => image.getBitsPerSample(i) === 8 && image.getSampleFormat(i) === 1
+        ),
     };
   };
   const levels = scn ? scnLevels(scn, images, toLevel, filename) : pyramidLevels(images.map(toLevel));
@@ -351,10 +364,12 @@ async function readLevelRegion(
   const wh = wy1 - wy0;
   if (ww <= 0 || wh <= 0) return { width: targetW, height: targetH, rgba: out };
 
-  const window = [wx0, wy0, wx1, wy1];
+  const window = [wx0, wy0, wx1, wy1] as [number, number, number, number];
   const rgba = new Uint8ClampedArray(ww * wh * 4);
   const decode = geotiffReadOptions(read.pool, read.signal);
-  if (lvl.convert) {
+  if (read.pool && lvl.rgb8 && !lvl.convert && !lvl.highBit) {
+    await readWindowRgba8(lvl, window, read.pool, rgba, read.signal);
+  } else if (lvl.convert) {
     const rgb = (await lvl.image.readRGB({ window, interleave: true, ...decode })) as unknown as Uint8Array;
     toRgba(rgb, 3, rgba, null);
   } else {
@@ -400,6 +415,89 @@ async function readLevelRegion(
     height: targetH,
     rgba: dstCtx.getImageData(0, 0, targetW, targetH).data,
   };
+}
+
+/**
+ * Read a window of an 8-bit RGB(A) level into RGBA, with the tiles decoded
+ * on the pool (#285). geotiff fetches and decodes each tile, as readRasters
+ * would; the window is filled here with one typed-array loop per tile
+ * instead of geotiff's per-sample DataView reads and a second pass to RGBA,
+ * which on a large slide was most of the page's remaining work while zooming.
+ * The bytes are the same as readRasters followed by toRgba.
+ */
+async function readWindowRgba8(
+  lvl: LevelInfo,
+  [x0, y0, x1, y1]: [number, number, number, number],
+  pool: GeotiffDecoderPool,
+  out: Uint8ClampedArray,
+  signal: AbortSignal | undefined
+): Promise<void> {
+  const image = lvl.image;
+  const { compression, params } = await (lvl.decoderParams ??= decoderParamsOf(image));
+  const decoder = pool.bindParameters(compression, params);
+  const tw = image.getTileWidth();
+  const th = image.getTileHeight();
+  const spp = lvl.samples;
+  const ww = x1 - x0;
+  const tilesX = Math.ceil(image.getWidth() / tw);
+  const tilesY = Math.ceil(image.getHeight() / th);
+  const reads: Promise<void>[] = [];
+  for (let ty = Math.floor(y0 / th); ty < Math.min(Math.ceil(y1 / th), tilesY); ty++) {
+    for (let tx = Math.floor(x0 / tw); tx < Math.min(Math.ceil(x1 / tw), tilesX); tx++) {
+      const tile = (
+        image as unknown as {
+          getTileOrStrip(
+            x: number,
+            y: number,
+            sample: number,
+            d: unknown,
+            signal?: AbortSignal
+          ): Promise<{ x: number; y: number; data: ArrayBuffer }>;
+        }
+      ).getTileOrStrip(tx, ty, 0, decoder, signal);
+      reads.push(
+        tile.then((t) => {
+          const d = new Uint8Array(t.data);
+          const rows = image.getBlockHeight(t.y);
+          const left = t.x * tw;
+          const top = t.y * th;
+          const c0 = Math.max(x0, left);
+          const c1 = Math.min(x1, left + tw, image.getWidth());
+          const r0 = Math.max(y0, top);
+          const r1 = Math.min(y1, top + rows, image.getHeight());
+          for (let r = r0; r < r1; r++) {
+            let s = ((r - top) * tw + (c0 - left)) * spp;
+            let o = ((r - y0) * ww + (c0 - x0)) * 4;
+            for (let c = c0; c < c1; c++, s += spp, o += 4) {
+              out[o] = d[s]!;
+              out[o + 1] = d[s + 1]!;
+              out[o + 2] = d[s + 2]!;
+              out[o + 3] = spp === 4 ? d[s + 3]! : 255;
+            }
+          }
+        })
+      );
+    }
+  }
+  await Promise.all(reads);
+}
+
+/** The compression and decoder parameters geotiff uses for an image, taken
+ *  from a read that stops before it decodes anything. */
+async function decoderParamsOf(image: GeoTIFFImage): Promise<{ compression: number; params: TiffDecoderParameters }> {
+  let found: { compression: number; params: TiffDecoderParameters } | null = null;
+  const stop = new Error('decoder parameters taken');
+  const probe: GeotiffDecoderPool = {
+    bindParameters(compression, params) {
+      found = { compression, params };
+      return { decode: () => Promise.reject(stop) };
+    },
+  };
+  await image.readRasters({ window: [0, 0, 1, 1], pool: probe as unknown as Pool }).catch((e: unknown) => {
+    if (e !== stop) throw e;
+  });
+  if (!found) throw new Error('The tile decoder parameters could not be read.');
+  return found;
 }
 
 /** geotiff's `pool` and `signal` options. geotiff types `pool` as its own
