@@ -8,6 +8,7 @@ import {
   deleteReads,
   exampleReads,
   guessColumns,
+  keepUnchanged,
   listReads,
   normalizeRead,
   readsExportCsv,
@@ -87,6 +88,26 @@ describe('reads', () => {
     await saveReads('p1', b, kv);
     await deleteReads('p1', a.id, kv);
     expect((await listReads('p1', kv)).map((x) => x.id)).toEqual([b.id]);
+  });
+
+  // #293: a re-read of the list (after any save) gives new objects. A table that did not change
+  // must stay the same object, or a comparison open on it starts its interval again.
+  it('a re-read keeps each table that did not change as the same object', async () => {
+    const kv = memoryKV();
+    const a = await readsFromTable(sample, { ai: 4, reference: null }, SALT, 'now');
+    const b = await readsFromTable(sample, { ai: 4, reference: 5 }, SALT, 'now');
+    await saveReads('p1', a, kv);
+    const first = await listReads('p1', kv);
+    await saveReads('p1', b, kv);
+    const again = keepUnchanged(first, await listReads('p1', kv));
+    expect(again[0]).toBe(first[0]);
+    expect(again[1]).toEqual(b);
+    // A table kept under the same id with other reads is a new object.
+    await saveReads('p1', { ...a, values: a.values.map((row) => row.map((v) => (v === 'present' ? 'absent' : v))) }, kv);
+    const changed = keepUnchanged(again, await listReads('p1', kv));
+    expect(changed.find((t) => t.id === a.id)).not.toBe(first[0]);
+    expect(changed.find((t) => t.id === b.id)).toBe(again[1]);
+    expect(keepUnchanged(null, again)).toBe(again);
   });
 
   it('the example reads: made up, marked as an example, the same each time', async () => {

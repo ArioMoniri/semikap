@@ -874,8 +874,8 @@ reader against a consensus of the others (leave-one-out) as well.
 
 ## 5. Locked analysis plans (#258, in progress)
 
-This is the storage and hashing layer for locked-plan product evaluation. There is no screen
-for it yet; the plan editor and the results gate come next. Code: `src/lib/plan/` and
+This is the storage and hashing layer for locked-plan product evaluation; the screen is
+Evaluate › Product evaluation (section 7). Code: `src/lib/plan/` and
 `src/lib/state/study-store.ts`.
 
 **The plan** (`tamias.plan.v1`, `plan.ts`) holds every parameter a result uses: endpoints
@@ -951,6 +951,87 @@ on more than one row (all their rows are refused, and the lock waits until they 
 exam is not in the case list (not used). The reference's positive, negative and not-known counts are
 shown, because they are needed to judge feasibility.
 
+## 7. Product evaluation: plan, lock and results gate
+
+After the data checks, Evaluate › Product evaluation (#258 P2) takes the analysis plan. Code:
+`src/components/evaluate/StudyPlan.tsx`, `PlanEditor.tsx`, `src/lib/plan/gate.ts` and
+`src/lib/plan/from-import.ts`.
+
+**Draft.** "Start the analysis plan" creates a study in the profile's study store. The form sets the
+title, intended use, population and sites, each product's version and threshold (a typed number: no
+slider and no "best threshold" button), the product under test, the primary endpoint, how exams with
+no output count, and under "More plan settings" alpha, the bootstrap resamples, seed and cluster, and
+notes. The draft is saved as it is typed, and the import's file hashes and same-exams report are kept
+with the study (`src/lib/state/study-checks.ts`; counts only, no ids), so a reload keeps both and the
+plan can be locked without loading the files again.
+
+**Before the lock** the page shows data-integrity facts only: exams, patients, the reference's
+positive, negative and not-known counts, exams every product has, and the data fingerprint. A
+checklist names what is still missing; the lock button shows only when nothing is. No result
+component renders before the lock.
+
+**Products.** The import names a product by the name typed for it; the plan and its fingerprint by a
+short plan id (A, B, …). `planProductsFromImport` keeps a product's id while its name is unchanged and
+gives a new product the first free id; `importFingerprint` keys each output and box file by that id,
+and refuses an output whose product is not in the plan or a plan product with no outputs file. Box
+files keep their own roles (`reference-boxes`, `output-boxes`) in the fingerprint, and their content
+hashes are the import's (`table-content-v1`, `boxes-content-v1`).
+
+**Locked.** The page lists every version (reason and changed fields for each amendment), the head lock
+hash and the audit head with a copy button ("record these hashes outside TAMIAS"), the saved data
+checks, and the study's audit chain. "Open results" records `results.opened` the first time. "Amend the
+plan" opens the same form with a reason of at least 20 characters; a change that needs a new study is
+refused with a button that starts the following study.
+
+**Results gate.** Result components live in `src/components/evaluate/results/`, render only when
+`resultsVisible` is true (locked and opened), and each carries `data-result` (a unit test fails when
+one does not). `resultsView` orders the versions: the version locked when results were first opened is
+primary and first, and each amendment made after that has a red banner, "Amendment k, made after
+results were seen: <reason>", shown above every result. The results engine (#258 S2) is not in this
+build: each version shows a placeholder and no outcome number.
+
+## 8. Results engine for locked-plan studies (#258, no screen yet)
+
+`src/lib/results/engine.ts` computes the results of one locked plan version from the study's units
+(one per exam, or one per slide in pathology). It renders nothing: the results page comes later and
+words the numbers. It takes the plan only from the gate (`lockedAnalysis` or `openResults`), so a
+plan that is not locked, or a parameter that is not in the plan, is refused; a build other than the
+one the plan was locked with is refused unless the caller accepts it after `openResults` recorded it.
+
+**Per product, at the plan's threshold**: the unit-level 2×2 table; sensitivity, specificity, false
+alarms per reference-negative unit, and false alarms per 100 units. Each has a Wilson interval
+(`proportions.ts`) and a patient-cluster bootstrap interval (`cluster-bootstrap.ts`) with the plan's
+B, seed and α. The bootstrap is primary when a patient has more than one unit (Wilson then assumes an
+independence it does not have, and says so); with one unit per patient, or when the plan resamples
+single units, Wilson is primary. With an AUC endpoint: the Mann-Whitney AUC with a DeLong interval and
+a patient-cluster bootstrap interval. An empty denominator gives `null` with a reason, never 0.
+
+**Failures.** A unit a product gave no output for is handled by the plan's rule. Intention-to-diagnose
+(the default primary) counts it against the product: a miss on a reference-positive unit, a false alarm
+on a reference-negative one, and the lowest or highest rank in an AUC. The other rule, leaving such
+units out, is reported beside it as a labelled sensitivity analysis when the plan asks for one. Units
+with no usable reference are always left out and counted.
+
+**Vendor pairs.** Exact McNemar is run separately on reference-positive units (paired sensitivity) and
+on reference-negative units (paired specificity), never on accuracy, with the 2×2 table of pairs, the
+exact p (the #259 binomial, never chi-squared), the mid-p and the Newcombe 1998b paired difference.
+b + c = 0 gives p = 1 with the note "no discordant pairs". The paired DeLong test needs at least 10
+reference-positive and 10 reference-negative units (`DELONG_MIN_PER_CLASS`, part of the stats version);
+below that the AUCs are given without a test, and the message names the minimum. When the DeLong
+variance is 0 there is no p-value (never p = 0). Beside it, a patient-cluster bootstrap of ΔAUC with a
+bootstrap p against 0.
+
+**Order.** Units are sorted by their id first and the bootstraps take patients in sorted order, so
+shuffled rows give identical results, to the last digit. `resultsDigest` is the SHA-256 of the result's
+canonical JSON; a test pins it. The engine has no platform branch: web and desktop run the same code.
+Counts, Wilson and the bootstrap bounds use only +, −, ×, ÷ and √, which every IEEE-754 engine rounds the
+same; the McNemar and DeLong p-values also use exp and log, which another JavaScript engine (the desktop
+webview on macOS and Linux) may round differently in the last bit.
+
+Not here yet: aggregation of slides into cases or patients (a plan that asks for it is refused),
+finding-level endpoints (they need box matching), the pre-specified subgroup and case-mix
+standardisation.
+
 ## Verification
 
 Reference values are hardcoded in the unit tests:
@@ -997,6 +1078,12 @@ Reference values are hardcoded in the unit tests:
   hand-checked cases; record fingerprints are order-independent; the memory-lean STAPLE
   gives the same mask, estimates and dropped labels as the earlier implementation
   at thresholds 0, 0.3, 0.5 and 0.9.
+- `tests/results-engine.test.ts`: the results engine on a 60-exam, 30-patient fixture, against
+  `scripts/stats_refs_s2.py`: Wilson from statsmodels `proportion_confint(method='wilson')`, exact
+  McNemar from statsmodels `mcnemar(exact=True)` (also b = 30, c = 0 → 1.8626e−9, b = c = 13 → 1),
+  mid-p from `scipy.stats.binom`, AUC from `mannwhitneyu`, paired DeLong from a NumPy Heaviside-kernel
+  implementation, and every bootstrap bound (proportions, AUC, ΔAUC) from an independent Python port,
+  to the last digit.
 - `tests/reader-band.test.ts`: the band over shared cases, the paired difference and its
   t interval (`scipy.stats.t.ppf`), and the case above reported as below.
 

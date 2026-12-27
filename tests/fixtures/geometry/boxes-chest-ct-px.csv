@@ -1,0 +1,8 @@
+# frame units=px order=xywh
+exam_id,image,image_width,image_height,x,y,w,h,label
+EX-01000,slice-18,256,196,50,32,68,122,lung
+EX-01000,slice-18,256,196,142,53,65,108,lung
+EX-01021,slice-21,256,196,52,36,73,116,lung
+EX-01021,slice-21,256,196,141,38,64,122,lung
+EX-01042,slice-24,256,196,53,40,72,113,lung
+EX-01042,slice-24,256,196,134,40,68,118,lung

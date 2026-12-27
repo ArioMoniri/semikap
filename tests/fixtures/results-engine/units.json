@@ -1,0 +1,902 @@
+[
+ {
+  "unitId": "e001",
+  "clusterId": "p01",
+  "level": "exam",
+  "strata": {
+   "site": "site-1"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.55,
+   "Product B": 0.56
+  }
+ },
+ {
+  "unitId": "e002",
+  "clusterId": "p02",
+  "level": "exam",
+  "strata": {
+   "site": "site-1"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.54,
+   "Product B": 0.46
+  }
+ },
+ {
+  "unitId": "e003",
+  "clusterId": "p03",
+  "level": "exam",
+  "strata": {
+   "site": "site-1"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": null,
+   "Product B": 0.99
+  }
+ },
+ {
+  "unitId": "e004",
+  "clusterId": "p03",
+  "level": "exam",
+  "strata": {
+   "site": "site-1"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.67,
+   "Product B": 0.52
+  }
+ },
+ {
+  "unitId": "e005",
+  "clusterId": "p03",
+  "level": "exam",
+  "strata": {
+   "site": "site-1"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.69,
+   "Product B": 0.57
+  }
+ },
+ {
+  "unitId": "e006",
+  "clusterId": "p04",
+  "level": "exam",
+  "strata": {
+   "site": "site-1"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.01,
+   "Product B": 0.12
+  }
+ },
+ {
+  "unitId": "e007",
+  "clusterId": "p04",
+  "level": "exam",
+  "strata": {
+   "site": "site-1"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.59,
+   "Product B": 0.29
+  }
+ },
+ {
+  "unitId": "e008",
+  "clusterId": "p05",
+  "level": "exam",
+  "strata": {
+   "site": "site-1"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.56,
+   "Product B": 0.51
+  }
+ },
+ {
+  "unitId": "e009",
+  "clusterId": "p05",
+  "level": "exam",
+  "strata": {
+   "site": "site-1"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.53,
+   "Product B": 0.51
+  }
+ },
+ {
+  "unitId": "e010",
+  "clusterId": "p06",
+  "level": "exam",
+  "strata": {
+   "site": "site-1"
+  },
+  "reference": {
+   "positive": null
+  },
+  "scores": {
+   "Product A": 0.16,
+   "Product B": 0.39
+  }
+ },
+ {
+  "unitId": "e011",
+  "clusterId": "p06",
+  "level": "exam",
+  "strata": {
+   "site": "site-1"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": null,
+   "Product B": 0.31
+  }
+ },
+ {
+  "unitId": "e012",
+  "clusterId": "p06",
+  "level": "exam",
+  "strata": {
+   "site": "site-1"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.28,
+   "Product B": 0.24
+  }
+ },
+ {
+  "unitId": "e013",
+  "clusterId": "p07",
+  "level": "exam",
+  "strata": {
+   "site": "site-1"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.39,
+   "Product B": 0.29
+  }
+ },
+ {
+  "unitId": "e014",
+  "clusterId": "p07",
+  "level": "exam",
+  "strata": {
+   "site": "site-1"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.34,
+   "Product B": null
+  }
+ },
+ {
+  "unitId": "e015",
+  "clusterId": "p08",
+  "level": "exam",
+  "strata": {
+   "site": "site-1"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.41,
+   "Product B": 0.37
+  }
+ },
+ {
+  "unitId": "e016",
+  "clusterId": "p09",
+  "level": "exam",
+  "strata": {
+   "site": "site-1"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.99,
+   "Product B": 0.68
+  }
+ },
+ {
+  "unitId": "e017",
+  "clusterId": "p09",
+  "level": "exam",
+  "strata": {
+   "site": "site-1"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.74,
+   "Product B": 0.72
+  }
+ },
+ {
+  "unitId": "e018",
+  "clusterId": "p09",
+  "level": "exam",
+  "strata": {
+   "site": "site-1"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.01,
+   "Product B": 0.01
+  }
+ },
+ {
+  "unitId": "e019",
+  "clusterId": "p10",
+  "level": "exam",
+  "strata": {
+   "site": "site-1"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.5,
+   "Product B": 0.41
+  }
+ },
+ {
+  "unitId": "e020",
+  "clusterId": "p10",
+  "level": "exam",
+  "strata": {
+   "site": "site-1"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.24,
+   "Product B": 0.3
+  }
+ },
+ {
+  "unitId": "e021",
+  "clusterId": "p10",
+  "level": "exam",
+  "strata": {
+   "site": "site-1"
+  },
+  "reference": {
+   "positive": null
+  },
+  "scores": {
+   "Product A": 0.68,
+   "Product B": 0.56
+  }
+ },
+ {
+  "unitId": "e022",
+  "clusterId": "p11",
+  "level": "exam",
+  "strata": {
+   "site": "site-1"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.78,
+   "Product B": 0.33
+  }
+ },
+ {
+  "unitId": "e023",
+  "clusterId": "p11",
+  "level": "exam",
+  "strata": {
+   "site": "site-1"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.69,
+   "Product B": 0.7
+  }
+ },
+ {
+  "unitId": "e024",
+  "clusterId": "p12",
+  "level": "exam",
+  "strata": {
+   "site": "site-1"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.01,
+   "Product B": 0.2
+  }
+ },
+ {
+  "unitId": "e025",
+  "clusterId": "p12",
+  "level": "exam",
+  "strata": {
+   "site": "site-1"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": null,
+   "Product B": null
+  }
+ },
+ {
+  "unitId": "e026",
+  "clusterId": "p13",
+  "level": "exam",
+  "strata": {
+   "site": "site-1"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.51,
+   "Product B": 0.62
+  }
+ },
+ {
+  "unitId": "e027",
+  "clusterId": "p14",
+  "level": "exam",
+  "strata": {
+   "site": "site-1"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.7,
+   "Product B": 0.77
+  }
+ },
+ {
+  "unitId": "e028",
+  "clusterId": "p15",
+  "level": "exam",
+  "strata": {
+   "site": "site-1"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.83,
+   "Product B": 0.66
+  }
+ },
+ {
+  "unitId": "e029",
+  "clusterId": "p16",
+  "level": "exam",
+  "strata": {
+   "site": "site-2"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.88,
+   "Product B": 0.73
+  }
+ },
+ {
+  "unitId": "e030",
+  "clusterId": "p16",
+  "level": "exam",
+  "strata": {
+   "site": "site-2"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.42,
+   "Product B": 0.49
+  }
+ },
+ {
+  "unitId": "e031",
+  "clusterId": "p17",
+  "level": "exam",
+  "strata": {
+   "site": "site-2"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.4,
+   "Product B": 0.35
+  }
+ },
+ {
+  "unitId": "e032",
+  "clusterId": "p18",
+  "level": "exam",
+  "strata": {
+   "site": "site-2"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.82,
+   "Product B": 0.63
+  }
+ },
+ {
+  "unitId": "e033",
+  "clusterId": "p18",
+  "level": "exam",
+  "strata": {
+   "site": "site-2"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.62,
+   "Product B": 0.41
+  }
+ },
+ {
+  "unitId": "e034",
+  "clusterId": "p18",
+  "level": "exam",
+  "strata": {
+   "site": "site-2"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.01,
+   "Product B": 0.18
+  }
+ },
+ {
+  "unitId": "e035",
+  "clusterId": "p19",
+  "level": "exam",
+  "strata": {
+   "site": "site-2"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.61,
+   "Product B": 0.35
+  }
+ },
+ {
+  "unitId": "e036",
+  "clusterId": "p20",
+  "level": "exam",
+  "strata": {
+   "site": "site-2"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.79,
+   "Product B": 0.81
+  }
+ },
+ {
+  "unitId": "e037",
+  "clusterId": "p20",
+  "level": "exam",
+  "strata": {
+   "site": "site-2"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.36,
+   "Product B": 0.36
+  }
+ },
+ {
+  "unitId": "e038",
+  "clusterId": "p21",
+  "level": "exam",
+  "strata": {
+   "site": "site-2"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.59,
+   "Product B": 0.43
+  }
+ },
+ {
+  "unitId": "e039",
+  "clusterId": "p22",
+  "level": "exam",
+  "strata": {
+   "site": "site-2"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.74,
+   "Product B": 0.48
+  }
+ },
+ {
+  "unitId": "e040",
+  "clusterId": "p22",
+  "level": "exam",
+  "strata": {
+   "site": "site-2"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.95,
+   "Product B": 0.68
+  }
+ },
+ {
+  "unitId": "e041",
+  "clusterId": "p23",
+  "level": "exam",
+  "strata": {
+   "site": "site-2"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.25,
+   "Product B": 0.29
+  }
+ },
+ {
+  "unitId": "e042",
+  "clusterId": "p23",
+  "level": "exam",
+  "strata": {
+   "site": "site-2"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.72,
+   "Product B": 0.68
+  }
+ },
+ {
+  "unitId": "e043",
+  "clusterId": "p23",
+  "level": "exam",
+  "strata": {
+   "site": "site-2"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.28,
+   "Product B": 0.32
+  }
+ },
+ {
+  "unitId": "e044",
+  "clusterId": "p24",
+  "level": "exam",
+  "strata": {
+   "site": "site-2"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.99,
+   "Product B": 0.88
+  }
+ },
+ {
+  "unitId": "e045",
+  "clusterId": "p24",
+  "level": "exam",
+  "strata": {
+   "site": "site-2"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.19,
+   "Product B": 0.27
+  }
+ },
+ {
+  "unitId": "e046",
+  "clusterId": "p24",
+  "level": "exam",
+  "strata": {
+   "site": "site-2"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.35,
+   "Product B": 0.41
+  }
+ },
+ {
+  "unitId": "e047",
+  "clusterId": "p25",
+  "level": "exam",
+  "strata": {
+   "site": "site-2"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.85,
+   "Product B": 0.82
+  }
+ },
+ {
+  "unitId": "e048",
+  "clusterId": "p25",
+  "level": "exam",
+  "strata": {
+   "site": "site-2"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.53,
+   "Product B": 0.41
+  }
+ },
+ {
+  "unitId": "e049",
+  "clusterId": "p25",
+  "level": "exam",
+  "strata": {
+   "site": "site-2"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.26,
+   "Product B": 0.38
+  }
+ },
+ {
+  "unitId": "e050",
+  "clusterId": "p26",
+  "level": "exam",
+  "strata": {
+   "site": "site-2"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.68,
+   "Product B": 0.67
+  }
+ },
+ {
+  "unitId": "e051",
+  "clusterId": "p26",
+  "level": "exam",
+  "strata": {
+   "site": "site-2"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.67,
+   "Product B": 0.69
+  }
+ },
+ {
+  "unitId": "e052",
+  "clusterId": "p27",
+  "level": "exam",
+  "strata": {
+   "site": "site-2"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.99,
+   "Product B": 0.74
+  }
+ },
+ {
+  "unitId": "e053",
+  "clusterId": "p27",
+  "level": "exam",
+  "strata": {
+   "site": "site-2"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.12,
+   "Product B": 0.19
+  }
+ },
+ {
+  "unitId": "e054",
+  "clusterId": "p28",
+  "level": "exam",
+  "strata": {
+   "site": "site-2"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.75,
+   "Product B": 0.67
+  }
+ },
+ {
+  "unitId": "e055",
+  "clusterId": "p28",
+  "level": "exam",
+  "strata": {
+   "site": "site-2"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.2,
+   "Product B": 0.19
+  }
+ },
+ {
+  "unitId": "e056",
+  "clusterId": "p29",
+  "level": "exam",
+  "strata": {
+   "site": "site-2"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.57,
+   "Product B": 0.47
+  }
+ },
+ {
+  "unitId": "e057",
+  "clusterId": "p29",
+  "level": "exam",
+  "strata": {
+   "site": "site-2"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.86,
+   "Product B": 0.64
+  }
+ },
+ {
+  "unitId": "e058",
+  "clusterId": "p30",
+  "level": "exam",
+  "strata": {
+   "site": "site-2"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8,
+   "Product B": 0.57
+  }
+ },
+ {
+  "unitId": "e059",
+  "clusterId": "p30",
+  "level": "exam",
+  "strata": {
+   "site": "site-2"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.49,
+   "Product B": 0.53
+  }
+ },
+ {
+  "unitId": "e060",
+  "clusterId": "p30",
+  "level": "exam",
+  "strata": {
+   "site": "site-2"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.05,
+   "Product B": 0.48
+  }
+ }
+]

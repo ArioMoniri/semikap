@@ -9,6 +9,10 @@
 //   [HIERARCHICAL]  INDEXFILE; HIER_0_NAME = "Slide zoom level" with one
 //                   section per zoom level (HIER_0_VAL_n_SECTION); NONHIER_n_*
 //                   records (camera positions, label, macro)
+//                   Fluorescence slides add a "Slide filter level" hierarchy,
+//                   one section per filter (FILTER_NAME, STORING_CHANNEL_NUMBER,
+//                   DATA_IN_THIS_FILTER_LEVEL): filters that share a filter
+//                   level are stored in the colour channels of the same images
 //   [DATAFILE]      FILE_COUNT, FILE_n
 //   level sections  IMAGE_FORMAT (JPEG, PNG, BMP24), DIGITIZER_WIDTH / _HEIGHT
 //                   (image size), IMAGE_CONCAT_FACTOR, OVERLAP_X / _Y,
@@ -30,7 +34,7 @@
 // once an image spans several photos it is cut into per-photo pieces, each
 // placed at its photo's position.
 
-import type { SlideFile, SlideMetadata, TileLoader } from '../../../types';
+import type { SlideChannels, SlideFile, SlideMetadata, TileLoader } from '../../../types';
 import { SlideFormatError } from './errors';
 import { createMosaic, type MosaicLevel, type MosaicPiece } from './mosaic';
 import { decodeRasterImage, type RasterFormat } from './raster';
@@ -142,6 +146,8 @@ export async function createMrxsTileLoader(
     }
     sections.push(s);
   }
+
+  const channels = filterChannels(ini);
 
   const byName = fileIndex(files);
   const indexName = get('HIERARCHICAL', 'INDEXFILE');
@@ -338,12 +344,41 @@ export async function createMrxsTileLoader(
     ...mosaic.levelMeta(),
     vendor: '3DHISTECH',
     sourceName: filename,
+    ...(channels ? { channels } : {}),
   };
   return {
     meta,
     readRegion: (x0, y0, w, h, tw, th) => mosaic.readRegion(x0, y0, w, h, tw, th),
     dispose: () => mosaic.clearCache(),
   };
+}
+
+/**
+ * The filters of a fluorescence slide (#284), when it has more than one. The
+ * zoom levels hold the images of the first filter level; a filter is shown
+ * when its data is in that level (3DHISTECH stores up to three filters in the
+ * colour channels of one image, as STORING_CHANNEL_NUMBER says).
+ */
+function filterChannels(ini: Ini): SlideChannels | null {
+  const h = ini.get('HIERARCHICAL');
+  if (!h) return null;
+  const count = Number(h.get('HIER_COUNT') ?? 0);
+  for (let k = 0; k < count; k++) {
+    if (h.get(`HIER_${k}_NAME`) !== 'Slide filter level') continue;
+    const n = Number(h.get(`HIER_${k}_COUNT`) ?? 0);
+    if (!(n > 1)) return null;
+    const firstLevel = h.get(`HIER_${k}_VAL_0`);
+    const names: string[] = [];
+    const shown: number[] = [];
+    for (let i = 0; i < n; i++) {
+      const section = ini.get(h.get(`HIER_${k}_VAL_${i}_SECTION`) ?? '');
+      names.push(section?.get('FILTER_NAME') || `Channel ${i + 1}`);
+      const level = section?.get('DATA_IN_THIS_FILTER_LEVEL');
+      if (level === undefined ? i === 0 : level === firstLevel) shown.push(i);
+    }
+    return { names, shown: shown.length > 0 ? shown : [0] };
+  }
+  return null;
 }
 
 /** Record numbers of the named non-hierarchical records (their first value). */

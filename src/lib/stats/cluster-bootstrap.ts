@@ -20,6 +20,10 @@
  * - A bootstrap p-value of 0 is reported as "below 1/(valid draws)".
  * - Fewer than 2 patients is not estimable; fewer than MIN_RELIABLE_CLUSTERS
  *   gives the #259 warning.
+ *
+ * {@link clusterRowsBootstrap} does the same for a statistic that is not a
+ * ratio of sums (an AUC, a difference of AUCs): each draw passes the drawn
+ * patients' units to the statistic.
  */
 
 import { byCodePoint } from '../plan/canonical';
@@ -224,28 +228,50 @@ export function clusterBootstrap<T>(
     if (Number.isFinite(v)) values.push(v);
     else degenerate++;
   }
+  return summarise(base, observed, values, degenerate, warnings, notEstimable, opts.nullValue);
+}
+
+/** Percentile interval, p-value and notes from the finite draws (shared by both bootstraps). */
+function summarise(
+  base: Pick<
+    ClusterBootstrapStat,
+    'alpha' | 'B' | 'seed' | 'prng' | 'units' | 'clusters' | 'strata'
+  >,
+  observed: number,
+  values: number[],
+  degenerate: number,
+  warnings: string[],
+  notEstimable: (
+    reason: string,
+    estimate?: number,
+    extra?: Partial<ClusterBootstrapStat>
+  ) => ClusterBootstrapStat,
+  nullValue: number | undefined,
+  degenerateWhat = 'had a zero denominator'
+): ClusterBootstrapStat {
+  const { B, alpha } = base;
   const valid = values.length;
   const degenerateFraction = degenerate / B;
   if (valid === 0) {
-    return notEstimable('Not estimable: every bootstrap draw had a zero denominator.', observed, {
+    return notEstimable(`Not estimable: every bootstrap draw ${degenerateWhat}.`, observed, {
       degenerateDraws: degenerate,
       degenerateFraction,
     });
   }
   if (degenerateFraction > MAX_DEGENERATE_FRACTION) {
     warnings.push(
-      `${degenerate} of ${B} bootstrap draws had a zero denominator and were left out: too few patients in the denominator for a reliable interval.`
+      `${degenerate} of ${B} bootstrap draws ${degenerateWhat} and were left out: too few patients in the denominator for a reliable interval.`
     );
   }
 
   let pValue: number | null = null;
   let pBelow = false;
-  if (opts.nullValue !== undefined) {
+  if (nullValue !== undefined) {
     let leq = 0;
     let geq = 0;
     for (const v of values) {
-      if (v <= opts.nullValue) leq++;
-      if (v >= opts.nullValue) geq++;
+      if (v <= nullValue) leq++;
+      if (v >= nullValue) geq++;
     }
     pValue = Math.min(1, (2 * Math.min(leq, geq)) / valid);
     if (pValue === 0) {
@@ -296,5 +322,132 @@ export function clusterRatioBootstrap<T>(
     (r) => [numerator(r), denominator(r)],
     (s) => (s[1]! === 0 ? NaN : s[0]! / s[1]!),
     opts
+  );
+}
+
+/**
+ * Patient-cluster bootstrap of a statistic that is not a ratio of sums, for
+ * example an AUC or the difference of two AUCs on the same units (#258 S2).
+ * Each draw takes K patients with replacement and passes all their units to
+ * `statistic` together.
+ *
+ * Order-independent like {@link clusterBootstrap}: patients are taken in
+ * code-point order of their NFC ids, and a patient's units in code-point
+ * order of `unitKey`, so shuffled rows give the identical interval as long as
+ * `statistic` itself does not depend on the order it is given (a rank
+ * statistic does not). A draw whose statistic is not finite (for example no
+ * reference-negative unit drawn) is dropped and counted.
+ */
+export function clusterRowsBootstrap<T>(
+  rows: readonly T[],
+  statistic: (draw: readonly T[]) => number,
+  opts: ClusterBootstrapOptions<T> & { unitKey: (row: T) => string }
+): ClusterBootstrapStat {
+  const B = opts.B ?? 2000;
+  const alpha = opts.alpha ?? 0.05;
+  if (!Number.isInteger(B) || B < 1)
+    throw new RangeError('clusterRowsBootstrap: B must be a whole number ≥ 1.');
+  if (!Number.isInteger(opts.seed))
+    throw new RangeError('clusterRowsBootstrap: seed must be a whole number.');
+  if (!(alpha > 0 && alpha < 1))
+    throw new RangeError('clusterRowsBootstrap: alpha must be between 0 and 1.');
+
+  const byCluster = new Map<string, { stratum: string; rows: { key: string; row: T }[] }>();
+  for (const row of rows) {
+    const raw = opts.clusterOf(row);
+    if (typeof raw !== 'string' || raw === '') {
+      throw new Error(
+        'clusterRowsBootstrap: every unit needs a patient id. Give a unit without one its own id.'
+      );
+    }
+    const id = raw.normalize('NFC');
+    const stratum = opts.stratumOf ? opts.stratumOf(row).normalize('NFC') : '';
+    const entry = { key: opts.unitKey(row).normalize('NFC'), row };
+    const c = byCluster.get(id);
+    if (!c) byCluster.set(id, { stratum, rows: [entry] });
+    else {
+      if (c.stratum !== stratum)
+        throw new Error('clusterRowsBootstrap: one patient has units in two strata.');
+      c.rows.push(entry);
+    }
+  }
+  const ids = [...byCluster.keys()].sort(byCodePoint);
+  const clusters = ids.map((id) => {
+    const c = byCluster.get(id)!;
+    return {
+      stratum: c.stratum,
+      rows: c.rows.sort((a, b) => byCodePoint(a.key, b.key)).map((x) => x.row),
+    };
+  });
+  const k = clusters.length;
+  const strataNames = opts.stratumOf
+    ? [...new Set(clusters.map((c) => c.stratum))].sort(byCodePoint)
+    : null;
+  const groups = strataNames
+    ? strataNames.map((s) => clusters.filter((c) => c.stratum === s))
+    : [clusters];
+
+  const warnings: string[] = [];
+  const base = {
+    alpha,
+    B,
+    seed: opts.seed,
+    prng: 'mulberry32' as const,
+    units: rows.length,
+    clusters: k,
+    strata: strataNames ? strataNames.length : null,
+  };
+  const notEstimable = (
+    reason: string,
+    estimate = NaN,
+    extra: Partial<ClusterBootstrapStat> = {}
+  ): ClusterBootstrapStat => ({
+    ...base,
+    estimate,
+    low: NaN,
+    high: NaN,
+    validDraws: 0,
+    degenerateDraws: 0,
+    degenerateFraction: 0,
+    pValue: null,
+    pBelow: false,
+    estimable: false,
+    reason,
+    warnings,
+    ...extra,
+  });
+  if (k === 0) return notEstimable('Not estimable: no patients.');
+  if (k === 1)
+    return notEstimable('Not estimable: one patient. A patient-level bootstrap needs at least 2.');
+  const few = fewClustersNote(k);
+  if (few) warnings.push(few);
+  if (groups.some((g) => g.length === 1)) {
+    warnings.push('A stratum has only one patient, so it adds no spread to the interval.');
+  }
+  const observed = statistic(clusters.flatMap((c) => c.rows));
+  if (!Number.isFinite(observed)) return notEstimable('Not estimable on the data as observed.');
+
+  const rng = mulberry32(opts.seed);
+  const values: number[] = [];
+  let degenerate = 0;
+  for (let b = 0; b < B; b++) {
+    const draw: T[] = [];
+    for (const g of groups) {
+      const m = g.length;
+      for (let j = 0; j < m; j++) for (const r of g[(rng() * m) | 0]!.rows) draw.push(r);
+    }
+    const v = statistic(draw);
+    if (Number.isFinite(v)) values.push(v);
+    else degenerate++;
+  }
+  return summarise(
+    base,
+    observed,
+    values,
+    degenerate,
+    warnings,
+    notEstimable,
+    opts.nullValue,
+    'had no value (no reference-positive or no reference-negative unit drawn)'
   );
 }

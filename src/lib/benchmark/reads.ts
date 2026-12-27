@@ -141,6 +141,38 @@ export async function listReads(profileId: string, store?: AsyncKV): Promise<Rea
   return Array.isArray(v) ? v.filter(isReads).map(normalised) : [];
 }
 
+const sameList = <T>(a: readonly T[] | null, b: readonly T[] | null, same: (x: T, y: T) => boolean = Object.is): boolean =>
+  a === b || (!!a && !!b && a.length === b.length && a.every((x, i) => same(x, b[i] as T)));
+
+/** The same table of reads, value for value. */
+function sameReads(a: ReadsTable, b: ReadsTable): boolean {
+  return (
+    a.id === b.id &&
+    a.importedAt === b.importedAt &&
+    !!a.example === !!b.example &&
+    a.ai.name === b.ai.name &&
+    sameList(a.cases, b.cases) &&
+    sameList(a.readers, b.readers) &&
+    sameList(a.ai.values, b.ai.values) &&
+    sameList(a.reference, b.reference) &&
+    sameList(a.values, b.values, (x, y) => sameList(x, y))
+  );
+}
+
+/**
+ * `next`, a fresh read of the list, with each table that did not change since
+ * `prev` kept as the same object. A list is read again after any save; a
+ * comparison open on an unchanged table then keeps its interval, worked out,
+ * running or cancelled, instead of starting it again (issue #293).
+ */
+export function keepUnchanged(prev: readonly ReadsTable[] | null, next: ReadsTable[]): ReadsTable[] {
+  if (!prev) return next;
+  return next.map((t) => {
+    const old = prev.find((p) => p.id === t.id);
+    return old && sameReads(old, t) ? old : t;
+  });
+}
+
 function announce(profileId: string) {
   const g = globalThis as { dispatchEvent?: (e: Event) => boolean };
   if (typeof g.dispatchEvent === 'function' && typeof CustomEvent === 'function') g.dispatchEvent(new CustomEvent(READS_EVENT, { detail: profileId }));

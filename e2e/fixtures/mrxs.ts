@@ -37,6 +37,12 @@ export interface MrxsOptions {
   /** Level-0 image indices to leave out of the index (empty glass). */
   skip?: number[];
   slideId?: string;
+  /** A "Slide filter level" hierarchy (fluorescence): one section per
+   *  filter, written as 3DHISTECH scanners do (FILTER_NAME, COLOR_R/G/B,
+   *  STORING_CHANNEL_NUMBER, DATA_IN_THIS_FILTER_LEVEL). */
+  filters?: Array<{ name: string; color: [number, number, number]; storingChannel: number; dataLevel?: string }>;
+  /** SLIDE_TYPE in [GENERAL], e.g. SLIDE_TYPE_FLUORESCENCE. */
+  slideType?: string;
 }
 
 export interface MrxsFiles {
@@ -71,6 +77,7 @@ export function buildMrxs(o: MrxsOptions): MrxsFiles {
   const levels = o.positions ? 1 : (o.levels ?? 1);
   const encode = o.encode ?? bmp24;
   const [ovX, ovY] = o.overlap ?? [0, 0];
+  const filters = o.filters ?? [];
 
   // Data file: every image, per level.
   const data: number[] = [];
@@ -198,18 +205,38 @@ export function buildMrxs(o: MrxsOptions): MrxsFiles {
     `IMAGENUMBER_X = ${o.imagesX}`,
     `IMAGENUMBER_Y = ${o.imagesY}`,
     'OBJECTIVE_MAGNIFICATION = 20',
+    ...(o.slideType ? [`SLIDE_TYPE = ${o.slideType}`] : []),
     `CameraImageDivisionsPerSide = ${divisions}`,
     '[HIERARCHICAL]',
-    'HIER_COUNT = 1',
+    `HIER_COUNT = ${filters.length > 0 ? 2 : 1}`,
     'HIER_0_NAME = Slide zoom level',
     `HIER_0_COUNT = ${levels}`,
     ...Array.from({ length: levels }, (_, z) => `HIER_0_VAL_${z} = ZoomLevel_${z}\r\nHIER_0_VAL_${z}_SECTION = LAYER_0_LEVEL_${z}_SECTION`),
+    ...(filters.length > 0
+      ? [
+          'HIER_1_NAME = Slide filter level',
+          `HIER_1_COUNT = ${filters.length}`,
+          'HIER_1_DEFAULT = 0',
+          ...filters.map((_, i) => `HIER_1_VAL_${i} = FilterLevel_${i}\r\nHIER_1_VAL_${i}_SECTION = LAYER_1_LEVEL_${i}_SECTION`),
+        ]
+      : []),
     ...nonhier,
     'INDEXFILE = Index.dat',
     '[DATAFILE]',
     'FILE_COUNT = 1',
     'FILE_0 = Data0000.dat',
     ...sections,
+    ...filters.map((f, i) =>
+      [
+        `[LAYER_1_LEVEL_${i}_SECTION]`,
+        `FILTER_NAME = ${f.name}`,
+        `COLOR_R = ${f.color[0]}`,
+        `COLOR_G = ${f.color[1]}`,
+        `COLOR_B = ${f.color[2]}`,
+        `STORING_CHANNEL_NUMBER = ${f.storingChannel}`,
+        `DATA_IN_THIS_FILTER_LEVEL = ${f.dataLevel ?? 'FilterLevel_0'}`,
+      ].join('\r\n')
+    ),
     '',
   ].join('\r\n');
 
