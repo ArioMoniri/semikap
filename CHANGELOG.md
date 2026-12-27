@@ -6,6 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Changed
+
+- Home lists its four tasks in one list instead of four cards with tinted icon tiles, and the
+  privacy note is plain text. Pages start next to their navigation at one width instead of being
+  centred at five different widths; empty states start at the left edge with no box around them.
+- The command palette, SAM panels and the slide export no longer use a sparkle icon; the
+  New comparison preview is one surface, not three tiles; its next-step button always fits its
+  label. Filter chips are square-cornered like the buttons, and the slide SAM progress no longer
+  pulses.
+
 ## [0.21.1] — The brush paints into your own segmentation; no pause when a study opens
 
 A small release with two fixes from the 0.21.0 Known limits. With only a tool's preview on the

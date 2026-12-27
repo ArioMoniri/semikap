@@ -164,7 +164,7 @@ export function LabelListsPage() {
   return (
     <div className="flex min-h-0 min-w-0 flex-1" onKeyDown={onKey}>
       <div className={cn('min-h-0 min-w-0 flex-1 overflow-y-auto bg-canvas', NARROW_CONTENT)}>
-        <div role="region" aria-labelledby={titleId} className="mx-auto max-w-[1200px] px-6 py-5">
+        <div role="region" aria-labelledby={titleId} className="max-w-page px-6 py-5">
           <PageHeader
             titleId={titleId}
             title="Label lists"
@@ -178,7 +178,7 @@ export function LabelListsPage() {
             }
           />
           {empty ? (
-            <div className="rounded-sm border border-line bg-panel">
+            <div className="border-t border-line">
               <EmptyState title="No label lists yet" actions={addButton}>
                 A label list names and colours the segments you draw, with a guideline for readers. Add an example list to start:
                 <div className="pt-3">

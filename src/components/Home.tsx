@@ -75,37 +75,38 @@ const LINK_ICONS: Record<string, LucideIcon> = {
 
 const MAX_RECENT = 3;
 
-/** One task card: the whole card is the button; its name is the title alone. */
+/**
+ * One task: a row of the task list, the whole row is the button; its name is
+ * the title alone. A line icon in the text colour, no tile behind it.
+ */
 function TaskCard({ command, onRun }: { command: Command; onRun(c: Command): void }) {
   const id = useId();
   const Icon = TASK_ICONS[command.id] ?? ArrowRight;
   return (
-    <li className="flex">
+    <li>
       <button
         type="button"
         onClick={() => onRun(command)}
         aria-labelledby={`${id}-t`}
         aria-describedby={`${id}-d ${id}-w`}
-        className="group flex w-full items-start gap-3 rounded-md border border-line bg-panel px-4 pb-2 pt-4 text-left transition-colors hover:border-line-strong hover:bg-hover motion-reduce:transition-none"
+        className="group flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-hover motion-reduce:transition-none"
       >
-        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-accent-soft text-accent">
-          <Icon aria-hidden="true" className="h-4 w-4 stroke-[1.5]" />
-        </span>
+        <Icon aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 stroke-[1.5] text-muted group-hover:text-fg" />
         <span className="min-w-0 flex-1">
-          <span id={`${id}-t`} className="block text-title font-semibold text-fg">
+          <span id={`${id}-t`} className="block text-title font-medium text-fg">
             {command.title}
           </span>
-          <span id={`${id}-d`} className="mt-1 block text-body text-muted">
+          <span id={`${id}-d`} className="block text-body text-muted">
             {command.description}
           </span>
-          {/* Where it leads: shown on hover or keyboard focus, always in the accessible description. */}
-          <span
-            id={`${id}-w`}
-            data-testid="task-path"
-            className="mt-1 block text-caption text-subtle opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 motion-reduce:transition-none"
-          >
-            Opens {commandPath(command)}
-          </span>
+        </span>
+        {/* Where it leads: shown on hover or keyboard focus, always in the accessible description. */}
+        <span
+          id={`${id}-w`}
+          data-testid="task-path"
+          className="mt-0.5 hidden shrink-0 text-body-sm text-subtle opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 motion-reduce:transition-none sm:block"
+        >
+          Opens {commandPath(command)}
         </span>
       </button>
     </li>
@@ -460,16 +461,13 @@ export function Home({ onRun }: { onRun(c: Command): void }) {
       aria-label="Home"
       className="min-h-0 min-w-0 flex-1 overflow-y-auto outline-none"
     >
-      <div className="mx-auto grid max-w-[1120px] gap-x-8 gap-y-6 px-8 py-10 lg:grid-cols-[minmax(0,1fr)_320px]">
+      <div className="grid max-w-page gap-x-10 gap-y-6 px-6 py-6 lg:grid-cols-[minmax(0,1fr)_320px]">
         <div className="min-w-0">
           <section aria-labelledby="home-title">
             <h1 id="home-title" className="text-display font-semibold text-fg">
               What do you want to do?
             </h1>
-            <p className="mt-1 text-body text-muted">
-              Pick a task and TAMIAS opens the page for it. Everything runs on this computer.
-            </p>
-            <ul aria-label="Tasks" className="mt-6 grid gap-3 sm:grid-cols-2">
+            <ul aria-label="Tasks" className="mt-4 divide-y divide-line overflow-hidden rounded-md border border-line bg-panel">
               {HOME_TASKS.map((c) => (
                 <TaskCard key={c.id} command={c} onRun={onRun} />
               ))}
@@ -574,9 +572,7 @@ export function Home({ onRun }: { onRun(c: Command): void }) {
               </button>
             </section>
           )}
-          <p className="rounded-md border border-line px-4 py-3 text-body-sm text-muted">
-            {PRIVACY_NOTE}
-          </p>
+          <p className="text-body-sm text-muted lg:px-1">{PRIVACY_NOTE}</p>
         </div>
       </div>
     </main>

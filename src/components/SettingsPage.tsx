@@ -446,7 +446,7 @@ export function SettingsPage({
           role="region"
           tabIndex={-1}
           aria-labelledby={`${settingsSectionId(group.id)}-h`}
-          className="mx-auto max-w-[880px] space-y-4 px-6 py-4 outline-none [@media(min-height:820px)]:space-y-5 [@media(min-height:820px)]:py-5"
+          className="max-w-page-narrow space-y-4 px-6 py-4 outline-none [@media(min-height:820px)]:space-y-5 [@media(min-height:820px)]:py-5"
         >
           <h2 id={`${settingsSectionId(group.id)}-h`} className="text-heading font-semibold text-fg">
             {group.label}
