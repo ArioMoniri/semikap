@@ -13,6 +13,7 @@
 
 import * as Comlink from 'comlink';
 import { watchWorker } from '../../diagnostics/crash-log';
+import { MAX_WORKER_PROFILES } from '../colour-profile';
 import type { TiffDecodeWorkerApi } from '../../../workers/tiff-decode.worker';
 
 /** What geotiff hands a decoder: tile size, bits, predictor and codec tables. */
@@ -21,7 +22,16 @@ export type TiffDecoderParameters = Record<string, unknown>;
 /** One decoding thread. */
 export interface TiffDecodeBackend {
   decode(compression: number, params: TiffDecoderParameters, buffer: ArrayBuffer): Promise<ArrayBuffer>;
+  /** Convert RGBA pixels through a colour profile to sRGB (#286). `profile`
+   *  is sent the first time this thread sees `key`, null afterwards. */
+  transformColour(key: string, profile: Uint8Array | null, rgba: ArrayBuffer): Promise<ArrayBuffer>;
   terminate(): void;
+}
+
+/** A colour profile, with a key that names it for the workers. */
+export interface PoolColourProfile {
+  key: string;
+  bytes: Uint8Array;
 }
 
 /** The part of geotiff's Pool that readRasters / readRGB use. */
@@ -40,6 +50,8 @@ export interface TiffDecodePool {
     buffer: ArrayBuffer,
     signal?: AbortSignal
   ): Promise<ArrayBuffer>;
+  /** Convert RGBA pixels through `profile` to sRGB on a free worker. */
+  transformColour(profile: PoolColourProfile, rgba: Uint8ClampedArray, signal?: AbortSignal): Promise<Uint8ClampedArray>;
   /** A geotiff `pool` option whose tiles are all tied to `signal`. */
   forRead(signal?: AbortSignal): GeotiffDecoderPool;
   /** Tiles waiting for a worker plus tiles being decoded. */
@@ -48,9 +60,7 @@ export interface TiffDecodePool {
 }
 
 interface Job {
-  compression: number;
-  params: TiffDecoderParameters;
-  buffer: ArrayBuffer;
+  run(slot: Slot): Promise<ArrayBuffer>;
   signal?: AbortSignal;
   resolve(v: ArrayBuffer): void;
   reject(e: unknown): void;
@@ -60,6 +70,8 @@ interface Job {
 interface Slot {
   backend: TiffDecodeBackend;
   busy: boolean;
+  /** Colour profiles this worker already holds. */
+  profiles: Set<string>;
 }
 
 export function abortError(): Error {
@@ -90,7 +102,7 @@ export function createTiffDecodePool(opts: {
     const idle = slots.find((s) => !s.busy);
     if (idle) return idle;
     if (slots.length < size) {
-      const slot = { backend: opts.spawn(), busy: false };
+      const slot: Slot = { backend: opts.spawn(), busy: false, profiles: new Set() };
       slots.push(slot);
       return slot;
     }
@@ -129,8 +141,8 @@ export function createTiffDecodePool(opts: {
         job.reject(abortError());
       };
       job.signal?.addEventListener('abort', onAbort, { once: true });
-      slot.backend
-        .decode(job.compression, job.params, job.buffer)
+      job
+        .run(slot)
         .then(
           (out) => {
             if (!settled) {
@@ -157,11 +169,11 @@ export function createTiffDecodePool(opts: {
     }
   };
 
-  const decode: TiffDecodePool['decode'] = (compression, params, buffer, signal) => {
+  const submit = (run: Job['run'], signal?: AbortSignal): Promise<ArrayBuffer> => {
     if (destroyed) return Promise.reject(new Error('The tile decoder was stopped.'));
     if (signal?.aborted) return Promise.reject(abortError());
     return new Promise<ArrayBuffer>((resolve, reject) => {
-      const job: Job = { compression, params, buffer, resolve, reject };
+      const job: Job = { run, resolve, reject };
       if (signal) {
         job.signal = signal;
         job.onAbort = () => {
@@ -177,8 +189,27 @@ export function createTiffDecodePool(opts: {
     });
   };
 
+  const decode: TiffDecodePool['decode'] = (compression, params, buffer, signal) =>
+    submit((slot) => slot.backend.decode(compression, params, buffer), signal);
+
   return {
     decode,
+    async transformColour(profile, rgba, signal) {
+      const copy = rgba.slice();
+      const out = await submit((slot) => {
+        const first = !slot.profiles.has(profile.key);
+        if (first) {
+          slot.profiles.add(profile.key);
+          // The worker keeps the same number, dropping the oldest first.
+          for (const old of slot.profiles) {
+            if (slot.profiles.size <= MAX_WORKER_PROFILES) break;
+            slot.profiles.delete(old);
+          }
+        }
+        return slot.backend.transformColour(profile.key, first ? profile.bytes : null, copy.buffer);
+      }, signal);
+      return new Uint8ClampedArray(out);
+    },
     forRead(signal) {
       return {
         bindParameters(compression, params) {
@@ -220,6 +251,7 @@ function spawnWorker(): TiffDecodeBackend {
   return {
     decode: (compression, params, buffer) =>
       api.decode(compression, params, Comlink.transfer(buffer, [buffer])),
+    transformColour: (key, profile, rgba) => api.transformColour(key, profile, Comlink.transfer(rgba, [rgba])),
     terminate: () => worker.terminate(),
   };
 }

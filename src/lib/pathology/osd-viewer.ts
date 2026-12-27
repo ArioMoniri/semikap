@@ -9,6 +9,13 @@
 import OpenSeadragon from 'openseadragon';
 import type { SlideDisplayWindow, SlideMetadata, TileLoader } from '../../types';
 import { drawerForRenderer, webglRendererName } from './osd-drawer';
+import {
+  adjustmentTable,
+  applyAdjustmentTable,
+  DEFAULT_DISPLAY,
+  normaliseDisplay,
+  type SlideDisplaySettings,
+} from './display';
 import { osdMaxLevel, osdTileRegion, tileWanted, type SlideView, type TileRegion } from './tile-geometry';
 import { createTileQueue, type TileQueue } from './tile-queue';
 import { isAbortError } from './tilesources/tiff-decode-pool';
@@ -92,8 +99,13 @@ export interface OsdViewer {
   oneToOne(): void;
   /** Return to the home view and clear the measurement. Overlays stay. */
   reset(): void;
-  /** The current view (slide + overlays) as PNG. */
-  screenshot(): Promise<Blob | null>;
+  /** The current view (slide + overlays) as PNG, with `caption` (the
+   *  display settings, #286) in a band under the image. */
+  screenshot(caption?: string): Promise<Blob | null>;
+  /** How tiles are shown (#286): the slide's colour profile, brightness,
+   *  contrast and gamma. Display only: `readLevel0Region` and every other
+   *  reader get the stored pixels. Re-reads the tiles when it changes. */
+  setDisplay(settings: SlideDisplaySettings): void;
   setOverlay(layer: OverlayLayer, overlay: MaskOverlay | null): void;
   setBrushLabel(label: number): void;
   /** Brush radius in level-0 pixels. */
@@ -135,10 +147,21 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
   const { loader } = opts;
   const meta: SlideMetadata = { ...loader.meta };
 
+  /** How tiles are drawn (#286); only the slide view's own tile reads use it. */
+  let display: SlideDisplaySettings = { ...DEFAULT_DISPLAY };
   // Set right after the viewer is made; tiles asked for before that are wanted.
   let viewerRef: OpenSeadragon.Viewer | null = null;
   const tileQueue: TileQueue = createTileQueue({
-    read: (r, signal) => loader.readRegion(r.x, r.y, r.width, r.height, r.targetWidth, r.targetHeight, { signal }),
+    read: async (r, signal) => {
+      const shown = display;
+      const tile = await loader.readRegion(r.x, r.y, r.width, r.height, r.targetWidth, r.targetHeight, {
+        signal,
+        colourProfile: shown.colourProfile,
+      });
+      const lut = adjustmentTable(shown);
+      if (lut) applyAdjustmentTable(tile.rgba, lut);
+      return tile;
+    },
     wanted: (r) => (viewerRef ? tileWanted(r, currentViews(viewerRef)) : true),
     isAbort: isAbortError,
     resumeAfterMs: PARKED_RESUME_MS,
@@ -384,7 +407,7 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     measureListeners.forEach((fn) => fn(null));
   };
 
-  return {
+  const api: OsdViewer = {
     meta,
     ...(loader.display ? { display: loader.display } : {}),
     setDragMode(mode) {
@@ -428,18 +451,41 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
       clearMeasurement();
       repaint();
     },
-    async screenshot() {
+    async screenshot(caption) {
       const drawer = (viewer as unknown as { drawer?: { canvas?: HTMLCanvasElement } }).drawer;
       const tileCanvas = drawer?.canvas;
       if (!tileCanvas) return null;
       const out = document.createElement('canvas');
+      const scale = Math.max(1, tileCanvas.width / Math.max(1, viewer.canvas.clientWidth || tileCanvas.width));
+      const band = caption ? Math.round(28 * scale) : 0;
       out.width = tileCanvas.width;
-      out.height = tileCanvas.height;
+      out.height = tileCanvas.height + band;
       const ctx = out.getContext('2d');
       if (!ctx) return null;
       ctx.drawImage(tileCanvas, 0, 0);
-      ctx.drawImage(overlayCanvas, 0, 0, out.width, out.height);
+      ctx.drawImage(overlayCanvas, 0, 0, tileCanvas.width, tileCanvas.height);
+      if (caption) {
+        ctx.fillStyle = '#0b1220';
+        ctx.fillRect(0, tileCanvas.height, out.width, band);
+        ctx.fillStyle = '#e5e7eb';
+        ctx.font = `${Math.round(13 * scale)}px ui-sans-serif, system-ui, sans-serif`;
+        ctx.textBaseline = 'middle';
+        ctx.fillText(caption, Math.round(8 * scale), tileCanvas.height + band / 2, out.width - 16 * scale);
+      }
       return new Promise<Blob | null>((res) => out.toBlob((b) => res(b), 'image/png'));
+    },
+    setDisplay(settings) {
+      const next = normaliseDisplay(settings);
+      if (
+        next.colourProfile === display.colourProfile &&
+        next.brightness === display.brightness &&
+        next.contrast === display.contrast &&
+        next.gamma === display.gamma
+      ) {
+        return;
+      }
+      display = next;
+      api.refreshTiles();
     },
     probeAt(canvasX, canvasY) {
       if (canvasX === null || canvasY === undefined) {
@@ -527,6 +573,7 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
       loader.dispose();
     },
   };
+  return api;
 
   // ── helpers (closure scope) ─────────────────────────────────────────
 

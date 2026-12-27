@@ -47,6 +47,8 @@ interface Props {
   /** SHA-256 of the slide file, computed in the background on open. */
   slideHash: Promise<string> | null;
   viewer(): OsdViewer | null;
+  /** The display settings in words, for the caption of the view figure (#286). */
+  figureCaption: string;
 }
 
 /** The manifest's name for a class index. */
@@ -65,6 +67,7 @@ export function PathologyExportPanel({
   samMask,
   slideHash,
   viewer,
+  figureCaption,
 }: Props) {
   const [note, setNote] = useState<string | null>(null);
 
@@ -231,7 +234,7 @@ export function PathologyExportPanel({
   const saveView = useCallback(async () => {
     const v = viewer();
     if (!v || !slide) return;
-    const blob = await v.screenshot();
+    const blob = await v.screenshot(figureCaption);
     const stem = await stemOf('view');
     if (!blob || !stem) return;
     await saveBytes(
@@ -240,7 +243,7 @@ export function PathologyExportPanel({
       'PNG image',
       '.png'
     );
-  }, [viewer, slide, stemOf]);
+  }, [viewer, slide, stemOf, figureCaption]);
 
   const isHeatmap = result?.output.kind === 'heatmap';
   const boxModel =

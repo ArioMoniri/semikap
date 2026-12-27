@@ -9,7 +9,9 @@ import jpeg from 'jpeg-js';
 import { buildPyramidalOmeTiff } from './ome-tiff';
 import { realSlide } from './real-slide';
 
-export async function realJpegTiledSlide(opts: { levels?: number; quality?: number } = {}): Promise<Uint8Array> {
+export async function realJpegTiledSlide(
+  opts: { levels?: number; quality?: number; iccProfile?: Uint8Array } = {}
+): Promise<Uint8Array> {
   const slide = await realSlide();
   return buildPyramidalOmeTiff({
     width: slide.width,
@@ -20,6 +22,7 @@ export async function realJpegTiledSlide(opts: { levels?: number; quality?: numb
     mpp: 4,
     pixel: slide.pixel,
     compressionTag: 7,
+    ...(opts.iccProfile ? { iccProfile: opts.iccProfile } : {}),
     tileCodec: (t, size) => {
       const rgba = new Uint8Array(size * size * 4);
       for (let i = 0, o = 0; i < t.length; i += 3, o += 4) {

@@ -366,9 +366,9 @@ describe('a slide opened in the viewer is checked against locked studies', () =>
   it('the right file matches; another file under a listed slide id is a mismatch, with a plain message', async () => {
     const studies = await lockedStudies();
     const jpg = sha('examples/pathology/colon_he_cptac_coad.jpg');
-    expect(await checkOpenedSlide(studies, { name: 'SL-0009.jpg', sha256: jpg }, SALT)).toEqual({ result: 'match', studies: 1 });
+    expect(await checkOpenedSlide(studies, { name: 'SL-0009.jpg', sha256: jpg }, SALT)).toEqual({ result: 'match', studies: 1, colourProfile: 'not-applied' });
     const wrong = await checkOpenedSlide(studies, { name: 'C:\\slides\\SL-0009.jpg', sha256: sha('examples/foundation/images/colon_00.png') }, SALT);
-    expect(wrong).toEqual({ result: 'mismatch', studies: 1 });
+    expect(wrong).toEqual({ result: 'mismatch', studies: 1, colourProfile: null });
     expect(openedSlideText(wrong)).toBe(
       'This file is not the slide the locked study was planned on: its SHA-256 differs from the one in the study’s slide list. Check that you opened the right file.',
     );
@@ -379,6 +379,16 @@ describe('a slide opened in the viewer is checked against locked studies', () =>
     // A study set aside is not checked.
     expect(await checkOpenedSlide([{ ...studies[0]!, tombstone: { at: ctx.now!, reason: 'x' } }], { name: 'SL-0009.jpg', sha256: 'ab'.repeat(32) }, SALT)).toBeNull();
     expect(slideIdOfFileName('/a/b/SL-0001.svs')).toBe('SL-0001');
+  });
+
+  it("gives the plan's colour profile setting for the slide view to use, unless the matching plans disagree (#286)", async () => {
+    const s = await study();
+    const jpg = sha('examples/pathology/colon_he_cptac_coad.jpg');
+    const applied = await lockStudy(await createStudy({ ...plan(), slideDisplay: { colourProfile: 'applied' } }, ctx), s.fingerprint!, ctx);
+    const notApplied = await lockStudy(await createStudy(plan(), ctx), s.fingerprint!, ctx);
+    const opened = { name: 'SL-0009.jpg', sha256: jpg };
+    expect((await checkOpenedSlide([applied], opened, SALT))?.colourProfile).toBe('applied');
+    expect(await checkOpenedSlide([applied, notApplied], opened, SALT)).toEqual({ result: 'match', studies: 2, colourProfile: null });
   });
 });
 

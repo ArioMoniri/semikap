@@ -132,8 +132,9 @@ export default defineConfig({
         // Precache only the small, always-needed shell. WASM (25+ MB ORT
         // bundle) and large model files are deliberately fetched on demand
         // via runtimeCaching, so the first install pays only ~1 MB.
-        // The JPEG 2000 decoder (OpenJPEG, about 260 KB) is the one WASM file
-        // precached, so JPEG 2000 slides open offline from the first visit.
+        // The JPEG 2000 decoder (OpenJPEG, about 260 KB) and LittleCMS (about
+        // 316 KB) are the WASM files precached, so JPEG 2000 slides open and
+        // slide colour profiles work offline from the first visit.
         // The example study that ships with the app (the NIfTI named in
         // src/lib/fs/shipped-example.ts; today examples/real/chest_ct.nii.gz,
         // about 2.4 MB) is precached, whatever its name, and the example tissue
@@ -147,6 +148,8 @@ export default defineConfig({
           'assets/*.woff2',
           'assets/colon_he_cptac_coad-*.jpg', // the example tissue slide (about 490 KB)
           '**/openjpegwasm_decode-*.wasm',
+          // LittleCMS (about 316 KB) for the slide's colour profile (#286).
+          '**/lcms-*.wasm',
           'assets/*.nii-*.gz',
         ],
         // Not precached, cached at runtime on first use (see runtimeCaching below) so

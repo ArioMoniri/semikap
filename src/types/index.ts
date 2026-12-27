@@ -268,6 +268,7 @@ export interface RunResult {
 // Pathology types live in their own file so the radiology bundle never
 // imports geotiff/openseadragon transitively.
 export type {
+  ColourProfileInfo,
   DisplayRange,
   MppIgnored,
   MppPair,

@@ -98,7 +98,7 @@ export function adjustmentSummary(s: SlideDisplaySettings): string {
 }
 
 /** What the slide's colour profile is doing, in words. */
-export function colourProfileText(hasProfile: boolean, s: SlideDisplaySettings): string {
+function colourProfileText(hasProfile: boolean, s: SlideDisplaySettings): string {
   if (!hasProfile) return 'no colour profile in the file';
   return s.colourProfile ? "slide's colour profile applied" : "slide's colour profile not applied";
 }
