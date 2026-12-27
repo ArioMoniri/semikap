@@ -250,10 +250,11 @@ function monitoringHtml(m: MonitoringReport): string {
   out.push(tr(['Prevalence- and bias-adjusted kappa (PABAK)', fmt(c.pabak, 3)]));
   out.push(tr(['AI positive rate / reference positive rate', `${fmt(c.aiPositiveRate.estimate, 3)} / ${fmt(c.referencePositiveRate.estimate, 3)}`]));
   const ex = c.excluded;
+  out.push(tr(['Failed AI outputs', `${ex.aiFailed}, ${c.failures === 'exclude' ? 'excluded' : 'counted as negative (a miss when the reference is positive)'}`]));
   out.push(
     tr([
       'Excluded',
-      `AI indeterminate ${ex.aiIndeterminate}, AI failed ${ex.aiFailed}, reference uncertain ${ex.referenceUncertain}, reference missing ${ex.referenceMissing}`,
+      `AI indeterminate ${ex.aiIndeterminate}${c.failures === 'exclude' ? `, AI failed ${ex.aiFailed}` : ''}, reference uncertain ${ex.referenceUncertain}, reference missing ${ex.referenceMissing}`,
     ]),
   );
   out.push(tr(['Discordant exams', `AI+/ref− ${c.aiPositiveReferenceNegative.length}, AI−/ref+ ${c.aiNegativeReferencePositive.length}`]));

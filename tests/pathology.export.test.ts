@@ -11,7 +11,7 @@ import { BUNDLED_SLIDE_CREDIT } from '../src/lib/fs/bundled-examples';
 import type { PathologyManifest, PathologyRunOutput } from '../src/types';
 
 const manifest: PathologyManifest = {
-  name: 'Tissue mask (reference manifest)',
+  name: 'Tissue mask (example model)',
   version: '0.0.1',
   license: 'Apache-2.0',
   mpp: 1,
@@ -40,7 +40,7 @@ describe('exportStem', () => {
   it('produces a filesystem-safe stem from slide and model names', () => {
     expect(
       exportStem(
-        ['colon_he_cptac_coad.jpg', 'Tissue mask (reference manifest)'],
+        ['colon_he_cptac_coad.jpg', 'Tissue mask (example model)'],
         new Date(Date.UTC(2026, 0, 2, 3, 4, 5))
       )
     ).toBe('colon_he_cptac_coad__Tissue_mask_reference_manifest__2026-01-02T03-04-05');

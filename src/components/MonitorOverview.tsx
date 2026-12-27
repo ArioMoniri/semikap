@@ -2,28 +2,36 @@
  * Monitor › Overview (UX spec §3.4): one row per monitored model with its
  * status (OK, Watch, Alert) and the latest 30 days of its data. Everything is
  * read from what the Agreement and Alerts pages already hold.
+ *
+ * Sensitivity and specificity against the reference (PPA, NPA) lead, each with
+ * its Wilson 95% CI and n; overall agreement comes second, because it is
+ * dominated by the negatives and can hide misses (#263).
  */
 
 import { MODEL_STATUS_LABELS, RECENT_DAYS, type ModelOverview, type ModelStatus } from '../lib/monitor/alert-rules';
-import type { Proportion } from '../lib/monitor/concordance';
+import type { Proportion, ReferenceKind } from '../lib/monitor/concordance';
 import { dateSpan } from '../lib/monitor/input-verdict';
 import { Button } from './ui/Button';
 import { StatusDot, type Status } from './ui/Tag';
 
 const DOT: Record<ModelStatus, Status> = { ok: 'success', watch: 'warning', alert: 'danger' };
 
-/** As Agreement shows it: "0.655 (0.473–0.801)", the 95% range by Wilson, then x of n. */
-const agreementText = (a: Proportion) => `${a.estimate.toFixed(3)} (${a.low.toFixed(3)}–${a.high.toFixed(3)}), ${a.x} of ${a.n} exams`;
+/** As Agreement shows it: "0.655 (0.473–0.801)", the Wilson 95% CI, then x of n. */
+const proportionText = (a: Proportion, of: string) => `${a.estimate.toFixed(3)} (${a.low.toFixed(3)}–${a.high.toFixed(3)}), ${a.x} of ${a.n} ${of}`;
+const orNone = (a: Proportion, of: string, none: string) => (a.n > 0 ? proportionText(a, of) : none);
 
 export function MonitorOverview({
   models,
+  reference,
   onAlerts,
   onAgreement,
 }: {
   models: ModelOverview[];
+  reference: ReferenceKind;
   onAlerts(): void;
   onAgreement(): void;
 }) {
+  const ref = reference === 'read' ? 'read' : 'truth';
   return (
     <ul data-testid="monitor-overview" className="divide-y divide-line rounded-sm border border-line bg-panel">
       {models.map((m) => (
@@ -47,9 +55,21 @@ export function MonitorOverview({
             </dd>
             <dt className="text-muted">Exams</dt>
             <dd className="tabular-nums text-fg">{m.last30.exams}</dd>
-            <dt className="text-muted">Agreement (95% range)</dt>
+            <dt className="text-muted">Sensitivity vs {ref} (PPA, 95% CI)</dt>
+            <dd data-testid="monitor-ppa" className="tabular-nums text-fg">
+              {orNone(m.last30.ppa, `${ref}-positive exams`, `no ${ref}-positive exams`)}
+            </dd>
+            <dt className="text-muted">Specificity vs {ref} (NPA, 95% CI)</dt>
+            <dd data-testid="monitor-npa" className="tabular-nums text-fg">
+              {orNone(m.last30.npa, `${ref}-negative exams`, `no ${ref}-negative exams`)}
+            </dd>
+            <dt className="text-muted">Overall agreement (95% CI)</dt>
             <dd data-testid="monitor-agreement" className="tabular-nums text-fg">
-              {m.last30.agreement.n > 0 ? agreementText(m.last30.agreement) : 'no exams with a read'}
+              {orNone(m.last30.agreement, 'exams', `no exams with a ${ref}`)}
+            </dd>
+            <dt className="text-muted">Failed AI outputs</dt>
+            <dd data-testid="monitor-failed" className="tabular-nums text-fg">
+              {m.last30.failed === 0 ? 'none' : `${m.last30.failed}, counted as negative (a miss if positive)`}
             </dd>
           </dl>
           <div className="flex shrink-0 gap-2 self-center">

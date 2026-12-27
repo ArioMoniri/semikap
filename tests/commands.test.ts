@@ -222,6 +222,12 @@ describe('Home task copy', () => {
     const c = STATIC_COMMANDS.find((x) => x.id === 'task:check-over-time')!;
     expect(c.description).toBe('Track how a deployed model’s results and inputs change month by month');
   });
+
+  it('does not promise a winner when two models are compared (#263)', () => {
+    const c = STATIC_COMMANDS.find((x) => x.id === 'task:compare-models')!;
+    expect(c.description).toBe('Score both on the same cases and see whether they differ');
+    expect(STATIC_COMMANDS.some((x) => /which is better/i.test(x.description ?? ''))).toBe(false);
+  });
 });
 
 describe('recent files', () => {
