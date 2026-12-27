@@ -186,7 +186,7 @@ export function comparePairedRuns(a: FoundationRun, b: FoundationRun, opts: { se
     const m = mcNemarTest(va, vb);
     out.mcnemar = m;
     out.pValue = m.pValue;
-    out.test = m.b + m.c < 25 ? 'McNemar (exact)' : 'McNemar (chi-squared)';
+    out.test = m.method === 'exact' ? 'McNemar (exact)' : 'McNemar (chi-squared)';
   }
   return out;
 }
