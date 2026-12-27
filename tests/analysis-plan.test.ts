@@ -260,7 +260,7 @@ describe('T3: the plan holds every parameter, and the hash covers them', () => {
     expect(unknownPlanReads("// plan.notAField\nconst s = 'plan.created';")).toEqual([]);
   });
 
-  it('code under src/lib/study and src/lib/plan reads only plan fields the schema has (static scan)', () => {
+  it('code under src/lib/study, src/lib/plan and src/lib/results reads only plan fields the schema has (static scan)', () => {
     const files: string[] = [];
     const walk = (dir: string) => {
       for (const n of readdirSync(dir)) {
@@ -271,6 +271,7 @@ describe('T3: the plan holds every parameter, and the hash covers them', () => {
     };
     walk(join(__dirname, '../src/lib/study'));
     walk(join(__dirname, '../src/lib/plan'));
+    walk(join(__dirname, '../src/lib/results'));
     const bad = files.flatMap((f) => unknownPlanReads(readFileSync(f, 'utf8')).map((r) => `${f}: ${r}`));
     expect(bad).toEqual([]);
     expect(files.length).toBeGreaterThan(5);
@@ -351,7 +352,7 @@ describe('what counts as an amendment and what needs a new study', () => {
     ['bootstrap seed', (p) => ({ ...p, bootstrap: { ...p.bootstrap, seed: 7 } })],
     ['alpha', (p) => ({ ...p, alpha: 0.01 })],
     ['failure handling', (p) => ({ ...p, failureHandling: { ...p.failureHandling, primary: 'exclude' } })],
-    ['secondary endpoint added', (p) => ({ ...p, endpoints: { ...p.endpoints, secondary: [...p.endpoints.secondary, { id: 'auc', metric: 'auc', productId: 'A' }] } })],
+    ['secondary endpoint added', (p) => ({ ...p, endpoints: { ...p.endpoints, secondary: [...p.endpoints.secondary, { id: 'auc', metric: 'auc', productId: 'A', target: null }] } })],
     ['second vendor pair', (p) => ({ ...p, products: [...p.products, { id: 'C', name: 'Product C', version: '2' }], thresholds: [...p.thresholds, { productId: 'C', threshold: 0.5, positiveWhen: 'score>=threshold' }], vendorPairs: [...p.vendorPairs, { a: 'A', b: 'C', tests: ['mcnemar-exact'] }] })],
   ];
   for (const [what, edit] of amendable) {
@@ -571,5 +572,41 @@ describe('per-study audit chain', () => {
     const again = await lockStudy(await createStudy(plan(), { ...ctx, id: 'study_9' }), DATA, at(6), [first]);
     expect(again.versions[0]!.sameDataInOtherStudies).toEqual(['study_1']);
     expect(again.audit.at(-1)!.data.sameDataInOtherStudies).toEqual(['study_1']);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// #258 S3: the DeLong minimum and the endpoint target are plan fields
+// ---------------------------------------------------------------------------
+
+describe('plan fields the results page needs (#258 S3; strict review T7; medical review §2)', () => {
+  it('the DeLong minimum per class is a plan field, 10 by default, an amendment to change', () => {
+    const p = draftPlan({ title: 't', domain: 'radiology', intendedUse: 'u', population: { description: 'd', sites: ['s'] }, products: [{ id: 'A', name: 'A', version: '1' }], productUnderTest: 'A' });
+    expect(p.delongMinPerClass).toBe(10);
+    expect(PLAN_SCHEMA_TABLE.delongMinPerClass.change).toBe('amendment');
+    const c = classifyChange({ plan: p, data: DATA, dataSha256: h('f') }, { plan: { ...p, delongMinPerClass: 20 }, data: DATA, dataSha256: h('f') });
+    expect(c.kind).toBe('amendment');
+    expect(c.changedFields).toEqual(['delongMinPerClass']);
+    expect(validatePlan({ ...plan(), delongMinPerClass: 1 })).toContain('delongMinPerClass must be at least 2');
+    expect(validatePlan({ ...plan(), delongMinPerClass: 2.5 })).toContain('delongMinPerClass must be a whole number');
+  });
+
+  it('an endpoint can carry a pre-specified target; the primary endpoint’s target is part of the primary endpoint (a new study to change)', () => {
+    const p = plan();
+    expect(p.endpoints.primary.target).toBeNull();
+    const withTarget = { ...p, endpoints: { ...p.endpoints, primary: { ...p.endpoints.primary, target: 0.9 } } };
+    expect(validatePlan(withTarget)).toEqual([]);
+    const cls = (next: AnalysisPlan) => classifyChange({ plan: p, data: DATA, dataSha256: h('f') }, { plan: next, data: DATA, dataSha256: h('f') }).kind;
+    expect(cls(withTarget)).toBe('new-study');
+    const sec = { ...p, endpoints: { ...p.endpoints, secondary: p.endpoints.secondary.map((e) => ({ ...e, target: 0.8 })) } };
+    expect(cls(sec)).toBe('amendment');
+    expect(validatePlan({ ...p, endpoints: { ...p.endpoints, primary: { ...p.endpoints.primary, target: 1.2 } } })).toContain(
+      'endpoints: the target of "primary" must be between 0 and 1',
+    );
+    const per100 = { ...p, endpoints: { ...p.endpoints, primary: { ...p.endpoints.primary, metric: 'false-alarms-per-100' as const, target: 12 } } };
+    expect(validatePlan(per100)).toEqual([]);
+    expect(validatePlan({ ...per100, endpoints: { ...per100.endpoints, primary: { ...per100.endpoints.primary, target: 120 } } })).toContain(
+      'endpoints: the target of "primary" must be between 0 and 100',
+    );
   });
 });

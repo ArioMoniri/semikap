@@ -18,7 +18,7 @@
         "changedFields": [],
         "lockedAt": "2026-12-27T10:00:00.000Z",
         "sameDataInOtherStudies": [],
-        "planSha256": "ed05b046be31fe56c79b2ea0b5013e2cd4f426c76d58cd32c5be55d2e521b244",
+        "planSha256": "2c680d6eab08c1bb55b9a18d06ad2f487b9d09f633b5eb0788030ffa68d84511",
         "plan": {
           "schema": "tamias.plan.v1",
           "title": "Colon biopsy triage, made-up cohort",
@@ -50,13 +50,15 @@
             "primary": {
               "id": "primary",
               "metric": "sensitivity",
-              "productId": "A"
+              "productId": "A",
+              "target": null
             },
             "secondary": [
               {
                 "id": "specificity",
                 "metric": "specificity",
-                "productId": "A"
+                "productId": "A",
+                "target": null
               }
             ]
           },
@@ -86,6 +88,7 @@
             "seed": 20261227,
             "cluster": "patient"
           },
+          "delongMinPerClass": 10,
           "alpha": 0.05,
           "appVersion": "0.22.0",
           "statsVersion": "tamias-stats-1",
@@ -176,7 +179,7 @@
           ],
           "slideBytes": "manifest-hashes"
         },
-        "lockSha256": "3a65c549372e5aa4b41865a413d516e841d6539cd273d01d840264a7538cd0e3"
+        "lockSha256": "a9cafdbc007d11cb17d75371a08d1f098f03e68ccaf38abc34c071ed8d90ef40"
       }
     ],
     "supersededBy": null,
@@ -204,15 +207,15 @@
         "data": {
           "appVersion": "0.22.0",
           "dataSha256": "df6eac3c5530e061789977aec8f81888afa89bbe7e1a26c8f220e64d8b193149",
-          "lockSha256": "3a65c549372e5aa4b41865a413d516e841d6539cd273d01d840264a7538cd0e3",
-          "planSha256": "ed05b046be31fe56c79b2ea0b5013e2cd4f426c76d58cd32c5be55d2e521b244",
+          "lockSha256": "a9cafdbc007d11cb17d75371a08d1f098f03e68ccaf38abc34c071ed8d90ef40",
+          "planSha256": "2c680d6eab08c1bb55b9a18d06ad2f487b9d09f633b5eb0788030ffa68d84511",
           "sameDataInOtherStudies": [],
           "statsVersion": "tamias-stats-1",
           "studyId": "study_e2e_pathology_d2",
           "version": 1
         },
         "prev": "b5cc9f3babb3bbd775761aac01b8dfe96288a35e8cdf6d99ba474edb0a84c587",
-        "hash": "6a6f2efa0a2486bda09457deb1aa1fb8c6e5155482449dd1a1066f6cb6069cdb"
+        "hash": "48d6759f2c8b1a31cb98ccaa4b823f5fdde5c3dcd87b51db8427f17e06b14672"
       }
     ]
   }

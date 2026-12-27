@@ -58,6 +58,15 @@ export interface Endpoint {
   metric: EndpointMetric;
   /** The product the endpoint is measured on. */
   productId: string;
+  /**
+   * The pre-specified target, or null for none (medical review §2.6). For
+   * sensitivity, specificity and the AUC the target is a floor: met when the
+   * whole interval is at or above it. For false alarms it is a ceiling: met
+   * when the whole interval is at or below it. A proportion from 0 to 1;
+   * false alarms per 100 units from 0 to 100. The results page words the
+   * verdict from it; with no target it gives none.
+   */
+  target: number | null;
 }
 
 export interface ThresholdRule {
@@ -197,6 +206,12 @@ export interface AnalysisPlan {
   aggregation: AggregationPlan | null;
   slideIds: SlideIdPlan | null;
   bootstrap: BootstrapPlan;
+  /**
+   * Fewest reference-positive and fewest reference-negative units for a
+   * DeLong interval or test (strict review T7 suggests 10). Below it the AUCs
+   * are given without a DeLong test.
+   */
+  delongMinPerClass: number;
   /** Two-sided alpha; intervals are (1 − alpha) intervals. */
   alpha: number;
   /** TAMIAS version the plan was locked with. Null in a draft; set at lock. */
@@ -237,6 +252,7 @@ const endpointSpec = obj({
   id: inner(str()),
   metric: inner(en('sensitivity', 'specificity', 'false-alarm-rate', 'false-alarms-per-100', 'auc', 'finding-sensitivity', 'false-findings-per-unit')),
   productId: inner(str()),
+  target: inner({ t: 'nullable', of: { t: 'number', min: 0 } }),
 });
 
 /**
@@ -335,6 +351,7 @@ export const PLAN_SCHEMA_TABLE: Readonly<Record<keyof AnalysisPlan, Field>> = {
     }),
     'amendment',
   ),
+  delongMinPerClass: f({ t: 'number', int: true, min: 2, max: 100_000 }, 'amendment'),
   alpha: f({ t: 'number', above: 0, max: 0.5 }, 'amendment'),
   appVersion: f({ t: 'nullable', of: str() }, 'amendment'),
   statsVersion: f({ t: 'nullable', of: str() }, 'amendment'),
@@ -457,6 +474,8 @@ export function validatePlan(plan: unknown, opts: { locked?: boolean } = {}): st
   if (p.endpoints.primary.productId !== p.productUnderTest) out.push('endpoints.primary must be measured on the product under test');
   endpoints.forEach((e) => {
     if (!has(e.productId)) out.push(`endpoints: ${JSON.stringify(e.id)} names a product that is not in products`);
+    const top = e.metric === 'false-alarms-per-100' ? 100 : 1;
+    if (e.target !== null && e.target > top) out.push(`endpoints: the target of ${JSON.stringify(e.id)} must be between 0 and ${top}`);
   });
   const thresholdIds = p.thresholds.map((t) => t.productId);
   for (const d of new Set(dupes(thresholdIds))) out.push(`thresholds: product ${JSON.stringify(d)} has two thresholds`);
@@ -498,13 +517,17 @@ export function validatePlan(plan: unknown, opts: { locked?: boolean } = {}): st
   return out;
 }
 
+/** The DeLong minimum per class unless the plan says otherwise (strict review T7). */
+export const DEFAULT_DELONG_MIN_PER_CLASS = 10;
+
 /** Failure handling unless the plan says otherwise: intention-to-diagnose, with exclusion as a sensitivity analysis. */
 const DEFAULT_FAILURE_HANDLING: FailureHandling = { primary: 'intention-to-diagnose', sensitivityAnalysis: 'exclude', missingReference: 'exclude' };
 
 /**
  * A new draft with the defaults filled in: sensitivity on the product under
  * test as the primary endpoint and specificity as a secondary one,
- * intention-to-diagnose, 2000 patient-cluster resamples, alpha 0.05, and for
+ * intention-to-diagnose, 2000 patient-cluster resamples, alpha 0.05, a DeLong
+ * minimum of 10 per class, no targets, and for
  * pathology global patient ids with slides without a patient refused. The
  * thresholds are left empty on purpose: the plan cannot be locked until each
  * scored product has one.
@@ -521,8 +544,8 @@ export function draftPlan(init: Pick<AnalysisPlan, 'title' | 'domain' | 'intende
     productUnderTest: init.productUnderTest,
     products: structuredClone(init.products),
     endpoints: {
-      primary: { id: 'primary', metric: 'sensitivity', productId: init.productUnderTest },
-      secondary: [{ id: 'specificity', metric: 'specificity', productId: init.productUnderTest }],
+      primary: { id: 'primary', metric: 'sensitivity', productId: init.productUnderTest, target: null },
+      secondary: [{ id: 'specificity', metric: 'specificity', productId: init.productUnderTest, target: null }],
     },
     thresholds: [],
     failureHandling: { ...DEFAULT_FAILURE_HANDLING },
@@ -533,6 +556,7 @@ export function draftPlan(init: Pick<AnalysisPlan, 'title' | 'domain' | 'intende
     aggregation: null,
     slideIds: init.domain === 'pathology' ? { patientIdScope: 'global', slidesWithoutPatient: 'refuse' } : null,
     bootstrap: { resamples: 2000, seed: 20261227, cluster: 'patient' },
+    delongMinPerClass: DEFAULT_DELONG_MIN_PER_CLASS,
     alpha: 0.05,
     appVersion: null,
     statsVersion: null,
