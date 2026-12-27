@@ -18,7 +18,17 @@ import { AlertTriangle, ArrowRight, Database, Download, FileJson, FileText, Info
 import type { BenchmarkRecord } from '../lib/benchmark/types';
 import { generateHtmlReport } from '../lib/benchmark/report';
 import { checklistCounts, checklistToJson } from '../lib/monitor/checklist';
-import { concordanceSeries, monitorConcordance, type PeriodPoint, type PeriodUnit, type Proportion, type ReferenceKind } from '../lib/monitor/concordance';
+import {
+  concordanceSeries,
+  DEFAULT_FAILURE_HANDLING,
+  monitorConcordance,
+  type FailureHandling,
+  type PeriodPoint,
+  type PeriodUnit,
+  type Proportion,
+  type ReferenceKind,
+} from '../lib/monitor/concordance';
+import { agreementCautions } from '../lib/monitor/agreement-notes';
 import { DRIFT_DEFAULTS, type DriftAlarm, type DriftLayer, type DriftParameters } from '../lib/monitor/drift';
 import { auditLogToNdjson, importFileAudit, sha256Hex, type AuditEvent, type ImportFileAudit } from '../lib/monitor/audit-log';
 import {
@@ -65,6 +75,7 @@ import { LineChart } from './plots/Plots';
 import { ReportLabelsPanel } from './ReportLabelsPanel';
 import { Button } from './ui/Button';
 import { EmptyState } from './ui/EmptyState';
+import { InlineMessage } from './ui/Panel';
 import { exampleMonitoringFile, monitoringTemplate } from '../lib/ui/templates';
 import { FilePicker } from './ui/FilePicker';
 import { count, fieldLabel } from '../lib/ui/format';
@@ -215,8 +226,8 @@ function PeriodChart({ series, metric, label, periodWord }: { series: PeriodPoin
         xTickLabel={(v) => (Number.isInteger(v) && series[v] ? series[v]!.period : '')}
         series={[
           { label: 'Estimate', color: 1, points: pts((e) => e.estimate) },
-          { label: 'Upper 95% limit (Wilson)', color: 'ref', dash: true, points: pts((e) => e.high) },
-          { label: 'Lower 95% limit (Wilson)', color: 'ref', dash: true, points: pts((e) => e.low) },
+          { label: 'Upper 95% CI limit (Wilson)', color: 'ref', dash: true, points: pts((e) => e.high) },
+          { label: 'Lower 95% CI limit (Wilson)', color: 'ref', dash: true, points: pts((e) => e.low) },
         ]}
       />
       <div className="text-caption text-subtle">
@@ -380,6 +391,8 @@ export function MonitoringPanel({
   const [minN, setMinN] = useState(DEFAULT_MIN_N);
   const [embedding, setEmbedding] = useState<{ result: EmbeddingDriftResult; encoder: ModelVersion } | null>(null);
   const [limits, setLimits] = useState<Limits>(DEFAULT_LIMITS);
+  /** Agreement › Measures: failed AI outputs count as negative (default) or are left out; display only. */
+  const [failures, setFailures] = useState<FailureHandling>(DEFAULT_FAILURE_HANDLING);
   /** Agreement shows only the exams behind a firing ("Open the exams behind it"); display only. */
   // "Open the exams behind it": kept with the records it was opened on, so an import or the sample drops it.
   const [examFocusState, setExamFocus] = useState<{ from: string; to: string; title: string; data: MonitorRecord[] } | null>(null);
@@ -729,7 +742,12 @@ export function MonitoringPanel({
   const shown = useMemo(() => (examFocus ? examPeriods(monitor, examFocus, period) : null), [monitor, examFocus, period]);
   const shownRecords = shown?.records ?? null;
   // Display only: drift checks and alarms always use every record.
-  const c = report && shownRecords ? monitorConcordance(shownRecords, { reference }) : report?.concordance;
+  const c =
+    report && (shownRecords || failures !== DEFAULT_FAILURE_HANDLING)
+      ? monitorConcordance(shownRecords ?? monitor, { reference, failures })
+      : report?.concordance;
+  const cautions = useMemo(() => agreementCautions(shownRecords ?? monitor, reference), [shownRecords, monitor, reference]);
+  const refWord = reference === 'read' ? 'read' : 'truth';
   const shownPeriods = shown ? new Set(shown.periods) : null;
   const series = (report?.series ?? []).filter((p) => !shownPeriods || shownPeriods.has(p.period));
   const metricOf = (p: PeriodPoint): Proportion => p[seriesMetric];
@@ -1008,7 +1026,7 @@ export function MonitoringPanel({
               </span>
               <span>from {source}</span>
             </div>
-            <MonitorOverview models={overview} onAlerts={() => onTab('alerts')} onAgreement={() => onTab('agreement')} />
+            <MonitorOverview models={overview} reference={reference} onAlerts={() => onTab('alerts')} onAgreement={() => onTab('agreement')} />
             <p className="text-caption text-subtle">
               Alert: an alert waits for a decision. Watch: an alert was decided since the start of the latest 30 days of data, or a
               drift check shows a warning.
@@ -1051,7 +1069,25 @@ export function MonitoringPanel({
               </div>
             )}
 
-            <Section title="Measures" description="Each with its 95% confidence interval." testId="monitoring-summary">
+            <Section title="Measures" description="Each with its 95% CI (Wilson)." testId="monitoring-summary">
+              <label className="inline-flex flex-wrap items-center gap-1 text-body-sm text-muted">
+                Failed AI outputs
+                <select
+                  aria-label="Failed AI outputs"
+                  value={failures}
+                  onChange={(e) => setFailures(e.target.value as FailureHandling)}
+                  className={SELECT}
+                >
+                  <option value="as-miss">count as negative (default)</option>
+                  <option value="exclude">exclude failures (sensitivity analysis)</option>
+                </select>
+              </label>
+              {failures === 'exclude' && (
+                <InlineMessage tone="warning" role="note">
+                  Exclude-failures view: failed AI outputs are left out, so these measures can read higher than in use. The default counts
+                  them as negative calls.
+                </InlineMessage>
+              )}
               <div className="overflow-x-auto">
                 <table className="w-full border-collapse text-left text-caption">
                   <tbody>
@@ -1063,9 +1099,9 @@ export function MonitoringPanel({
                     </tr>
                     {(
                       [
-                        ['Overall agreement (95% CI)', withCi(c.agreement)],
-                        ['PPA (95% CI)', withCi(c.ppa)],
-                        ['NPA (95% CI)', withCi(c.npa)],
+                        [`Sensitivity vs ${refWord} (PPA, 95% CI)`, `${withCi(c.ppa)}, ${c.ppa.x} of ${c.ppa.n}`],
+                        [`Specificity vs ${refWord} (NPA, 95% CI)`, `${withCi(c.npa)}, ${c.npa.x} of ${c.npa.n}`],
+                        ['Overall agreement (95% CI)', `${withCi(c.agreement)}, ${c.agreement.x} of ${c.agreement.n}`],
                         ["Cohen's kappa (95% CI)", kappaCi(c.kappa)],
                         ['PABAK', f3(c.pabak)],
                         ...(report.ordinal
@@ -1080,8 +1116,12 @@ export function MonitoringPanel({
                           : []),
                         ['AI / reference positive rate', `${f3(c.aiPositiveRate.estimate)} / ${f3(c.referencePositiveRate.estimate)}`],
                         [
+                          'Failed AI outputs',
+                          `${c.excluded.aiFailed}, ${c.failures === 'as-miss' ? `counted as negative (a miss when the ${refWord} is positive)` : 'excluded'}`,
+                        ],
+                        [
                           'Excluded',
-                          `AI indeterminate ${c.excluded.aiIndeterminate}, failed ${c.excluded.aiFailed}; reference uncertain ${c.excluded.referenceUncertain}, missing ${c.excluded.referenceMissing}`,
+                          `AI indeterminate ${c.excluded.aiIndeterminate}${c.failures === 'exclude' ? `, failed ${c.excluded.aiFailed}` : ''}; reference uncertain ${c.excluded.referenceUncertain}, missing ${c.excluded.referenceMissing}`,
                         ],
                       ] as const
                     ).map(([k, v]) => (
@@ -1093,6 +1133,12 @@ export function MonitoringPanel({
                   </tbody>
                 </table>
               </div>
+              {cautions.map((t) => (
+                <InlineMessage key={t} tone="warning" role="note" className="flex items-start gap-1.5">
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+                  <span data-testid="agreement-caution">{t}</span>
+                </InlineMessage>
+              ))}
               <p className="text-caption text-subtle">
                 Compared with the {reference === 'read' ? 'radiologist read' : 'adjudicated truth'}. Agreement with a report-derived read is
                 not clinical accuracy.
@@ -1127,7 +1173,7 @@ export function MonitoringPanel({
 
             <Section
               title="Over time"
-              description={`${seriesLabel} per ${periodWord}; the dashed lines are its 95% range (Wilson).`}
+              description={`${seriesLabel} per ${periodWord}; the dashed lines are its 95% CI (Wilson).`}
             >
               <div className="flex flex-wrap items-center gap-2 text-muted">
                 <select aria-label="Series metric" value={seriesMetric} onChange={(e) => setSeriesMetric(e.target.value as typeof seriesMetric)} className={SELECT}>
@@ -1292,7 +1338,7 @@ export function MonitoringPanel({
         ) : (
           <Section
             title="Subgroups"
-            description="Each row's estimate with its 95% range; the grey line is the overall value."
+            description="Each row's estimate with its 95% CI; the grey line is the overall value."
             testId="monitoring-subgroups"
           >
             <div className="flex flex-wrap items-center gap-2 text-muted">

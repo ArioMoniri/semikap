@@ -15,6 +15,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   bytes and a content SHA-256, identifier-like columns are refused, ids are kept as pseudonyms, and a
   "same exams" check lists missing outputs, duplicate ids and ids not in the case list. No result is
   shown yet (#258, D1).
+- Pathology slide lists for locked-plan evaluation (#258, D2): a slide list (slide, part, block,
+  patient, site, scanner, stain, specimen, mpp, slide SHA-256), slide reference and per-product
+  score files, pseudonyms for every id and refusal of accession-, barcode- or name-like ids, a
+  declared patient id scope, a check for one patient at two sites and one slide file under two ids,
+  and the slide-to-case or slide-to-patient rule as a plan field. An opened slide is checked against
+  a locked study's slide list. No screen yet beyond that message.
+- Evaluate › Product evaluation: the analysis plan (#258, P2). A plan form after the data checks,
+  a pre-lock view with data counts, the data fingerprint and a checklist of what is missing, a lock
+  with confirmation, "Open results" (recorded once as results opened), amendments with a written
+  reason, and the study's audit chain. Results stay hidden until the plan is locked and opened, and
+  an amendment made after results were seen gets a red banner while the version locked when they
+  were opened stays first. The draft and its data checks are kept, so a reload keeps the study. The
+  results themselves are a placeholder until the results engine lands.
 - Locked analysis plans, storage layer (#258): a plan schema that holds every parameter a result
   uses, a data fingerprint of per-file byte and content hashes (computed in a worker), a lock with
   an append-only version chain, amendments with a written reason, refusal of changes that need a
@@ -24,6 +37,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   and paired differences, an exact Poisson interval for false alarms per exam, slide or mm², and a
   seeded, row-order-independent patient-cluster bootstrap for ratios with strata and a count of
   degenerate draws. No screen uses them yet.
+- Results engine for locked-plan studies (#258, S2): per exam or per slide, sensitivity, specificity and
+  false alarms per negative exam and per 100 exams, with Wilson and patient-cluster bootstrap intervals;
+  intention-to-diagnose with exclusion as a labelled sensitivity analysis; exact McNemar on positives and
+  on negatives separately; a guarded paired DeLong test and a patient-cluster interval for the AUC
+  difference. Every parameter comes from the locked plan, and shuffled rows give identical numbers. No
+  screen shows them yet.
 - A slice map under the viewer: on which slices each label is drawn, its gaps and the slice on screen.
   Click a slice, or press Enter on it, to go there; "Show as table" lists first, last, count, gaps and
   origin per label. Closed until you open it, remembered per profile (#129).
@@ -52,6 +71,33 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- Clinical wording and defaults (#263). Monitor Overview leads with sensitivity and specificity
+  against the read (PPA, NPA), each with its 95% CI and n; overall agreement comes second. Failed AI
+  outputs count as negative calls (a miss on a positive exam) by default, with their count and an
+  "exclude failures" view on Agreement. Agreement warns when readers saw the AI result, or when
+  adjudicated truth covers only some exams. The classifier panel shows each rate with its 95% CI,
+  x of n and the prevalence, and marks a threshold picked on the same cases as "chosen on these
+  cases (optimistic)". "95% range" is now "95% CI"; the stop-rule decision "Retrain or escalate" is
+  "Inform the vendor / report an incident"; Home no longer promises which model is better.
+  Pathology: "Analysed area" with glass included, µm/px with its objective equivalent, the heatmap's
+  0.5 marked as a cut-off and not a calibrated probability, and the example model is "Tissue mask
+  (example model)".
+- Pathology: R, F, J and K on a focused slide no longer rotate, mirror or page the slide. They turned
+  only the tissue, so the model mask, cursor readout and ruler sat over the wrong place (#281). The
+  arrow keys, + and - still pan and zoom.
+- Slides with non-square pixels (µm/px across ≠ down) are run at the resolution of each axis, not
+  the across value for both. The slide information shows both values, and the result JSON gives the
+  slide resolution the run used on each axis (`result.slideMpp`) (#282).
+- Readers vs AI: a comparison open on a table of reads no longer starts its interval again when the list of reads is read again (after any save). A cancelled interval stays cancelled, a worked-out one stays shown, and "Work it out" is no longer swapped for Cancel under the pointer (#293).
+- A DICOM whole-slide image chosen in Pathology is recognised as DICOM before TIFF (IDC files carry
+  a TIFF header too) and refused with a plain message, instead of a JPEG 2000 codec error. DICOM
+  whole-slide images are not supported yet in any view, and the docs no longer say the DICOM viewer
+  opens them (#283).
+- Slides with several channels or focal planes say which one is shown ("Channel 1 of 3 (DAPI)
+  shown", "Focal plane 1 of 5 shown"): the filter list of a fluorescence MRXS, CZI channels and
+  focal planes, OME-TIFF channels and `SizeZ`, and NDPI focal planes, of which the one at the scan's
+  focus is shown. A model runs on such a slide only when its manifest names the channel or plane it
+  takes (new optional `inputChannel`, `inputFocalPlane`) (#284).
 - UI test round 1 (#270): Home's "Try the example comparison" and the palette's "Compare the two
   example models" open the 24-case example, which gives a verdict ("Run two test models on the
   chest CT" keeps the one-case example). At 1024 px the Radiology top bar keeps the series size and

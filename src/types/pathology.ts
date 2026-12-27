@@ -14,6 +14,13 @@ import type { Bytes, DetectionOutputSpec, InstanceSegmentationOutputSpec } from 
  *  inference. */
 export type Mpp = number;
 
+/** Microns per pixel on each axis. Most scanners give square pixels, but
+ *  not all (#282). */
+export interface MppPair {
+  x: number;
+  y: number;
+}
+
 /** Pathology-mode source format. Drives which tile-source loader runs
  *  and what error message to show when the file is unsupported. */
 export type PathologyFormat =
@@ -86,6 +93,30 @@ export interface SlideMetadata {
   vendor?: string;
   /** Original file name, for the audit log. */
   sourceName: string;
+  /** Present only when the file holds more than one channel (#284). */
+  channels?: SlideChannels;
+  /** Present only when the file holds more than one focal plane (#284). */
+  focalPlanes?: SlideFocalPlanes;
+}
+
+/** The channels of a slide that has more than one (fluorescence MRXS, CZI,
+ *  OME-TIFF). Choosing a channel is not possible yet: `shown` says which
+ *  are on screen and given to a model. */
+export interface SlideChannels {
+  /** Channel names in file order, as the file gives them ("DAPI 02");
+   *  "Channel n" when it gives none. */
+  names: string[];
+  /** 0-based indices of the channels shown: one, or every channel the file
+   *  stores together in the colours of one image (3DHISTECH fluorescence). */
+  shown: number[];
+}
+
+/** The focal planes of a z-stack (CZI, OME-TIFF, NDPI). One plane is shown. */
+export interface SlideFocalPlanes {
+  count: number;
+  /** 0-based index of the plane shown: in Z order for CZI and OME-TIFF, in
+   *  order of focus depth for NDPI. */
+  shown: number;
 }
 
 /** A single image tile served by a `TileLoader`. RGBA pixels are flat
@@ -240,6 +271,15 @@ export interface PathologyManifest {
   preferredEP?: 'auto' | 'webgpu' | 'webnn' | 'wasm';
   /** Optional SHA-256 of the .onnx file. */
   sha256?: string;
+
+  // Slides with several channels or focal planes (#284) -----------------
+  /** The channel the model takes, by name as the slide gives it ("DAPI"
+   *  matches "DAPI 02"), or "all" for channels stored together in one
+   *  colour image. Without it the model is not run on a multi-channel slide. */
+  inputChannel?: string;
+  /** The focal plane the model takes (1 = the first), or "any" for any one
+   *  plane. Without it the model is not run on a z-stack. */
+  inputFocalPlane?: number | 'any';
 }
 
 // ── Picked file (mirrors radiology PickedFile, kept separate so the
@@ -282,8 +322,10 @@ export interface PathologyRunOutput {
   kind: PathologyOutputKind;
   /** ROI the run covered, level-0 source pixels. */
   roi: PathologyROI;
-  /** MPP the result is sampled at (= manifest.mpp). */
+  /** MPP the result is sampled at on both axes (= manifest.mpp). */
   mpp: Mpp;
+  /** Level-0 resolution of the slide the run resampled each axis by. */
+  slideMpp?: MppPair;
   /** Result image dimensions at `mpp`. */
   resultWidth: number;
   resultHeight: number;

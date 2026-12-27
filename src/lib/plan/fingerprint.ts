@@ -28,19 +28,39 @@ import { sha256OfBlob } from '../foundation/sha256';
 
 export const FINGERPRINT_SCHEMA = 'tamias.data-fingerprint.v1' as const;
 
-/** What an input file is for. */
-export type FileRole = 'cases' | 'reference' | 'output' | 'slide-manifest';
+/**
+ * What an input file is for. Box files come from the study import (D1): the
+ * reference's boxes and a product's boxes. `slide-manifest` is the pathology
+ * case list (slide, part, block, patient, site, scanner, stain); `exclusions`
+ * lists patients left out of the study, for example a product's training
+ * patients.
+ */
+export type FileRole =
+  | 'cases'
+  | 'reference'
+  | 'output'
+  | 'reference-boxes'
+  | 'output-boxes'
+  | 'slide-manifest'
+  | 'exclusions';
+
+/** Roles whose files belong to one product. */
+export const PRODUCT_ROLES: ReadonlySet<FileRole> = new Set(['output', 'output-boxes']);
 
 /**
  * How the content hash is formed. `csv` and `tsv` are tables, `json` any JSON
  * document, and `bytes` a file TAMIAS has no content form for (its content
  * hash is its byte hash, so any byte change is a data change).
+ * `table-content-v1` and `boxes-content-v1` are the study import's content
+ * forms (`src/lib/study/import.ts`: `tamias.table-content.v1` for a case
+ * list, reference or output table, also from .xlsx, and
+ * `tamias.boxes-content.v1` for a box file); the hash is taken there.
  */
-export type ContentFormat = 'csv' | 'tsv' | 'json' | 'bytes';
+export type ContentFormat = 'csv' | 'tsv' | 'json' | 'bytes' | 'table-content-v1' | 'boxes-content-v1';
 
 export interface FileFingerprint {
   role: FileRole;
-  /** The product an output file belongs to (a plan product id); null for other roles. */
+  /** The product an output or output-boxes file belongs to (a plan product id); null for other roles. */
   productId: string | null;
   format: ContentFormat;
   size: number;
@@ -179,14 +199,14 @@ export function contentText(text: string, format: Exclude<ContentFormat, 'bytes'
 export interface FingerprintInput {
   role: FileRole;
   productId: string | null;
-  format: ContentFormat;
+  format: 'csv' | 'tsv' | 'json' | 'bytes';
   /** The file; its name is never read. */
   file: Blob;
 }
 
 /** Both hashes of one file. The bytes are streamed, never held twice. */
 export async function fingerprintFile(input: FingerprintInput): Promise<FileFingerprint> {
-  if ((input.role === 'output') !== (input.productId !== null)) {
+  if (PRODUCT_ROLES.has(input.role) !== (input.productId !== null)) {
     throw new Error('An output file needs the product it belongs to, and only output files have one.');
   }
   const bytesSha256 = await sha256OfBlob(input.file);
@@ -198,16 +218,29 @@ export async function fingerprintFile(input: FingerprintInput): Promise<FileFing
 // The manifest
 // ---------------------------------------------------------------------------
 
-const ROLE_ORDER: Record<FileRole, number> = { cases: 0, reference: 1, output: 2, 'slide-manifest': 3 };
+const ROLE_ORDER: Record<FileRole, number> = {
+  cases: 0,
+  reference: 1,
+  'reference-boxes': 2,
+  output: 3,
+  'output-boxes': 4,
+  'slide-manifest': 5,
+  exclusions: 6,
+};
 const SHA256 = /^[0-9a-f]{64}$/;
 
-/** The fingerprint of a study's files (and its slide manifest's slide hashes). */
+/**
+ * The fingerprint of a study's files (and its slide manifest's slide hashes).
+ * It needs a reference file, and a case list: a cases file or, for
+ * pathology, the slide manifest.
+ */
 export function buildDataFingerprint(files: readonly FileFingerprint[], slides: readonly SlideHash[] | null = null): DataFingerprint {
   if (files.length === 0) throw new Error('A data fingerprint needs at least one file.');
+  const hasManifest = files.some((x) => x.role === 'slide-manifest');
   for (const r of ['cases', 'reference'] as const) {
+    if (r === 'cases' && hasManifest) continue;
     if (!files.some((x) => x.role === r)) throw new Error(`A data fingerprint needs a ${r} file.`);
   }
-  const hasManifest = files.some((x) => x.role === 'slide-manifest');
   if (hasManifest !== (slides !== null)) throw new Error('Slide hashes come with a slide manifest, and a slide manifest needs its slide hashes.');
   const sortedFiles = [...files].sort(
     (a, b) =>

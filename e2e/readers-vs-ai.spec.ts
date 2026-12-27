@@ -31,6 +31,28 @@ async function profileDataDump(page: Page): Promise<string> {
 }
 
 /**
+ * Says the reads were saved (as a save does), then waits until the page has read
+ * the list of reads again and drawn what it read: its read of the reads' key has
+ * returned and two frames have passed.
+ */
+async function readsReadAgain(page: Page): Promise<void> {
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        const get = IDBObjectStore.prototype.get;
+        IDBObjectStore.prototype.get = function (this: IDBObjectStore, query: IDBValidKey | IDBKeyRange) {
+          const req = get.call(this, query);
+          if (!String(query).includes('tamias.data.reads')) return req;
+          IDBObjectStore.prototype.get = get;
+          req.addEventListener('success', () => setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+          return req;
+        };
+        globalThis.dispatchEvent(new CustomEvent('tamias:reads', { detail: 'local-default' }));
+      })
+  );
+}
+
+/**
  * Twelve cases, four named readers and an AI. Reader 4 disagrees on three
  * cases and the AI on one, so the AI sits inside the readers' range.
  */
@@ -160,14 +182,14 @@ test('a large table: "Working out the interval…" with progress and Cancel, the
   // the reads are in, so a press is never lost to a list about to change. The read-back is
   // held for 2 s here, as a busy CI runner can, so a lost press would show every run.
   await page.evaluate(() => {
-    const resent = new WeakSet<Event>();
+    let held = false;
     globalThis.addEventListener(
       'tamias:reads',
       (e) => {
-        if (resent.has(e)) return;
+        if (held) return;
+        held = true;
         e.stopImmediatePropagation();
         const again = new CustomEvent('tamias:reads', { detail: (e as CustomEvent<string>).detail });
-        resent.add(again);
         setTimeout(() => globalThis.dispatchEvent(again), 2000);
       },
       { capture: true }
@@ -190,6 +212,11 @@ test('a large table: "Working out the interval…" with progress and Cancel, the
   await working.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(working.getByRole('status')).toHaveText('The interval was not worked out.');
   await expect(page.getByTestId('readers-sentence')).toHaveCount(0);
+  // The list of reads is read again after any save (on CI, the held read-back above landed
+  // here, #293). The table did not change: the interval stays cancelled, and Work it out
+  // stays where it was, instead of a new run starting under the pointer with its Cancel.
+  await readsReadAgain(page);
+  await expect(working.getByRole('status')).toHaveText('The interval was not worked out.');
   await working.getByRole('button', { name: 'Work it out', exact: true }).click();
   const summary = page.getByRole('region', { name: 'Summary', exact: true });
   await expect(summary.getByTestId('readers-sentence')).toBeVisible({ timeout: 60_000 });

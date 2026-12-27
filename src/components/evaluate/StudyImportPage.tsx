@@ -10,10 +10,13 @@
  *
  * Files are read on this device. Exam and patient ids are replaced by salted
  * pseudonyms at once; column headers and file names are shown here only and
- * never kept. Nothing is stored yet: the plan and its lock come in slice P1/P2.
+ * never kept. Once the files are read, the analysis plan (StudyPlan, #258
+ * P2) keeps their hashes and the same-exams report with the study in the
+ * profile's store, so a reload keeps the study; once the plan is locked the
+ * import steps are replaced by the locked study.
  */
 
-import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import {
   joinStudy,
@@ -41,6 +44,11 @@ import { FilePicker } from '../ui/FilePicker';
 import { Field, Input } from '../ui/Input';
 import { InlineMessage } from '../ui/Panel';
 import { Table, Td, Th, THead, Tr } from '../ui/Table';
+import { StudyBlock } from './StudyBlock';
+import { StudyPlan, type LiveImport } from './StudyPlan';
+import { currentStudy } from '../../lib/plan/gate';
+import type { Study } from '../../lib/plan/study';
+import { studyStore } from '../../lib/state/study-store';
 
 const TABLES = '.csv,.tsv,.txt,.xlsx';
 const BOXES = '.csv,.tsv,.txt,.json';
@@ -109,28 +117,7 @@ function useParsed<T>(
   return state;
 }
 
-function Block({
-  title,
-  description,
-  children,
-}: {
-  title: string;
-  description?: ReactNode;
-  children: ReactNode;
-}) {
-  const id = useId();
-  return (
-    <section aria-labelledby={id} className="rounded-sm border border-line bg-panel">
-      <div className="border-b border-line px-3 py-2">
-        <h2 id={id} className="text-title font-semibold text-fg">
-          {title}
-        </h2>
-        {description && <p className="text-body-sm text-muted">{description}</p>}
-      </div>
-      <div className="space-y-3 p-3">{children}</div>
-    </section>
-  );
-}
+const Block = StudyBlock;
 
 function FileState({ state }: { state: Parsed<unknown> }) {
   if (!state) return null;
@@ -272,14 +259,7 @@ function rowsCell(rows: readonly number[]): ReactNode {
   );
 }
 
-function Report({ input }: { input: StudyInput }) {
-  const joined = useMemo(() => {
-    try {
-      return { ok: joinStudy(input) };
-    } catch (e) {
-      return { error: (e as Error).message };
-    }
-  }, [input]);
+function Report({ input, joined }: { input: StudyInput; joined: Joined }) {
   if ('error' in joined) return <InlineMessage tone="danger">{joined.error}</InlineMessage>;
   const r = joined.ok.report;
   const refused = r.files.flatMap((f) =>
@@ -416,6 +396,8 @@ function Report({ input }: { input: StudyInput }) {
   );
 }
 
+type Joined = { ok: ReturnType<typeof joinStudy> } | { error: string };
+
 let nextKey = 1;
 const slot = (i: number): ProductSlot => ({
   key: nextKey++,
@@ -426,8 +408,24 @@ const slot = (i: number): ProductSlot => ({
 });
 
 export function StudyImportPage() {
-  const profileId = useBenchmarkStore((s) => s.currentProfileId);
-  const salt = profileSalt(profileId ?? 'default');
+  const profileId = useBenchmarkStore((s) => s.currentProfileId) ?? 'default';
+  const salt = profileSalt(profileId);
+  // The profile's current study, from the study store (null until read, or when there is none).
+  const [study, setStudy] = useState<Study | null>(null);
+  const [storeError, setStoreError] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    setStudy(null);
+    studyStore()
+      .list(profileId)
+      .then(
+        (all) => alive && setStudy(currentStudy(all)),
+        (e: unknown) => alive && setStoreError((e as Error).message)
+      );
+    return () => {
+      alive = false;
+    };
+  }, [profileId]);
   const [casesFile, setCasesFile] = useState<Picked | null>(null);
   const [refFile, setRefFile] = useState<Picked | null>(null);
   const [refBoxesFile, setRefBoxesFile] = useState<Picked | null>(null);
@@ -475,6 +473,24 @@ export function StudyImportPage() {
       ...(referenceBoxes && 'ok' in referenceBoxes ? { referenceBoxes: referenceBoxes.ok } : {}),
     };
   }, [cases, reference, referenceBoxes, slots, parsedProducts]);
+
+  const joined: Joined | null = useMemo(() => {
+    if (!input) return null;
+    try {
+      return { ok: joinStudy(input) };
+    } catch (e) {
+      return { error: (e as Error).message };
+    }
+  }, [input]);
+  const live: LiveImport | null = useMemo(
+    () => (input && joined && 'ok' in joined ? { files: studyDataFiles(input), report: joined.ok.report } : null),
+    [input, joined]
+  );
+
+  const plan = <StudyPlan profileId={profileId} study={study} live={live} onStudy={setStudy} />;
+  if (storeError) return <InlineMessage tone="danger">{storeError}</InlineMessage>;
+  // Once the plan is locked the data are fixed: the locked study replaces the import steps.
+  if (study && study.versions.length > 0) return <div className="space-y-4">{plan}</div>;
 
   return (
     <div className="space-y-4">
@@ -550,8 +566,8 @@ export function StudyImportPage() {
             title="Same exams"
             description="Which exams every product has, before any result is computed."
           >
-            {input ? (
-              <Report input={input} />
+            {input && joined ? (
+              <Report input={input} joined={joined} />
             ) : (
               <p className="text-body-sm text-muted">
                 Load at least one product's outputs to see the checks.
@@ -560,6 +576,7 @@ export function StudyImportPage() {
           </Block>
         </>
       )}
+      {plan}
     </div>
   );
 }

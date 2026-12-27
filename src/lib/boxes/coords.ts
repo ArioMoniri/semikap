@@ -80,14 +80,16 @@ export function sliceFindings(
 /**
  * Decoded boxes of one tile → level-0 boxes of the slide. The tile's top-left
  * corner is at (`x`, `y`) level-0 pixels; `scale` is tile pixels per level-0
- * pixel (slide µm/px ÷ model µm/px). Ids are given after the merge.
+ * pixel (slide µm/px ÷ model µm/px), and `scaleY` the same down the slide
+ * when its pixels are not square (#282). Ids are given after the merge.
  */
 export function tileBoxes(
   boxes: readonly DecodedBox[],
-  tile: { x: number; y: number; scale: number },
+  tile: { x: number; y: number; scale: number; scaleY?: number },
   labels: Readonly<Record<number, string>>
 ): { shape: Box2D; label: string; labelIndex: number; score: number }[] {
   const out: { shape: Box2D; label: string; labelIndex: number; score: number }[] = [];
+  const sy = tile.scaleY ?? tile.scale;
   for (const b of boxes) {
     const label = labels[b.label];
     if (label === undefined || !(b.x1 > b.x0 && b.y1 > b.y0)) continue;
@@ -95,9 +97,9 @@ export function tileBoxes(
       shape: {
         kind: 'box2d',
         x0: tile.x + b.x0 / tile.scale,
-        y0: tile.y + b.y0 / tile.scale,
+        y0: tile.y + b.y0 / sy,
         x1: tile.x + b.x1 / tile.scale,
-        y1: tile.y + b.y1 / tile.scale,
+        y1: tile.y + b.y1 / sy,
       },
       label,
       labelIndex: b.label,

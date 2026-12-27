@@ -21,6 +21,7 @@ import { summarizePathologyRun, type PathologySummary } from '../../lib/ui/patho
 import { appendAudit } from '../../lib/fs/audit';
 import { isBundledSlide } from '../../lib/fs/bundled-examples';
 import { pathologyRunAudit } from '../../lib/pathology/neutral-name';
+import { slideStackRefusal } from '../../lib/pathology/slide-stack';
 import { watchWorker } from '../../lib/diagnostics/crash-log';
 import { offlineExplanation } from '../../lib/offline/assets';
 import { InlineMessage } from '../ui/Panel';
@@ -64,18 +65,24 @@ export const PathologyInferencePanel = forwardRef<PathologyInferenceHandle, Prop
   // A summary is of the slide it was made on.
   useEffect(() => setSummary(null), [slide]);
 
-  const ready = !!slide && !!model && !!meta && !!mpp && !active;
+  // Several channels or focal planes: only a model that names the one it takes (#284).
+  const refusal = meta && model ? slideStackRefusal(meta, model.manifest) : null;
+  const ready = !!slide && !!model && !!meta && !!mpp && !refusal && !active;
   const reason = !slide
     ? 'Open a slide first.'
     : !model
       ? 'Load a model first.'
       : !meta || !mpp
         ? 'Set the scan resolution first.'
-        : undefined;
+        : (refusal ?? undefined);
 
   const run = useCallback(
     async (roi: PathologyROI) => {
       if (!slide || !model || !mpp || pathologyRun().active) return;
+      if (refusal) {
+        setPathologyRun({ error: refusal });
+        return;
+      }
       // Recorded with the result: the calibration may change later.
       const calibration = { ...mpp };
       const displayRange = getDisplayRange();
@@ -103,7 +110,7 @@ export const PathologyInferencePanel = forwardRef<PathologyInferenceHandle, Prop
                 modelBytes: model.bytes,
                 manifest: model.manifest,
                 roi,
-                ...(calibration.source !== 'file' ? { mppOverride: calibration.x } : {}),
+                ...(calibration.source !== 'file' ? { mppOverride: { x: calibration.x, y: calibration.y } } : {}),
                 ...(displayRange ? { displayRange } : {}),
               },
               Comlink.transfer(progress.port2, [progress.port2])
@@ -148,7 +155,7 @@ export const PathologyInferencePanel = forwardRef<PathologyInferenceHandle, Prop
         worker.terminate();
       }
     },
-    [slide, model, mpp, onResult, getDisplayRange, slideHash]
+    [slide, model, mpp, refusal, onResult, getDisplayRange, slideHash]
   );
 
   const runFull = useCallback(() => {
@@ -232,6 +239,7 @@ function RunSummary({ summary }: { summary: PathologySummary }) {
         <span className="text-caption text-muted tabular-nums">{summary.duration}</span>
       </div>
       <p className="text-caption text-muted">{summary.headline}</p>
+      {summary.note ? <p className="text-caption text-subtle">{summary.note}</p> : null}
       <table className="w-full table-fixed text-body-sm">
         <caption className="sr-only">Result by class</caption>
         <tbody>
@@ -276,7 +284,8 @@ function MppInput({
   useEffect(() => setDraft(shown), [shown]);
   const value = Number(draft);
   const valid = Number.isFinite(value) && isPlausibleMpp(value);
-  const changed = !mpp || Math.abs(value - mpp.x) > 1e-9;
+  const square = !mpp || Math.abs(mpp.x - mpp.y) <= 1e-9 * Math.max(mpp.x, mpp.y);
+  const changed = !mpp || !square || Math.abs(value - mpp.x) > 1e-9;
   return (
     <div
       data-testid="pathology-mpp"
@@ -285,9 +294,12 @@ function MppInput({
       {mpp ? (
         <div>
           Scan resolution{' '}
-          <span className="font-mono tabular-nums text-fg">{mpp.x.toFixed(4)} µm/px</span>,{' '}
-          {mppSourceText(mpp.source)}.
+          <span className="font-mono tabular-nums text-fg">
+            {square ? mpp.x.toFixed(4) : `${mpp.x.toFixed(4)} × ${mpp.y.toFixed(4)}`} µm/px
+          </span>
+          , {mppSourceText(mpp.source)}.
           {ignored && mpp.source !== 'file' ? <> {mppIgnoredText(ignored)}</> : null}
+          {square ? null : <> The pixels are not square. A value applied here is used across and down.</>}
         </div>
       ) : (
         <div>

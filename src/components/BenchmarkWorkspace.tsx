@@ -2,7 +2,7 @@
  * Evaluate workspace (was Benchmark): full width, one page at a time from the left nav.
  *
  * Flow (all local, nothing uploaded):
- *  1. Add ONNX models in Library (validated and checked before registration).
+ *  1. Add ONNX models in Library (checked before registration).
  *  2. Set a reference: a ground-truth mask, a viewer segmentation, or the
  *     current model output (to measure model-vs-model agreement).
  *  3. Run a model in Radiology, then score the result against the reference
@@ -1443,7 +1443,7 @@ export function BenchmarkWorkspace({
         <Page
           active={page === 'study'}
           title="Product evaluation"
-          description="Load cases, reference labels and each product's outputs, and check they cover the same exams. Read on this device."
+          description="Load the study files, check they cover the same exams, and lock an analysis plan before any result. Read on this device."
         >
           <StudyImportPage />
         </Page>

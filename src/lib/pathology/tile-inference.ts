@@ -2,7 +2,8 @@
 // supplies the tile loader and a `runPatch` function (ONNX Runtime in the
 // worker, a stub in tests).
 //
-// The ROI is walked in `stride` steps at the manifest's MPP. Each patch is
+// The ROI is walked in `stride` steps at the manifest's MPP, each axis
+// resampled by the slide's own resolution on that axis (#282). Each patch is
 // read as the full `patch` footprint (the part outside the slide is filled
 // with the manifest's padColor, white by default, rather than stretched),
 // run through the model and stitched back:
@@ -18,6 +19,7 @@
 // Probabilities come from the manifest's `activation` (see activationFor).
 
 import type {
+  MppPair,
   PathologyActivation,
   PathologyManifest,
   PathologyROI,
@@ -45,15 +47,17 @@ export interface TileInferenceArgs {
   loader: Pick<TileLoader, 'readRegion'>;
   manifest: PathologyManifest;
   roi: PathologyROI;
-  /** Microns per pixel of the slide at level 0. */
-  slideMpp: number;
+  /** Microns per pixel of the slide at level 0, on each axis. A number
+   *  means square pixels. */
+  slideMpp: number | MppPair;
   runPatch(input: Float32Array, dims: [1, 3, number, number]): Promise<PatchOutput>;
   /** Every output of the model by name: box detectors give two (boxes and class scores). */
   runPatchOutputs?(input: Float32Array, dims: [1, 3, number, number]): Promise<Record<string, PatchOutput>>;
   onProgress?(done: number, total: number): void;
 }
 
-export type TileInferenceResult = Pick<
+export type TileInferenceResult = Required<Pick<PathologyRunOutput, 'slideMpp'>> &
+  Pick<
   PathologyRunOutput,
   | 'kind'
   | 'roi'
@@ -76,9 +80,13 @@ export function activationFor(
 
 export async function runTileInference(args: TileInferenceArgs): Promise<TileInferenceResult> {
   const { manifest, roi, loader } = args;
-  const scale = args.slideMpp / manifest.mpp;
-  const resultW = Math.max(1, Math.round(roi.width * scale));
-  const resultH = Math.max(1, Math.round(roi.height * scale));
+  const slideMpp: MppPair =
+    typeof args.slideMpp === 'number' ? { x: args.slideMpp, y: args.slideMpp } : { ...args.slideMpp };
+  // Result pixels per level-0 pixel, on each axis.
+  const scaleX = slideMpp.x / manifest.mpp;
+  const scaleY = slideMpp.y / manifest.mpp;
+  const resultW = Math.max(1, Math.round(roi.width * scaleX));
+  const resultH = Math.max(1, Math.round(roi.height * scaleY));
   if (resultW > MAX_RESULT_SIDE || resultH > MAX_RESULT_SIDE) {
     throw new Error(
       `The result would be ${resultW} × ${resultH} px at the model's ${manifest.mpp} µm/px, ` +
@@ -125,9 +133,9 @@ export async function runTileInference(args: TileInferenceArgs): Promise<TileInf
       // Patch origin in result pixels, and its footprint at level 0.
       const dstX = c * sw;
       const dstY = r * sh;
-      const srcX = roi.x + dstX / scale;
-      const srcY = roi.y + dstY / scale;
-      const tile = await loader.readRegion(srcX, srcY, pw / scale, ph / scale, pw, ph);
+      const srcX = roi.x + dstX / scaleX;
+      const srcY = roi.y + dstY / scaleY;
+      const tile = await loader.readRegion(srcX, srcY, pw / scaleX, ph / scaleY, pw, ph);
       flattenOnto(tile.rgba, pad);
       if (segmenter) {
         // An instance segmenter: the patch is the model's input; instances are merged below by their boxes.
@@ -136,9 +144,9 @@ export async function runTileInference(args: TileInferenceArgs): Promise<TileInf
         const t = inputTransform({ width: pw, height: ph }, { width: pw, height: ph }, 'fit');
         const found = decodeSolo(outs, segmenter, t).filter((d) => segmenter.labels[d.label] !== undefined && d.mask.length > 0);
         instanceTiles.push({
-          tile: { x0: srcX, y0: srcY, x1: srcX + pw / scale, y1: srcY + ph / scale },
+          tile: { x0: srcX, y0: srcY, x1: srcX + pw / scaleX, y1: srcY + ph / scaleY },
           boxes: found.map((d) => ({
-            shape: { kind: 'box2d', x0: srcX + d.x0 / scale, y0: srcY + d.y0 / scale, x1: srcX + d.x1 / scale, y1: srcY + d.y1 / scale },
+            shape: { kind: 'box2d', x0: srcX + d.x0 / scaleX, y0: srcY + d.y0 / scaleY, x1: srcX + d.x1 / scaleX, y1: srcY + d.y1 / scaleY },
             labelIndex: d.label,
             score: d.score,
             rx: dstX + d.x0,
@@ -161,8 +169,8 @@ export async function runTileInference(args: TileInferenceArgs): Promise<TileInf
         const spec = { activation: activationOf(detector.decoder), scoreThreshold: detector.scoreThreshold, topK: detector.topK };
         const decoded = decodeDetr(outs[names.boxes]!, outs[names.logits]!, spec, t);
         tiles.push({
-          tile: { x0: srcX, y0: srcY, x1: srcX + pw / scale, y1: srcY + ph / scale },
-          boxes: tileBoxes(decoded, { x: srcX, y: srcY, scale }, detector.labels),
+          tile: { x0: srcX, y0: srcY, x1: srcX + pw / scaleX, y1: srcY + ph / scaleY },
+          boxes: tileBoxes(decoded, { x: srcX, y: srcY, scale: scaleX, scaleY }, detector.labels),
         });
         done++;
         args.onProgress?.(done, total);
@@ -176,7 +184,7 @@ export async function runTileInference(args: TileInferenceArgs): Promise<TileInf
         stitchHeatmap(out, activation, heatSum!, heatCount!, resultW, resultH, dstX, dstY, pw, ph);
       } else if (kind === 'classification') {
         const { label, score } = classify(out.data, activation);
-        patches.push({ x: srcX, y: srcY, width: pw / scale, height: ph / scale, label, score });
+        patches.push({ x: srcX, y: srcY, width: pw / scaleX, height: ph / scaleY, label, score });
         fillRect(buffer, resultW, resultH, dstX, dstY, pw, ph, label);
       } else {
         const stride = out.dims[out.dims.length - 1] ?? 0;
@@ -187,8 +195,8 @@ export async function runTileInference(args: TileInferenceArgs): Promise<TileInf
             const label = stride >= 4 ? Math.round(out.data[i + 3] as number) : -1;
             // Unlabelled detections paint as class 0; 255 means empty.
             patches.push({
-              x: srcX + px / scale,
-              y: srcY + py / scale,
+              x: srcX + px / scaleX,
+              y: srcY + py / scaleY,
               width: 1,
               height: 1,
               label,
@@ -213,23 +221,25 @@ export async function runTileInference(args: TileInferenceArgs): Promise<TileInf
     }
   }
 
+  // One result pixel, in level-0 pixels: how close to a patch edge a box counts as cut.
+  const seamTol = Math.max(1 / scaleX, 1 / scaleY);
   if (detector) {
     const region = { x0: roi.x, y0: roi.y, x1: roi.x + roi.width, y1: roi.y + roi.height };
-    for (const b of mergeTileBoxes(tiles, region, detector.mergeOverlap, 1 / scale)) {
+    for (const b of mergeTileBoxes(tiles, region, detector.mergeOverlap, seamTol)) {
       const s = b.shape;
       // Only boxes centred inside the region run (the last patches reach past it).
       const cx = (s.x0 + s.x1) / 2;
       const cy = (s.y0 + s.y1) / 2;
       if (cx < region.x0 || cy < region.y0 || cx >= region.x1 || cy >= region.y1) continue;
       patches.push({ x: s.x0, y: s.y0, width: s.x1 - s.x0, height: s.y1 - s.y0, label: b.labelIndex, score: b.score });
-      outlineRect(buffer, resultW, resultH, (s.x0 - roi.x) * scale, (s.y0 - roi.y) * scale, (s.x1 - roi.x) * scale, (s.y1 - roi.y) * scale, Math.min(DETECTION_EMPTY - 1, b.labelIndex));
+      outlineRect(buffer, resultW, resultH, (s.x0 - roi.x) * scaleX, (s.y0 - roi.y) * scaleY, (s.x1 - roi.x) * scaleX, (s.y1 - roi.y) * scaleY, Math.min(DETECTION_EMPTY - 1, b.labelIndex));
     }
   }
 
   const instances: NonNullable<PathologyRunOutput['instances']> = [];
   if (segmenter) {
     const region = { x0: roi.x, y0: roi.y, x1: roi.x + roi.width, y1: roi.y + roi.height };
-    for (const b of mergeTileBoxes(instanceTiles, region, segmenter.mergeOverlap, 1 / scale)) {
+    for (const b of mergeTileBoxes(instanceTiles, region, segmenter.mergeOverlap, seamTol)) {
       const s = b.shape;
       const cx = (s.x0 + s.x1) / 2;
       const cy = (s.y0 + s.y1) / 2;
@@ -251,6 +261,7 @@ export async function runTileInference(args: TileInferenceArgs): Promise<TileInf
     kind,
     roi,
     mpp: manifest.mpp,
+    slideMpp,
     resultWidth: resultW,
     resultHeight: resultH,
     buffer,

@@ -65,8 +65,10 @@ async function loadExampleKit(page: Page) {
   const meta = page.getByRole('status', { name: 'Slide metadata' });
   await expect(meta).toContainText(SLIDE);
   await expect(meta).toContainText('2,560 × 1,024 px');
-  await expect(meta).toContainText('4.000 µm/px');
-  await expect(page.getByTestId('pathology-model-current')).toContainText('Tissue mask');
+  // #263: µm/px with the objective it corresponds to.
+  await expect(meta).toContainText('4.000 µm/px (≈ 2.5× objective, from the sidecar file)');
+  // #263: in pathology "reference" means ground truth; the example model is called an example.
+  await expect(page.getByTestId('pathology-model-current')).toContainText('Tissue mask (example model)');
 }
 
 async function pickFileVia(
@@ -211,6 +213,12 @@ test('example kit: open, navigate, run the tissue model, measure and export', as
     .toBeGreaterThan(1000);
   await expect(page.getByRole('button', { name: /Overlay PNG/ })).toBeVisible();
   await expect(page.getByRole('tab', { name: 'Export', selected: true })).toBeVisible();
+  // #263: the summary names the analysed area, glass included, not the tissue.
+  await step(page, 'Run');
+  const lastRun = page.getByRole('region', { name: 'Last run' });
+  await expect(lastRun).toContainText(/Analysed area [\d.]+ mm², 2 classes found/);
+  await expect(lastRun).toContainText('Shares are of the analysed area, glass included, not of the tissue.');
+  await step(page, 'Export');
 
   // Reset keeps the model overlay.
   await page.getByRole('button', { name: 'Reset' }).click();
@@ -248,7 +256,7 @@ test('example kit: open, navigate, run the tissue model, measure and export', as
     page.getByRole('button', { name: /Overlay PNG/ }).click()
   );
   expect(overlay!.suggestedFilename()).toMatch(
-    /^colon_he_cptac_coad__Tissue_mask_reference_manifest__\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d__overlay\.png$/
+    /^colon_he_cptac_coad__Tissue_mask_example_model__\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d__overlay\.png$/
   );
   expect([...(await bytesOf(overlay!)).subarray(0, 8)]).toEqual(PNG_MAGIC);
   const stem = overlay!.suggestedFilename().replace(/__overlay\.png$/, '');
@@ -335,11 +343,11 @@ test('local files: pyramidal OME-TIFF, uncalibrated JPEG and the visible-region 
   await pickFileVia(page, 'Open slide', { name: 'fixture.ome.tif', buffer: Buffer.from(tiff) });
   const meta = page.getByRole('status', { name: 'Slide metadata' });
   await expect(meta).toContainText('fixture.ome.tif');
-  await expect(meta).toContainText('2,048 × 1,536 px · 3 levels · 0.250 µm/px (from the slide file) · OME');
+  await expect(meta).toContainText('2,048 × 1,536 px · 3 levels · 0.250 µm/px (≈ 40× objective, from the slide file) · OME');
   // Slide info is in Details (the top bar toggle).
   await page.getByRole('button', { name: 'Show details' }).click();
   await expect(page.getByText('L2: 512 × 384 px')).toBeVisible();
-  await expect(page.getByText(/0\.2500 µm\/px \(from the slide file\)/)).toBeVisible();
+  await expect(page.getByText('0.2500 µm/px (≈ 40× objective, from the slide file)')).toBeVisible();
 
   // The example image opened as a plain file (without its sidecar) has no
   // calibration: running is blocked until a resolution is entered.
@@ -461,6 +469,44 @@ test('error states: unsupported files, broken TIFF and rejected manifests', asyn
   }
   // The example model loaded earlier is still the active one.
   await expect(page.getByTestId('pathology-model-current')).toContainText('Tissue mask');
+});
+
+test('a z-stack says which focal plane is shown, and a model runs only if it names the plane (#284)', async ({ page }) => {
+  const errors = await openPathology(page);
+  await loadExampleKit(page);
+  // Two focal planes of real pixels (scripts/build_zstack_fixture.py, from the example slide).
+  await page.getByRole('radio', { name: 'Local' }).click();
+  await pickFileVia(page, 'Open slide', {
+    name: 'zstack_2planes.ome.tif',
+    buffer: readFileSync(join(process.cwd(), 'tests/fixtures/pathology/zstack_2planes.ome.tif')),
+  });
+  const meta = page.getByRole('status', { name: 'Slide metadata' });
+  await expect(meta).toContainText('128 × 96 px · 1 level · 4.002 µm/px');
+  await expect(meta).toContainText('Focal plane 1 of 2 shown');
+  await page.getByRole('button', { name: 'Show details' }).click();
+  await expect(page.getByText('Focal plane 1 of 2 shown. Choosing another is not possible yet.')).toBeVisible();
+  await page.getByRole('button', { name: 'Hide details' }).click();
+
+  // The example model does not say which plane it takes: not run, and the reason is given.
+  await step(page, 'Run');
+  const run = page.getByRole('button', { name: 'Run on whole slide' });
+  await expect(run).toBeDisabled();
+  await expect(page.getByText(/This slide has 2 focal planes\. The model does not say which focal plane it takes/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Run on visible area' })).toBeDisabled();
+
+  // The same model, with a manifest that names the plane shown.
+  const manifest = JSON.parse(readFileSync(join(EXAMPLES, 'tissue_mask.json'), 'utf8'));
+  await addPathologyModel(page, [
+    { name: 'tissue_mask.onnx', buffer: readFileSync(join(EXAMPLES, 'tissue_mask.onnx')) },
+    {
+      name: 'tissue_mask.json',
+      buffer: Buffer.from(JSON.stringify({ ...manifest, name: 'Tissue mask, plane 1', inputFocalPlane: 1 })),
+    },
+  ]);
+  await expect(page.getByTestId('pathology-model-current')).toContainText('Tissue mask, plane 1');
+  await expect(run).toBeEnabled();
+  await expect(page.getByText(/This slide has 2 focal planes/)).toHaveCount(0);
+  expect(errors).toEqual([]);
 });
 
 test('SAM: a preset downloads through the CSP and failures are reported', async ({ page }) => {
@@ -727,6 +773,48 @@ test.describe('real slides', () => {
       expect((await viewerShot(page)).teal).toBeLessThan(0.05);
     });
   }
+
+  // #284: the 3-channel fluorescence MRXS of Zenodo record 10966338 (CC BY 4.0;
+  // the .mrxs file and its folder 3-channel_jpg80/). It is opened by its folder
+  // path: Playwright refuses buffers over 50 MB.
+  test('3-channel_jpg80.mrxs lists its three filters and refuses a model that names none', async ({ page }) => {
+    const folder = join(dir, '3-channel_jpg80');
+    test.skip(!existsSync(folder), '3-channel_jpg80 not in E2E_WSI_DIR');
+    test.setTimeout(240_000);
+    const errors = await openPathology(page);
+    await loadExampleKit(page);
+    await page.getByRole('radio', { name: 'Local' }).click();
+    const chooser = page.waitForEvent('filechooser');
+    await page.getByRole('button', { name: 'Open folder' }).click();
+    await (await chooser).setFiles(folder);
+    const meta = page.getByRole('status', { name: 'Slide metadata' });
+    await expect(meta).toContainText('72,800 × 155,276 px', { timeout: 180_000 });
+    await expect(meta).toContainText('3 channels (DAPI 02, FITC 38, TRITC 43) shown together in one colour image');
+    await step(page, 'Run');
+    await expect(page.getByRole('button', { name: 'Run on whole slide' })).toBeDisabled();
+    await expect(page.getByText(/This slide has 3 channels \(DAPI 02, FITC 38, TRITC 43\)\. The model does not say which channel/)).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  // #283: a DICOM whole-slide image from IDC (CPTAC-COAD, CC BY 4.0: the
+  // instance the example slide is cut from; scripts/build_pathology_example.py).
+  // Its preamble holds a TIFF header; it must be refused as DICOM, not as a TIFF codec.
+  test('a DICOM whole-slide image is refused as DICOM, not with a codec error', async ({ page }) => {
+    const file = join(dir, 'c7b53ed9-3dd3-4e10-886e-9784ded4f017.dcm');
+    test.skip(!existsSync(file), 'the IDC DICOM instance is not in E2E_WSI_DIR');
+    await openPathology(page);
+    const chooser = page.waitForEvent('filechooser');
+    await page.getByRole('button', { name: 'Open slide' }).click();
+    await (await chooser).setFiles(file);
+    const problem = page.getByTestId('pathology-error');
+    await expect(problem.getByRole('alert')).toHaveText(
+      'c7b53ed9-3dd3-4e10-886e-9784ded4f017.dcm is a DICOM whole-slide image.'
+    );
+    await problem.getByRole('button', { name: 'What to try' }).click();
+    await expect(problem).toContainText('TAMIAS does not open DICOM whole-slide images yet, here or in Radiology.');
+    await expect(problem).not.toContainText(/JPEG 2000|compression|could not be decoded/);
+    await expect(page.getByRole('status', { name: 'Slide metadata' })).toHaveCount(0);
+  });
 
   // MRXS slides (the .mrxs file with its data folder) and CZI files found in
   // the folder. A CZI with JPEG XR subblocks must be refused by name.

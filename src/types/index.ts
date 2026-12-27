@@ -270,6 +270,7 @@ export interface RunResult {
 export type {
   DisplayRange,
   MppIgnored,
+  MppPair,
   PathologyActivation,
   PathologyManifest,
   PathologyNormalization,
@@ -278,6 +279,8 @@ export type {
   PickedSlide,
   SlideDisplayWindow,
   SlideFile,
+  SlideChannels,
+  SlideFocalPlanes,
   SlideMetadata,
   TileBitmap,
   TileLoader,

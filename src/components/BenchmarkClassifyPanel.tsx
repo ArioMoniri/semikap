@@ -26,6 +26,7 @@ import { useBenchmarkStore } from '../lib/state/benchmarkStore';
 import { appendRecord } from '../lib/benchmark/store';
 import { classificationRunRecord } from '../lib/eval/compare-records';
 import { Term } from './ui/Term';
+import { CHOSEN_ON_THESE_CASES, countedRateText, operatingPoint, type OperatingPoint } from '../lib/metrics/operating-point';
 
 function fmt(n: number, d = 3): string {
   return Number.isFinite(n) ? n.toFixed(d) : 'n/a';
@@ -34,6 +35,8 @@ function fmt(n: number, d = 3): string {
 /**
  * Operating points over a grid of thresholds, plus the one that maximises
  * Youden's J over the observed scores. "Use" moves the threshold slider there.
+ * Every row is computed on the same cases it would be used on, so a threshold
+ * picked here is labelled as chosen on these cases (optimistic).
  */
 function ThresholdTable({ rows, youden, onUse }: { rows: ThresholdRow[]; youden: ThresholdRow; onUse(t: number): void }) {
   const row = (r: ThresholdRow, label: string, key: string) => (
@@ -82,9 +85,44 @@ function ThresholdTable({ rows, youden, onUse }: { rows: ThresholdRow[]; youden:
       </THead>
       <tbody>
         {rows.map((r) => row(r, r.threshold.toFixed(2), String(r.threshold)))}
-        {row(youden, `${youden.threshold.toFixed(3)} (highest Youden J)`, 'youden')}
+        {row(youden, `${youden.threshold.toFixed(3)} (highest Youden J): ${CHOSEN_ON_THESE_CASES}`, 'youden')}
       </tbody>
     </Table>
+  );
+}
+
+/**
+ * Sensitivity, specificity, PPV and NPV at the threshold, each with its Wilson
+ * 95% CI and x of n, and the prevalence PPV and NPV depend on.
+ */
+function OperatingPointTable({ point, threshold, chosenHere }: { point: OperatingPoint; threshold: number; chosenHere: boolean }) {
+  const rows = ['sensitivity', 'specificity', 'ppv', 'npv'] as const;
+  const names = { sensitivity: 'Sensitivity', specificity: 'Specificity', ppv: 'PPV', npv: 'NPV' } as const;
+  return (
+    <div className="space-y-1">
+      <Table aria-label="At this threshold">
+        <THead>
+          <tr>
+            <Th>At threshold {threshold.toFixed(2)}</Th>
+            <Th numeric>Estimate (95% CI), x of n</Th>
+          </tr>
+        </THead>
+        <tbody>
+          {rows.map((key) => (
+            <Tr key={key}>
+              <Td>
+                <Term id={key}>{names[key]}</Term>
+              </Td>
+              <Td numeric>{countedRateText(point[key])}</Td>
+            </Tr>
+          ))}
+        </tbody>
+      </Table>
+      <p className="text-caption text-muted" data-testid="classify-prevalence">
+        Prevalence in these cases {countedRateText(point.prevalence)}. PPV and NPV hold only at this prevalence.
+        {chosenHere ? ` The threshold was ${CHOSEN_ON_THESE_CASES}: expect lower values on new cases.` : ''}
+      </p>
+    </div>
   );
 }
 
@@ -101,6 +139,8 @@ export function BenchmarkClassifyPanel() {
   const [file, setFile] = useState<File | null>(null);
   const [rows, setRows] = useState<CaseLabel[]>([]);
   const [threshold, setThreshold] = useState(0.5);
+  // Moved by the slider or a "Use" button: picked on the cases it is scored on.
+  const [chosenHere, setChosenHere] = useState(false);
   const [metrics, setMetrics] = useState<ClassificationMetrics | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sourceName, setSourceName] = useState<string>('');
@@ -199,6 +239,7 @@ export function BenchmarkClassifyPanel() {
 
   function onThreshold(t: number) {
     setThreshold(t);
+    setChosenHere(true);
     if (rows.length > 0) recompute(rows, t);
   }
 
@@ -211,6 +252,7 @@ export function BenchmarkClassifyPanel() {
             pr: prCurve(labels, scores),
             cal: calibrationCurve(labels, scores),
             cm: confusionCounts(labels, scores, threshold),
+            point: operatingPoint(confusionCounts(labels, scores, threshold)),
             ...thresholdViews(labels, scores),
           };
         })()
@@ -284,6 +326,11 @@ export function BenchmarkClassifyPanel() {
               className="flex-1"
             />
           </label>
+          {chosenHere && (
+            <p className="text-caption text-warning" data-testid="threshold-chosen-here">
+              Threshold {CHOSEN_ON_THESE_CASES}. Fix it before scoring, or score it on other cases.
+            </p>
+          )}
           {profileId && (
             <div className="flex flex-wrap items-end gap-2">
               <Field label="Model name" className="w-44">
@@ -307,15 +354,12 @@ export function BenchmarkClassifyPanel() {
           <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-body-sm text-muted sm:grid-cols-5">
             <span>AUROC <b className="font-semibold tabular-nums text-fg">{fmt(metrics.auroc)}</b></span>
             <span>AUPRC <b className="font-semibold tabular-nums text-fg">{fmt(metrics.auprc)}</b></span>
-            <span>Sensitivity <span className="tabular-nums text-fg">{fmt(metrics.sensitivity)}</span></span>
-            <span>Specificity <span className="tabular-nums text-fg">{fmt(metrics.specificity)}</span></span>
-            <span>PPV <span className="tabular-nums text-fg">{fmt(metrics.ppv)}</span></span>
-            <span>NPV <span className="tabular-nums text-fg">{fmt(metrics.npv)}</span></span>
             <span>F1 <span className="tabular-nums text-fg">{fmt(metrics.f1)}</span></span>
             <span>Accuracy <span className="tabular-nums text-fg">{fmt(metrics.accuracy)}</span></span>
             <span>Brier score <span className="tabular-nums text-fg">{fmt(metrics.brier)}</span></span>
             <span>ECE <span className="tabular-nums text-fg">{fmt(metrics.ece)}</span></span>
           </div>
+          <OperatingPointTable point={derived.point} threshold={threshold} chosenHere={chosenHere} />
           <div className="grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(260px,1fr))]">
             <figure className="min-w-0 space-y-1">
               <figcaption className="text-body-sm font-medium text-fg">ROC curve (AUC {fmt(derived.roc.auc, 2)})</figcaption>

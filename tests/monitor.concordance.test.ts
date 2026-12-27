@@ -177,3 +177,38 @@ describe('periods', () => {
     expect(series[0]!.agreement.low).toBeLessThan(0.8);
   });
 });
+
+describe('failed AI outputs (#263)', () => {
+  // VEC has a = 5, b = 2, c = 2, d = 11 against the read.
+  const recs = [...VEC, rec(200, 'failed', 'positive'), rec(201, 'failed', 'positive'), rec(202, 'failed', 'negative')];
+
+  it('count as negative calls by default: a miss on a read-positive exam', () => {
+    const s = monitorConcordance(recs);
+    expect(s.failures).toBe('as-miss');
+    expect(s.table).toEqual({ a: 5, b: 2, c: 4, d: 12 });
+    expect(s.ppa).toMatchObject({ x: 5, n: 9 });
+    expect(s.npa).toMatchObject({ x: 12, n: 14 });
+    expect(s.excluded.aiFailed).toBe(3);
+    expect(s.aiNegativeReferencePositive).toContain('e000000000000200');
+  });
+
+  it('are left out in the exclude-failures view, and still counted', () => {
+    const s = monitorConcordance(recs, { failures: 'exclude' });
+    expect(s.failures).toBe('exclude');
+    expect(s.table).toEqual({ a: 5, b: 2, c: 2, d: 11 });
+    expect(s.ppa).toMatchObject({ x: 5, n: 7 });
+    expect(s.excluded.aiFailed).toBe(3);
+  });
+
+  it('count as misses in the period series too', () => {
+    const [p] = concordanceSeries(recs);
+    expect(p!.ppa).toMatchObject({ x: 5, n: 9 });
+    expect(concordanceSeries(recs, { failures: 'exclude' })[0]!.ppa).toMatchObject({ x: 5, n: 7 });
+  });
+
+  it('a failure with no read is counted as a missing read, not as a failure in the table', () => {
+    const s = monitorConcordance([...VEC, rec(300, 'failed', undefined)]);
+    expect(s.excluded).toMatchObject({ aiFailed: 0, referenceMissing: 1 });
+    expect(s.n).toBe(20);
+  });
+});
