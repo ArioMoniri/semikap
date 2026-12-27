@@ -83,7 +83,7 @@ export function StudyContext() {
               // One piece per value: a piece that has no room goes whole to a line that is not shown.
               <span
                 data-study-details=""
-                className="flex max-h-4 max-w-full flex-wrap gap-x-1 overflow-hidden text-body-sm leading-4 text-muted tabular-nums"
+                className="flex max-h-4 max-w-full shrink-0 flex-wrap gap-x-1 overflow-hidden text-body-sm leading-4 text-muted tabular-nums"
               >
                 {parts.map((p, i) => (
                   // The space is read out and copied; in the flex row it takes no room (the gap does).
@@ -214,8 +214,8 @@ function StudySource() {
           className={cn(
             'group relative flex shrink-[10] cursor-default items-baseline overflow-visible whitespace-nowrap rounded-sm text-body-sm text-muted outline-none focus-visible:ring-1 focus-visible:ring-accent',
             // A converted file has no patient ID to keep whole: the note gives way before the file name,
-            // down to a few words that stay on screen to tap or click (#270).
-            converted && 'min-w-24'
+            // down to a few words that stay on screen to tap or click from 1024 px up (#270).
+            converted && 'min-w-0 lg:min-w-24'
           )}
         >
           <span data-patient-id="" className={converted ? 'min-w-0 truncate' : 'shrink-0'}>
