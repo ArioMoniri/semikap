@@ -1,0 +1,187 @@
+/**
+ * The analysis plan form (#258 P2): the fields of `tamias.plan.v1` a
+ * department sets before the lock, and the same form for an amendment.
+ *
+ * Products come from the study import and their names are read-only here;
+ * their versions and thresholds are set here. The threshold is a typed
+ * number: there is no slider and no "best threshold" button, because a
+ * threshold chosen on the study's own cases inflates the results
+ * (medical review §2.4).
+ */
+import { useState } from 'react';
+import type { AnalysisPlan, EndpointMetric, ProductRef } from '../../lib/plan/plan';
+import { Button } from '../ui/Button';
+import { Field, Input, Select } from '../ui/Input';
+
+const METRICS: { value: EndpointMetric; label: string }[] = [
+  { value: 'sensitivity', label: 'Sensitivity (exam level)' },
+  { value: 'specificity', label: 'Specificity (exam level)' },
+  { value: 'false-alarms-per-100', label: 'False alarms per 100 exams' },
+  { value: 'auc', label: 'Area under the ROC curve' },
+];
+
+/** The plan with `productUnderTest` changed, and the endpoints that measured the old one moved with it. */
+function withProductUnderTest(plan: AnalysisPlan, id: string): AnalysisPlan {
+  const old = plan.productUnderTest;
+  const move = <T extends { productId: string }>(e: T): T => (e.productId === old ? { ...e, productId: id } : e);
+  return {
+    ...plan,
+    productUnderTest: id,
+    endpoints: { primary: move(plan.endpoints.primary), secondary: plan.endpoints.secondary.map(move) },
+  };
+}
+
+function ThresholdInput({ plan, product, onChange }: { plan: AnalysisPlan; product: ProductRef; onChange(p: AnalysisPlan): void }) {
+  const rule = plan.thresholds.find((t) => t.productId === product.id);
+  const [text, setText] = useState(rule ? String(rule.threshold) : '');
+  return (
+    <Field label={`Threshold for ${product.name}`} className="w-40">
+      <Input
+        inputMode="decimal"
+        value={text}
+        onChange={(e) => {
+          setText(e.target.value);
+          const v = e.target.value.trim() === '' ? NaN : Number(e.target.value.replace(',', '.'));
+          const others = plan.thresholds.filter((t) => t.productId !== product.id);
+          const next = Number.isFinite(v)
+            ? [...others, { productId: product.id, threshold: v, positiveWhen: rule?.positiveWhen ?? ('score>=threshold' as const) }]
+            : others;
+          onChange({ ...plan, thresholds: next.sort((a, b) => a.productId.localeCompare(b.productId)) });
+        }}
+      />
+    </Field>
+  );
+}
+
+export function PlanEditor({ plan, onChange, idPrefix = 'plan' }: { plan: AnalysisPlan; onChange(p: AnalysisPlan): void; idPrefix?: string }) {
+  const [more, setMore] = useState(false);
+  const set = (patch: Partial<AnalysisPlan>) => onChange({ ...plan, ...patch });
+  return (
+    <div className="space-y-3" data-testid={`${idPrefix}-editor`}>
+      <div className="grid gap-3 md:grid-cols-2">
+        <Field label="Title">
+          <Input value={plan.title} maxLength={120} onChange={(e) => set({ title: e.target.value })} />
+        </Field>
+        <Field label="Intended use" help="What the product is used for, as the vendor states it.">
+          <Input value={plan.intendedUse} maxLength={300} onChange={(e) => set({ intendedUse: e.target.value })} />
+        </Field>
+        <Field label="Population" help="Who is in scope, and who is excluded.">
+          <Input
+            value={plan.population.description}
+            maxLength={300}
+            onChange={(e) => set({ population: { ...plan.population, description: e.target.value } })}
+          />
+        </Field>
+        <Field label="Sites" help="Comma-separated site codes.">
+          <Input
+            value={plan.population.sites.join(', ')}
+            maxLength={300}
+            onChange={(e) =>
+              set({
+                population: {
+                  ...plan.population,
+                  sites: e.target.value
+                    .split(',')
+                    .map((s) => s.trim())
+                    .filter((s, i, all) => s !== '' || i < all.length - 1),
+                },
+              })
+            }
+          />
+        </Field>
+      </div>
+      <div className="space-y-2">
+        {plan.products.map((p) => (
+          <div key={p.id} className="flex flex-wrap items-end gap-3" data-testid="plan-product">
+            <div className="w-48 min-w-0">
+              <span className="block text-body-sm text-muted">Product {p.id}</span>
+              <span className="block truncate text-body text-fg" title={p.name}>
+                {p.name}
+              </span>
+            </div>
+            <Field label={`Version of ${p.name}`} className="w-40">
+              <Input
+                value={p.version}
+                maxLength={40}
+                onChange={(e) => set({ products: plan.products.map((q) => (q.id === p.id ? { ...q, version: e.target.value } : q)) })}
+              />
+            </Field>
+            <ThresholdInput plan={plan} product={p} onChange={onChange} />
+          </div>
+        ))}
+        <p className="text-body-sm text-muted">An exam is positive when its score is at or above the threshold.</p>
+      </div>
+      <div className="grid gap-3 md:grid-cols-3">
+        {plan.products.length > 1 && (
+          <Field label="Product under test">
+            <Select value={plan.productUnderTest} onChange={(e) => onChange(withProductUnderTest(plan, e.target.value))}>
+              {plan.products.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        )}
+        <Field label="Primary endpoint">
+          <Select
+            value={plan.endpoints.primary.metric}
+            onChange={(e) => set({ endpoints: { ...plan.endpoints, primary: { ...plan.endpoints.primary, metric: e.target.value as EndpointMetric } } })}
+          >
+            {METRICS.map((m) => (
+              <option key={m.value} value={m.value}>
+                {m.label}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <Field label="Exams with no output">
+          <Select
+            value={plan.failureHandling.primary}
+            onChange={(e) => set({ failureHandling: { ...plan.failureHandling, primary: e.target.value as AnalysisPlan['failureHandling']['primary'] } })}
+          >
+            <option value="intention-to-diagnose">Count against the product</option>
+            <option value="exclude">Leave out</option>
+          </Select>
+        </Field>
+      </div>
+      {!more ? (
+        <Button variant="ghost" size="xs" onClick={() => setMore(true)}>
+          More plan settings
+        </Button>
+      ) : (
+        <div className="grid gap-3 md:grid-cols-4" data-testid={`${idPrefix}-more`}>
+          <Field label="Alpha (two-sided)">
+            <Input inputMode="decimal" value={String(plan.alpha)} onChange={(e) => set({ alpha: Number(e.target.value) })} />
+          </Field>
+          <Field label="Bootstrap resamples">
+            <Input
+              inputMode="numeric"
+              value={String(plan.bootstrap.resamples)}
+              onChange={(e) => set({ bootstrap: { ...plan.bootstrap, resamples: Number(e.target.value) } })}
+            />
+          </Field>
+          <Field label="Bootstrap seed">
+            <Input
+              inputMode="numeric"
+              value={String(plan.bootstrap.seed)}
+              onChange={(e) => set({ bootstrap: { ...plan.bootstrap, seed: Number(e.target.value) } })}
+            />
+          </Field>
+          <Field label="Resample by">
+            <Select
+              value={plan.bootstrap.cluster}
+              onChange={(e) => set({ bootstrap: { ...plan.bootstrap, cluster: e.target.value as AnalysisPlan['bootstrap']['cluster'] } })}
+            >
+              <option value="patient">Patient</option>
+              <option value="unit">Exam</option>
+            </Select>
+          </Field>
+          <Field label="Notes" className="md:col-span-4" help="Free text. Never patient identifiers.">
+            <Input value={plan.notes} maxLength={500} onChange={(e) => set({ notes: e.target.value })} />
+          </Field>
+        </div>
+      )}
+    </div>
+  );
+}

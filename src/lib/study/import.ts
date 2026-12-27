@@ -53,6 +53,8 @@ export interface StudyFileHash {
   role: StudyFileRole;
   /** The product an output file belongs to; absent for cases and reference. */
   product?: string;
+  /** Byte size of the file. */
+  size: number;
   /** SHA-256 of the file's bytes, lower-case hex. */
   bytesSha256: string;
   /** SHA-256 of the UTF-8 bytes of the content's canonicalV2 form, lower-case hex. */
@@ -388,7 +390,7 @@ function refuseNamedColumns(table: Table, used: ReadonlySet<number>): RefusedCol
 }
 
 async function fileHash(role: StudyFileRole, bytes: Uint8Array, content: unknown, product?: string): Promise<StudyFileHash> {
-  return { role, ...(product !== undefined ? { product } : {}), bytesSha256: await sha256Bytes(bytes), contentSha256: await contentSha256(content) };
+  return { role, ...(product !== undefined ? { product } : {}), size: bytes.length, bytesSha256: await sha256Bytes(bytes), contentSha256: await contentSha256(content) };
 }
 
 /**
