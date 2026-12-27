@@ -121,7 +121,6 @@ describe('50 000 × 50 000 findings on one slide, in a worker', () => {
         expect(result.totals.tp + result.totals.fn).toBe(N);
         expect(result.totals.tp).toBeGreaterThan(N * 0.7);
         expect(result).toEqual(matchCases(j.cases, j.rule, j.context));
-        // eslint-disable-next-line no-console
         console.log(`match ${kind} ${assignment}: ${ms.toFixed(0)} ms matching in the worker, ${total.toFixed(0)} ms with the copies to and from it`);
         expect(ms).toBeLessThan(1000);
         // Copying 100 000 findings into the worker and the result back is not the matcher's time, but bound it too.
