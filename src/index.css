@@ -254,7 +254,10 @@ body {
     background-color: rgb(var(--glass-tint));
   }
 }
-@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (prefers-reduced-motion: reduce), (forced-colors: active) {
+@media (prefers-reduced-transparency: reduce),
+  (prefers-contrast: more),
+  (prefers-reduced-motion: reduce),
+  (forced-colors: active) {
   .glass,
   .glass-float,
   html[data-viewer] .glass-float {
