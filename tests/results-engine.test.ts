@@ -437,7 +437,7 @@ describe('exam-level sensitivity, specificity and false alarms (medical review P
     ).rejects.toThrow(/finite/);
   });
   it('a plan that combines slides into patients is refused, not computed per slide', async () => {
-    const p = { ...plan({}, 'pathology'), aggregation: { slideToPatient: 'max' as const } };
+    const p = { ...plan({}, 'pathology'), aggregation: { to: 'patient' as const, rule: 'max' as const } };
     await expect(
       results(
         UNITS.map((u) => ({ ...u, level: 'slide' as const })),
@@ -646,4 +646,6 @@ describe('order independence and web/desktop parity (strict review T5)', () => {
   });
 });
 
-const PINNED_DIGEST = '466295add391188c5d0f2eb61817b86eaab8a829ef5265f520f1440f0cdaddf3';
+// Re-pinned when D2 (#280) added `slideIds` to the plan schema: the plan and lock hashes inside the
+// results changed, and every other byte of the results stayed identical (checked against the S2 branch).
+const PINNED_DIGEST = '0bab28a89bbb1a41c0dfc0589f1948fbdf195cef7b62ba29713487a56573b1be';
