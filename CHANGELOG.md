@@ -39,6 +39,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   Evaluate page list is narrower from 1024 to 1279 px. Close and Dismiss icons have tooltips. "More
   examples" is hidden while the list shows. The tissue slide example stays on Home after the CT is
   opened. Forget records, Choose model files and List collections are drawn as buttons.
+- Score cases: results now record which reference reader scored them, and the Leaderboard says
+  when a result was scored against a DICOM file before the DICOM-SEG fix (#174), so you know to
+  score it again if it was a DICOM-SEG. A DICOM-SEG reference is now read in a worker, so a large
+  one no longer holds the page while it loads (#188).
 - SAM now smooths an image larger than its input before shrinking it, as SAM 2.1 does (antialiased
   bilinear), so thin structures in large radiographs and slide regions no longer alias in what the
   encoder sees (#249).
