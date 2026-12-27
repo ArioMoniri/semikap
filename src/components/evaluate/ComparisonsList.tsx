@@ -81,7 +81,7 @@ export function ComparisonsList({
   const now = Date.now();
 
   return (
-    <div role="region" aria-labelledby={titleId} className="mx-auto max-w-[1280px] space-y-4 px-6 py-5">
+    <div role="region" aria-labelledby={titleId} className="max-w-page space-y-4 px-6 py-5">
       <PageHeader
         title="Comparisons"
         titleId={titleId}
@@ -112,7 +112,7 @@ export function ComparisonsList({
             Choose what to compare, bring in the cases and pick the models. The example works offline.
           </EmptyState>
           {storedModels >= 2 && (
-            <div className="mx-auto flex max-w-[64ch] flex-wrap items-center justify-center gap-x-3 gap-y-1 text-body text-muted">
+            <div className="flex max-w-[64ch] flex-wrap items-center gap-x-3 gap-y-1 text-body text-muted">
               <span>You have results for {count(storedModels, 'model')} in the Leaderboard.</span>
               <Button variant="ghost" size="xs" onClick={onOpenLeaderboard}>
                 Open Leaderboard

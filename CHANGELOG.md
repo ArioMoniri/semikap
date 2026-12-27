@@ -19,6 +19,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   and 4-frame clip are now crops of the shipped chest CT and colon H&E slide (labels lung, bone,
   colon), listed in `examples/foundation/SOURCES.json`; the encoders are still made up and the app
   says so. The Readers vs AI end-to-end tests cut their reader masks from the real chest CT.
+- Home lists its four tasks in one list instead of four cards with tinted icon tiles, and the
+  privacy note is plain text. Pages start next to their navigation at one width instead of being
+  centred at five different widths; empty states start at the left edge with no box around them.
+- The command palette, SAM panels and the slide export no longer use a sparkle icon; the
+  New comparison preview is one surface, not three tiles; its next-step button always fits its
+  label. Filter chips are square-cornered like the buttons, and the slide SAM progress no longer
+  pulses.
 
 ### Fixed
 

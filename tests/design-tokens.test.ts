@@ -150,6 +150,13 @@ const RULES: Array<[string, RegExp, RegExp?]> = [
   ['gradient', /\bbg-gradient-/],
   ['wide tracking', /\btracking-\[0?\.(?:[1-9]|0[5-9])/],
   ['version number in UI', /['">]\s*v0\.\d+\.\d+/],
+  // Signs of a generated look (PR "designed, not generated"; checklist after heydamir/unslop, CC BY 4.0).
+  ['sparkle icon (use an icon that says what the thing does, or none)', /\bSparkles\b/],
+  ['pulsing placeholder (use Progress, or keep it still)', /\banimate-(?:pulse|ping)\b/],
+  ['uppercase label (sentence case)', /(?<![:-])\buppercase\b/],
+  ['wide-tracked label', /\btracking-wide(?:r)?\b/],
+  ['centred page column (pages start next to their navigation: max-w-page)', /\bmx-auto\b[^"'`]*\bmax-w-\[\d{3,4}px\]/],
+  ['pill-shaped control (radius by size: rounded-sm)', /\brounded-full\b[^"'`]*\bpx-\d|\bpx-\d[^"'`]*\brounded-full\b/],
 ];
 
 describe('components use the design system', () => {

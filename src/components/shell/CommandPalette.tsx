@@ -15,8 +15,8 @@ import {
   CornerDownLeft,
   History,
   Search,
+  ListChecks,
   Settings2,
-  Sparkles,
   type LucideIcon,
 } from 'lucide-react';
 import { useAppStore } from '../../lib/state/store';
@@ -44,7 +44,7 @@ import { useComparisonStore } from '../../lib/state/comparisonStore';
 import { summarize } from '../../lib/benchmark/comparisons';
 
 const ICONS: Record<CommandGroup, LucideIcon> = {
-  tasks: Sparkles,
+  tasks: ListChecks,
   recent: History,
   goto: ArrowRight,
   settings: Settings2,
