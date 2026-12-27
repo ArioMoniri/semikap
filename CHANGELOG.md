@@ -6,6 +6,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Fixed
+
+- Statistics: patient-level bootstrap intervals are now reproducible. The same data in a different
+  row order, with the same seed, gives the same interval. Below 10 patients the interval carries a
+  warning (#259).
+- Detection: lesion sensitivity with no reference boxes reads "not estimable" instead of 0 (#259).
+- Statistics: McNemar's test is exact for any number of discordant pairs (10 against 25 now gives
+  p = 0.0167, not 0.0180; equal counts give p = 1) (#259).
+- Statistics: the DeLong AUROC comparison needs at least 2 positive and 2 negative cases and keeps its
+  interval within -1 to 1. DeLong and Wilcoxon refuse a missing score instead of freezing the page
+  (#259).
+- Model comparison refuses a scores file with a repeated case ID instead of pairing the wrong scores
+  (#259).
+- Metrics: a case with no score is counted as "no output", not as a negative call (#259).
+- Detection: boxes with equal scores are matched in a fixed order, not file order, and a predictions
+  file where only some boxes have a score is refused (#259).
+- Monitoring: the audit log text now says changes to it can be detected, instead of "cannot be
+  edited" (#259).
+
 ## [0.21.1] — The brush paints into your own segmentation; no pause when a study opens
 
 A small release with two fixes from the 0.21.0 Known limits. With only a tool's preview on the

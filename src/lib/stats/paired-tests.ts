@@ -32,8 +32,13 @@ export interface McNemarResult {
   chi2: number; // with continuity correction
   pValueChi2: number;
   pValueExact: number;
-  /** Recommended p (exact when b+c < 25, else chi²). */
+  /**
+   * The p used for `significant`: the exact binomial p, unless `method: 'auto'`
+   * was asked for and there are 25 or more discordant pairs (then chi²).
+   */
   pValue: number;
+  /** Which p `pValue` is. */
+  method: 'exact' | 'chi-squared';
   significant: boolean;
   alpha: number;
 }
@@ -51,8 +56,18 @@ function binomTwoSidedHalf(k: number, n: number): number {
   return Math.min(1, 2 * tail);
 }
 
-/** McNemar's test on two binary correctness vectors (1 = correct). */
-export function mcNemarTest(correctA: readonly number[], correctB: readonly number[], alpha = 0.05): McNemarResult {
+/**
+ * McNemar's test on two binary correctness vectors (1 = correct). Exact by
+ * default, for any number of discordant pairs (the exact binomial is valid at
+ * every size and cheap here). `method: 'auto'` keeps the older rule: exact
+ * below 25 discordant pairs, continuity-corrected chi² from 25.
+ */
+export function mcNemarTest(
+  correctA: readonly number[],
+  correctB: readonly number[],
+  alpha = 0.05,
+  opts: { method?: 'exact' | 'auto' } = {},
+): McNemarResult {
   if (correctA.length !== correctB.length) throw new Error('mcNemarTest: vectors must be equal length.');
   if (correctA.length === 0) throw new Error('mcNemarTest: empty input.');
   let b = 0;
@@ -67,8 +82,44 @@ export function mcNemarTest(correctA: readonly number[], correctB: readonly numb
   const chi2 = nDisc === 0 ? 0 : (Math.abs(b - c) - 1) ** 2 / nDisc;
   const pValueChi2 = nDisc === 0 ? 1 : normalTwoTailedP(Math.sqrt(chi2));
   const pValueExact = binomTwoSidedHalf(Math.min(b, c), nDisc);
-  const pValue = nDisc < 25 ? pValueExact : pValueChi2;
-  return { b, c, chi2, pValueChi2, pValueExact, pValue, significant: pValue < alpha, alpha };
+  const method = opts.method === 'auto' && nDisc >= 25 ? 'chi-squared' : 'exact';
+  const pValue = method === 'exact' ? pValueExact : pValueChi2;
+  return { b, c, chi2, pValueChi2, pValueExact, pValue, method, significant: pValue < alpha, alpha };
+}
+
+/**
+ * Exact McNemar on paired sensitivity and paired specificity, run separately:
+ * on reference-positive cases "correct" is a positive call, on reference-negative
+ * cases it is no call. `b` counts cases only A got right, `c` only B. A class
+ * with no cases gives null.
+ *
+ * @param labels reference label per case (1 positive, 0 negative).
+ * @param callA model A's call per case (1 positive, 0 negative); same for callB.
+ */
+export function mcNemarSensSpec(
+  labels: readonly number[],
+  callA: readonly number[],
+  callB: readonly number[],
+  alpha = 0.05,
+): { sensitivity: McNemarResult | null; specificity: McNemarResult | null } {
+  if (labels.length !== callA.length || labels.length !== callB.length) {
+    throw new Error('mcNemarSensSpec: labels and both call vectors must be the same length.');
+  }
+  const pos: [number[], number[]] = [[], []];
+  const neg: [number[], number[]] = [[], []];
+  for (let i = 0; i < labels.length; i++) {
+    const a = callA[i] ? 1 : 0;
+    const b = callB[i] ? 1 : 0;
+    if (labels[i] === 1) {
+      pos[0].push(a);
+      pos[1].push(b);
+    } else if (labels[i] === 0) {
+      neg[0].push(1 - a);
+      neg[1].push(1 - b);
+    } else throw new Error('mcNemarSensSpec: labels must be 0 or 1.');
+  }
+  const run = ([a, b]: [number[], number[]]) => (a.length === 0 ? null : mcNemarTest(a, b, alpha, { method: 'exact' }));
+  return { sensitivity: run(pos), specificity: run(neg) };
 }
 
 // --- Wilcoxon signed-rank (normal approximation, tie + continuity corr.) --
@@ -99,6 +150,10 @@ function midranks(x: readonly number[]): number[] {
 
 /** Wilcoxon signed-rank test on paired differences (zeros dropped). */
 export function wilcoxonSignedRank(d: readonly number[], alpha = 0.05): WilcoxonResult {
+  for (let i = 0; i < d.length; i++) {
+    // NaN never equals itself, so the tie loop in midranks would never end.
+    if (!Number.isFinite(d[i])) throw new Error(`wilcoxonSignedRank: difference ${d[i]} at case ${i} is not a finite number.`);
+  }
   const nz = d.filter((v) => v !== 0);
   const n = nz.length;
   if (n < 1) throw new Error('wilcoxonSignedRank: need at least one non-zero difference.');
@@ -234,13 +289,27 @@ export interface ClusterBootstrapResult extends BootstrapResult {
   n: number;
   /** Number of patients (clusters). */
   clusters: number;
+  /** True below {@link MIN_RELIABLE_CLUSTERS} patients: the interval is unreliable. */
+  fewClusters: boolean;
+}
+
+/** Below this many patients a patient-cluster bootstrap interval is flagged as unreliable. */
+export const MIN_RELIABLE_CLUSTERS = 10;
+
+/** The warning to show next to a patient-cluster bootstrap, or null when there are enough patients. */
+export function fewClustersNote(clusters: number): string | null {
+  return clusters < MIN_RELIABLE_CLUSTERS
+    ? `Only ${clusters} patients: a patient-level bootstrap needs at least ${MIN_RELIABLE_CLUSTERS} to be reliable, so read this interval with care.`
+    : null;
 }
 
 /**
  * Percentile bootstrap CI for the mean paired difference when several cases come
  * from the same patient. Patients are resampled with replacement (all of a drawn
  * patient's cases enter together), so within-patient correlation widens the CI as
- * it should. With one case per patient this is exactly {@link bootstrapDiffCI}.
+ * it should. Patients are taken in sorted id order, so row order never changes the
+ * result. With one case per patient this has the same distribution as
+ * {@link bootstrapDiffCI}, and the very same numbers when the ids sort in row order.
  *
  * @param d per-case differences (A − B). @param cluster patient id per case.
  */
@@ -251,23 +320,20 @@ export function pairedClusterBootstrap(
   opts: { samples?: number; seed?: number } = {}
 ): ClusterBootstrapResult {
   if (d.length !== cluster.length) throw new Error('pairedClusterBootstrap: d and cluster must have the same length.');
-  const ids: string[] = [];
-  const sum = new Map<string, number>();
-  const cnt = new Map<string, number>();
+  const byPatient = new Map<string, number[]>();
   d.forEach((v, i) => {
     const c = cluster[i]!;
-    if (!sum.has(c)) {
-      ids.push(c);
-      sum.set(c, 0);
-      cnt.set(c, 0);
-    }
-    sum.set(c, sum.get(c)! + v);
-    cnt.set(c, cnt.get(c)! + 1);
+    const vals = byPatient.get(c);
+    if (vals) vals.push(v);
+    else byPatient.set(c, [v]);
   });
+  // Patients in a fixed order and each patient's cases summed in a fixed order,
+  // not row order, so the same data in shuffled rows gives the same interval.
+  const ids = [...byPatient.keys()].sort((x, y) => (x < y ? -1 : x > y ? 1 : 0));
   const k = ids.length;
   if (k < 2) throw new Error('pairedClusterBootstrap: need at least 2 patients.');
-  const s = ids.map((c) => sum.get(c)!);
-  const m = ids.map((c) => cnt.get(c)!);
+  const s = ids.map((c) => [...byPatient.get(c)!].sort((x, y) => x - y).reduce((a, v) => a + v, 0));
+  const m = ids.map((c) => byPatient.get(c)!.length);
   const samples = opts.samples ?? 2000;
   const rng = mulberry32(opts.seed ?? 12345);
   const means = new Array<number>(samples);
@@ -299,5 +365,6 @@ export function pairedClusterBootstrap(
     alpha,
     n: d.length,
     clusters: k,
+    fewClusters: k < MIN_RELIABLE_CLUSTERS,
   };
 }
