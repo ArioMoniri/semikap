@@ -127,7 +127,7 @@ describe('neutral slide names', () => {
   it('keeps no name or path in the recent-files list', () => {
     const f = slideRecentFile(slide, meta, { example: false, now: new Date('2026-01-02T03:04:05Z') });
     expect(JSON.stringify(f)).not.toMatch(IDENTIFYING);
-    expect(f).toMatchObject({ kind: 'image', workspace: 'pathology', name: 'SVS slide, 2,560 × 1,024 px', bytes: 10 });
+    expect(f).toMatchObject({ kind: 'image', workspace: 'pathology', name: 'SVS slide (2,560 × 1,024 px)', bytes: 10 });
     expect(f.path).toBe(f.name);
     // Settings and Home still tell it apart from radiology by its id.
     expect(f.id).toMatch(/^\d+-slide-/);

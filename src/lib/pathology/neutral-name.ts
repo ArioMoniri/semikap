@@ -9,7 +9,7 @@
 
 import type { AuditEntry } from '../fs/audit';
 import { scrub } from '../diagnostics/scrub';
-import type { RecentFile } from '../state/recent-files';
+import { neutralSlideLabel, type RecentFile } from '../state/recent-files';
 import type { PathologyROI, PickedSlide, SlideMetadata } from '../../types';
 import type { MppSource } from './mpp-source';
 
@@ -45,7 +45,7 @@ export function slideRecentFile(
   const now = opts.now ?? new Date();
   const name = opts.example
     ? slide.name
-    : `${FORMAT_LABEL[slide.format] ?? 'Image'} slide, ${meta.width.toLocaleString('en')} × ${meta.height.toLocaleString('en')} px`;
+    : neutralSlideLabel(FORMAT_LABEL[slide.format] ?? 'Image', meta.width, meta.height);
   return {
     // `-slide-` marks a pathology entry for lists saved before `workspace` existed (recent-files.ts).
     id: `${now.getTime()}-slide-${opts.example ? slide.name.slice(-12) : slide.format}`,
