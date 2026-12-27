@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- A slice map under the viewer: on which slices each label is drawn, its gaps and the slice on screen.
+  Click a slice, or press Enter on it, to go there; "Show as table" lists first, last, count, gaps and
+  origin per label. Closed until you open it, remembered per profile (#129).
+
 ### Changed
 
 - Examples and tests use real images (#143). Library's example dataset is now "Example: chest CT", the
