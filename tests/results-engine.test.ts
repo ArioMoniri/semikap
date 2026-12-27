@@ -648,4 +648,6 @@ describe('order independence and web/desktop parity (strict review T5)', () => {
 
 // Re-pinned when D2 (#280) added `slideIds` to the plan schema: the plan and lock hashes inside the
 // results changed, and every other byte of the results stayed identical (checked against the S2 branch).
-const PINNED_DIGEST = '0bab28a89bbb1a41c0dfc0589f1948fbdf195cef7b62ba29713487a56573b1be';
+// Re-pinned again when #286 added `slideDisplay`: again only `planSha256` and `lockSha256` changed
+// (the results JSON diffed against the branch without the field).
+const PINNED_DIGEST = 'bce096b9febd2dcb9af9453ba9450133b1f73cf235d9eb511e791736a0887cf7';
