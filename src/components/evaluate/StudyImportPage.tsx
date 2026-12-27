@@ -171,7 +171,7 @@ function OptionalBoxes({
       <FilePicker
         label="Boxes (optional: TAMIAS .csv or .json, COCO .json or GeoJSON)"
         inputLabel={inputLabel}
-        help='Image pixels. A TAMIAS file declares its frame: first line "# frame units=px order=xywh". COCO and GeoJSON are pixels already.'
+        help='Pixels. A TAMIAS file starts with its frame: "# frame units=px order=xywh". COCO and GeoJSON need none.'
         accept={BOXES}
         onFiles={(f) => void pick(f).then(onPicked)}
       />
