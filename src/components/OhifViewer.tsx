@@ -12,6 +12,7 @@ import { SHIPPED_EXAMPLE } from '../lib/fs/shipped-example';
 import { ViewerStart, testStartBounds } from '../lib/ohif/viewer-start';
 import { recordCrash } from '../lib/diagnostics/crash-log';
 import { watchViewerPanels } from '../lib/ohif/viewer-panels';
+import { SliceMap } from './review/SliceMap';
 
 /** How long the viewer may take to start offline before the shell checks why. */
 const OFFLINE_START_CHECK_MS = 6_000;
@@ -332,6 +333,7 @@ export function OhifViewer({ onFilesDropped, onOpenExample, onMoreExamples, exam
           // In a narrow window the side panel's drawer closes to show this (RadiologyWorkspace).
           <div className="dark absolute inset-0 grid place-items-center overflow-auto bg-viewer p-4">
             <EmptyState
+              centered
               title="The viewer did not start"
               actions={
                 <Button
@@ -356,6 +358,7 @@ export function OhifViewer({ onFilesDropped, onOpenExample, onMoreExamples, exam
             {unavailable ? (
               // The one place that says so: the side panel only disables its Open buttons (and points here).
               <EmptyState
+                centered
                 title="Viewer not available offline"
                 actions={
                   <Button variant="primary" onClick={retry}>
@@ -367,6 +370,7 @@ export function OhifViewer({ onFilesDropped, onOpenExample, onMoreExamples, exam
               </EmptyState>
             ) : ready ? (
               <EmptyState
+                centered
                 title="No series open"
                 actions={
                   <>
@@ -416,6 +420,8 @@ export function OhifViewer({ onFilesDropped, onOpenExample, onMoreExamples, exam
           </div>
         )}
       </div>
+      {/* Under the image: on which slices each label is drawn (#129). */}
+      <SliceMap />
     </section>
   );
 }

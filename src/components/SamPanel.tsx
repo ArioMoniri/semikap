@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import * as Comlink from 'comlink';
-import { Sparkles, Download, Trash2, X as XIcon, Wand2, Check, Undo2, Redo2 } from 'lucide-react';
+import { CircleCheck, Download, Layers, Trash2, X as XIcon, Wand2, Check, Undo2, Redo2 } from 'lucide-react';
 import { useAppStore } from '../lib/state/store';
 import { selectVolumeLoaded, useAppStoreLater } from '../lib/state/use-app-store-later';
 import { useHfTokenStore } from '../lib/state/hf-token';
@@ -798,7 +798,7 @@ export function ReadyView(props: {
     <div className="space-y-2.5">
       <div className="flex items-center justify-between gap-2 rounded border border-line px-2 py-1">
         <div className="flex min-w-0 items-center gap-1.5 text-success">
-          <Sparkles className="h-3 w-3 shrink-0" />
+          <CircleCheck aria-hidden className="h-3 w-3 shrink-0" />
           <span className="truncate text-caption" title={props.modelName ?? undefined}>
             {props.modelName ?? 'Model loaded'}
           </span>
@@ -1011,7 +1011,7 @@ export function PropagateControls({ onPropagate, disabledReason }: { onPropagate
           className="min-w-0 gap-1.5"
           title="Encode 5 slices on each side (about 10 in total)"
         >
-          <Sparkles className="h-3.5 w-3.5 shrink-0" /> ±5 slices
+          <Layers aria-hidden className="h-3.5 w-3.5 shrink-0" /> ±5 slices
         </Button>
         <Button
           size="sm"
@@ -1021,7 +1021,7 @@ export function PropagateControls({ onPropagate, disabledReason }: { onPropagate
           className="min-w-0 gap-1.5"
           title="Encode 15 slices on each side (about 30 in total)"
         >
-          <Sparkles className="h-3.5 w-3.5 shrink-0" /> ±15 slices
+          <Layers aria-hidden className="h-3.5 w-3.5 shrink-0" /> ±15 slices
         </Button>
         <Button
           size="sm"
@@ -1031,7 +1031,7 @@ export function PropagateControls({ onPropagate, disabledReason }: { onPropagate
           className="col-span-2 min-w-0 gap-1.5"
           title="Encode every slice of this plane (at most 200 on each side). Stops by itself when the mask becomes empty."
         >
-          <Sparkles className="h-3.5 w-3.5 shrink-0" /> Whole volume
+          <Layers aria-hidden className="h-3.5 w-3.5 shrink-0" /> Whole volume
         </Button>
       </div>
       {disabledReason && <div className="text-caption text-subtle">{disabledReason}</div>}

@@ -171,7 +171,7 @@ function DecisionForm({
         className={`${FIELD} block w-full py-1`}
       />
       <div id={hintId} className="text-subtle">
-        {NO_IDENTIFIERS_HINT} The reason goes into the audit log, which cannot be edited. {IDENTIFIER_CHECK_NOTE}
+        {NO_IDENTIFIERS_HINT} The reason goes into the audit log. Changes to it can be detected. {IDENTIFIER_CHECK_NOTE}
       </div>
       {flagged && (
         <div role="alert" className="space-y-1 text-warning">

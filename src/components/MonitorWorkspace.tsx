@@ -48,7 +48,7 @@ export function MonitorWorkspace({
         <SideNav title="Monitor" items={NAV} value={tab} onChange={onOpenPanel} />
       </LeftPanel>
       <div className={cn('min-h-0 min-w-0 flex-1 overflow-y-auto bg-canvas', NARROW_CONTENT)}>
-        <div role="region" aria-labelledby={titleId} className="mx-auto max-w-[1280px] px-6 py-5">
+        <div role="region" aria-labelledby={titleId} className="max-w-page px-6 py-5">
           <PageHeader title={title} description={DESCRIPTIONS[tab]} titleId={titleId} />
           <MonitoringPanel key={`monitoring-${profileId ?? ''}`} records={records} profileId={profileId} tab={tab} onTab={onOpenPanel} />
         </div>

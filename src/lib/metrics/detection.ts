@@ -11,6 +11,11 @@
  * clears `iouThreshold`, becoming a true positive; unclaimed predictions are
  * false positives and unclaimed references are false negatives — the standard
  * lesion-level protocol used for FROC and VOC-style mean AP.
+ *
+ * Order is fixed, never the file order: score high to low; among equal scores,
+ * the box with the larger best IoU against that image's references goes first;
+ * then by position (x, y, z, w, h, d). Either every prediction has a score or
+ * none does (then all count as fully confident); a mix is refused.
  */
 
 import type { Box } from '../datasets/boxes';
@@ -23,7 +28,7 @@ export interface DetectionResult {
   fp: number;
   /** Unmatched references (false negatives / missed lesions). */
   fn: number;
-  /** TP / (TP + FN); 0 when there are no reference boxes. */
+  /** TP / (TP + FN); NaN (not estimable) when there are no reference boxes. */
   lesionSensitivity: number;
   /** FP divided by the number of images. */
   fpPerImage: number;
@@ -117,9 +122,20 @@ function matchCase(
   refs: Box[],
   iouThreshold: number
 ): { outcomes: MatchOutcome[]; detectedAt: (number | undefined)[] } {
+  const bestIou = (b: Box) => refs.reduce((m, r) => Math.max(m, iouBox(b, r)), 0);
   const order = preds
-    .map((b, i) => ({ b, i }))
-    .sort((p, q) => scoreOf(q.b) - scoreOf(p.b));
+    .map((b) => ({ b, best: bestIou(b) }))
+    .sort(
+      (p, q) =>
+        scoreOf(q.b) - scoreOf(p.b) ||
+        q.best - p.best ||
+        p.b.x - q.b.x ||
+        p.b.y - q.b.y ||
+        (p.b.z ?? 0) - (q.b.z ?? 0) ||
+        p.b.w - q.b.w ||
+        p.b.h - q.b.h ||
+        (p.b.d ?? 0) - (q.b.d ?? 0),
+    );
   const refUsed = new Array<boolean>(refs.length).fill(false);
   const detectedAt = new Array<number | undefined>(refs.length).fill(undefined);
   const outcomes: MatchOutcome[] = [];
@@ -198,6 +214,12 @@ export function detectionMetrics(
     }
     return m;
   };
+  const unscored = preds.filter((b) => b.score === undefined).length;
+  if (unscored > 0 && unscored < preds.length) {
+    throw new Error(
+      `${unscored} of ${preds.length} predicted boxes have no score. Give every box a score, or none, so they can be ranked.`,
+    );
+  }
   const predsByCase = groupByCase(preds);
   const refsByCase = groupByCase(refs);
 
@@ -230,7 +252,7 @@ export function detectionMetrics(
   const fn = missed.length;
   const totalRefs = tp + fn;
   const numImages = listed.size;
-  const lesionSensitivity = totalRefs === 0 ? 0 : tp / totalRefs;
+  const lesionSensitivity = totalRefs === 0 ? NaN : tp / totalRefs;
   const fpPerImage = numImages === 0 ? 0 : fp / numImages;
   const localizationErrorMean = tp === 0 ? 0 : locSum / tp;
   const meanAp = averagePrecision(outcomes, totalRefs);
