@@ -29,9 +29,15 @@ import {
 function discordant(b: number, c: number, concordant = 0): [number[], number[]] {
   const A: number[] = [];
   const B: number[] = [];
-  for (let i = 0; i < b; i++) A.push(1), B.push(0);
-  for (let i = 0; i < c; i++) A.push(0), B.push(1);
-  for (let i = 0; i < concordant; i++) A.push(1), B.push(1);
+  const add = (a: number, bb: number, k: number) => {
+    for (let i = 0; i < k; i++) {
+      A.push(a);
+      B.push(bb);
+    }
+  };
+  add(1, 0, b);
+  add(0, 1, c);
+  add(1, 1, concordant);
   return [A, B];
 }
 
@@ -79,7 +85,11 @@ describe('3 and 7. exact McNemar stays exact', () => {
     const callA: number[] = [];
     const callB: number[] = [];
     const add = (y: number, a: number, b: number, k: number) => {
-      for (let i = 0; i < k; i++) labels.push(y), callA.push(a), callB.push(b);
+      for (let i = 0; i < k; i++) {
+        labels.push(y);
+        callA.push(a);
+        callB.push(b);
+      }
     };
     add(1, 1, 0, 8);
     add(1, 0, 1, 3);

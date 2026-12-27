@@ -42,7 +42,7 @@ export interface DeLongResult {
  * case in a class its variance term is 0 and the test looks far more certain
  * than it is (one positive gave p = 0.046). Callers can ask for more.
  */
-export const DELONG_MIN_PER_CLASS = 2;
+const DELONG_MIN_PER_CLASS = 2;
 
 /** Average (mid) ranks, 1-based, tie-corrected. */
 function midranks(x: readonly number[]): number[] {
@@ -84,7 +84,7 @@ export function deLongTest(
   scores1: readonly number[],
   scores2: readonly number[],
   alpha = 0.05,
-  /** `minPerClass`: fewest positive and fewest negative cases accepted (default {@link DELONG_MIN_PER_CLASS}). */
+  /** `minPerClass`: fewest positive and fewest negative cases accepted (default 2). */
   opts: { minPerClass?: number } = {}
 ): DeLongResult {
   const n = labels.length;
