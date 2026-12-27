@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self'; style-src 'self'; script-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>TAMIAS: test medical imaging AI on your own computer</title>
+<meta name="description" content="Open a CT, MR or pathology slide, run an ONNX model on it, check and correct the result, then compare models with paired statistics. Your images never leave the device.">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script src="vendor/lottie_light.min.js" defer></script>
+<script src="main.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <div class="wrap top-row">
+    <a class="logo" href="./" aria-label="TAMIAS home">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="assets/logo/tamias-lockup-horizontal-dark.svg">
+        <img src="assets/logo/tamias-lockup-horizontal.svg" alt="TAMIAS" height="30">
+      </picture>
+    </a>
+    <nav class="top-nav" aria-label="Site">
+      <a href="#download">Download</a>
+      <a href="#docs">Documentation</a>
+      <a href="https://github.com/ArioMoniri/semikap">Source</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+<section class="hero wrap" id="download">
+  <div class="hero-text">
+    <h1>Test medical imaging AI on your own images, on your own computer.</h1>
+    <p class="lede">Open a CT, MR or pathology slide, run an ONNX model on it, check and correct the
+      result in a standard viewer, then compare models with paired statistics. Your images never
+      leave the device.</p>
+
+    <div class="dl-row">
+      <a class="dl" href="https://github.com/ArioMoniri/semikap/releases/latest/download/Tamias_aarch64.dmg">
+        <span class="dl-icon" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M10 3.5V13 M5.8 9 10 13.2 14.2 9 M4 16.5H16"/></svg></span>
+        <span class="dl-text"><small>Download for Mac</small><strong>Apple silicon</strong></span>
+      </a>
+      <a class="dl" href="https://github.com/ArioMoniri/semikap/releases/latest/download/Tamias_x64.dmg">
+        <span class="dl-icon" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M10 3.5V13 M5.8 9 10 13.2 14.2 9 M4 16.5H16"/></svg></span>
+        <span class="dl-text"><small>Download for Mac</small><strong>Intel</strong></span>
+      </a>
+      <a class="dl" href="https://github.com/ArioMoniri/semikap/releases/latest/download/Tamias_x64-setup.exe">
+        <span class="dl-icon" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M10 3.5V13 M5.8 9 10 13.2 14.2 9 M4 16.5H16"/></svg></span>
+        <span class="dl-text"><small>Download for</small><strong>Windows</strong></span>
+      </a>
+      <a class="dl" href="https://github.com/ArioMoniri/semikap/releases/latest/download/Tamias_amd64.AppImage">
+        <span class="dl-icon" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M10 3.5V13 M5.8 9 10 13.2 14.2 9 M4 16.5H16"/></svg></span>
+        <span class="dl-text"><small>Download for Linux</small><strong>AppImage</strong></span>
+      </a>
+    </div>
+    <p class="fine">CT · MR · pathology slides · ONNX models — free · private, images stay on your
+      computer · macOS 10.13 or later, Apple silicon and Intel · Windows x64 · Linux x86-64</p>
+    <p class="fine">Other formats:
+      <a href="https://github.com/ArioMoniri/semikap/releases/latest/download/Tamias_x64_en-US.msi">Windows .msi</a> ·
+      <a href="https://github.com/ArioMoniri/semikap/releases/latest/download/Tamias_amd64.deb">Linux .deb</a> ·
+      <a href="https://github.com/ArioMoniri/semikap/releases/latest/download/Tamias_x86_64.rpm">Linux .rpm</a> ·
+      <a href="https://github.com/ArioMoniri/semikap/releases">all releases</a>.
+      Each button downloads the latest release. The app updates itself from signed releases,
+      except when installed from .msi, .deb or .rpm.</p>
+  </div>
+
+  <figure class="hero-figure">
+    <div class="viewer">
+      <img src="img/hero-ct.png" width="512" height="392" alt="An axial slice of a real chest CT in a lung window, with the right lung outlined in blue and the left lung in orange">
+      <div class="viewer-anim" id="hero-anim" aria-hidden="true"></div>
+      <span class="viewer-tag">Axial · slice 21 of 41 · lung window</span>
+    </div>
+    <figcaption>
+      <span class="legend"><i class="sw sw-1"></i>Right lung <i class="sw sw-2"></i>Left lung</span>
+      Outlined for this page from the image (air below −400 HU), not by a model. Chest CT:
+      Lung-PET-CT-Dx (Li et al. 2020, TCIA) via NCI Imaging Data Commons, CC BY 4.0, modified.
+    </figcaption>
+  </figure>
+</section>
+
+<section class="wrap band" aria-labelledby="what">
+  <h2 id="what">What you can do</h2>
+  <dl class="areas">
+    <div><dt>Review</dt><dd>View CT and MR in the OHIF viewer and slides in OpenSeadragon. Run your
+      models, segment with Segment Anything (SAM 2.1, MedSAM), correct by hand, and export NIfTI or
+      DICOM-SEG with label volumes.</dd></div>
+    <div><dt>Evaluate</dt><dd>Compare models on the same cases: Dice, HD95, AUC, FROC and more;
+      paired t-tests, equivalence and non-inferiority, bootstrap; readers vs AI; frozen, reproducible
+      reports.</dd></div>
+    <div><dt>Monitor</dt><dd>Follow a deployed model over time against the radiologist's read:
+      agreement, input drift, stop rules with an audit log, and subgroups.</dd></div>
+    <div><dt>Library</dt><dd>Keep your models, datasets and label lists, and run your models over a
+      dataset in one batch. Embedding and small vision-language models run here too.</dd></div>
+  </dl>
+</section>
+
+<section class="wrap band" aria-labelledby="look">
+  <h2 id="look">In the app</h2>
+  <div class="shots">
+    <figure>
+      <img src="assets/screenshots/readme-radiology.png" loading="lazy" alt="A real chest CT in the viewer with a model's segmentation, the DICOM-SEG type choice and the label volumes table">
+      <figcaption>Review: a chest CT with a model's segmentation and its label volumes.</figcaption>
+    </figure>
+    <figure>
+      <img src="assets/screenshots/readme-pathology.png" loading="lazy" alt="The real colon slide with the tissue mask drawn in green">
+      <figcaption>Pathology: the colon slide with its tissue mask.</figcaption>
+    </figure>
+    <figure>
+      <img src="assets/screenshots/readme-open-in-review.png" loading="lazy" alt="A case of the example comparison opened in Review: the chest CT with both models' masks in blue and orange">
+      <figcaption>Open in Review: one case of a comparison, with both models' masks.</figcaption>
+    </figure>
+    <figure>
+      <img src="assets/screenshots/readme-comparison.png" loading="lazy" alt="A saved comparison of the made-up example scores (labelled as such in the app): the verdict sentence, the headline measures and where the two models disagree most">
+      <figcaption>Evaluate: a saved comparison of the example scores, which are made up and labelled so.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="wrap band two" aria-labelledby="know">
+  <div>
+    <h2 id="know">Good to know</h2>
+    <ul class="plain">
+      <li><b>Research only.</b> TAMIAS is not a medical device. Don't use its output for clinical
+        decisions.</li>
+      <li><b>Private.</b> Images, masks and results are stored on your device, and models run on your
+        own CPU or GPU. The app only goes online when you ask it to.</li>
+      <li><b>Offline.</b> The desktop app works offline from the start.</li>
+      <li><b>Your own models.</b> TAMIAS ships no clinical models. A model is an <code>.onnx</code>
+        file plus a short JSON file that describes it.</li>
+    </ul>
+  </div>
+  <div>
+    <h2 id="docs">Documentation</h2>
+    <ul class="docs">
+      <li><a href="https://github.com/ArioMoniri/semikap/blob/main/docs/FEATURES.md">Features</a></li>
+      <li><a href="https://github.com/ArioMoniri/semikap/blob/main/docs/EVALUATION.md">Evaluation</a></li>
+      <li><a href="https://github.com/ArioMoniri/semikap/blob/main/docs/benchmark/STATS.md">Statistics</a></li>
+      <li><a href="https://github.com/ArioMoniri/semikap/blob/main/docs/MONITORING.md">Monitoring</a></li>
+      <li><a href="https://github.com/ArioMoniri/semikap/blob/main/docs/PATHOLOGY.md">Pathology</a></li>
+      <li><a href="https://github.com/ArioMoniri/semikap/blob/main/docs/SAM.md">Segment Anything</a></li>
+      <li><a href="https://github.com/ArioMoniri/semikap/blob/main/docs/MODEL_LOADING.md">Model loading</a></li>
+      <li><a href="https://github.com/ArioMoniri/semikap/blob/main/docs/DEPLOY.md">Host it for a team</a></li>
+      <li><a href="https://github.com/ArioMoniri/semikap/blob/main/docs/UPDATER.md">Updates</a></li>
+      <li><a href="https://github.com/ArioMoniri/semikap/blob/main/CHANGELOG.md">Changelog</a></li>
+    </ul>
+  </div>
+</section>
+</main>
+
+<footer class="wrap foot">
+  <p>TAMIAS is <a href="https://github.com/ArioMoniri/semikap/blob/main/LICENSE">Apache-2.0</a>.
+    © 2026 Ariorad Moniri and TAMIAS contributors. Questions and bug reports:
+    <a href="https://github.com/ArioMoniri/semikap/issues">GitHub issues</a>.</p>
+  <p>Images: chest CT from Lung-PET-CT-Dx (Li, Wang, Li, Lu, HuangFu and Wang, 2020, The Cancer
+    Imaging Archive, <a href="https://doi.org/10.7937/TCIA.2020.NNC2-0461">doi:10.7937/TCIA.2020.NNC2-0461</a>),
+    obtained from the NCI Imaging Data Commons, CC BY 4.0, changed as described in
+    <a href="https://github.com/ArioMoniri/semikap/blob/main/examples/real/README.md">examples/real/README.md</a>.
+    Colon H&amp;E slide from Clunie et al. (2024), CPTAC-COAD,
+    <a href="https://doi.org/10.5281/zenodo.12666784">doi:10.5281/zenodo.12666784</a>, CC BY 4.0, changed as described in
+    <a href="https://github.com/ArioMoniri/semikap/blob/main/examples/pathology/README.md">examples/pathology/README.md</a>.
+    The creators of these collections, TCIA and IDC do not endorse TAMIAS or this use.</p>
+  <p>This page loads nothing from other sites. It uses Inter (OFL-1.1) and lottie-web (MIT), both
+    served from here.</p>
+</footer>
+</body>
+</html>

@@ -8,6 +8,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- README download buttons for the macOS (Apple silicon, Intel), Windows and Linux builds, drawn as
+  SVG in light and dark versions (docs/assets/buttons), with a line on what TAMIAS is and the
+  platforms it runs on. `scripts/check-downloads.mjs` checks every download link against the names
+  the release workflow uploads.
+- A project page for GitHub Pages (site/), deployed by `.github/workflows/pages.yml` on each
+  release, on changes to site/ or README.md on main, and by hand. It loads nothing from other
+  sites; its two small animations (lottie-web, MIT, served from the page) show a still frame when
+  the system asks for reduced motion.
 - Box detectors (RF-DETR, Deformable DETR, DETR) from local files, in Review and Pathology: boxes drawn locked in the viewer and saved as box JSON for Evaluate › Detection.
 - Instance segmentation (SOLO, Decoupled SOLO, SOLOv2) from local files, in Review and Pathology: one segment per instance in the viewer, outlines on slides.
 - Evaluate › Product evaluation: load a case list, reference labels and the exam-level outputs of

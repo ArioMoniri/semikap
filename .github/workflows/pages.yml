@@ -1,0 +1,85 @@
+name: Project page (GitHub Pages)
+
+# Builds site/ with scripts/build-site.mjs and deploys it to GitHub Pages.
+# One-time setup by the owner: Settings → Pages → Source: GitHub Actions.
+#
+# The page's download buttons point at releases/latest/download/<asset>, so they
+# follow each release without a rebuild. The page is rebuilt and the links
+# checked against the latest release:
+#   - when a release is marked latest (release-publish.yml finishes; a release
+#     published with the workflow token does not start other workflows, so the
+#     release event alone would not fire for our own releases),
+#   - when a release is published by hand from the Releases page,
+#   - when site/, README.md, the buttons or this workflow change on main,
+#   - and by hand (Actions → Project page → Run workflow).
+on:
+  workflow_run:
+    workflows: ['Publish release (mark latest)']
+    types: [completed]
+  release:
+    types: [published]
+  push:
+    branches: [main]
+    paths:
+      - 'site/**'
+      - 'README.md'
+      - 'docs/assets/buttons/**'
+      - 'docs/assets/screenshots/**'
+      - 'scripts/build-site.mjs'
+      - 'scripts/check-downloads.mjs'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      # Node built-ins only: no npm install is needed.
+      - name: List the latest release's assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api "repos/${{ github.repository }}/releases/latest" --jq '.assets[].name' > "$RUNNER_TEMP/assets.txt"
+
+      # No token in this step: the script only reads files.
+      - name: Check download links against the release workflow and the latest release
+        run: node scripts/check-downloads.mjs --assets "$RUNNER_TEMP/assets.txt"
+
+      - name: Build the page
+        run: node scripts/build-site.mjs _site
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

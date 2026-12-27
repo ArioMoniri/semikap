@@ -10,6 +10,11 @@
 Open a CT, MR or pathology slide, run an ONNX model on it, check and correct the result in a
 standard viewer, then compare models with paired statistics. Your images never leave the device.
 
+<img src="docs/assets/tamias-hero.gif" width="400" alt="The example chest CT that comes with the app: the right lung is outlined in blue, then the left lung in orange, and both are lightly filled">
+
+<sub>The example chest CT, with both lungs outlined from the image (air below −400 HU), not by a model.
+The same animation is on the <a href="https://ariomoniri.github.io/semikap/">project page</a>.</sub>
+
 <p>
   <a href="https://github.com/ArioMoniri/semikap/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/ArioMoniri/semikap?style=flat-square&label=latest%20release"></a>
   <a href="LICENSE"><img alt="Licence: Apache-2.0" src="https://img.shields.io/badge/licence-Apache--2.0-blue?style=flat-square"></a>
@@ -18,11 +23,13 @@ standard viewer, then compare models with paired statistics. Your images never l
 ## Download
 
 <p>
-  <a href="https://github.com/ArioMoniri/semikap/releases/latest/download/Tamias_aarch64.dmg"><img alt="Download for macOS (Apple silicon)" src="https://img.shields.io/badge/macOS%20Apple%20silicon-111111?style=for-the-badge&logo=apple&logoColor=white"></a>
-  <a href="https://github.com/ArioMoniri/semikap/releases/latest/download/Tamias_x64.dmg"><img alt="Download for macOS (Intel)" src="https://img.shields.io/badge/macOS%20Intel-555555?style=for-the-badge&logo=apple&logoColor=white"></a>
-  <a href="https://github.com/ArioMoniri/semikap/releases/latest/download/Tamias_x64-setup.exe"><img alt="Download for Windows" src="https://img.shields.io/badge/Windows-0078D4?style=for-the-badge&logo=windows&logoColor=white"></a>
-  <a href="https://github.com/ArioMoniri/semikap/releases/latest/download/Tamias_amd64.AppImage"><img alt="Download for Linux" src="https://img.shields.io/badge/Linux%20AppImage-E95420?style=for-the-badge&logo=linux&logoColor=white"></a>
+  <a href="https://github.com/ArioMoniri/semikap/releases/latest/download/Tamias_aarch64.dmg"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/buttons/download-macos-arm64-dark.svg"><img alt="Download the Mac DMG for Apple silicon" src="docs/assets/buttons/download-macos-arm64-light.svg" height="44"></picture></a>
+  <a href="https://github.com/ArioMoniri/semikap/releases/latest/download/Tamias_x64.dmg"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/buttons/download-macos-x64-dark.svg"><img alt="Download the Mac DMG for Intel" src="docs/assets/buttons/download-macos-x64-light.svg" height="44"></picture></a>
+  <a href="https://github.com/ArioMoniri/semikap/releases/latest/download/Tamias_x64-setup.exe"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/buttons/download-windows-dark.svg"><img alt="Download the Windows installer" src="docs/assets/buttons/download-windows-light.svg" height="44"></picture></a>
+  <a href="https://github.com/ArioMoniri/semikap/releases/latest/download/Tamias_amd64.AppImage"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/buttons/download-linux-dark.svg"><img alt="Download the Linux AppImage" src="docs/assets/buttons/download-linux-light.svg" height="44"></picture></a>
 </p>
+
+<sub>CT · MR · pathology slides · ONNX models — free · private, images stay on your computer · macOS 10.13 or later, Apple silicon and Intel · Windows x64 · Linux x86-64</sub>
 
 Each button downloads the release currently marked latest; its version is in the badge above.
 Other formats: [Windows .msi](https://github.com/ArioMoniri/semikap/releases/latest/download/Tamias_x64_en-US.msi) ·
