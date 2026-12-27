@@ -23,6 +23,7 @@ import { preLockChecklist, resultsView, resultsVisible, studyPhase } from '../..
 import { MIN_REASON_LENGTH, NewStudyRequiredError } from '../../lib/plan/lock';
 import { draftPlan, type AnalysisPlan } from '../../lib/plan/plan';
 import { BuildChangedError, headVersion, versionStatus, type Study, type StudyContext } from '../../lib/plan/study';
+import { clearDraftScratch, readDraftScratch, writeDraftScratch } from '../../lib/state/plan-draft-scratch';
 import { loadStudyChecks, saveStudyChecks, type StudyChecks } from '../../lib/state/study-checks';
 import { studyStore } from '../../lib/state/study-store';
 import { STATS_MODULE_VERSION } from '../../lib/stats/version';
@@ -251,15 +252,21 @@ function Amendment({
 
 /** A draft plan: the form, the pre-lock integrity view and the lock. */
 function Draft({ study, profileId, live, onStudy }: { study: Study; profileId: string; live: LiveImport | null; onStudy(s: Study): void }) {
-  const [plan, setPlan] = useState<AnalysisPlan>(() => study.draft!);
+  // An edit the store did not get before the page went away (a reload right after typing).
+  const [restored] = useState(() => readDraftScratch(profileId, study.id));
+  const [plan, setPlan] = useState<AnalysisPlan>(() => restored?.plan ?? study.draft!);
+  const [saveState, setSaveState] = useState<'saved' | 'saving' | 'failed'>(restored ? 'saving' : 'saved');
   const [saved, setSaved] = useState<StudyChecks | null>(null);
   const [fingerprint, setFingerprint] = useState<{ fp: DataFingerprint; sha: string } | { error: string } | null>(null);
   const [confirm, setConfirm] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const pending = useRef<Promise<unknown>>(Promise.resolve());
+  const pending = useRef<Promise<boolean>>(Promise.resolve(true));
   const timer = useRef<number | null>(null);
-  /** The edit the timer will save, so it can be saved at once when the page goes away. */
-  const unsaved = useRef<AnalysisPlan | null>(null);
+  /** Revision of the latest edit or write; "Saved" shows only once that one is in the store. */
+  const rev = useRef(restored?.rev ?? 0);
+  /** The edit the timer will save, so an unmount can save it at once. */
+  const unsaved = useRef<{ plan: AnalysisPlan; rev: number } | null>(null);
+  const nextRev = () => (rev.current = Math.max(Date.now(), rev.current + 1));
 
   // The saved checks of this study, for a draft opened again after a reload.
   useEffect(() => {
@@ -270,59 +277,82 @@ function Draft({ study, profileId, live, onStudy }: { study: Study; profileId: s
     };
   }, [profileId, study.id]);
 
-  const persist = useCallback(
-    (next: AnalysisPlan) => {
+  /** Queue one write to the store; `r` is its revision. */
+  const write = useCallback(
+    (r: number, run: () => Promise<unknown>, after?: () => void) => {
+      setSaveState('saving');
       pending.current = pending.current
-        .then(() => studyStore().saveDraft(profileId, study.id, next))
-        .catch((e: unknown) => setError((e as Error).message));
+        .then(run)
+        .then(() => {
+          after?.();
+          if (r === rev.current) setSaveState('saved');
+          return true;
+        })
+        .catch((e: unknown) => {
+          setError((e as Error).message);
+          setSaveState('failed');
+          return false;
+        });
       return pending.current;
     },
-    [profileId, study.id]
+    []
   );
 
+  /** Save a draft to the store, then drop its scratch copy. */
+  const persist = useCallback(
+    (next: AnalysisPlan, r: number) =>
+      write(
+        r,
+        () => studyStore().saveDraft(profileId, study.id, next),
+        () => clearDraftScratch(profileId, study.id, r)
+      ),
+    [profileId, study.id, write]
+  );
+
+  // Each edit is kept at once in a synchronous scratch copy (a reload or a
+  // closed tab can come before the store's asynchronous write starts), and
+  // saved to the store shortly after typing stops.
   const change = useCallback(
     (next: AnalysisPlan) => {
       setPlan(next);
-      unsaved.current = next;
+      const r = nextRev();
+      writeDraftScratch(profileId, study.id, next, r);
+      unsaved.current = { plan: next, rev: r };
+      setSaveState('saving');
       if (timer.current !== null) window.clearTimeout(timer.current);
       timer.current = window.setTimeout(() => {
         timer.current = null;
         unsaved.current = null;
-        void persist(next);
+        void persist(next, r);
       }, 300);
     },
-    [persist]
+    [persist, profileId, study.id]
   );
 
-  // A reload, a closed tab or leaving the page within the 300 ms after typing
-  // must not lose the last edit: save it at once instead of waiting.
+  // An edit restored from the scratch copy goes to the store now.
   useEffect(() => {
-    const flush = () => {
-      const next = unsaved.current;
-      if (next === null) return;
+    if (restored) void persist(restored.plan, restored.rev);
+  }, [restored, persist]);
+
+  // Leaving the draft (another study, the lock) saves a waiting edit at once.
+  useEffect(
+    () => () => {
+      const u = unsaved.current;
+      if (!u) return;
       if (timer.current !== null) window.clearTimeout(timer.current);
       timer.current = null;
       unsaved.current = null;
-      void persist(next);
-    };
-    const onHidden = () => {
-      if (document.visibilityState === 'hidden') flush();
-    };
-    window.addEventListener('pagehide', flush);
-    document.addEventListener('visibilitychange', onHidden);
-    return () => {
-      window.removeEventListener('pagehide', flush);
-      document.removeEventListener('visibilitychange', onHidden);
-      flush();
-    };
-  }, [persist]);
+      void persist(u.plan, u.rev);
+    },
+    [persist]
+  );
 
   // A new import: keep its checks, and its products in the plan.
   useEffect(() => {
     if (!live) return;
     const checks: StudyChecks = { studyId: study.id, checkedAt: new Date().toISOString(), files: live.files, report: live.report };
     setSaved(checks);
-    void saveStudyChecks(profileId, checks).catch((e: unknown) => setError((e as Error).message));
+    void write(nextRev(), () => saveStudyChecks(profileId, checks));
     setPlan((p) => {
       const products = planProductsFromImport(p.products, live.report.products);
       if (JSON.stringify(products) === JSON.stringify(p.products)) return p;
@@ -336,10 +366,12 @@ function Draft({ study, profileId, live, onStudy }: { study: Study; profileId: s
         endpoints: { primary: move(p.endpoints.primary), secondary: p.endpoints.secondary.map(move) },
         thresholds: p.thresholds.filter((t) => ids.has(t.productId)),
       };
-      void persist(next);
+      const r = nextRev();
+      writeDraftScratch(profileId, study.id, next, r);
+      void persist(next, r);
       return next;
     });
-  }, [live, profileId, study.id, persist]);
+  }, [live, profileId, study.id, persist, write]);
 
   const checks = useMemo(() => (live ? { files: live.files, report: live.report, checkedAt: '' } : saved), [live, saved]);
 
@@ -380,8 +412,9 @@ function Draft({ study, profileId, live, onStudy }: { study: Study; profileId: s
         window.clearTimeout(timer.current);
         timer.current = null;
       }
-      await persist(plan);
-      await pending.current;
+      unsaved.current = null;
+      // The lock reads the stored draft: it must hold what is on screen.
+      if (!(await persist(plan, nextRev()))) return;
       onStudy(await studyStore().lock(profileId, study.id, fingerprint.fp, context(profileId)));
     } catch (e) {
       setError((e as Error).message);
@@ -390,6 +423,9 @@ function Draft({ study, profileId, live, onStudy }: { study: Study; profileId: s
 
   return (
     <StudyBlock title="Analysis plan" description="Set every analysis setting before any result is computed. The draft is saved as you type." testId="study-plan">
+      <p className="text-caption text-subtle" role="status" data-testid="draft-status" data-state={saveState}>
+        {saveState === 'saved' ? 'Draft saved.' : saveState === 'saving' ? 'Saving the draft…' : 'The draft could not be saved.'}
+      </p>
       <PlanEditor plan={plan} onChange={change} />
       <div className="space-y-2 border-t border-line pt-3" data-testid="pre-lock">
         <h3 className="text-body font-medium text-fg">Before the lock</h3>
