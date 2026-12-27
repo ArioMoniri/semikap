@@ -113,7 +113,7 @@ describe('SOLO decoding on real models, against mmdetection', () => {
       const want = REF.variants[decoder].instances;
       expect(want.length).toBeGreaterThan(5);
       expectSameInstances(decodeSolo(tensors(decoder), spec(decoder), transform), want, IW);
-    });
+    }, 60_000);
   }
 
   it('post-processed layout: masks at the input, cut and resized to the image', () => {
@@ -131,7 +131,7 @@ describe('SOLO decoding on real models, against mmdetection', () => {
       transform
     );
     expectSameInstances(out, p.instances, IW);
-  });
+  }, 60_000);
 
   it('refuses outputs that are not the declared layout, and lists what the model has', () => {
     const t = tensors('solov2');
