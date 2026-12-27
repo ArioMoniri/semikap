@@ -22,6 +22,7 @@ import {
   type SidecarInputs,
 } from '../../lib/pathology/export';
 import type { Roi } from '../../lib/pathology/sam-roi';
+import { slideExportName } from '../../lib/pathology/neutral-name';
 import { BUNDLED_SLIDE_CREDIT, isBundledSlide } from '../../lib/fs/bundled-examples';
 import type { ModelResult, SlideCalibration } from './PathologyShell';
 
@@ -68,16 +69,33 @@ export function PathologyExportPanel({
   const [note, setNote] = useState<string | null>(null);
 
   // One timestamp per result so the PNGs and the JSON share a stem.
-  const resultStem = useMemo(
-    () => (result && slide ? exportStem([slide.name, result.model.manifest.name]) : null),
-    [result, slide]
+  const resultTime = useMemo(() => (result ? new Date() : null), [result]);
+
+  /** The slide's name in exports: neutral (`slide-<sha>`), never its file name (#262). */
+  const slideName = useCallback(async (): Promise<string | null> => {
+    if (!slide) return null;
+    const sha256 = slideHash ? await slideHash.catch(() => null) : null;
+    return slideExportName(slide, sha256, { example: isBundledSlide(slide) });
+  }, [slide, slideHash]);
+
+  const stemOf = useCallback(
+    async (what: string, date?: Date): Promise<string | null> => {
+      const name = await slideName();
+      return name === null ? null : exportStem([name, what], date);
+    },
+    [slideName]
+  );
+
+  const resultStemOf = useCallback(
+    () => (result && resultTime ? stemOf(result.model.manifest.name, resultTime) : Promise.resolve(null)),
+    [result, resultTime, stemOf]
   );
 
   const slideInfo = useCallback(async (): Promise<SidecarInputs['slide'] | null> => {
     if (!slide || !meta) return null;
     const sha256 = slideHash ? await slideHash.catch(() => null) : null;
     return {
-      name: slide.name,
+      name: slideExportName(slide, sha256, { example: isBundledSlide(slide) }),
       bytes: slide.bytes.byteLength,
       sha256,
       width: meta.width,
@@ -88,17 +106,18 @@ export function PathologyExportPanel({
     };
   }, [slide, meta, mpp, slideHash]);
 
-  const resultFiles = useCallback(() => {
+  const resultFiles = useCallback(async () => {
+    const resultStem = await resultStemOf();
     if (!resultStem || !result) return null;
     return {
       overlay: `${resultStem}__overlay.png`,
       [result.output.kind === 'heatmap' ? 'scoreMap' : 'labelMask']:
         `${resultStem}__${result.output.kind === 'heatmap' ? 'scores' : 'labels'}.png`,
     };
-  }, [resultStem, result]);
+  }, [resultStemOf, result]);
 
   const saveOverlay = useCallback(async () => {
-    const files = resultFiles();
+    const files = await resultFiles();
     if (!result || !files) return;
     const { output, model } = result;
     const rgba = labelBufferToRgba(
@@ -113,7 +132,7 @@ export function PathologyExportPanel({
   }, [result, resultFiles]);
 
   const saveLabelMask = useCallback(async () => {
-    const files = resultFiles();
+    const files = await resultFiles();
     if (!result || !files) return;
     const { output } = result;
     const png = await encodeGrayPng(output.buffer, output.resultWidth, output.resultHeight);
@@ -122,8 +141,9 @@ export function PathologyExportPanel({
   }, [result, resultFiles]);
 
   const saveResultJson = useCallback(async () => {
-    const files = resultFiles();
+    const files = await resultFiles();
     const s = await slideInfo();
+    const resultStem = await resultStemOf();
     if (!result || !files || !s || !resultStem) return;
     const sidecar = buildResultSidecar({
       appVersion: __APP_VERSION__,
@@ -141,7 +161,7 @@ export function PathologyExportPanel({
     if (await saveBytes(jsonBytes(sidecar), `${resultStem}.json`, 'JSON sidecar', '.json')) {
       markWorkSaved(PATHOLOGY_WORK.result);
     }
-  }, [result, resultFiles, slideInfo, resultStem, measurement, slide]);
+  }, [result, resultFiles, slideInfo, resultStemOf, measurement, slide]);
 
   const saveAnnotations = useCallback(async () => {
     const v = viewer();
@@ -154,7 +174,8 @@ export function PathologyExportPanel({
       return;
     }
     setNote(null);
-    const stem = exportStem([slide.name, 'annotations']);
+    const stem = await stemOf('annotations');
+    if (!stem) return;
     const files: Record<string, string> = {};
     let maskSaved = !painted;
     if (painted) {
@@ -179,12 +200,13 @@ export function PathologyExportPanel({
     // The strokes are in the mask file, the measurement in the JSON file.
     if (maskSaved && jsonSaved) markWorkSaved(PATHOLOGY_WORK.brush, PATHOLOGY_WORK.measurement);
     else if (jsonSaved) markWorkSaved(PATHOLOGY_WORK.measurement);
-  }, [viewer, slideInfo, slide, measurement]);
+  }, [viewer, slideInfo, slide, measurement, stemOf]);
 
   const saveSam = useCallback(async () => {
     const s = await slideInfo();
     if (!samMask || !s || !slide) return;
-    const stem = exportStem([slide.name, 'sam']);
+    const stem = await stemOf('sam');
+    if (!stem) return;
     const binary = new Uint8Array(samMask.mask.length);
     for (let i = 0; i < binary.length; i++) binary[i] = samMask.mask[i] ? 255 : 0;
     const png = await encodeGrayPng(binary, samMask.width, samMask.height);
@@ -204,20 +226,21 @@ export function PathologyExportPanel({
     });
     const jsonSaved = await saveBytes(jsonBytes(sidecar), `${stem}.json`, 'JSON sidecar', '.json');
     if (pngSaved && jsonSaved) markWorkSaved(PATHOLOGY_WORK.sam);
-  }, [samMask, slideInfo, slide]);
+  }, [samMask, slideInfo, slide, stemOf]);
 
   const saveView = useCallback(async () => {
     const v = viewer();
     if (!v || !slide) return;
     const blob = await v.screenshot();
-    if (!blob) return;
+    const stem = await stemOf('view');
+    if (!blob || !stem) return;
     await saveBytes(
       asBytes(new Uint8Array(await blob.arrayBuffer())),
-      `${exportStem([slide.name, 'view'])}.png`,
+      `${stem}.png`,
       'PNG image',
       '.png'
     );
-  }, [viewer, slide]);
+  }, [viewer, slide, stemOf]);
 
   const isHeatmap = result?.output.kind === 'heatmap';
   const boxModel = !!result && result.model.manifest.output.type === 'detection' && 'decoder' in result.model.manifest.output;

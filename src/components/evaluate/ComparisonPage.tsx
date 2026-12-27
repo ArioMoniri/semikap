@@ -62,7 +62,7 @@ import { Term } from '../ui/Term';
 import { RankVerdictChip } from '../ui/VerdictChip';
 import { Tag } from '../ui/Tag';
 import { FreezePanel } from './FreezePanel';
-import { ComparisonAnswer } from '../ComparisonAnswer';
+import { ComparisonAnswer, ModelName } from '../ComparisonAnswer';
 import { TraceEvalPanel } from '../TraceEvalPanel';
 import { SubgroupsTab } from './ComparisonSubgroups';
 import { useComparisonAnswer, usePairedComparison, type PairedComparison } from '../usePairedComparison';
@@ -462,7 +462,10 @@ function shownValue(v: number | undefined, info: MetricInfo): string {
   return v === undefined || !Number.isFinite(v) ? '—' : v.toFixed(decimalsOf(info));
 }
 
-const LINK = 'text-accent underline-offset-2 hover:underline';
+// Stand-alone links: at least 24 px to hit (WCAG 2.5.8), with no change to how they look (#270).
+const LINK = 'inline-flex min-h-6 items-center text-accent underline-offset-2 hover:underline';
+/** A link inside a sentence: the line's own height (the inline exception of 2.5.8). */
+const INLINE_LINK = 'text-accent underline-offset-2 hover:underline';
 const H2 = 'text-title font-semibold text-fg';
 
 // ---------------------------------------------------------------- Summary
@@ -523,7 +526,7 @@ function SummaryTab({
       <p className="text-body-sm text-muted">
         Analysis: {options.summary}
         {options.isDefault ? ', the defaults.' : `; changed: ${options.changed.join(', ')}.`}{' '}
-        <button type="button" className={LINK} onClick={() => onTab('statistics')}>
+        <button type="button" className={INLINE_LINK} onClick={() => onTab('statistics')}>
           Change in Statistics
         </button>
       </p>
@@ -638,8 +641,9 @@ function CaseTable({
         <tr>
           <Th>Case</Th>
           {order.map((id) => (
-            <Th key={id} numeric className="max-w-[16ch] truncate" title={id}>
-              {names(id)}
+            // Whole names, wrapping only between words (#270).
+            <Th key={id} numeric className="max-w-[18ch] whitespace-normal" title={id}>
+              <ModelName name={names(id)} />
               <span className="block font-normal text-muted">
                 <MeasureLabel info={info} />
               </span>
@@ -669,8 +673,8 @@ function CaseTable({
             <Tr key={r.caseId} aria-current={isSelected || undefined} className={cn(isSelected && 'bg-accent-soft')}>
               <Td className="max-w-[18ch] truncate font-medium" title={r.caseId}>
                 {onSelect ? (
-                  <button type="button" data-case={r.caseId} className={cn(LINK, 'text-left')} onClick={() => onSelect(r.caseId)}>
-                    {r.caseId}
+                  <button type="button" data-case={r.caseId} className={cn(LINK, 'max-w-full text-left')} onClick={() => onSelect(r.caseId)}>
+                    <span className="truncate">{r.caseId}</span>
                   </button>
                 ) : (
                   r.caseId
@@ -794,7 +798,7 @@ function CaseDetails({ caseId, paired, onClose }: { caseId: string; paired: Pair
       <PanelHeader
         title="Details"
         actions={
-          <Button size="icon-sm" variant="ghost" aria-label="Close details" onClick={onClose}>
+          <Button size="icon-sm" variant="ghost" aria-label="Close details" title="Close details" onClick={onClose}>
             <X />
           </Button>
         }

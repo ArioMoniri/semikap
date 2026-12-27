@@ -899,7 +899,7 @@ export function MonitoringPanel({
       <span>from {source}</span>
       {importPicker(true)}
       {fromBenchmark}
-      <Button size="sm" variant="ghost" onClick={() => void onForget()} title="Remove these records from this profile on this device">
+      <Button size="sm" variant="danger" onClick={() => void onForget()} title="Remove these records from this profile on this device">
         Forget records
       </Button>
     </div>

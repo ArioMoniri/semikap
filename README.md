@@ -76,8 +76,9 @@ screenshots, is in [docs/FEATURES.md](docs/FEATURES.md).
   adds it to the chosen label. Undo and Ctrl Z take it back.
 - **Open a case from Evaluate.** In a comparison run on images, "Open in Review" shows the
   case with both models' masks in two colours, and a link back to the comparison.
-- **An example comparison from real images.** One click from Home: two test models on the
-  chest CT that comes with the app.
+- **An example comparison from real images.** Step 1 of New comparison (or "Run two test models
+  on the chest CT" in the palette): two test models on the chest CT that comes with the app.
+  Home's "Try the example comparison" opens the 24-case example, which gives a verdict.
 - **DICOM-SEG type.** Export as classic binary (read by most PACS) or as a label map (smaller,
   newer readers only).
 - **Restore your work.** Masks not yet exported are kept on your computer. After a reload or a

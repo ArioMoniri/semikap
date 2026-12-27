@@ -241,6 +241,7 @@ export interface RunResult {
 // imports geotiff/openseadragon transitively.
 export type {
   DisplayRange,
+  MppIgnored,
   PathologyActivation,
   PathologyManifest,
   PathologyNormalization,
@@ -253,4 +254,4 @@ export type {
   TileBitmap,
   TileLoader,
 } from './pathology';
-export { detectPathologyFormat } from './pathology';
+export { detectPathologyFormat, isPlausibleMpp, PLAUSIBLE_MPP } from './pathology';

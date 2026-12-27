@@ -10,7 +10,7 @@ import type { PathologyRunOutput } from '../types';
 import { createSession, type Provider } from '../lib/inference/ort';
 import { openSlide } from '../lib/pathology/tilesources/index';
 import { runTileInference } from '../lib/pathology/tile-inference';
-import { validatePathologyRunInputs, type PathologyRunInputs } from '../lib/pathology/run-inputs';
+import { runSlideMpp, validatePathologyRunInputs, type PathologyRunInputs } from '../lib/pathology/run-inputs';
 
 export type { PathologyRunInputs };
 
@@ -51,7 +51,7 @@ async function runOnce(
   });
   try {
     if (inputs.displayRange && loader.display) loader.display.set(inputs.displayRange);
-    const slideMpp = loader.meta.mppX ?? inputs.mppOverride ?? null;
+    const slideMpp = runSlideMpp(loader.meta, inputs.mppOverride);
     if (slideMpp === null) {
       throw new Error(
         'The slide has no scan resolution (µm/px). Enter it in the Inference panel before running a model.'

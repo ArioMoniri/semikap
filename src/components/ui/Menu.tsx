@@ -81,7 +81,7 @@ export function OverflowMenu({ label = 'More actions', items }: { label?: string
           role="menu"
           aria-label={label}
           onKeyDown={onKey}
-          className="absolute right-0 top-full z-50 mt-1 min-w-[200px] rounded-sm border border-line bg-panel py-1 shadow-overlay"
+          className="absolute right-0 top-full z-50 mt-1 min-w-[200px] rounded-sm border border-line glass-float py-1"
         >
           {items.map((it) => (
             <button

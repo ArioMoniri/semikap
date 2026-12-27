@@ -49,10 +49,11 @@ describe('getting started checklist', () => {
       // One line of help under the next step.
       expect(s.hint.length, s.id).toBeLessThanOrEqual(120);
     }
-    // New comparison, with the two example models filled in, at Review and run.
+    // New comparison, with the two example models filled in, at Review and run: the
+    // 24-case example, so the first comparison a person runs gives a verdict (#270).
     expect(stepCommand('compare').action).toEqual({
       kind: 'go',
-      to: { view: 'evaluate', panel: 'new', sub: 'review?example=chest-ct' },
+      to: { view: 'evaluate', panel: 'new', sub: 'review?example=segmentation' },
     });
     expect(stepCommand('monitor').action).toEqual({
       kind: 'go',

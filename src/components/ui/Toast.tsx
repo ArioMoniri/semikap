@@ -208,6 +208,7 @@ function ErrorMessage({ error, count }: { error: AppError; count: number }) {
       </SlotButton>
       <SlotButton
         aria-label="Dismiss error"
+        title="Dismiss"
         onClick={() => {
           const fromLine = focusInErrorLine();
           // Every copy of this message goes; other problems stay in the list (and with none left, the earlier ones go too).
@@ -264,7 +265,7 @@ function ToastMessage({ item }: { item: ToastItem }) {
         </SlotButton>
       )}
       {item.action && <SlotButton onClick={run}>{item.action.label}</SlotButton>}
-      <SlotButton aria-label="Dismiss" onClick={dismiss}>
+      <SlotButton aria-label="Dismiss" title="Dismiss" onClick={dismiss}>
         <X aria-hidden="true" />
       </SlotButton>
       {open && (
