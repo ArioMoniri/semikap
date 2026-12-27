@@ -48,6 +48,7 @@ import { roiAround } from '../../lib/pathology/sam-roi';
 import { sha256Streamed } from '../../lib/pathology/sha256';
 import { mppIgnoredText, mppSourceText, type MppSource } from '../../lib/pathology/mpp-source';
 import { slideRecentFile } from '../../lib/pathology/neutral-name';
+import { slideStackNotes } from '../../lib/pathology/slide-stack';
 import { buildModelRecord } from '../../lib/pathology/model-record';
 import { BUNDLED_SLIDE, bundledPathologyExample, isBundledSlide } from '../../lib/fs/bundled-examples';
 import { updateChecklist, withStepDone, type StepId } from '../../lib/ui/getting-started';
@@ -680,6 +681,12 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
                 {mpp ? `${mpp.x.toFixed(3)} µm/px (${mppSourceText(mpp.source)})` : 'resolution unknown'}
                 {meta.vendor ? ` · ${meta.vendor}` : ''}
               </div>
+              {/* The file holds more than what is shown (#284). */}
+              {slideStackNotes(meta).map((note) => (
+                <div key={note} className="text-warning">
+                  {note}
+                </div>
+              ))}
             </div>
           )}
         </div>
@@ -784,6 +791,12 @@ function SlideInfo({
         <div>
           <dt className="inline text-subtle">Format: </dt>
           <dd className="inline">{meta.vendor}</dd>
+        </div>
+      ) : null}
+      {slideStackNotes(meta).length > 0 ? (
+        <div>
+          <dt className="inline text-subtle">Shown: </dt>
+          <dd className="inline text-warning">{slideStackNotes(meta).join('. ')}. Choosing another is not possible yet.</dd>
         </div>
       ) : null}
       <div>
