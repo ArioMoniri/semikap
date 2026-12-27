@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, PanelRight, Search } from 'lucide-react';
 import { useAppStore } from '../../lib/state/store';
 import { selectVolume, useAppStoreLater } from '../../lib/state/use-app-store-later';
@@ -19,11 +19,19 @@ import { cn } from '../../lib/ui/cn';
 
 type VolumeMeta = NonNullable<ReturnType<typeof useAppStore.getState>['volume']>['meta'];
 
+/** ["CT", "256 × 242 × 154", "0.80 × 0.80 × 1.00 mm"], or [] with no series open. */
+function studyDetailParts(meta: VolumeMeta | undefined): string[] {
+  if (!meta) return [];
+  return [
+    ...(meta.modality ? [meta.modality] : []),
+    meta.dims.join(' × '),
+    `${meta.spacing.map((s) => s.toFixed(2)).join(' × ')} mm`,
+  ];
+}
+
 /** "CT · 256 × 242 × 154 · 0.80 × 0.80 × 1.00 mm", or '' with no series open. */
 function studyDetails(meta: VolumeMeta | undefined): string {
-  return meta
-    ? `${meta.modality ? `${meta.modality} · ` : ''}${meta.dims.join(' × ')} · ${meta.spacing.map((s) => s.toFixed(2)).join(' × ')} mm`
-    : '';
+  return studyDetailParts(meta).join(' · ');
 }
 
 /** Study and series open in the viewer (centre of the top bar in Radiology). */
@@ -34,7 +42,8 @@ export function StudyContext() {
   const startFailed = useAppStore((s) => s.viewerStartFailed);
   const studyProgress = useAppStore((s) => s.studyProgress);
   const returnTo = useAppStore((s) => s.returnTo);
-  const details = studyDetails(volume?.meta);
+  const parts = studyDetailParts(volume?.meta);
+  const details = parts.join(' · ');
   return (
     <div className="flex min-w-0 items-center gap-3">
       {returnTo && volume?.name === returnTo.study && (
@@ -52,8 +61,9 @@ export function StudyContext() {
       {/*
         The file name comes first and is the last thing to be cut. The
         details sit on the same line while they fit whole; when they do not
-        they wrap to a second, smaller line, still on screen (#270), so a size
-        is never cut mid-number and never only in a hover tooltip. The title
+        they wrap to a second, smaller line, still on screen (#270). A value
+        with no room there goes whole (the spacing first), so a size is never
+        cut mid-number. The title
         keeps the whole text for a mouse; the patient note beside it shows
         the study and its details too, by keyboard and touch.
       */}
@@ -70,8 +80,18 @@ export function StudyContext() {
             </span>
             {isExampleStudy(volume) && <Tag className="shrink-0 self-center">Example</Tag>}
             {details && (
-              <span data-study-details="" className="whitespace-nowrap text-body-sm leading-4 text-muted tabular-nums">
-                {details}
+              // One piece per value: a piece that has no room goes whole to a line that is not shown.
+              <span
+                data-study-details=""
+                className="flex max-h-4 max-w-full flex-wrap gap-x-1 overflow-hidden text-body-sm leading-4 text-muted tabular-nums"
+              >
+                {parts.map((p, i) => (
+                  // The space is read out and copied; in the flex row it takes no room (the gap does).
+                  <Fragment key={i}>
+                    {i > 0 && ' '}
+                    <span className="whitespace-nowrap">{i > 0 ? `· ${p}` : p}</span>
+                  </Fragment>
+                ))}
               </span>
             )}
           </>
