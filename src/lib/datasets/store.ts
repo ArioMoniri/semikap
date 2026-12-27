@@ -5,7 +5,7 @@
  *
  * A dataset is a case list read on this device: from DICOM headers
  * (dicom-manifest.ts), from an imported `tamias.dataset.v1` manifest, or the
- * bundled synthetic CT as a one-case example. What is kept is the manifest,
+ * real chest CT that ships with the app as a one-case example. What is kept is the manifest,
  * the counts of skipped files by reason, and dates. No file or folder names:
  * DICOM case ids are salted pseudonyms of the series UID, and an imported
  * manifest's case ids and file names are replaced by salted pseudonyms of
@@ -375,15 +375,16 @@ export async function importDatasetManifest(
 }
 
 /** The example set's one case, as results name it (its id in the set is the profile's pseudonym of this). */
-export const EXAMPLE_DATASET_CASE = 'example:synthetic-ct';
+export const EXAMPLE_DATASET_CASE = 'example:chest-ct';
 
 /** What the example set is called. */
-const EXAMPLE_DATASET_NAME = 'Example: synthetic CT';
+const EXAMPLE_DATASET_NAME = 'Example: chest CT';
 
 /**
- * The bundled synthetic CT (examples/offline/synthetic_ct.nii.gz) as a
- * one-case set: no reference, not from a patient. Nothing is downloaded.
- * Adding it again keeps the one already there.
+ * The real chest CT that ships with the app (examples/real/chest_ct.nii.gz,
+ * public and de-identified, CC BY 4.0; examples/real/README.md) as a one-case
+ * set: no reference. Nothing is downloaded. Adding it again keeps the one
+ * already there.
  */
 export async function addExampleDataset(profileId: string, deps: DatasetDeps = {}): Promise<DatasetEntry> {
   const existing = (await listDatasets(profileId, deps)).find((e) => e.source === 'example');
@@ -399,8 +400,9 @@ export async function addExampleDataset(profileId: string, deps: DatasetDeps = {
         imageName: caseId,
         groundTruthAvailable: false,
         modality: 'CT',
-        bodyPart: 'ABDOMEN',
-        dims: [112, 112, 56],
+        bodyPart: 'CHEST',
+        // The grid of examples/real/chest_ct.nii.gz (e2e/fixtures/example-ct.ts).
+        dims: [256, 196, 41],
         instanceCount: 1,
         deidentification: { status: 'de-identified', method: 'absent', identifyingFields: [] },
       },

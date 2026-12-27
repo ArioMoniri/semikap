@@ -239,8 +239,10 @@ same name appears in the result and the HTML report. Two sets are compared only 
 model (same weights hash, or same name and version when there is no hash) and have the same width.
 
 To try the check without your own encoder, **Use the example encoder and images** loads the toy
-encoder from `examples/foundation/` and compares the 8 central-square images (repeated 3 times) with
-the 16 off-centre ones (repeated twice), all bundled with the app, so it runs offline. Repetition
+encoder from `examples/foundation/` and compares the toy demo's 8 CT lung patches (repeated 3 times)
+with its 8 CT bone and 8 H&E colon patches (repeated twice). The patches are crops of the real chest
+CT and H&E slide that ship with the app (`examples/foundation/SOURCES.json`); the encoder is made up.
+All are bundled with the app, so it runs offline. Repetition
 only reaches the 20-image minimum and applies to the bundled toy images only (`toyExampleSets`),
 never to your images. The example result is shown only: it writes no audit record, is not checked
 against stop rules, cannot be saved as a set, and ends when you change the encoder or a set. Before a run

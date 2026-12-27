@@ -1,9 +1,11 @@
 /**
  * "Try with example data" for Foundation models (UX spec §8.1): a toy demo
  * that runs end to end on this device with nothing to download. Two tiny
- * made-up encoders and 24 synthetic images of a bright square in one of
- * three places, labelled by place. Not real foundation models: the results
- * only show how the pages work.
+ * made-up encoders and 24 real image patches, 8 each of lung and bone (cut
+ * from the chest CT that ships with the app) and of colon tissue (cut from
+ * the H&E slide that ships with it), labelled by what they show
+ * (examples/foundation/SOURCES.json, scripts/build_foundation_images.py).
+ * Not real foundation models: the results only show how the pages work.
  */
 
 import manifestA from '../../../examples/foundation/toy_encoder.json';
@@ -15,14 +17,14 @@ import { modelLabel, newModelId, useFoundationStore, type LoadedFoundationModel 
 
 /** Said next to every toy-demo result. */
 export const TOY_DEMO_NOTE =
-  'Toy demo: tiny made-up encoders on 24 synthetic images. Not real foundation models.';
+  'Toy demo: tiny made-up encoders on 24 real image patches (chest CT and colon H&E). Not real foundation models.';
 
 /**
  * The dataset name benchmark records, reports and exports carry (it is the
  * label file's name, see toy-demo-data.ts). Model names end in "(toy demo)",
  * so a stored or exported toy result always says what it is.
  */
-export const TOY_DATASET_NAME = 'Toy demo (synthetic, not real models)';
+export const TOY_DATASET_NAME = 'Toy demo (real image patches, not real models)';
 const TOY_SUFFIX = ' (toy demo)';
 
 const FIXTURES = [manifestA, manifestB].map((m) => parseFoundationManifest(m));
@@ -35,7 +37,7 @@ export function toyDemoManifests(): FoundationManifest[] {
 
 /**
  * True for the toy demo encoders, as the demo loads them or as their manifests
- * in examples/foundation/ (by name, version and "synthetic test fixture" licence).
+ * in examples/foundation/ (by name, version and the encoders' "synthetic test fixture" licence).
  */
 export function isToyDemo(m: FoundationManifest): boolean {
   return FIXTURES.some(

@@ -32,7 +32,7 @@ async function dropDataTransfer(target: Locator, dataTransfer: JSHandle<DataTran
   await target.dispatchEvent('drop', { dataTransfer });
 }
 
-/** Drop files on an element through a synthetic DataTransfer. */
+/** Drop files on an element through a DataTransfer built in the page. */
 export async function dropFiles(target: Locator, files: DropFile[]): Promise<void> {
   await dropDataTransfer(target, await dataTransferOf(target.page(), files));
 }
@@ -72,6 +72,20 @@ export async function waitForViewer(page: Page): Promise<void> {
     console.log(`waitForViewer: the viewer did not start in 90 s. Its start, as the watchdog saw it:\n${log.join('\n') || '(nothing logged)'}`);
     throw e;
   }
+}
+
+/**
+ * Open the real chest CT (examples/real/chest_ct.nii.gz, the file of the
+ * example that ships with the app) as a dropped local file, and wait until
+ * the viewport shows it.
+ */
+export async function openChestCt(page: Page): Promise<Frame> {
+  await dropFiles(page.getByTestId('image-dropzone'), [example(EXAMPLE_CT.repoPath.slice('examples/'.length))]);
+  await expect(page.getByRole('status', { name: 'Study' })).toContainText(EXAMPLE_CT.fileName, { timeout: 120_000 });
+  await expect(page.getByRole('status', { name: 'Study' })).toContainText(EXAMPLE_CT.dimsText);
+  const frame = await ohifFrame(page);
+  await expect.poll(() => viewportInk(frame), { timeout: 60_000 }).toBeGreaterThan(2000);
+  return frame;
 }
 
 /** Open examples/CT_AVM.nii.gz in OHIF and wait until the viewport shows it. */

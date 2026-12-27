@@ -168,7 +168,7 @@ test.describe('with no third-party hosts', () => {
     const emb = page.getByTestId('foundation-embedding-results');
     await expect(emb).toContainText('Toy encoder A (toy demo) 1.0.0 (fp32): 24 images, 16 dimensions', { timeout: 60_000 });
     await expect(emb.locator('tbody tr')).toHaveCount(24);
-    await expect(page.getByText('Toy demo: tiny made-up encoders on 24 synthetic images.')).toBeVisible();
+    await expect(page.getByText('Toy demo: tiny made-up encoders on 24 real image patches (chest CT and colon H&E).')).toBeVisible();
 
     // The benchmark's own example (Evaluate, foundation encoders) loads both toy encoders and compares them at once.
     // It is offered while no encoder is loaded, so reload first (a reload unloads models; Library keeps them).
@@ -177,14 +177,15 @@ test.describe('with no third-party hosts', () => {
     const bench = page.getByTestId('foundation-benchmark-panel');
     await bench.getByRole('button', { name: 'Try with example data' }).click();
     const results = page.getByTestId('foundation-bench-encoder-results');
-    await expect(results).toContainText('Toy demo (synthetic, not real models): 24 images, 3 classes (central, left, upper)', {
+    await expect(results).toContainText('Toy demo (real image patches, not real models): 24 images, 3 classes (bone, colon, lung)', {
       timeout: 60_000,
     });
     await expect(results).toContainText('Toy encoder B (toy demo)');
     // The labels are the toy demo's own, not a file the user chose.
-    await expect(bench).toContainText('Using the toy demo labels (synthetic).');
-    // Leave-one-out kNN accuracy of encoder A, as in e2e/foundation.spec.ts.
-    await expect(results.getByTestId('foundation-bench-knn').first()).toHaveText('0.917');
+    await expect(bench).toContainText('Using the toy demo labels (lung, bone, colon tissue).');
+    // Leave-one-out kNN accuracy of encoder A (24 of 24) and B (22 of 24), as in e2e/foundation.spec.ts.
+    await expect(results.getByTestId('foundation-bench-knn').first()).toHaveText('1.000');
+    await expect(results.getByTestId('foundation-bench-knn')).toHaveText(['1.000', '0.917']);
     await expect(page.getByTestId('foundation-bench-pairs').locator('tbody tr')).toHaveCount(1);
     expect(external).toEqual([]);
     expect(errors).toEqual([]);
