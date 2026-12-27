@@ -4,7 +4,7 @@
  */
 
 import { useEffect, useState } from 'react';
-import { listReads, READS_EVENT, type ReadsTable } from '../../lib/benchmark/reads';
+import { keepUnchanged, listReads, READS_EVENT, type ReadsTable } from '../../lib/benchmark/reads';
 
 export function useReads(profileId: string | null): ReadsTable[] | null {
   const [state, setState] = useState<{ profileId: string | null; list: ReadsTable[] } | null>(null);
@@ -14,7 +14,15 @@ export function useReads(profileId: string | null): ReadsTable[] | null {
       if (!profileId) return setState({ profileId, list: [] });
       void listReads(profileId)
         .catch(() => [])
-        .then((list) => live && setState({ profileId, list }));
+        // A table that did not change stays the same object (#293).
+        .then(
+          (list) =>
+            live &&
+            setState((s) => ({
+              profileId,
+              list: keepUnchanged(s && s.profileId === profileId ? s.list : null, list),
+            }))
+        );
     };
     read();
     const onSaved = (e: Event) => {

@@ -1,0 +1,8 @@
+{
+ "images": [{"id": 1, "file_name": "chest_ct_z018.png", "width": 256, "height": 196, "exam_id": "EX-01000"}],
+ "categories": [{"id": 1, "name": "lung"}, {"id": 2, "name": "nodule"}],
+ "annotations": [
+  {"id": 1, "image_id": 1, "category_id": 1, "bbox": [50, 32, 68, 122]},
+  {"id": 2, "image_id": 1, "category_id": 2, "bbox": [60, 70, 20, 18]}
+ ]
+}
