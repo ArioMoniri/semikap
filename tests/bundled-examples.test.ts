@@ -101,7 +101,7 @@ describe('bundled radiology example', () => {
     expect(isBundledSlide({ hint: 'slides/colon_he_cptac_coad.jpg' })).toBe(false);
     expect(sha256(ex.slide.bytes)).toBe(sha256(readFileSync('examples/pathology/colon_he_cptac_coad.jpg')));
     expect(sha256(ex.model.bytes)).toBe(sha256(readFileSync('examples/pathology/tissue_mask.onnx')));
-    expect(JSON.parse(new TextDecoder().decode(ex.model.manifest)).name).toBe('Tissue mask (reference manifest)');
+    expect(JSON.parse(new TextDecoder().decode(ex.model.manifest)).name).toBe('Tissue mask (example model)');
   });
 });
 

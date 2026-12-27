@@ -234,6 +234,12 @@ describe('stop-rule log', () => {
     expect(STOP_DECISIONS.map((d) => d.value)).toEqual(['continue', 'pause', 'retrain-escalate']);
   });
 
+  it('words the escalation for a bought product: inform the vendor or report an incident (#263)', () => {
+    // A department cannot retrain a CE-marked product; the stored value stays so old logs still verify.
+    expect(STOP_DECISIONS.map((d) => d.label)).toEqual(['Continue', 'Pause the model', 'Inform the vendor / report an incident']);
+    expect(STOP_DECISIONS.some((d) => /retrain/i.test(d.label))).toBe(false);
+  });
+
   it('ignores a decision that points at no raised alarm', async () => {
     const log = await appendAll([], [
       { kind: 'alarm.acknowledged', actor: 'x', data: { stopRuleSeq: 5, key: 'k', decision: 'continue', reason: 'r', decidedBy: 'x' } },

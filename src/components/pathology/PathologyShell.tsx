@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { mppText } from '../../lib/pathology/magnification';
 import { Crosshair } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { CollapsibleSection } from '../ui/Collapsible';
@@ -677,7 +678,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
               <div className="text-muted">
                 {meta.width.toLocaleString('en')} × {meta.height.toLocaleString('en')} px · {meta.levels}{' '}
                 level{meta.levels === 1 ? '' : 's'} ·{' '}
-                {mpp ? `${mpp.x.toFixed(3)} µm/px (${mppSourceText(mpp.source)})` : 'resolution unknown'}
+                {mpp ? mppText(mpp.x, 3, mppSourceText(mpp.source)) : 'resolution unknown'}
                 {meta.vendor ? ` · ${meta.vendor}` : ''}
               </div>
             </div>
@@ -777,7 +778,7 @@ function SlideInfo({
     <dl className="space-y-1 text-body-sm text-muted">
       <div>
         <dt className="inline text-subtle">Resolution: </dt>
-        <dd className="inline">{mpp ? `${mpp.x.toFixed(4)} µm/px (${mppSourceText(mpp.source)})` : 'unknown'}</dd>
+        <dd className="inline">{mpp ? mppText(mpp.x, 4, mppSourceText(mpp.source)) : 'unknown'}</dd>
       </div>
       {meta.mppIgnored ? <div className="text-warning">{mppIgnoredText(meta.mppIgnored)}</div> : null}
       {meta.vendor ? (

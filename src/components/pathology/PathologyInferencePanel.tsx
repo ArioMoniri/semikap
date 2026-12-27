@@ -232,6 +232,7 @@ function RunSummary({ summary }: { summary: PathologySummary }) {
         <span className="text-caption text-muted tabular-nums">{summary.duration}</span>
       </div>
       <p className="text-caption text-muted">{summary.headline}</p>
+      {summary.note ? <p className="text-caption text-subtle">{summary.note}</p> : null}
       <table className="w-full table-fixed text-body-sm">
         <caption className="sr-only">Result by class</caption>
         <tbody>

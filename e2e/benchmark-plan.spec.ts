@@ -69,9 +69,20 @@ test('classification shows a threshold table whose Youden row moves the threshol
   });
   await classify.getByRole('button', { name: 'Import labels' }).click();
   const table = classify.getByRole('table', { name: 'Threshold table' });
-  await expect(table).toContainText('0.450 (highest Youden J)');
+  // #263: a threshold picked on the scored cases is labelled optimistic.
+  await expect(table).toContainText('0.450 (highest Youden J): chosen on these cases (optimistic)');
+  // At the default 0.50: each rate with its 95% CI and x of n, and the prevalence.
+  const at = classify.getByRole('table', { name: 'At this threshold' });
+  await expect(at.getByRole('row', { name: /^Sensitivity/ })).toContainText('0.667 (95% CI 0.208–0.939), 2 of 3');
+  await expect(at.getByRole('row', { name: /^NPV/ })).toContainText('3 of 4');
+  await expect(classify.getByTestId('classify-prevalence')).toContainText('Prevalence in these cases 0.500 (95% CI 0.188–0.812), 3 of 6.');
+  await expect(classify.getByTestId('threshold-chosen-here')).toHaveCount(0);
   await table.getByRole('button', { name: 'Use threshold 0.45' }).click();
   await expect(classify.getByText('Threshold 0.45', { exact: true })).toBeVisible();
+  await expect(classify.getByTestId('threshold-chosen-here')).toHaveText(
+    'Threshold chosen on these cases (optimistic). Fix it before scoring, or score it on other cases.',
+  );
+  await expect(at.getByRole('row', { name: /^Sensitivity/ })).toContainText('3 of 3');
   expect(errors).toEqual([]);
 });
 
