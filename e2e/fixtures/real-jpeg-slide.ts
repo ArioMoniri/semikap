@@ -3,7 +3,9 @@
  * CPTAC-COAD, NCI Imaging Data Commons, CC BY 4.0) as a JPEG-tiled pyramidal
  * TIFF in the Aperio layout: 240 px tiles, a chain of top-level IFDs, three
  * levels at its own pixels. The tiles are encoded with jpeg-js, so this
- * exercises the same JPEG decoding a scanner's SVS does. Nothing is drawn.
+ * exercises the same JPEG decoding a scanner's SVS does. jpeg-js writes JFIF
+ * (YCbCr, no chroma subsampling), so the TIFF says YCbCr, as NDPI and some
+ * Aperio files do. Nothing is drawn.
  */
 import jpeg from 'jpeg-js';
 import { buildPyramidalOmeTiff } from './ome-tiff';
@@ -20,6 +22,7 @@ export async function realJpegTiledSlide(opts: { levels?: number; quality?: numb
     mpp: 4,
     pixel: slide.pixel,
     compressionTag: 7,
+    photometricTag: 6,
     tileCodec: (t, size) => {
       const rgba = new Uint8Array(size * size * 4);
       for (let i = 0, o = 0; i < t.length; i += 3, o += 4) {
