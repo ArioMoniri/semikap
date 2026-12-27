@@ -8,11 +8,11 @@
  *
  * Plan text only (title, intended use, settings); never patient data. The
  * key ends with the profile's suffix (`profileScope`), so deleting the
- * profile removes it with the profile's other keys.
+ * profile removes it with the profile's other keys (`./scratch`).
  */
 import { sessionKV, type SyncKV } from '../fs/storage-probe';
 import { PLAN_SCHEMA, type AnalysisPlan } from '../plan/plan';
-import { profileScope } from '../workspace/profiles';
+import { readScratch, removeScratch, writeScratch } from './scratch';
 
 const BASE = 'tamias.plan-draft-scratch.v1';
 
@@ -22,37 +22,23 @@ export interface DraftScratch {
   plan: AnalysisPlan;
 }
 
-const keyOf = (profileId: string, studyId: string) => profileScope(profileId).key(`${BASE}.${studyId}`);
+const nameOf = (studyId: string) => `${BASE}.${studyId}`;
 
 /** The unsaved edit of a study's draft, or null. */
 export function readDraftScratch(profileId: string, studyId: string, kv: SyncKV = sessionKV()): DraftScratch | null {
-  try {
-    const raw = kv.getItem(keyOf(profileId, studyId));
-    if (!raw) return null;
-    const v = JSON.parse(raw) as Partial<DraftScratch>;
-    if (typeof v.rev !== 'number' || !v.plan || v.plan.schema !== PLAN_SCHEMA) return null;
-    return v as DraftScratch;
-  } catch {
-    return null;
-  }
+  const v = readScratch(profileId, nameOf(studyId), kv) as Partial<DraftScratch> | null;
+  if (!v || typeof v.rev !== 'number' || !v.plan || v.plan.schema !== PLAN_SCHEMA) return null;
+  return v as DraftScratch;
 }
 
 /** Keep an edit at once. A storage that refuses is ignored: the store's save still runs. */
 export function writeDraftScratch(profileId: string, studyId: string, plan: AnalysisPlan, rev: number, kv: SyncKV = sessionKV()): void {
-  try {
-    kv.setItem(keyOf(profileId, studyId), JSON.stringify({ rev, plan }));
-  } catch {
-    // Nothing to do: the IndexedDB save is the one that counts.
-  }
+  writeScratch(profileId, nameOf(studyId), { rev, plan }, kv);
 }
 
 /** The store has the edit `rev`: drop the copy unless a newer edit is waiting. */
 export function clearDraftScratch(profileId: string, studyId: string, rev: number, kv: SyncKV = sessionKV()): void {
   const cur = readDraftScratch(profileId, studyId, kv);
   if (cur && cur.rev > rev) return;
-  try {
-    kv.removeItem(keyOf(profileId, studyId));
-  } catch {
-    // Ignored, as above.
-  }
+  removeScratch(profileId, nameOf(studyId), kv);
 }

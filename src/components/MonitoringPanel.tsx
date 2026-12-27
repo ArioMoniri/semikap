@@ -12,7 +12,7 @@
  * the embedding-drift run survives switching tabs.
  */
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { clearMonitoring, loadMonitorRecords, loadMonitorSettings, saveMonitorSettings, saveMonitoring } from '../lib/state/profile-data';
 import { AlertTriangle, ArrowRight, Database, Download, FileJson, FileText, Info, Shield } from 'lucide-react';
 import type { BenchmarkRecord } from '../lib/benchmark/types';
@@ -44,6 +44,13 @@ import {
 import { clearAlertsFocus, onAlertsFocus, peekAlertsFocus } from '../lib/monitor/focus-firing';
 import { useMonitorAudit } from '../lib/monitor/useMonitorAudit';
 import { monitorAuditStore } from '../lib/state/audit-store';
+import {
+  commitSettingsChange,
+  dropPendingSettings,
+  keepPendingSettings,
+  readPendingSettings,
+  type PendingSettingsChange,
+} from '../lib/state/monitor-settings-scratch';
 import type { EmbeddingDriftResult } from '../lib/monitor/embedding-drift';
 import { buildMonitoringReport, type MonitoringReport } from '../lib/monitor/report';
 import { applyLabelsToMonitorRecords, type ApplyOptions, type LabelRow } from '../lib/monitor/report-labels';
@@ -185,6 +192,9 @@ function LimitField({ label, value, valid, hint, onChange }: { label: string; va
     </label>
   );
 }
+
+/** Names one settings change in its audit record, so a commit repeated after a reload logs it once. */
+const newChangeId = () => `c${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
 function recordsHash(recs: readonly MonitorRecord[]): Promise<string> {
   return sha256Hex(monitorRecordsToNdjson([...recs]));
@@ -422,13 +432,42 @@ export function MonitoringPanel({
   const loggedRef = useRef<MonitorSettings | null>(null);
   const latestRef = useRef<MonitorSettings>(settings);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** The id of the change being typed: kept in the scratch copy at once, committed once typing stops. */
+  const openChangeRef = useRef<string | null>(null);
+  /** Settings changes are committed one at a time, in the order they were made. */
+  const commitsRef = useRef<Promise<unknown>>(Promise.resolve());
   // The records whose import is in the log (restored records were logged when imported).
   const [loggedRecords, setLoggedRecords] = useState<MonitorRecord[] | null>(null);
 
+  /**
+   * Commit a settings change kept in the scratch copy: its audit record
+   * (once), then the settings (lib/state/monitor-settings-scratch.ts).
+   * Rejects if the settings cannot be saved; the copy then stays for the next load.
+   */
+  const commit = useCallback(
+    (change: PendingSettingsChange) => {
+      const run = () =>
+        commitSettingsChange(pid, change, {
+          append: (events) => appendAudit(events),
+          save: (s) => saveMonitorSettings(pid, s),
+          persistent: () => monitorAuditStore().persistent(pid),
+        });
+      const done = commitsRef.current.then(run, run);
+      commitsRef.current = done.catch((e: unknown) => console.warn('[TAMIAS] Monitor settings: not saved; kept for the next load', e));
+      return done;
+    },
+    [pid, appendAudit],
+  );
+  const commitRef = useRef(commit);
+  commitRef.current = commit;
+
   useEffect(() => {
     let cancelled = false;
-    void loadMonitorSettings(pid).then((saved) => {
+    void loadMonitorSettings(pid).then(async (stored) => {
       if (cancelled) return;
+      // Changes kept before a reload (or a closed tab) that were not committed yet: the last one is in force.
+      const pending = readPendingSettings(pid);
+      const saved = pending.at(-1)?.settings ?? stored;
       if (saved) {
         const next = { ...DEFAULT_LIMITS };
         for (const l of LIMITS) {
@@ -444,6 +483,9 @@ export function MonitoringPanel({
         setRules(kept);
         setRestored((n) => n + 1);
       }
+      // They are committed before anything else is logged, so the log and the settings agree.
+      for (const change of pending) await commitRef.current(change).catch(() => undefined);
+      if (cancelled) return;
       setSettingsReady(true);
     });
     return () => {
@@ -457,18 +499,28 @@ export function MonitoringPanel({
     timerRef.current = null;
     const before = loggedRef.current;
     const now = latestRef.current;
-    if (!before) return;
-    const changes = settingChanges(before, now);
-    loggedRef.current = now;
-    if (changes.length > 0) {
-      void saveMonitorSettings(pid, { ...now, stopRules: rulesRef.current });
-      await appendAudit([{ kind: 'settings.change', actor, data: { changes } }]);
+    const id = openChangeRef.current;
+    openChangeRef.current = null;
+    if (before) {
+      const changes = settingChanges(before, now);
+      loggedRef.current = now;
+      if (changes.length > 0) {
+        const change: PendingSettingsChange = { id: id ?? newChangeId(), actor, settings: { ...now, stopRules: rulesRef.current }, changes };
+        keepPendingSettings(pid, change);
+        await commit(change).catch(() => undefined);
+      }
+      setLoggedSettings(now);
     }
-    setLoggedSettings(now);
-  }, [pid, actor, appendAudit]);
+    // Exports and decisions come after every change made before them.
+    await commitsRef.current;
+  }, [pid, actor, commit]);
 
-  // Log each change once typing has paused (not every keystroke); exports and decisions flush first.
-  useEffect(() => {
+  // Each change is kept at once in a synchronous scratch copy (a reload or a
+  // closed tab can come before an asynchronous write starts), and logged and
+  // saved once typing has paused (not every keystroke); exports and decisions
+  // flush first. A layout effect, so the copy is written in the same task as
+  // the edit.
+  useLayoutEffect(() => {
     latestRef.current = settings;
     if (!settingsReady) return;
     if (loggedRef.current === null) {
@@ -476,9 +528,18 @@ export function MonitoringPanel({
       setLoggedSettings(settings);
       return;
     }
+    const changes = settingChanges(loggedRef.current, settings);
+    if (changes.length === 0) {
+      // Typed back to the logged settings: nothing to log.
+      if (openChangeRef.current) dropPendingSettings(pid, openChangeRef.current);
+      openChangeRef.current = null;
+    } else {
+      openChangeRef.current ??= newChangeId();
+      keepPendingSettings(pid, { id: openChangeRef.current, actor, settings: { ...settings, stopRules: rulesRef.current }, changes });
+    }
     if (timerRef.current) clearTimeout(timerRef.current);
     timerRef.current = setTimeout(() => void flushSettings(), 800);
-  }, [settings, settingsReady, flushSettings]);
+  }, [settings, settingsReady, flushSettings, pid, actor]);
   const flushOnLeave = useRef(flushSettings);
   flushOnLeave.current = flushSettings;
   useEffect(() => () => void flushOnLeave.current(), []);
@@ -571,8 +632,9 @@ export function MonitoringPanel({
   async function storeRules(next: CustomRule[], change: ReturnType<typeof ruleChange>) {
     await flushSettings();
     rulesRef.current = next;
-    await saveMonitorSettings(pid, { ...(loggedRef.current ?? latestRef.current), stopRules: next });
-    await appendAudit([{ kind: 'settings.change', actor, data: { changes: [change] } }]);
+    const pending: PendingSettingsChange = { id: newChangeId(), actor, settings: { ...(loggedRef.current ?? latestRef.current), stopRules: next }, changes: [change] };
+    keepPendingSettings(pid, pending);
+    await commit(pending);
     setRules(next);
   }
 
