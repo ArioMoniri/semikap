@@ -21,6 +21,8 @@ import {
   type Affine,
   type Orientation,
 } from './view-transform';
+import { ShapeIndex, drawShapes, paddedRegion, type Marker, type PackedShapes } from './vector-layer';
+import type { BoxGridParts } from '../geometry/grid';
 
 export type DragMode = 'pan' | 'distance' | 'brush' | 'eraser';
 
@@ -72,6 +74,22 @@ export interface MaskOverlay {
 /** Overlay layers, drawn in this order (model result below SAM). */
 export type OverlayLayer = 'model' | 'sam';
 
+/** How a vector layer is drawn: an outline colour, a dash and a point marker (lib/overlays/styles.ts). */
+export interface VectorStyle {
+  /** "#rrggbb". */
+  color: string;
+  /** Dash lengths in screen pixels, "8,4"; "" for a solid line. */
+  lineDash: string;
+  lineWidth: number;
+  marker: Marker;
+}
+
+/** A packed layer and its grid, as the vector worker hands them over (vector-load.ts). */
+export interface VectorShapes {
+  packed: PackedShapes;
+  grid: BoxGridParts;
+}
+
 export interface BrushBuffer {
   buffer: Uint8Array;
   width: number;
@@ -108,6 +126,15 @@ export interface OsdViewer {
   /** The current view (slide + overlays) as PNG. */
   screenshot(): Promise<Blob | null>;
   setOverlay(layer: OverlayLayer, overlay: MaskOverlay | null): void;
+  /**
+   * Read-only vector shapes (reference and products, #258 V2), drawn as
+   * outlines above every other layer in the order they were first set. Null
+   * takes the layer away. The viewer is not rebuilt.
+   */
+  setShapes(key: string, shapes: VectorShapes | null, style?: VectorStyle): void;
+  setShapesVisible(key: string, visible: boolean): void;
+  /** Fit a level-0 region in the view, with `padding` of its size around it on each side. */
+  goToRegion(rect: LevelRect, padding?: number): void;
   setBrushLabel(label: number): void;
   /** Brush radius in level-0 pixels. */
   setBrushRadius(radius: number): void;
@@ -220,6 +247,11 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
   });
   overlayCanvas.dataset.testid = 'pathology-overlay-canvas';
   viewer.canvas.appendChild(overlayCanvas);
+  // The vector layer: its own canvas above the masks, the brush and the ruler.
+  const vectorCanvas = overlayCanvas.cloneNode() as HTMLCanvasElement;
+  vectorCanvas.dataset.testid = 'pathology-vector-canvas';
+  viewer.canvas.appendChild(vectorCanvas);
+  const vectors = new Map<string, { shapes: VectorShapes; index: ShapeIndex; style: VectorStyle; visible: boolean }>();
   // OpenSeadragon's canvas takes focus (arrow keys pan, + and - zoom): name it.
   viewer.canvas.setAttribute('role', 'img');
   viewer.canvas.setAttribute('aria-label', 'Slide');
@@ -324,6 +356,44 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     drawBrush(ctx, toDevice);
     ctx.setTransform(sx, 0, 0, sy, 0, 0);
     if (measureLine) drawMeasurement(ctx, measureLine[0], measureLine[1]);
+    paintVectors(m, w, h, bw, bh);
+  };
+
+  /**
+   * The vector layers, culled to the view, each as one outline path and one
+   * dot path, through the same view transform. A dark line under each
+   * outline keeps it visible on pale glass and on dark stain alike.
+   */
+  const paintVectors = (m: Affine, w: number, h: number, bw: number, bh: number) => {
+    if (vectorCanvas.width !== bw || vectorCanvas.height !== bh) {
+      vectorCanvas.width = bw;
+      vectorCanvas.height = bh;
+    }
+    const ctx = vectorCanvas.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, bw, bh);
+    ctx.setTransform(bw / w, 0, 0, bh / h, 0, 0);
+    ctx.lineJoin = 'round';
+    for (const layer of vectors.values()) {
+      if (!layer.visible || layer.shapes.packed.count === 0) continue;
+      const stroke = new Path2D();
+      const fill = new Path2D();
+      const stats = drawShapes({ stroke, fill }, layer.shapes.packed, layer.index, m, { width: w, height: h }, layer.style.marker);
+      const { color, lineDash, lineWidth } = layer.style;
+      ctx.setLineDash([]);
+      ctx.lineWidth = lineWidth + 2;
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.6)';
+      ctx.stroke(stroke);
+      ctx.setLineDash(lineDash ? lineDash.split(',').map(Number) : []);
+      ctx.lineWidth = lineWidth;
+      ctx.strokeStyle = color;
+      ctx.stroke(stroke);
+      ctx.globalAlpha = stats.mode === 'density' ? 0.55 : 1;
+      ctx.fillStyle = color;
+      ctx.fill(fill);
+      ctx.globalAlpha = 1;
+    }
   };
 
   viewer.addHandler('animation', repaint);
@@ -509,6 +579,7 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
       if (!ctx) return null;
       ctx.drawImage(tileCanvas, 0, 0);
       ctx.drawImage(overlayCanvas, 0, 0, out.width, out.height);
+      ctx.drawImage(vectorCanvas, 0, 0, out.width, out.height);
       return new Promise<Blob | null>((res) => out.toBlob((b) => res(b), 'image/png'));
     },
     probeAt(canvasX, canvasY) {
@@ -530,6 +601,28 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     setOverlay(layer, overlay) {
       overlays[layer] = overlay ? { overlay, canvas: rgbaToCanvas(overlay) } : null;
       repaint();
+    },
+    setShapes(key, shapes, style) {
+      if (!shapes) {
+        vectors.delete(key);
+      } else {
+        const prev = vectors.get(key);
+        const s = style ?? prev?.style;
+        if (!s) throw new Error('A new vector layer needs a style.');
+        vectors.set(key, { shapes, index: new ShapeIndex(shapes.packed, shapes.grid), style: s, visible: prev?.visible ?? true });
+      }
+      repaint();
+    },
+    setShapesVisible(key, visible) {
+      const layer = vectors.get(key);
+      if (!layer || layer.visible === visible) return;
+      layer.visible = visible;
+      repaint();
+    },
+    goToRegion(rect, padding = 0.25) {
+      // At least 64 level-0 px across, so a point does not zoom in without end.
+      const r = paddedRegion(rect, padding, 64);
+      viewer.viewport.fitBounds(viewer.viewport.imageToViewportRectangle(r.x, r.y, r.width, r.height), false);
     },
     setBrushLabel(label) {
       brushLabel = Math.max(1, Math.min(BRUSH_PALETTE.length, Math.round(label)));
@@ -598,6 +691,7 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     },
     destroy() {
       destroyed = true;
+      vectors.clear();
       orientationListeners.clear();
       hiddenWatch.disconnect();
       window.removeEventListener('resize', repaint);

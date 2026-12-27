@@ -9,6 +9,7 @@
  * Then culling through the grid against a test of every shape, the level of
  * detail (dots, density cells), and what the packer refuses.
  */
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { Finding, ImageRef, Shape } from '../src/lib/geometry/types';
 import { ORIENTATIONS, applyAffine, viewTransform, type Orientation, type ViewGeometry } from '../src/lib/pathology/view-transform';
@@ -25,6 +26,7 @@ import {
   viewRect,
   type PathSink,
 } from '../src/lib/pathology/vector-layer';
+import { loadVectorLayer } from '../src/lib/pathology/vector-load';
 
 const SLIDE: Extract<ImageRef, { kind: 'slide-level0' }> = {
   kind: 'slide-level0',
@@ -277,7 +279,7 @@ describe('level of detail', () => {
 
   it(`draws density cells, not shapes, once more than ${DENSITY_ABOVE} are on screen`, () => {
     const fs: Finding[] = [];
-    for (let i = 0; i < DENSITY_ABOVE + 1; i++) fs.push(finding({ kind: 'point', x: (i % 250) * 10 + 5, y: Math.floor(i / 250) * 10 + 5 }));
+    for (let i = 0; i < DENSITY_ABOVE + 1; i++) fs.push(finding({ kind: 'point', x: (i % 250) * 2 + 1, y: Math.floor(i / 250) * 2 + 1 }));
     const packed = packFindings(fs, SLIDE);
     const stroke = new Recorder();
     const fill = new Recorder();
@@ -327,5 +329,60 @@ describe('going to a region', () => {
   it('gives a point a size, so the view does not zoom in without end', () => {
     const r = paddedRegion({ x: 100, y: 100, width: 0, height: 0 }, 0.25, 64);
     expect(r).toEqual({ x: 68, y: 68, width: 64, height: 64 });
+  });
+});
+
+describe('reading an overlay file for the open slide', () => {
+  // G1's GeoJSON fixture on the example colon section (2560 × 1024 px, 4 µm/px).
+  const path = 'tests/fixtures/geometry/geojson-colon.geojson';
+  const colon = { slideKey: 'open-slide-1', width: 2560, height: 1024, mppX: 4, mppY: 4, mppSource: 'sidecar' as const, format: 'jpg' };
+
+  it('packs the fixture in level-0 pixels, as the reader gives it', async () => {
+    const ref = JSON.parse(readFileSync('tests/fixtures/geometry/geojson-colon.ref.json', 'utf8')) as { points: number; regions: { kind: string }[] };
+    const l = await loadVectorLayer({ kind: 'file', bytes: readFileSync(path), name: 'x.geojson', units: 'px', reference: true, slide: colon });
+    expect(l.packed.points.length / 2).toBe(ref.points);
+    // The box-shaped region, and the two rectangular parts of the MultiPolygon, are read as boxes.
+    expect(l.packed.boxes.length / 4).toBe(3);
+    expect(ref.regions.filter((r) => r.kind === 'box2d')).toHaveLength(1);
+    expect(l.packed.polygons).toBeGreaterThanOrEqual(3);
+    // The grid comes back built, and finds the box of the fixture (1200, 400)–(1456, 592).
+    const index = new ShapeIndex(l.packed, l.grid);
+    const hit: number[] = [];
+    index.query({ x0: 1300, y0: 500, x1: 1301, y1: 501 }, (k) => hit.push(k));
+    expect(hit).toContain(0);
+    expect(Array.from(l.packed.boxes.subarray(0, 4))).toEqual([1200, 400, 1456, 592]);
+  });
+
+  const scaled = (sx: number, sy: number) => {
+    const raw = JSON.parse(readFileSync(path, 'utf8')) as unknown;
+    return new TextEncoder().encode(JSON.stringify(scaleGeoJson(raw, sx, sy)));
+  };
+
+  it('reads the same file written in µm to the same pixels (square pixels)', async () => {
+    const px = await loadVectorLayer({ kind: 'file', bytes: readFileSync(path), name: 'x.geojson', units: 'px', reference: true, slide: colon });
+    const um = await loadVectorLayer({ kind: 'file', bytes: scaled(4, 4), name: 'x.geojson', units: 'um', reference: true, slide: colon });
+    expect(Array.from(um.packed.coords)).toEqual(Array.from(px.packed.coords));
+    expect(Array.from(um.packed.points)).toEqual(Array.from(px.packed.points));
+  });
+
+  it('reads µm on non-square pixels (4 × 8 µm) with x by mppX and y by mppY', async () => {
+    // The same section at 4 × 8 µm per pixel is 2560 × 512 pixels: halve the fixture's y.
+    const aniso = { ...colon, height: 512, mppY: 8 };
+    const halfY = new TextEncoder().encode(JSON.stringify(scaleGeoJson(JSON.parse(readFileSync(path, 'utf8')), 1, 0.5)));
+    const px = await loadVectorLayer({ kind: 'file', bytes: halfY, name: 'x.geojson', units: 'px', reference: true, slide: aniso });
+    // In µm: x × 4, and the halved y × 8.
+    const um = await loadVectorLayer({ kind: 'file', bytes: scaled(4, 4), name: 'x.geojson', units: 'um', reference: true, slide: aniso });
+    expect(Array.from(um.packed.points)).toEqual(Array.from(px.packed.points));
+    expect(Array.from(um.packed.boxes)).toEqual(Array.from(px.packed.boxes));
+    expect(Array.from(um.packed.boxes.subarray(0, 4))).toEqual([1200, 200, 1456, 296]);
+  });
+
+  it('refuses µm without the slide’s resolution, and µm in a box file', async () => {
+    await expect(
+      loadVectorLayer({ kind: 'file', bytes: readFileSync(path), name: 'x.geojson', units: 'um', reference: true, slide: { ...colon, mppX: null, mppY: null } }),
+    ).rejects.toThrow(/µm per pixel/);
+    await expect(
+      loadVectorLayer({ kind: 'file', bytes: new TextEncoder().encode('# frame units=px order=xywh\nslide,x,y,w,h\na,1,1,2,2\n'), name: 'b.csv', units: 'um', reference: true, slide: colon }),
+    ).rejects.toThrow(/GeoJSON files only/);
   });
 });

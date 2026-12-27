@@ -37,6 +37,8 @@ import { PathologyExportPanel, type SamMaskRecord } from './PathologyExportPanel
 import { PathologySamPanel, type SamMode } from './PathologySamPanel';
 import { PathologySamOverlay } from './PathologySamOverlay';
 import { PathologyViewer, type PathologyViewerHandle } from './PathologyViewer';
+import { PathologyOverlayLegend, PathologyOverlaysPanel } from './PathologyOverlays';
+import { useSlideOverlays } from './useSlideOverlays';
 import {
   formatLength,
   type DistanceMeasurement,
@@ -150,6 +152,8 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
   const viewerRef = useRef<PathologyViewerHandle | null>(null);
   const viewer = useCallback(() => viewerRef.current?.viewer() ?? null, []);
   const inferenceRef = useRef<PathologyInferenceHandle | null>(null);
+  // Read-only reference and product outlines (#258 V2); never unsaved work.
+  const overlays = useSlideOverlays(viewer, slide, meta, mpp);
   /** Set by a finished run: Export gets focus if the run's button is gone (see the effect below). */
   const resultFocus = useRef(false);
   const panelRef = useRef<HTMLDivElement | null>(null);
@@ -573,6 +577,11 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
                 {openedSlideText(lockedCheck)}
               </p>
             ) : null}
+            {slide ? (
+              <Section title="Overlays">
+                <PathologyOverlaysPanel overlays={overlays} hasSlide={!!slide} />
+              </Section>
+            ) : null}
             {display ? (
               <Section title="Display window">
                 <DisplayWindowControls auto={display.auto} current={display.current} onApply={handleDisplayRange} />
@@ -661,6 +670,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
 
         {/* Readouts sit bottom left, clear of the tool bar (top) and the navigator (bottom right). */}
         <div className="pointer-events-none absolute bottom-2 left-2 z-20 flex max-w-[60%] flex-col items-start gap-1">
+          <PathologyOverlayLegend overlays={overlays} />
           {samMissed > 0 && samPlacing && (
             <div role="status" className="rounded-sm border border-line bg-viewer px-2.5 py-1.5 text-caption text-danger">
               That click was outside the slide.
