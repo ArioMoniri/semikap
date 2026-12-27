@@ -11,15 +11,15 @@ site's hover animations (`site/anim/icon-*.json`). Change the buttons there, not
 |---|---|---|---|
 | Mac (Apple silicon, Intel) | Apple | [Simple Icons](https://simpleicons.org) 16.42.0, `icons/apple.svg` | CC0-1.0 |
 | Linux | Tux | [Simple Icons](https://simpleicons.org) 16.42.0, `icons/linux.svg` | CC0-1.0 |
-| Windows | download arrow (drawn for TAMIAS) | none | Apache-2.0, as the rest of the repository |
+| Windows | Windows | [Simple Icons](https://simpleicons.org) 12.4.0, `icons/windows.svg` (npm package `simple-icons@12.4.0`), the last release that carried it | CC0-1.0 |
 
 The paths are copied unchanged into `scripts/make-buttons.py` and only scaled and placed. Simple
-Icons no longer includes a Windows mark (it was removed in version 13), and no other logo source is
-used, so the Windows button keeps the download arrow.
+Icons removed its Windows marks in version 13.0. The Windows path is taken from 12.4.0, as the
+owner decided, and is CC0-1.0 there; no other logo source is used.
 
 Apple is a trademark of Apple Inc. Linux is a registered trademark of Linus Torvalds; Tux is the
-Linux mascot. Windows is a trademark of Microsoft Corporation. The marks are used here only to show
-which platform a download is for. Their use does not mean that their owners endorse TAMIAS.
+Linux mascot. Windows and the Windows logo are trademarks of Microsoft Corporation. The marks are used here only
+to show which platform a download is for. Their use does not mean that their owners endorse TAMIAS.
 
 ## Text
 

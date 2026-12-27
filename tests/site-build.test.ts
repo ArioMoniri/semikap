@@ -71,6 +71,14 @@ describe('built site', () => {
     }
   });
 
+  it('draws every pane of the Windows mark in its lift animation, the open last one too', () => {
+    const anim = JSON.parse(readFileSync(join(out, 'anim/icon-windows.json'), 'utf8'));
+    const panes = anim.layers[0].shapes[0].it.filter((x: { ty: string }) => x.ty === 'sh');
+    expect(panes.map((x: { ks: { k: { v: number[][]; c: boolean } } }) => [x.ks.k.v.length, x.ks.k.c])).toEqual([
+      [4, true], [4, true], [4, true], [4, true],
+    ]);
+  });
+
   it('makes the site buttons as wide as the README buttons', () => {
     const svgWidth = Number(/width="(\d+)"/.exec(readFileSync(join(out, 'assets/buttons/download-linux-light.svg'), 'utf8'))?.[1]);
     expect(css()).toContain(`width: ${svgWidth}px;`);

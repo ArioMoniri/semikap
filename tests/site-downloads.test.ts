@@ -63,11 +63,12 @@ describe('README and site', () => {
   it('draws each platform mark on its button, all buttons one width', () => {
     const svg = (id: string) => read(`docs/assets/buttons/${id}-light.svg`);
     const apple = svg('download-macos-arm64');
-    // Simple Icons' Apple path starts like this; its Tux path like the second.
+    // How Simple Icons' Apple (16.42.0), Tux (16.42.0) and Windows (12.4.0) paths start.
     expect(apple).toContain('d="M12.152 6.896c');
     expect(svg('download-macos-x64')).toContain('d="M12.152 6.896c');
     expect(svg('download-linux')).toContain('d="M12.504 0c');
-    expect(svg('download-windows')).toContain('d="M10 3.5V13');
+    expect(svg('download-windows')).toContain('d="M0,0H11.377V11.372H0Z');
+    expect(svg('download-windows')).not.toContain('stroke-linecap');
     const widths = ['download-macos-arm64', 'download-macos-x64', 'download-windows', 'download-linux'].flatMap(
       (id) => ['light', 'dark'].map((t) => /width="(\d+)"/.exec(read(`docs/assets/buttons/${id}-${t}.svg`))?.[1]),
     );
