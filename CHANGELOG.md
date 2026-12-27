@@ -20,6 +20,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   colon), listed in `examples/foundation/SOURCES.json`; the encoders are still made up and the app
   says so. The Readers vs AI end-to-end tests cut their reader masks from the real chest CT.
 
+### Fixed
+
+- SAM now smooths an image larger than its input before shrinking it, as SAM 2.1 does (antialiased
+  bilinear), so thin structures in large radiographs and slide regions no longer alias in what the
+  encoder sees (#249).
+
 ## [0.21.1] — The brush paints into your own segmentation; no pause when a study opens
 
 A small release with two fixes from the 0.21.0 Known limits. With only a tool's preview on the
