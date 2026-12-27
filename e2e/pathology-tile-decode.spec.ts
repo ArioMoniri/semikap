@@ -72,6 +72,8 @@ async function settle(page: Page, quiet = 800, limit = 90_000): Promise<number> 
   while (Date.now() - t0 < limit) {
     const reading = await page.getByTestId('pathology-viewer').getAttribute('data-tiles-reading');
     const now = Date.now();
+    // A build without the count (before #285): give the view a fixed time.
+    if (reading === null && now - t0 >= 6000) return now - t0;
     if (reading === '0') {
       idleSince ??= now;
       if (now - idleSince >= quiet) return lastBusy - t0;

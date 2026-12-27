@@ -111,6 +111,21 @@ workers. When a JPEG 2000 slide cannot be decoded, the error appears when it
 opens, not as blank tiles. Zstandard in CZI uses `zstddec` (MIT and
 BSD-3-Clause), the decoder geotiff.js already uses for Zstandard TIFF.
 
+TIFF-based slides (OME-TIFF, SVS, NDPI, SCN) have their tiles decoded in a
+pool of up to four workers, with geotiff.js's own decoders, so zooming and
+panning do not hold the page (#285). The page only puts the decoded tiles
+together. Tiles that leave the view before a worker reaches them are not
+decoded; they are read again when they come back. The pixels are the same as
+decoding in the page: a unit test compares the two byte for byte on the
+example slide as JPEG tiles, and the opt-in suite compares three tiles of a
+real Aperio AT2 slide with libjpeg-turbo (at most 1 level apart, as before).
+Where WebGL runs without a GPU (software rendering), the view draws with the
+2D canvas instead, which is faster there. The slide checksum is computed in
+1 MiB steps. With `340DD_HE.svs` (Zenodo 14225659, CC BY 4.0) in
+`E2E_WSI_DIR`, `e2e/pathology-tile-decode.spec.ts` checks that six zoom-ins
+and a 400 px pan cause no main-thread task over 100 ms; the same check runs
+on the example slide in every e2e run.
+
 #### 3DHISTECH MRXS
 
 A scanner writes `Slide.mrxs` next to a folder `Slide/` with the images.

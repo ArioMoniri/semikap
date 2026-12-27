@@ -52,6 +52,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- Pathology: slide tiles are decoded in background workers, and tiles that leave the view are not
+  decoded, so zooming and panning a large slide no longer holds the page (#285).
 - UI test round 1 (#270): Home's "Try the example comparison" and the palette's "Compare the two
   example models" open the 24-case example, which gives a verdict ("Run two test models on the
   chest CT" keeps the one-case example). At 1024 px the Radiology top bar keeps the series size and
