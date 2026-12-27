@@ -202,7 +202,7 @@ export const Rail = memo(function Rail({
       aria-label="Workspaces"
       data-rail=""
       onKeyDown={onRailKey}
-      className="flex w-16 shrink-0 flex-col items-center justify-between border-r border-line bg-panel py-2"
+      className="flex w-16 shrink-0 flex-col items-center justify-between border-r border-line glass py-2"
     >
       <div className="flex flex-col items-center gap-1">{ITEMS.map(button)}</div>
       <div className="flex flex-col items-center gap-1">{button(SETTINGS)}</div>

@@ -462,7 +462,7 @@ test('the rail tooltip waits on hover, goes away on click and stays away (L-05)'
   await expect(tip).toBeHidden();
 });
 
-test('the top bar keeps the file name and drops the dimensions whole (L-07)', async ({ page }) => {
+test('the top bar keeps the file name and never cuts the dimensions (L-07, #270)', async ({ page }) => {
   test.setTimeout(240_000);
   await openStudy(page);
   const status = study(page);
@@ -478,8 +478,15 @@ test('the top bar keeps the file name and drops the dimensions whole (L-07)', as
         nameWidth: n.width,
         nameCut: name.scrollWidth > name.clientWidth,
         nameInside: n.left >= box.left - 0.5 && n.right <= box.right + 0.5,
-        // On the name's line and whole, or wrapped out of the one-line box: never cut.
-        details: d.top >= box.bottom - 0.5 ? 'dropped' : d.left >= n.right && d.right <= box.right + 0.5 ? 'whole' : 'cut',
+        // On the name's line and whole, whole on a second line below it (#270), or wrapped out of the box: never cut.
+        details:
+          d.top >= box.bottom - 0.5
+            ? 'dropped'
+            : d.left >= n.right && d.right <= box.right + 0.5
+              ? 'whole'
+              : d.top >= n.bottom - 0.5 && d.bottom <= box.bottom + 0.5 && d.right <= box.right + 0.5
+                ? 'below'
+                : 'cut',
         inHeader: box.right <= document.querySelector('header')!.getBoundingClientRect().right,
       };
     });
@@ -501,9 +508,12 @@ test('the top bar keeps the file name and drops the dimensions whole (L-07)', as
     // The whole text is still there to be read out.
     await expect(status).toContainText('256 × 242 × 154');
   }
-  // At 1024 px the name is whole (it was cut to "…" there before).
+  // At 1024 px the name is whole (it was cut to "…" there before), and the
+  // dimensions and spacing are still on screen, on a second line (#270).
   await page.setViewportSize({ width: 1024, height: 768 });
-  expect((await measure()).nameCut).toBe(false);
+  const at1024 = await measure();
+  expect(at1024.nameCut).toBe(false);
+  expect(at1024.details).not.toBe('dropped');
 });
 
 test('forced colours: the selected tab and the selected segment stand out (L-08)', async ({ page }) => {

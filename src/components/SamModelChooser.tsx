@@ -101,9 +101,8 @@ export function SamModelChooser({
       </details>
 
       <Button
-        variant="ghost"
+        variant="secondary"
         size="sm"
-        className="text-accent underline underline-offset-2"
         onClick={onChooseFiles}
         data-reopen={chooseFilesReopen}
       >

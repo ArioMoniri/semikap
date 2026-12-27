@@ -380,13 +380,16 @@ export function OhifViewer({ onFilesDropped, onOpenExample, onMoreExamples, exam
                     <Button onClick={onOpenExample} data-testid="viewer-open-example">
                       Open the example
                     </Button>
-                    <button
-                      type="button"
-                      onClick={onMoreExamples}
-                      className="h-7 rounded-sm px-1 text-body-sm text-accent underline-offset-2 hover:underline"
-                    >
-                      More examples
-                    </button>
+                    {/* Not while the list is already beside the viewer: there it would do nothing (#270). */}
+                    {!examplesListShown && (
+                      <button
+                        type="button"
+                        onClick={onMoreExamples}
+                        className="h-7 rounded-sm px-1 text-body-sm text-accent underline-offset-2 hover:underline"
+                      >
+                        More examples
+                      </button>
+                    )}
                   </>
                 }
               >

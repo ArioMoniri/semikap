@@ -74,7 +74,7 @@ export function Sheet({
           onKeyDown={onKey}
           onMouseDown={(e) => e.stopPropagation()}
           data-sheet=""
-          className={`flex h-full w-full ${wide ? 'max-w-[880px]' : 'max-w-[480px]'} flex-col border-l border-line bg-panel text-fg shadow-overlay outline-none`}
+          className={`flex h-full w-full ${wide ? 'max-w-[880px]' : 'max-w-[480px]'} flex-col border-l border-line glass-float text-fg outline-none`}
         >
           <div className="flex items-start justify-between gap-3 border-b border-line px-4 py-3">
             <div className="min-w-0">
@@ -87,7 +87,7 @@ export function Sheet({
                 </p>
               )}
             </div>
-            <Button variant="ghost" size="xs" onClick={() => close.current()} aria-label="Close">
+            <Button variant="ghost" size="xs" onClick={() => close.current()} aria-label="Close" title="Close">
               <X />
             </Button>
           </div>
