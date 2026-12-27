@@ -327,7 +327,10 @@ TAMIAS; nothing was sent anywhere."
 | Current view PNG | the viewer as shown, including overlays |
 
 The result PNGs cover the region in the JSON (`result.roi`, level-0 pixels)
-at `result.mpp`. The slide SHA-256 is computed in the background when the
+at `result.mpp` on both axes. `result.slideMpp` gives the slide's resolution
+across (`x`) and down (`y`) that the run resampled by: when a slide's pixels
+are not square, each axis is resampled by its own value, and the screen shows
+both (for example `0.329 × 0.327 µm/px`). The slide SHA-256 is computed in the background when the
 slide opens, a few megabytes at a time, without a second copy of the file;
 an export made before it finishes waits for it.
 
