@@ -4,11 +4,6 @@ import { gunzipSync } from 'node:zlib';
 import { expect, test, type Frame, type Page } from '@playwright/test';
 import { build } from 'vite';
 import * as dcmjsNs from 'dcmjs';
-import { readCoco } from '../src/lib/geometry/coco';
-import { maskOutline } from '../src/lib/geometry/outline';
-import { rleToMask, shapeBox } from '../src/lib/geometry/shapes';
-import type { Finding, Mask } from '../src/lib/geometry/types';
-import { PRODUCT_STYLES, REFERENCE_STYLE } from '../src/lib/overlays/styles';
 import { dropFiles, ohifFrame, openShippedExample, viewportInk, waitForViewer } from './fixtures/ohif';
 import { answerQuestions } from './fixtures/ask';
 
@@ -37,7 +32,9 @@ import { answerQuestions } from './fixtures/ask';
  *
  * No screen calls showFindings yet (the review queue, Q2, will), so the
  * spec drives the bridge class itself, as bridge-slices.spec.ts does: it is
- * bundled once and made in the page on the app's own viewer iframe.
+ * bundled once and made in the page on the app's own viewer iframe. The
+ * COCO reader and the outline code are bundled the same way and run in the
+ * page.
  */
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -47,23 +44,37 @@ test.setTimeout(300_000);
 
 const SLICE = 18;
 const PRODUCT_NAMES = ['Vendor Alpha 2.1', 'Vendor Beta'];
-let bridgeBundle = '';
+/** Each module the page needs, as an IIFE that sets a global. */
+const MODULES = {
+  __tamiasBridgeModule: 'src/lib/ohif/bridge.ts',
+  __tamiasCoco: 'src/lib/geometry/coco.ts',
+  __tamiasShapes: 'src/lib/geometry/shapes.ts',
+  __tamiasOutline: 'src/lib/geometry/outline.ts',
+} as const;
+const bundles: string[] = [];
+
+/** The layer styles the spec expects (src/lib/overlays/styles.ts; tests/overlay-styles.test.ts checks them). */
+const REFERENCE = { color: '#F0E442', dash: '' };
+const PRODUCT_1 = { color: '#7FB2FF', dash: '8,4' };
+const PRODUCT_2 = { color: '#E0703A', dash: '2,3' };
 
 test.beforeAll(async () => {
-  const out = await build({
-    configFile: false,
-    logLevel: 'silent',
-    publicDir: false,
-    build: { write: false, minify: false, lib: { entry: 'src/lib/ohif/bridge.ts', formats: ['iife'], name: '__tamiasBridgeModule' } },
-  });
-  const chunk = (Array.isArray(out) ? out : [out]).flatMap((o) => ('output' in o ? o.output : [])).find((c) => c.type === 'chunk');
-  if (!chunk || chunk.type !== 'chunk') throw new Error('The bridge module did not bundle');
-  bridgeBundle = chunk.code;
+  for (const [name, entry] of Object.entries(MODULES)) {
+    const out = await build({
+      configFile: false,
+      logLevel: 'silent',
+      publicDir: false,
+      build: { write: false, minify: false, lib: { entry, formats: ['iife'], name } },
+    });
+    const chunk = (Array.isArray(out) ? out : [out]).flatMap((o) => ('output' in o ? o.output : [])).find((c) => c.type === 'chunk');
+    if (!chunk || chunk.type !== 'chunk') throw new Error(`${entry} did not bundle`);
+    bundles.push(chunk.code);
+  }
 });
 
-/** Make a bridge on the app's viewer iframe as `window.__bridge`. */
+/** Make a bridge on the app's viewer iframe as `window.__bridge`, and load the geometry code. */
 async function attachBridge(page: Page): Promise<void> {
-  await page.evaluate(bridgeBundle);
+  for (const code of bundles) await page.evaluate(code);
   await page.evaluate(() => {
     const w = window as any;
     const viewer = () => (document.querySelector('iframe[title="OHIF viewer"]') as HTMLIFrameElement | null)?.contentWindow ?? null;
@@ -71,56 +82,70 @@ async function attachBridge(page: Page): Promise<void> {
   });
 }
 
-/** Findings as plain JSON for page.evaluate: polygon rings become number arrays. */
-const plain = (fs: readonly Finding[]) =>
-  fs.map((f) => (f.shape.kind === 'polygon' ? { ...f, shape: { kind: 'polygon', rings: f.shape.rings.map((r) => [...r]) } } : f));
+interface Box {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
 
-interface Case {
-  reference: Finding[];
-  products: Finding[][];
+/** What the page made of the COCO file, and showFindings' answer. */
+interface Shown {
+  result: { slice: number | null; drawn: Record<string, number>; notShown: { otherImage: number; shape: number }; layers: { name: string }[] };
+  /** Rings of Product 1's mask outline (its edge and its holes). */
+  rings: number;
   /** Pixel indices (row-major, on the 256 × 196 image) of the lung the false negative is on. */
   missedLung: number[];
-  /** The reference box Product 1 has no box at. */
-  missedBox: { x0: number; y0: number; x1: number; y1: number };
+  /** The reference box Product 1 has no box at, and Product 1's boxes. */
+  missedBox: Box;
+  productBoxes: Box[];
 }
 
-/** The COCO lung outlines of image 18, read with the app's importer, as the false-negative case. */
-async function lungCase(product: (n: number) => string): Promise<{ masks: Finding[]; polygons: Finding[] }> {
-  const bytes = readFileSync('tests/fixtures/geometry/coco-chest-ct.json');
-  const read = async (p: string) =>
-    (
-      await readCoco(JSON.parse(bytes.toString()), {
-        file: 'Lung outlines',
-        pseudonymise: async (kind, raw) => `${kind}-${createHash('sha256').update(raw).digest('hex').slice(0, 12)}`,
-        product: p,
-        version: '1',
-        fileSha256: createHash('sha256').update(bytes).digest('hex'),
-      })
-    ).findings.map((x) => x.finding);
-  const all = await read(product(0));
-  const first = JSON.stringify(all[0]!.image);
-  const onSlice = all.filter((f) => JSON.stringify(f.image) === first);
-  const masks = onSlice.filter((f) => f.shape.kind === 'mask' && f.label === 'lung');
-  const polygons = (await read(product(2))).filter((f) => JSON.stringify(f.image) === first && f.shape.kind === 'polygon');
-  expect(masks).toHaveLength(2);
-  expect(polygons).toHaveLength(1);
-  return { masks, polygons };
-}
-
-async function buildCase(onInstance: (f: Finding) => Finding): Promise<Case> {
-  const { masks, polygons } = await lungCase(() => 'reference');
-  const [lungA, lungB] = masks as [Finding, Finding];
-  const boxOf = (f: Finding, product: string): Finding => ({ ...f, id: `${f.id}:box`, product, shape: shapeBox(f.shape)! });
-  const reference = [boxOf(lungA, 'reference'), boxOf(lungB, 'reference')].map(onInstance);
-  const p1 = [boxOf(lungB, PRODUCT_NAMES[0]!), { ...lungB, product: PRODUCT_NAMES[0]! }];
-  const p2 = polygons.map((f) => ({ ...f, product: PRODUCT_NAMES[1]! }));
-  // The polygon is the outline of lung A: Product 2 found the lung Product 1 missed.
-  const m = rleToMask((lungA.shape as Mask).rle);
-  const bb = (lungA.shape as Mask).bbox;
-  const w = bb.x1 - bb.x0;
-  const missedLung: number[] = [];
-  m.forEach((v, i) => v && missedLung.push((bb.y0 + Math.floor(i / w)) * 256 + bb.x0 + (i % w)));
-  return { reference, products: [p1, p2], missedLung, missedBox: shapeBox(lungA.shape)! };
+/**
+ * In the page: read the COCO lung outlines with the app's importer, make the
+ * false-negative case of image 1 and show it. With `sop`, the reference
+ * names that DICOM instance (as an SR or a v2 file with SOP UIDs would) and
+ * the viewer opens there; the products stay COCO image files.
+ */
+async function showLungCase(page: Page, sop?: string): Promise<Shown> {
+  const coco = JSON.parse(readFileSync('tests/fixtures/geometry/coco-chest-ct.json', 'utf8')) as unknown;
+  const sha = createHash('sha256').update(readFileSync('tests/fixtures/geometry/coco-chest-ct.json')).digest('hex');
+  return page.evaluate(
+    async ({ coco, sha, sop, names }) => {
+      const w = window as any;
+      const pseudonymise = async (kind: string, raw: string) => {
+        const d = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(raw)));
+        return `${kind}-${Array.from(d.slice(0, 6), (b) => b.toString(16).padStart(2, '0')).join('')}`;
+      };
+      const read = async (product: string) =>
+        (await w.__tamiasCoco.readCoco(coco, { file: 'Lung outlines', pseudonymise, product, version: '1', fileSha256: sha })).findings.map((x: any) => x.finding);
+      const all = await read('reference');
+      const first = JSON.stringify(all[0].image);
+      const masks = all.filter((f: any) => JSON.stringify(f.image) === first && f.shape.kind === 'mask' && f.label === 'lung');
+      const polygons = (await read(names[1])).filter((f: any) => JSON.stringify(f.image) === first && f.shape.kind === 'polygon');
+      if (masks.length !== 2 || polygons.length !== 1) throw new Error(`image 1 has ${masks.length} lung masks and ${polygons.length} polygons`);
+      const [lungA, lungB] = masks;
+      const boxOf = (f: any, product: string) => ({ ...f, id: `${f.id}:box`, product, shape: w.__tamiasShapes.shapeBox(f.shape) });
+      const onSop = (f: any) => (sop ? { ...f, image: { kind: 'dicom-instance', sopInstanceUid: sop } } : f);
+      const reference = [boxOf(lungA, 'reference'), boxOf(lungB, 'reference')].map(onSop);
+      // Product 1 has the other lung only (a box and its mask); Product 2 the outline polygon of lung A.
+      const p1 = [boxOf(lungB, names[0]), { ...lungB, product: names[0] }];
+      const result = await w.__bridge.showFindings({ reference, products: [p1, polygons], ...(sop ? { at: { sopInstanceUid: sop } } : {}) });
+      const m = w.__tamiasShapes.rleToMask(lungA.shape.rle);
+      const bb = lungA.shape.bbox;
+      const missedLung: number[] = [];
+      m.forEach((v: number, i: number) => v && missedLung.push((bb.y0 + Math.floor(i / (bb.x1 - bb.x0))) * 256 + bb.x0 + (i % (bb.x1 - bb.x0))));
+      const plain = (b: any) => ({ x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1 });
+      return {
+        result,
+        rings: w.__tamiasOutline.maskOutline(lungB.shape).length,
+        missedLung,
+        missedBox: plain(w.__tamiasShapes.shapeBox(lungA.shape)),
+        productBoxes: p1.filter((f: any) => f.shape.kind === 'box2d').map((f: any) => plain(f.shape)),
+      };
+    },
+    { coco, sha, sop, names: PRODUCT_NAMES }
+  );
 }
 
 /** The overlay annotations OHIF holds, and the viewer's measurements. */
@@ -173,9 +198,9 @@ async function legend(frame: Frame) {
 }
 
 const EXPECTED_LEGEND = [
-  { name: 'Reference', stroke: REFERENCE_STYLE.color, dash: '' },
-  { name: 'Product 1', stroke: PRODUCT_STYLES[0]!.color, dash: PRODUCT_STYLES[0]!.lineDash },
-  { name: 'Product 2', stroke: PRODUCT_STYLES[1]!.color, dash: PRODUCT_STYLES[1]!.lineDash },
+  { name: 'Reference', stroke: REFERENCE.color, dash: REFERENCE.dash },
+  { name: 'Product 1', stroke: PRODUCT_1.color, dash: PRODUCT_1.dash },
+  { name: 'Product 2', stroke: PRODUCT_2.color, dash: PRODUCT_2.dash },
 ];
 
 /** Neither the app nor the viewer shows a product's own name. */
@@ -218,16 +243,8 @@ test.describe('overlays in the radiology viewer', () => {
       const ids = s.displaySetService.getDisplaySetByUID(uid).imageIds as string[];
       return w.cornerstone.metaData.get('sopCommonModule', ids[k]).sopInstanceUID as string;
     }, SLICE);
-    const c = await buildCase((f) => ({ ...f, image: { kind: 'dicom-instance', sopInstanceUid: sop } }));
-
-    const shown = await page.evaluate(
-      async ({ reference, products, sop }) => {
-        const w = window as any;
-        const rings = (fs: any[]) => fs.map((f) => (f.shape.kind === 'polygon' ? { ...f, shape: { kind: 'polygon', rings: f.shape.rings.map((r: number[]) => new Float32Array(r)) } } : f));
-        return w.__bridge.showFindings({ reference: rings(reference), products: products.map(rings), at: { sopInstanceUid: sop } });
-      },
-      { reference: plain(c.reference), products: c.products.map(plain), sop }
-    );
+    const c = await showLungCase(page, sop);
+    const shown = c.result;
     expect(shown).toMatchObject({ slice: SLICE, drawn: { reference: 2, 'product-1': 2, 'product-2': 1 }, notShown: { otherImage: 0, shape: 0 } });
     expect(shown.layers.map((l: { name: string }) => l.name)).toEqual(['Reference', 'Product 1', 'Product 2']);
 
@@ -244,17 +261,15 @@ test.describe('overlays in the radiology viewer', () => {
     const byLayer = (layer: string) => held.overlays.filter((o) => o.layer === layer);
     expect(byLayer('reference').map((o) => o.tool)).toEqual(['RectangleROI', 'RectangleROI']);
     // Product 1's mask is outlined ring by ring: its outer edge and each hole (vessels in the lung), as maskOutline gives them.
-    const rings = maskOutline(c.products[0]![1]!.shape as Mask).length;
-    expect(rings).toBeGreaterThan(1);
-    expect(byLayer('product-1').map((o) => o.tool)).toEqual(['RectangleROI', ...Array<string>(rings).fill('PlanarFreehandROI')]);
+    expect(c.rings).toBeGreaterThan(1);
+    expect(byLayer('product-1').map((o) => o.tool)).toEqual(['RectangleROI', ...Array<string>(c.rings).fill('PlanarFreehandROI')]);
     expect(byLayer('product-2').map((o) => o.tool)).toEqual(['PlanarFreehandROI']);
     expect(held.overlays.every((o) => o.locked)).toBe(true);
     expect(new Set(held.overlays.map((o) => o.image)).size).toBe(1);
 
     // The false negative: Product 1 has no box where the reference has one.
-    const p1Boxes = c.products[0]!.filter((f) => f.shape.kind === 'box2d').map((f) => f.shape as { x0: number; y0: number; x1: number; y1: number });
-    const overlap = (a: Case['missedBox'], b: Case['missedBox']) => Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)) * Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0));
-    expect(p1Boxes.map((b) => overlap(b, c.missedBox))).toEqual([0]);
+    const overlap = (a: Box, b: Box) => Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)) * Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0));
+    expect(c.productBoxes.map((b) => overlap(b, c.missedBox))).toEqual([0]);
     // The reference box is on the lung: the displayed image is air (HU < −400) where the lung's pixels are.
     const meanHu = await frame.evaluate(async ({ k, px }) => {
       const w = window as any;
@@ -274,7 +289,7 @@ test.describe('overlays in the radiology viewer', () => {
       .poll(async () => {
         const st = await strokes(frame);
         const of = (color: string, dash: string) => st.filter((s) => s.stroke === color.toUpperCase() && s.dash.replace(/\s/g, '') === dash).length;
-        return [of(REFERENCE_STYLE.color, ''), of(PRODUCT_STYLES[0]!.color, PRODUCT_STYLES[0]!.lineDash) > 0, of(PRODUCT_STYLES[1]!.color, PRODUCT_STYLES[1]!.lineDash) > 0];
+        return [of(REFERENCE.color, REFERENCE.dash), of(PRODUCT_1.color, PRODUCT_1.dash) > 0, of(PRODUCT_2.color, PRODUCT_2.dash) > 0];
       })
       .toEqual([2, true, true]);
 
@@ -295,9 +310,9 @@ test.describe('overlays in the radiology viewer', () => {
 
     // Scrolling away and back keeps them on their image only.
     await page.evaluate(() => (window as any).__bridge.goToSlice(10));
-    await expect.poll(async () => (await strokes(frame)).filter((s) => s.stroke === REFERENCE_STYLE.color.toUpperCase()).length).toBe(0);
+    await expect.poll(async () => (await strokes(frame)).filter((s) => s.stroke === REFERENCE.color.toUpperCase()).length).toBe(0);
     await page.evaluate((k) => (window as any).__bridge.goToSlice(k), SLICE);
-    await expect.poll(async () => (await strokes(frame)).filter((s) => s.stroke === REFERENCE_STYLE.color.toUpperCase()).length).toBe(2);
+    await expect.poll(async () => (await strokes(frame)).filter((s) => s.stroke === REFERENCE.color.toUpperCase()).length).toBe(2);
 
     // A real reload: the browser does not ask "Leave site?", and the page reloads.
     const reloaded = page.waitForEvent('framenavigated', { predicate: (f) => f === page.mainFrame() });
@@ -321,15 +336,8 @@ test.describe('overlays in the radiology viewer', () => {
     await attachBridge(page);
 
     // COCO findings name an image file of 256 × 196: they go on the one image shown.
-    const c = await buildCase((f) => f);
-    const shown = await page.evaluate(
-      async ({ reference, products }) => {
-        const w = window as any;
-        const rings = (fs: any[]) => fs.map((f) => (f.shape.kind === 'polygon' ? { ...f, shape: { kind: 'polygon', rings: f.shape.rings.map((r: number[]) => new Float32Array(r)) } } : f));
-        return w.__bridge.showFindings({ reference: rings(reference), products: products.map(rings) });
-      },
-      { reference: plain(c.reference), products: c.products.map(plain) }
-    );
+    const c = await showLungCase(page);
+    const shown = c.result;
     expect(shown).toMatchObject({ slice: 0, drawn: { reference: 2, 'product-1': 2, 'product-2': 1 }, notShown: { otherImage: 0, shape: 0 } });
 
     // The layout is one stack viewport showing the whole image, not a 3D volume layout.
@@ -352,10 +360,10 @@ test.describe('overlays in the radiology viewer', () => {
     expect(layout).toEqual({ rows: 1, cols: 1, type: 'stack', modality: 'DX', inside: true });
 
     const held = await overlaysIn(frame);
-    expect(held.overlays).toHaveLength(2 + 1 + maskOutline(c.products[0]![1]!.shape as Mask).length + 1);
+    expect(held.overlays).toHaveLength(2 + 1 + c.rings + 1);
     expect(held.measurements).toBe(0);
     await expect
-      .poll(async () => (await strokes(frame)).filter((s) => s.stroke === REFERENCE_STYLE.color.toUpperCase() && s.dash === '').length)
+      .poll(async () => (await strokes(frame)).filter((s) => s.stroke === REFERENCE.color.toUpperCase() && s.dash === '').length)
       .toBe(2);
     expect(await legend(frame)).toEqual(EXPECTED_LEGEND);
     await expectNoProductNames(page, frame);
