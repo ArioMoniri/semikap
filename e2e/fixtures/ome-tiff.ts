@@ -63,6 +63,8 @@ export interface OmeTiffOptions {
   /** SampleFormat (339) values to write, e.g. [1]: Bio-Formats writes one
    *  value even for RGB. Omitted by default. */
   sampleFormat?: number[];
+  /** NDPI ZOffsetFromSlideCenter (tag 65424, nm) of the pyramid levels. */
+  zOffset?: number;
 
   /** An ICC profile for level 0, written as InterColorProfile (34675). */
   iccProfile?: Uint8Array;
@@ -75,6 +77,8 @@ export interface AssociatedImage {
   description?: string;
   newSubfileType?: number;
   sourceLens?: number;
+  /** NDPI ZOffsetFromSlideCenter (tag 65424, nm): another focal plane. */
+  zOffset?: number;
 }
 
 /** Default pattern: pink background with a grid of dark purple discs. */
@@ -98,6 +102,7 @@ const SHORT = 3;
 const LONG = 4;
 const RATIONAL = 5;
 const UNDEFINED = 7;
+const SLONG = 9;
 const FLOAT = 11;
 
 interface Entry {
@@ -259,6 +264,8 @@ export function buildPyramidalOmeTiff(opts: OmeTiffOptions): Uint8Array {
       e.push({ tag: 270, type: ASCII, values: new TextEncoder().encode(`${a.description}\0`) });
     }
     if (a?.sourceLens !== undefined) e.push({ tag: 65421, type: FLOAT, values: [a.sourceLens] });
+    const z = a ? a.zOffset : opts.zOffset;
+    if (z !== undefined) e.push({ tag: 65424, type: SLONG, values: [z] });
     return e.sort((a, b) => a.tag - b.tag);
   };
 
@@ -328,6 +335,7 @@ function encodeValues(entry: Entry, le: boolean): Uint8Array {
   const dv = new DataView(buf.buffer);
   Array.from(entry.values).forEach((v, i) => {
     if (entry.type === FLOAT) dv.setFloat32(i * 4, v, le);
+    else if (entry.type === SLONG) dv.setInt32(i * 4, v, le);
     else if (size === 2) dv.setUint16(i * 2, v, le);
     else dv.setUint32(i * 4, v, le);
   });

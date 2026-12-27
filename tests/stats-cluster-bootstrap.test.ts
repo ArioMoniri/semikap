@@ -12,9 +12,15 @@ import { describe, expect, it } from 'vitest';
 import {
   clusterBootstrap,
   clusterRatioBootstrap,
+  clusterRowsBootstrap,
   MAX_DEGENERATE_FRACTION,
 } from '../src/lib/stats/cluster-bootstrap';
-import { bootstrapDiffCI, MIN_RELIABLE_CLUSTERS, mulberry32 } from '../src/lib/stats/paired-tests';
+import {
+  bootstrapDiffCI,
+  mcNemarMidP,
+  MIN_RELIABLE_CLUSTERS,
+  mulberry32,
+} from '../src/lib/stats/paired-tests';
 
 interface Row {
   pid: string;
@@ -272,5 +278,74 @@ describe('clusterRatioBootstrap: edge cases', () => {
     expect(r.estimate).toBe(10 / 5);
     expect(r.low).toBeLessThanOrEqual(r.estimate);
     expect(r.high).toBeGreaterThanOrEqual(r.estimate);
+  });
+});
+
+describe('clusterRowsBootstrap (#258 S2: AUC and ΔAUC; pinned against the Python port in tests/results-engine.test.ts)', () => {
+  const rowsBoot = (rows: readonly Row[], seed = 5, B = 500) =>
+    clusterRowsBootstrap(
+      rows,
+      (d) => {
+        let tp = 0;
+        let pos = 0;
+        for (const r of d) {
+          tp += r.tp;
+          pos += r.pos;
+        }
+        return pos === 0 ? NaN : tp / pos;
+      },
+      { clusterOf: (r) => r.pid, unitKey: (r) => `${r.pid}:${r.tp}:${r.pos}`, seed, B }
+    );
+  it('on a ratio of sums it gives the same interval as clusterRatioBootstrap', () => {
+    const a = rowsBoot(ROWS);
+    const b = clusterRatioBootstrap(
+      ROWS,
+      (r) => r.tp,
+      (r) => r.pos,
+      { clusterOf: (r) => r.pid, seed: 5, B: 500 }
+    );
+    expect([a.estimate, a.low, a.high, a.validDraws]).toEqual([
+      b.estimate,
+      b.low,
+      b.high,
+      b.validDraws,
+    ]);
+  });
+  it('shuffled rows give the identical result', () => {
+    const a = rowsBoot(ROWS);
+    for (const seed of [1, 2, 3]) expect(rowsBoot(shuffled(ROWS, seed))).toEqual(a);
+  });
+  it('one patient is not estimable, and draws without a value are counted', () => {
+    expect(rowsBoot(ROWS.filter((r) => r.pid === 'p01')).estimable).toBe(false);
+    const rows = [
+      { pid: 'q1', tp: 1, pos: 1 },
+      ...Array.from({ length: 5 }, (_, i) => ({ pid: `n${i}`, tp: 0, pos: 0 })),
+    ];
+    const r = rowsBoot(rows, 7, 1000);
+    expect(r.degenerateDraws).toBeGreaterThan(0);
+    expect(r.validDraws + r.degenerateDraws).toBe(1000);
+    expect(r.warnings.join(' ')).toMatch(/had no value/);
+  });
+});
+
+describe('mcNemarMidP (#258 S2), against SciPy 2·binom.cdf(k, n, .5) − binom.pmf(k, n, .5)', () => {
+  it.each([
+    [0, 0, 1],
+    [0, 1, 0.4999999999999999],
+    [1, 2, 0.6249999999999999],
+    [7, 7, 1],
+    [8, 3, 0.14599609375],
+    [10, 25, 0.011330984183587134],
+    [600, 500, 0.002564772797753159],
+    [2000, 1900, 0.10934818170620646],
+  ])('b = %i, c = %i', (b, c, p) => {
+    expect(mcNemarMidP(b, c)).toBeCloseTo(p, 14);
+    expect(mcNemarMidP(c, b)).toBe(mcNemarMidP(b, c));
+  });
+  it('b = 30, c = 0 is exactly 0.5^30, and bad counts are refused', () => {
+    expect(mcNemarMidP(30, 0)).toBe(0.5 ** 30);
+    expect(mcNemarMidP(3000, 0)).toBe(0); // 2^-3000 underflows to 0 without NaN
+    expect(() => mcNemarMidP(-1, 2)).toThrow();
+    expect(() => mcNemarMidP(1.5, 2)).toThrow();
   });
 });

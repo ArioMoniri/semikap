@@ -1,0 +1,4 @@
+# frame units=px order=xywh
+slide_id,x,y,w,h,label,mpp
+SL-COLON,1200,400,256,192,Tumor,4.0
+SL-COLON,300,300,100,80,Tumor,4.1

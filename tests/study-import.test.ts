@@ -21,6 +21,7 @@ import {
   type StudyInput,
 } from '../src/lib/study/import';
 import { parseDelimited } from '../src/lib/stats/table-import';
+import { pseudonym } from '../src/lib/benchmark/export-privacy';
 
 const SALT = 'a'.repeat(64);
 const DIR = 'e2e/fixtures/study-import';
@@ -254,6 +255,50 @@ describe('box files in the decision-3 frame', () => {
     expect(withBoxes.length).toBeGreaterThan(0);
     expect(withBoxes[0]!.findings!['Product A']![0]).toMatchObject({ product: 'Product A', version: '', source: { format: 'tamias-csv' } });
     const boxFile = report.files.find((f) => f.role === 'output-boxes')!;
-    expect(Object.keys(boxFile).sort()).toEqual(['blankIds', 'duplicates', 'notInCaseList', 'product', 'refused', 'role', 'unreadable']);
+    expect(Object.keys(boxFile).sort()).toEqual(['blankIds', 'duplicates', 'geometry', 'notInCaseList', 'product', 'refused', 'role', 'unreadable']);
+    expect(boxFile.geometry).toEqual([]);
+  });
+});
+
+describe('box files through the geometry importers (slice G1)', () => {
+  const geo = (n: string) => new Uint8Array(readFileSync(`tests/fixtures/geometry/${n}`));
+
+  it('reads a COCO file: exams from the images, file names kept only as pseudonyms', async () => {
+    const b = await parseBoxes('coco-chest-ct.json', geo('coco-chest-ct.json'), SALT, { name: 'P' }, 'reference-boxes');
+    expect(b.format).toBe('coco');
+    expect(b.frame).toBeUndefined();
+    expect(b.geometry).toEqual([]);
+    expect([...b.findings.keys()].sort()).toEqual((await Promise.all(['EX-01000', 'EX-01021', 'EX-01042'].map((e) => pseudonym(SALT, 'case', e)))).sort());
+    expect(b.findings.get(await pseudonym(SALT, 'case', 'EX-01000'))).toHaveLength(4);
+    expect(JSON.stringify([...b.findings.values()])).not.toContain('chest_ct');
+    expect(b.hash.bytesSha256).toBe(sha(geo('coco-chest-ct.json')));
+  });
+
+  it('reads a GeoJSON file that names its exam and image next to "features"', async () => {
+    const fc = JSON.parse(new TextDecoder().decode(geo('geojson-colon.geojson'))) as Record<string, unknown>;
+    const named = text(JSON.stringify({ ...fc, exam_id: 'EX-01000', image: 'colon', image_width: 2560, image_height: 1024 }));
+    const b = await parseBoxes('regions.geojson', named, SALT, { name: 'P' }, 'output-boxes');
+    expect(b.format).toBe('geojson');
+    expect(b.findings.get(await pseudonym(SALT, 'case', 'EX-01000'))!.length).toBeGreaterThan(20);
+    await expect(parseBoxes('regions.geojson', geo('geojson-colon.geojson'), SALT, { name: 'P' }, 'output-boxes')).rejects.toThrow(
+      'Boxes of P, field "image_width": the file does not say which image it is drawn on, or its size.',
+    );
+  });
+
+  it('puts decision 3’s messages in the report: errors block the lock, warnings do not', async () => {
+    const cases = await parseCases('cases.csv', text('exam_id\nEX-01000\nEX-01021\n'), SALT);
+    const reference = await parseReference('reference.csv', text('exam_id,label\nEX-01000,1\nEX-01021,0\n'), SALT);
+    const output = await parseOutput('o.csv', text('exam_id,score\nEX-01000,0.9\nEX-01021,0.1\n'), SALT, { name: 'P' });
+    const referenceBoxes = await parseBoxes('e04.csv', geo('errors/e04-outside-image.csv'), SALT, { name: 'P' }, 'reference-boxes');
+    expect(referenceBoxes.issues.unreadable).toEqual([5]);
+    const { report } = joinStudy({ cases, reference, products: [{ output }], referenceBoxes });
+    expect(report.blocking).toEqual(['Reference boxes, row 5: the box lies outside the image (4 px beyond its 256 × 196 pixels). Check the image size and the frame (px or normalized, xyxy or xywh).']);
+    expect(report.warnings).toEqual(['Reference boxes, row 4: the box lies up to 0.5 px outside the image; it was clipped to the image. Counted; nothing was dropped.']);
+  });
+
+  it('refuses a whole file with the geometry message: mixed scored and unscored boxes', async () => {
+    await expect(parseBoxes('m.json', geo('errors/e06-mixed-scores.json'), SALT, { name: 'P' }, 'output-boxes')).rejects.toThrow(
+      /^Boxes of P: mixed scored and unscored boxes: 1 of 3 have no score \(boxes 2\)\./,
+    );
   });
 });

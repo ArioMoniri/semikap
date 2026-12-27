@@ -8,7 +8,8 @@
 //
 // What is shown: every scene and mosaic tile of the first channel, focal
 // plane, time point (and the first index of any other dimension), composited
-// by the shared mosaic. Without pyramid subblocks only the full-resolution
+// by the shared mosaic. With more than one channel or focal plane the
+// metadata says so (#284), with the channel names from the XML metadata. Without pyramid subblocks only the full-resolution
 // level exists and zoomed-out views are computed from it.
 //
 // Decoded here: uncompressed, JPEG and Zstandard (both CZI variants)
@@ -17,11 +18,18 @@
 // files get a message with the conversion to use.
 
 import { ZSTDDecoder } from 'zstddec/stream';
-import type { DisplayRange, SlideDisplayWindow, SlideMetadata, TileLoader } from '../../../types';
+import type {
+  DisplayRange,
+  SlideChannels,
+  SlideDisplayWindow,
+  SlideFocalPlanes,
+  SlideMetadata,
+  TileLoader,
+} from '../../../types';
 import { SlideFormatError } from './errors';
 import { createMosaic, type MosaicLevel, type MosaicPiece, type RgbaImage } from './mosaic';
 import { decodeRasterImage } from './raster';
-import { descendantsNamed, parseXml } from './xml';
+import { child, descendantsNamed, parseXml, type XmlElement } from './xml';
 
 const MAGIC = 'ZISRAWFILE';
 /** Without pyramid subblocks, the largest full-resolution image opened. */
@@ -165,6 +173,13 @@ export async function createCziTileLoader(bytes: Uint8Array, filename: string): 
     return true;
   });
   if (plane.length === 0) throw fail('no subblock has a position on the slide.');
+  // Every index of C and Z in the file; the lowest is the one shown.
+  const indices = (dim: string) =>
+    [...new Set(entries.filter((e) => e.dims.has('X') && e.dims.has('Y')).map((e) => e.dims.get(dim)?.start))]
+      .filter((v): v is number => v !== undefined)
+      .sort((a, b) => a - b);
+  const channelIndices = indices('C');
+  const planeCount = indices('Z').length;
 
   const pixelType = plane[0]!.pixelType;
   const layout = LAYOUT[pixelType];
@@ -318,13 +333,19 @@ export async function createCziTileLoader(bytes: Uint8Array, filename: string): 
     display = displayWindow(percentiles(sample), () => mosaic.clearCache());
   }
 
+  const xml = metadataXml(metadataAt);
+  const channels: SlideChannels | null =
+    channelIndices.length > 1 ? { names: channelNames(xml, channelIndices), shown: [0] } : null;
+  const focalPlanes: SlideFocalPlanes | null = planeCount > 1 ? { count: planeCount, shown: 0 } : null;
   const meta: SlideMetadata = {
     width,
     height,
-    ...mppOf(metadataAt),
+    ...mppOf(xml),
     ...mosaic.levelMeta(),
     vendor: 'Zeiss',
     sourceName: filename,
+    ...(channels ? { channels } : {}),
+    ...(focalPlanes ? { focalPlanes } : {}),
   };
   return {
     meta,
@@ -333,25 +354,39 @@ export async function createCziTileLoader(bytes: Uint8Array, filename: string): 
     dispose: () => mosaic.clearCache(),
   };
 
-  function mppOf(p: number): { mppX: number | null; mppY: number | null } {
-    const none = { mppX: null, mppY: null };
-    if (!p || segmentId(p) !== 'ZISRAWMETADATA') return none;
+  function metadataXml(p: number): XmlElement | null {
+    if (!p || segmentId(p) !== 'ZISRAWMETADATA') return null;
     const xmlSize = i32(p + 32);
     const start = p + 32 + 256;
-    if (xmlSize <= 0 || start + xmlSize > bytes.length) return none;
+    if (xmlSize <= 0 || start + xmlSize > bytes.length) return null;
     try {
-      const xml = parseXml(new TextDecoder().decode(bytes.subarray(start, start + xmlSize)));
-      const scale: Record<string, number> = {};
-      for (const d of descendantsNamed(xml, 'Distance')) {
-        const value = Number(descendantsNamed(d, 'Value')[0]?.text.trim());
-        if (d.attrs.Id && Number.isFinite(value) && value > 0) scale[d.attrs.Id] = value * 1e6;
-      }
-      const x = scale.X ?? null;
-      return { mppX: x, mppY: scale.Y ?? x };
+      return parseXml(new TextDecoder().decode(bytes.subarray(start, start + xmlSize)));
     } catch {
-      return none;
+      return null;
     }
   }
+
+  function mppOf(xml: XmlElement | null): { mppX: number | null; mppY: number | null } {
+    if (!xml) return { mppX: null, mppY: null };
+    const scale: Record<string, number> = {};
+    for (const d of descendantsNamed(xml, 'Distance')) {
+      const value = Number(descendantsNamed(d, 'Value')[0]?.text.trim());
+      if (d.attrs.Id && Number.isFinite(value) && value > 0) scale[d.attrs.Id] = value * 1e6;
+    }
+    const x = scale.X ?? null;
+    return { mppX: x, mppY: scale.Y ?? x };
+  }
+}
+
+/** Channel names for the C indices of the file: from Information/Image/
+ *  Dimensions/Channels (ZEN), else DisplaySetting/Channels; "Channel n"
+ *  when the file names none. */
+function channelNames(xml: XmlElement | null, indices: number[]): string[] {
+  const listed = (el: XmlElement | undefined) => (el ? el.children.filter((c) => c.name === 'Channel') : []);
+  const info = xml ? descendantsNamed(xml, 'Information')[0] : undefined;
+  let list = listed(child(info, 'Image', 'Dimensions', 'Channels'));
+  if (list.length === 0 && xml) list = listed(child(descendantsNamed(xml, 'DisplaySetting')[0], 'Channels'));
+  return indices.map((c, k) => list[c]?.attrs.Name?.trim() || `Channel ${k + 1}`);
 }
 
 let zstdReady: Promise<ZSTDDecoder> | null = null;

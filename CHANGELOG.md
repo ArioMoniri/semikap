@@ -13,6 +13,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   slide, with a Reset button. All of it is for display only: models and data exports use the stored
   pixels. The Current view PNG's caption states the settings, a locked study plan sets the colour
   profile switch, and a review decision records the settings in use (#286).
+- Pathology: turn the slide 90° left or right and mirror it, with buttons and the `[`, `]` and `M` keys on the focused slide. Every layer (model mask, outlines, heatmaps, SAM, brush, ruler, cursor readout) is drawn through one view transform, so it stays on the tissue (#287, PV1).
 - Box detectors (RF-DETR, Deformable DETR, DETR) from local files, in Review and Pathology: boxes drawn locked in the viewer and saved as box JSON for Evaluate › Detection.
 - Instance segmentation (SOLO, Decoupled SOLO, SOLOv2) from local files, in Review and Pathology: one segment per instance in the viewer, outlines on slides.
 - Evaluate › Product evaluation: load a case list, reference labels and the exam-level outputs of
@@ -26,6 +27,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   declared patient id scope, a check for one patient at two sites and one slide file under two ids,
   and the slide-to-case or slide-to-patient rule as a plan field. An opened slide is checked against
   a locked study's slide list. No screen yet beyond that message.
+- Evaluate › Product evaluation: the analysis plan (#258, P2). A plan form after the data checks,
+  a pre-lock view with data counts, the data fingerprint and a checklist of what is missing, a lock
+  with confirmation, "Open results" (recorded once as results opened), amendments with a written
+  reason, and the study's audit chain. Results stay hidden until the plan is locked and opened, and
+  an amendment made after results were seen gets a red banner while the version locked when they
+  were opened stays first. The draft and its data checks are kept, so a reload keeps the study. The
+  results themselves are a placeholder until the results engine lands.
+- Evaluate › Product evaluation reads box files as COCO (boxes, polygons and run-length masks) and
+  GeoJSON (QuPath points and regions, pathology level-0 pixels) as well as TAMIAS CSV/JSON with a
+  declared frame. Every box goes through one check that names the file, the row and the field and
+  says how to fix it: missing frame, image not found, empty or outside boxes, mixed 2D/3D or scored
+  and unscored boxes, implausible or mismatched slide resolution, invalid polygons, classes outside
+  the plan, duplicates and image-size mismatches. Annotations for SCN, CZI and MRXS slides are
+  refused until their frame is verified (#258, G1).
 - Locked analysis plans, storage layer (#258): a plan schema that holds every parameter a result
   uses, a data fingerprint of per-file byte and content hashes (computed in a worker), a lock with
   an append-only version chain, amendments with a written reason, refusal of changes that need a
@@ -35,6 +50,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   and paired differences, an exact Poisson interval for false alarms per exam, slide or mm², and a
   seeded, row-order-independent patient-cluster bootstrap for ratios with strata and a count of
   degenerate draws. No screen uses them yet.
+- Results engine for locked-plan studies (#258, S2): per exam or per slide, sensitivity, specificity and
+  false alarms per negative exam and per 100 exams, with Wilson and patient-cluster bootstrap intervals;
+  intention-to-diagnose with exclusion as a labelled sensitivity analysis; exact McNemar on positives and
+  on negatives separately; a guarded paired DeLong test and a patient-cluster interval for the AUC
+  difference. Every parameter comes from the locked plan, and shuffled rows give identical numbers. No
+  screen shows them yet.
 - A slice map under the viewer: on which slices each label is drawn, its gaps and the slice on screen.
   Click a slice, or press Enter on it, to go there; "Show as table" lists first, last, count, gaps and
   origin per label. Closed until you open it, remembered per profile (#129).
@@ -65,6 +86,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - Pathology: slide tiles are decoded in background workers, and tiles that leave the view are not
   decoded, so zooming and panning a large slide no longer holds the page (#285).
+- Pathology docs: the audit log records a run's slide by its neutral name and SHA-256, not its file name. The ruler e2e check is exact to 0.5 %, the current-view PNG check compares its size and pixels with the view, and the optional real-slide e2e takes slides over 50 MB (#287).
 - Clinical wording and defaults (#263). Monitor Overview leads with sensitivity and specificity
   against the read (PPA, NPA), each with its 95% CI and n; overall agreement comes second. Failed AI
   outputs count as negative calls (a miss on a positive exam) by default, with their count and an
@@ -82,6 +104,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Slides with non-square pixels (µm/px across ≠ down) are run at the resolution of each axis, not
   the across value for both. The slide information shows both values, and the result JSON gives the
   slide resolution the run used on each axis (`result.slideMpp`) (#282).
+- Readers vs AI: a comparison open on a table of reads no longer starts its interval again when the list of reads is read again (after any save). A cancelled interval stays cancelled, a worked-out one stays shown, and "Work it out" is no longer swapped for Cancel under the pointer (#293).
+- A DICOM whole-slide image chosen in Pathology is recognised as DICOM before TIFF (IDC files carry
+  a TIFF header too) and refused with a plain message, instead of a JPEG 2000 codec error. DICOM
+  whole-slide images are not supported yet in any view, and the docs no longer say the DICOM viewer
+  opens them (#283).
+- Slides with several channels or focal planes say which one is shown ("Channel 1 of 3 (DAPI)
+  shown", "Focal plane 1 of 5 shown"): the filter list of a fluorescence MRXS, CZI channels and
+  focal planes, OME-TIFF channels and `SizeZ`, and NDPI focal planes, of which the one at the scan's
+  focus is shown. A model runs on such a slide only when its manifest names the channel or plane it
+  takes (new optional `inputChannel`, `inputFocalPlane`) (#284).
 - UI test round 1 (#270): Home's "Try the example comparison" and the palette's "Compare the two
   example models" open the 24-case example, which gives a verdict ("Run two test models on the
   chest CT" keeps the one-case example). At 1024 px the Radiology top bar keeps the series size and

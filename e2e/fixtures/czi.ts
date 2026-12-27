@@ -30,6 +30,9 @@ export interface CziOptions {
   mpp?: number;
   /** FilePart of the header (0 for a single-file CZI). */
   filePart?: number;
+  /** Channel names, written as ZEN does under
+   *  Metadata/Information/Image/Dimensions/Channels (Channel Id="Channel:n" Name=...). */
+  channels?: string[];
 }
 
 const ALIGN = 32;
@@ -154,14 +157,21 @@ export function buildCzi(opts: CziOptions): Uint8Array {
   w.data(new Uint8Array(entries.bytes));
   w.patch64(directoryAt, directory);
 
-  if (opts.mpp !== undefined) {
-    const metres = (opts.mpp * 1e-6).toExponential();
-    const xml = new TextEncoder().encode(
-      `<ImageDocument><Metadata><Scaling><Items>` +
-        `<Distance Id="X"><Value>${metres}</Value><DefaultUnitFormat>µm</DefaultUnitFormat></Distance>` +
-        `<Distance Id="Y"><Value>${metres}</Value></Distance>` +
-        `</Items></Scaling></Metadata></ImageDocument>`
-    );
+  if (opts.mpp !== undefined || opts.channels) {
+    const metres = opts.mpp === undefined ? null : (opts.mpp * 1e-6).toExponential();
+    const scaling =
+      metres === null
+        ? ''
+        : `<Scaling><Items>` +
+          `<Distance Id="X"><Value>${metres}</Value><DefaultUnitFormat>µm</DefaultUnitFormat></Distance>` +
+          `<Distance Id="Y"><Value>${metres}</Value></Distance>` +
+          `</Items></Scaling>`;
+    const channels = opts.channels
+      ? `<Information><Image><Dimensions><Channels>` +
+        opts.channels.map((name, i) => `<Channel Id="Channel:${i}" Name="${name}"><Fluor>${name}</Fluor></Channel>`).join('') +
+        `</Channels></Dimensions></Image></Information>`
+      : '';
+    const xml = new TextEncoder().encode(`<ImageDocument><Metadata>${channels}${scaling}</Metadata></ImageDocument>`);
     w.align();
     const metadata = w.length;
     w.segment('ZISRAWMETADATA', 256 + xml.length);

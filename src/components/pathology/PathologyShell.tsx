@@ -46,9 +46,11 @@ import {
 import { labelBufferToRgba, resolveLabelColors } from '../../lib/pathology/overlay';
 import { roiAround } from '../../lib/pathology/sam-roi';
 import { sha256Streamed } from '../../lib/pathology/sha256';
+import { UPRIGHT, type Orientation } from '../../lib/pathology/view-transform';
 import { mppIgnoredText, slideMppText, type MppSource } from '../../lib/pathology/mpp-source';
 import { slideRecentFile } from '../../lib/pathology/neutral-name';
 import { checkAgainstProfileStudies, openedSlideText, type OpenedSlideCheck } from '../../lib/pathology/eval/slide-check';
+import { slideStackNotes } from '../../lib/pathology/slide-stack';
 import { buildModelRecord } from '../../lib/pathology/model-record';
 import { BUNDLED_SLIDE, bundledPathologyExample, isBundledSlide } from '../../lib/fs/bundled-examples';
 import { updateChecklist, withStepDone, type StepId } from '../../lib/ui/getting-started';
@@ -123,6 +125,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
   const [brushRadius, setBrushRadius] = useState(24);
   const [measurement, setMeasurement] = useState<DistanceMeasurement | null>(null);
   const [probe, setProbe] = useState<ProbeReading | null>(null);
+  const [orientation, setOrientation] = useState<Orientation>(UPRIGHT);
   const [result, setResult] = useState<ModelResult | null>(null);
   const [samMode, setSamMode] = useState<SamMode>('off');
   const [samRoiSize, setSamRoiSize] = useState(2048);
@@ -203,6 +206,8 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
       }
       v.onProbe(setProbe);
       v.onMeasure(setMeasurement);
+      v.onOrientation(setOrientation);
+      setOrientation(v.orientation());
       // Carry the active tool over to the new slide.
       v.setDragMode(dragMode);
       v.setBrushLabel(brushLabel);
@@ -677,6 +682,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
             onBrushLabel={handleBrushLabel}
             brushRadius={brushRadius}
             onBrushRadius={handleBrushRadius}
+            orientation={orientation}
           />
         ) : null}
 
@@ -729,6 +735,12 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
                 {mpp ? slideMppText(mpp, 3) : 'resolution unknown'}
                 {meta.vendor ? ` · ${meta.vendor}` : ''}
               </div>
+              {/* The file holds more than what is shown (#284). */}
+              {slideStackNotes(meta).map((note) => (
+                <div key={note} className="text-warning">
+                  {note}
+                </div>
+              ))}
             </div>
           )}
         </div>
@@ -844,6 +856,12 @@ function SlideInfo({
             present{meta.colourProfile.description ? ` (${meta.colourProfile.description})` : ''},{' '}
             {display.colourProfile ? 'applied' : 'not applied'}
           </dd>
+        </div>
+      ) : null}
+      {slideStackNotes(meta).length > 0 ? (
+        <div>
+          <dt className="inline text-subtle">Shown: </dt>
+          <dd className="inline text-warning">{slideStackNotes(meta).join('. ')}. Choosing another is not possible yet.</dd>
         </div>
       ) : null}
       <div>

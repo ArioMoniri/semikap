@@ -1,0 +1,5 @@
+{"frame": {"units": "px", "order": "xywh"}, "image_width": 256, "image_height": 196, "boxes": [
+ {"exam_id": "EX-01000", "image": "slice-18", "x": 50, "y": 32, "w": 68, "h": 122, "score": 0.91},
+ {"exam_id": "EX-01000", "image": "slice-18", "x": 142, "y": 53, "w": 65, "h": 108},
+ {"exam_id": "EX-01021", "image": "slice-21", "x": 52, "y": 36, "w": 73, "h": 116, "score": 0.40}
+]}
