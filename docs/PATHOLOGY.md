@@ -300,8 +300,17 @@ See [SAM.md](SAM.md) for the manifest format and compatible exports.
   layer covers the whole slide at up to 4096 px on its long edge, so on a
   100 000 px slide one brush pixel is about 25 slide pixels.
 - **Zoom in**, **Zoom out**, **Fit**, **1:1** (one slide pixel per screen
-  pixel) and **Reset** (fit and clear the measurement; overlays and
-  painting stay).
+  pixel) and **Reset** (fit, turn upright and clear the measurement;
+  overlays and painting stay).
+- **Turn left**, **Turn right** and **Mirror**: turn the slide 90° at a time
+  and mirror it left to right. With the slide focused, `[` and `]` turn it
+  and `M` mirrors it. The state is shown under the tools (for example
+  "Turned 90°, mirrored"). The model mask, SAM, the brush, the ruler and the
+  cursor readout are all drawn through one view transform, so they stay on
+  the same tissue, and the readout and the ruler give the same slide pixels
+  and lengths in every orientation. Turning and mirroring change the view
+  only, never a result or an export's coordinates. OpenSeadragon's own `R`,
+  `F`, `J` and `K` keys stay off.
 
 ## Export
 
@@ -352,5 +361,8 @@ an export made before it finishes waits for it.
 No upload and no server. Slides, models and results stay on the device.
 The only network requests are the ones you start: SAM checkpoints from
 Hugging Face. The example kit comes with the app. The
-local audit log records slide names, model SHA-256, provider and timing,
-never image data.
+local audit log records each run's slide by its neutral name (`slide-` and
+the first 12 hex digits of its SHA-256; the example keeps its own name) and
+its SHA-256, with the model's name and SHA-256, the region, the resolution,
+the provider and the timing. It never records the slide's file name or any
+image data.
