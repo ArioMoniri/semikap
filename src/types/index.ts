@@ -270,6 +270,7 @@ export interface RunResult {
 export type {
   DisplayRange,
   MppIgnored,
+  MppPair,
   PathologyActivation,
   PathologyManifest,
   PathologyNormalization,

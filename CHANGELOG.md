@@ -66,6 +66,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Pathology: R, F, J and K on a focused slide no longer rotate, mirror or page the slide. They turned
   only the tissue, so the model mask, cursor readout and ruler sat over the wrong place (#281). The
   arrow keys, + and - still pan and zoom.
+- Slides with non-square pixels (µm/px across ≠ down) are run at the resolution of each axis, not
+  the across value for both. The slide information shows both values, and the result JSON gives the
+  slide resolution the run used on each axis (`result.slideMpp`) (#282).
 - UI test round 1 (#270): Home's "Try the example comparison" and the palette's "Compare the two
   example models" open the 24-case example, which gives a verdict ("Run two test models on the
   chest CT" keeps the one-case example). At 1024 px the Radiology top bar keeps the series size and
