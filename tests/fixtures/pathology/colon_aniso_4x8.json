@@ -1,0 +1,25 @@
+{
+  "description": "Test slide with non-square pixels (issue #282): a tissue crop of the example H&E section, with each pair of rows averaged so a pixel is 4 µm wide and 8 µm tall.",
+  "mpp": {
+    "x": 4.0,
+    "y": 8.0
+  },
+  "width": 384,
+  "height": 256,
+  "sha256": "7e0e63f14b7f18dc69bcf394cc4e6b26ef69ab2a809ce81d797eaf3bc8bebef7",
+  "derivedFrom": {
+    "file": "examples/pathology/colon_he_cptac_coad.jpg",
+    "rect": {
+      "x": 1024,
+      "y": 256,
+      "width": 384,
+      "height": 512
+    },
+    "mpp": 4.0,
+    "doi": "10.5281/zenodo.12666784"
+  },
+  "license": "CC-BY-4.0",
+  "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+  "attribution": "Clunie, D., Clifford, W., Pot, D., Wagner, U., Farahani, K., Kim, E., & Fedorov, A. (2024). DICOM converted Slide Microscopy images for the CPTAC-COAD collection [Data set]. Zenodo. https://doi.org/10.5281/zenodo.12666784. Licensed under CC BY 4.0. Changed: one pyramid level cropped to 2560 x 1024 px and saved as JPEG, then cropped to 384 x 512 px, every two rows averaged into one, and saved as TIFF with a resolution of 4.0 x 8.0 µm/px.",
+  "generator": "scripts/build_aniso_pathology_fixture.py"
+}
