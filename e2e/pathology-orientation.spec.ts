@@ -316,3 +316,57 @@ test('turn 90°, 180°, 270° and mirror: the mask stays on the tissue; the read
     expect(await measure(page, a2, b2), `${s.name}: ruler`).toBe(ruler);
   }
 });
+
+/**
+ * Non-square pixels (#282): tests/fixtures/pathology/colon_aniso_4x8.tif, a
+ * crop of the same real H&E section with every two rows averaged, so a pixel
+ * is 4 µm across and 8 µm down. A diagonal ruler is scaled per axis; turned
+ * and mirrored with the view, it reads the same length, the one the cursor
+ * readout's slide pixels give at 4 × 8 µm.
+ */
+test('non-square pixels: a ruler reads the same length after a turn and a mirror', async ({ page }) => {
+  await page.addInitScript(() => {
+    const w = window as unknown as Record<string, unknown>;
+    delete w.showOpenFilePicker;
+    delete w.showSaveFilePicker;
+  });
+  await page.goto('/#/review/pathology/open');
+  await expect(viewer(page)).toBeVisible();
+  const panel = page.getByRole('complementary', { name: 'Pathology panel' });
+  await page.getByRole('tablist', { name: 'Pathology steps' }).getByRole('tab', { name: 'Open' }).click();
+  await panel.getByRole('radio', { name: 'Local' }).click();
+  const chooser = page.waitForEvent('filechooser');
+  await panel.getByRole('button', { name: 'Open slide' }).click();
+  await (await chooser).setFiles('tests/fixtures/pathology/colon_aniso_4x8.tif');
+  await expect(page.getByRole('status', { name: 'Slide metadata' })).toContainText('4.000 × 8.000 µm/px');
+
+  const box = (await viewer(page).boundingBox())!;
+  const centre: [number, number] = [box.x + box.width / 2, box.y + box.height / 2];
+  const a: [number, number] = [centre[0] + 90, centre[1] - 60];
+  const b: [number, number] = [centre[0] - 80, centre[1] + 70];
+  const pa = await readout(page, ...a);
+  const pb = await readout(page, ...b);
+  const ruler = await measure(page, a, b);
+  const microns = (t: string) => {
+    const m = /^([\d.]+) (mm|µm)$/.exec(t)!;
+    return Number(m[1]) * (m[2] === 'mm' ? 1000 : 1);
+  };
+  // Per axis: 4 µm across, 8 µm down, within the readouts' rounding.
+  const want = Math.hypot((pb[0] - pa[0]) * 4, (pb[1] - pa[1]) * 8);
+  expect(Math.abs(microns(ruler) - want) / want).toBeLessThan(0.005);
+
+  for (const [act, rotation, mirrored] of [
+    [() => page.getByRole('button', { name: 'Turn right' }).click(), 90, false],
+    [() => page.getByRole('button', { name: 'Mirror' }).click(), 270, true],
+  ] as Array<[() => Promise<void>, number, boolean]>) {
+    await act();
+    await page.mouse.move(box.x + 2, box.y + 2);
+    await page.waitForTimeout(300);
+    const a2 = moved(a, centre, rotation, mirrored);
+    const b2 = moved(b, centre, rotation, mirrored);
+    const qa = await readout(page, ...a2);
+    expect(Math.abs(qa[0] - pa[0])).toBeLessThanOrEqual(1);
+    expect(Math.abs(qa[1] - pa[1])).toBeLessThanOrEqual(1);
+    expect(await measure(page, a2, b2), `turned ${rotation}°${mirrored ? ', mirrored' : ''}`).toBe(ruler);
+  }
+});

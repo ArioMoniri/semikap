@@ -129,6 +129,33 @@ describe('the view transform', () => {
     }
   });
 
+  it('keeps lengths with non-square pixels (4 × 8 µm): the same screen line, turned with the view, reads the same', () => {
+    // A ruler is measured in level-0 pixels, then scaled by mpp x and y per
+    // axis (#282). Turn the view and move the screen line with it: the
+    // inverse gives the same slide pixels, so the same µm.
+    const mpp = { x: 4, y: 8 };
+    const um = (p: [number, number], q: [number, number]) =>
+      Math.hypot((q[0] - p[0]) * mpp.x, (q[1] - p[1]) * mpp.y);
+    const c: [number, number] = [500, 300];
+    const move = (p: [number, number], o: Orientation): [number, number] => {
+      let v: [number, number] = [p[0] - c[0], p[1] - c[1]];
+      if (o.mirrored) v = [-v[0], v[1]];
+      for (let i = 0; i < o.rotation / 90; i++) v = [-v[1], v[0]];
+      return [c[0] + v[0], c[1] + v[1]];
+    };
+    const a: [number, number] = [620, 210];
+    const b: [number, number] = [380, 455];
+    for (const scale of ZOOMS) {
+      const up = invertAffine(viewTransform(geometry(scale), UPRIGHT));
+      const want = um(applyAffine(up, ...a), applyAffine(up, ...b));
+      for (const o of ORIENTATIONS) {
+        const inv = invertAffine(viewTransform(geometry(scale), o));
+        const got = um(applyAffine(inv, ...move(a, o)), applyAffine(inv, ...move(b, o)));
+        expect(got / want, `${orientationText(o)} @${scale}`).toBeCloseTo(1, 9);
+      }
+    }
+  });
+
   it('mirrors only when mirrored (determinant sign)', () => {
     for (const o of ORIENTATIONS) {
       const m = viewTransform(geometry(1), o);

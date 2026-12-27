@@ -54,8 +54,8 @@ const ICON = 'h-3.5 w-3.5 stroke-[1.5]';
 
 /**
  * The slide's tools as a small floating bar over the viewer (UX spec §7.3):
- * pan, measure, brush and eraser, then zoom, fit, 1:1 and reset, then turn
- * left, turn right and mirror (with [, ] and M on the focused slide). Settings for
+ * pan, measure, brush and eraser; zoom, fit and 1:1; turn left, turn right
+ * and mirror (with [, ] and M on the focused slide); then reset, last. Settings for
  * the active tool (the brush label and radius, the ruler hint) open in a
  * popover under the bar. One Tab stop (WAI-ARIA toolbar): Left and Right move
  * between tools, Home and End jump, Enter or Space uses the tool. RGB slides
@@ -92,13 +92,6 @@ export function PathologyTools({
         icon: <span className="text-caption font-medium tabular-nums">1:1</span>,
         onClick: () => viewer()?.oneToOne(),
       },
-      {
-        id: 'reset',
-        label: 'Reset',
-        title: 'Fit the slide, turn it upright and clear the measurement. Overlays stay.',
-        icon: <RotateCcw className={ICON} />,
-        onClick: () => viewer()?.reset(),
-      },
     ],
     [
       {
@@ -125,6 +118,16 @@ export function PathologyTools({
         pressed: orientation.mirrored,
         icon: <FlipHorizontal2 className={ICON} />,
         onClick: () => viewer()?.mirror(),
+      },
+    ],
+    // Reset last: back to the start, upright and fitted.
+    [
+      {
+        id: 'reset',
+        label: 'Reset',
+        title: 'Fit the slide, turn it upright and clear the measurement. Overlays stay.',
+        icon: <RotateCcw className={ICON} />,
+        onClick: () => viewer()?.reset(),
       },
     ],
   ];
