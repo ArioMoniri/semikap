@@ -235,6 +235,10 @@ The model receives `[1, 3, patch_h, patch_w]` float32.
   detector. `patch` is the model input; boxes go to level 0 and are merged
   where patches overlap, drawn as outlines in their class colour, and saved
   with **Boxes JSON** in Export. See docs/MODEL_LOADING.md §14.
+- **instance-segmentation** (SOLO, Decoupled SOLO, SOLOv2): `patch` is the
+  model input; instances go to level 0, are merged by their boxes where
+  patches overlap and are drawn as outlines. The Result JSON lists each
+  instance with its box and mask. See docs/MODEL_LOADING.md §15.
 
 ## Running inference
 

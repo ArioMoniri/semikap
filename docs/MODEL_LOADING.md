@@ -477,3 +477,93 @@ Code: `src/lib/boxes/` (decoder, preprocessing, coordinates, seam merge),
 `tests/boxes-detr.test.ts` (against rfdetr's own decoder, on the outputs of a
 real RF-DETR model on the example H&E and the chest CT) and
 `tests/boxes-run.test.ts`.
+
+## 15. Instance segmentation: SOLO, Decoupled SOLO, SOLOv2
+
+An instance segmenter finds each object and its outline. TAMIAS runs the SOLO
+family: SOLO, Decoupled SOLO and SOLOv2. Add one like any model: its ONNX file
+and a manifest, chosen from local files in Library › Add a model. Nothing is
+downloaded. As for box detectors, a COCO model finds nothing meaningful in a
+scan or a slide: use a model trained for the task.
+
+### The two ONNX layouts TAMIAS reads
+
+SOLO exports differ between toolkits (mmdetection, AdelaiDet, custom code).
+TAMIAS reads exactly two layouts; the manifest's `output.export` says which. A
+model whose outputs do not match is refused, with the outputs it has.
+
+**`raw-heads`**: the outputs of mmdetection 3.3.0's SOLO heads in test mode,
+the backbone, FPN and head in one graph, named per level `l` (0 to 4):
+
+| decoder | outputs |
+|---|---|
+| `solo` | `mask_preds_l` [1, S², h, w] mask probabilities; `cls_preds_l` [1, C, S, S] class probabilities, local maxima kept |
+| `decoupled-solo` | `mask_preds_x_l` [1, S, h, w], `mask_preds_y_l` [1, S, h, w]; `cls_preds_l` as `solo` |
+| `solov2` | `kernel_preds_l` [1, E, S, S] 1 × 1 dynamic kernels; `cls_preds_l` [1, C, S, S] logits; `mask_feats` [1, E, h, w] |
+
+`h`, `w` are a quarter of the input. `scripts/build_solo_reference.py --onnx`
+exports this layout from mmdetection 3.3.0 checkpoints (torch.onnx, opset 17);
+it is how the tested models were made.
+
+**`post-processed`**: the graph did the post-processing itself. Outputs
+`masks` [1, N, H, W] (mask probabilities at the model input size), `scores`
+[1, N] and `labels` [1, N]. TAMIAS cuts the padding off, resizes the masks to
+the image, thresholds them, and keeps scores above `scoreThreshold`.
+
+### Manifest
+
+```json
+{
+  "name": "Nuclei (SOLOv2)",
+  "version": "1.0.0",
+  "license": "Apache-2.0",
+  "modality": "Other",
+  "normalization": { "type": "minmax", "min": 0, "max": 255 },
+  "inference": { "type": "slice", "inputSize": [1344, 800], "resize": "fit" },
+  "output": {
+    "type": "instance-segmentation",
+    "decoder": "solov2",
+    "export": "raw-heads",
+    "labels": { "0": "nucleus" },
+    "scoreThreshold": 0.1,
+    "maskThreshold": 0.5,
+    "maxInstances": 100,
+    "nms": { "type": "matrix", "kernel": "gaussian", "sigma": 2, "preTopK": 500, "filterThreshold": 0.05 }
+  }
+}
+```
+
+| Field | Rules (defaults are mmdetection's SOLO test settings) |
+|---|---|
+| `inference.resize` | `fit` (default for these models): the shape kept, the image at the top left, padded right and below with 0 after normalisation, as mmdetection does. `stretch` and `letterbox` as for box detectors |
+| `inference.inputSize` | a multiple of 32 on each side for `raw-heads` (the masks are a quarter of it) |
+| `output.decoder` | `solo`, `decoupled-solo` or `solov2` |
+| `output.export` | `raw-heads` or `post-processed` |
+| `output.scoreThreshold` | default 0.1: grid cells and classes at or below it are not candidates |
+| `output.maskThreshold` | default 0.5 |
+| `output.maxInstances` | default 100 per image |
+| `output.nms` | `{"type": "matrix", ...}` (Matrix NMS, the default; `kernel` gaussian or linear, `sigma` 2, `preTopK` 500, `filterThreshold` 0.05) or `{"type": "mask", "iou": 0.5}` (the original SOLO NMS) |
+| `output.grids`, `output.strides` | per level, default `[40, 36, 24, 16, 12]` and `[8, 8, 16, 32, 32]` |
+
+Pathology manifests take the same `output` plus `mergeOverlap` (default 0.5):
+`patch` is the model input; an instance found by two overlapping patches is
+merged by its box, keeping the one its patch saw whole.
+
+**What you see.** Review › Run reads **Find instances on this series**. Each
+instance becomes one segment of a segmentation of the series ("nucleus 1",
+"nucleus 2", ...), so Compare, Dice and the Export step treat it like any
+segmentation. Where two instances overlap, the higher score is shown. **Save
+boxes** writes their boxes for Evaluate › Detection. In Pathology the
+instances are drawn as outlines; the Result JSON lists each with its level-0
+box and its mask (cropped to the box, COCO run lengths, at the model µm/px).
+
+Masks are kept in the format of decision 3 on #258: the mask cropped to its
+box as COCO run lengths, and the box, in pixels of the named image
+(`src/lib/boxes/coords.ts`).
+
+Code: `src/lib/instances/` (decoder, Matrix NMS, manifest, slice run); tests:
+`tests/solo.test.ts` (against mmdetection's post-processing on the outputs of
+the three real models on the H&E example: same instances, order and scores,
+masks IoU ≥ 0.99 on the 2560 × 1024 image), `tests/solo-run.test.ts`, and
+`tests/solo-model.test.ts` (the exported models in ONNX Runtime, with
+`E2E_SOLO=<folder of the ONNX files>`).
