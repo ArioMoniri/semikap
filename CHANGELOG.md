@@ -12,6 +12,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   uses, a data fingerprint of per-file byte and content hashes (computed in a worker), a lock with
   an append-only version chain, amendments with a written reason, refusal of changes that need a
   new study, and a per-study audit chain whose changes can be detected. No screen yet.
+- Stats library for locked-plan evaluation (#258, S1): an α-aware Wilson interval (moved to
+  `src/lib/stats/proportions.ts`, same numbers for existing callers), Newcombe intervals for independent
+  and paired differences, an exact Poisson interval for false alarms per exam, slide or mm², and a
+  seeded, row-order-independent patient-cluster bootstrap for ratios with strata and a count of
+  degenerate draws. No screen uses them yet.
 - A slice map under the viewer: on which slices each label is drawn, its gaps and the slice on screen.
   Click a slice, or press Enter on it, to go there; "Show as table" lists first, last, count, gaps and
   origin per label. Closed until you open it, remembered per profile (#129).
@@ -56,9 +61,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   file where only some boxes have a score is refused (#259).
 - Monitoring: the audit log text now says changes to it can be detected, instead of "cannot be
   edited" (#259).
-
-### Fixed
-
 - Pathology: a scan resolution that is only a file default (72 or 96 dpi), has no unit, or lies outside 0.05 to 20 µm/px is no longer used; the Run step says why, always lets you enter the value, shows where the value in use came from, and the model run uses the value entered (#262).
 - Pathology: label, macro and overview images are dropped by their tags (Aperio description and NewSubfileType, NDPI SourceLens, other OME series), and an image that is not a whole-number downsample of the slide is never a zoom level, so it is not shown or exported (#262).
 - Pathology: exports, the result JSON, the audit log and Recent files name a slide `slide-<SHA-256 start>` instead of its file name, which stays on screen while the slide is open. The export statement now says nothing was sent anywhere (#262).
