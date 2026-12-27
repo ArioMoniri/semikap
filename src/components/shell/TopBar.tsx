@@ -226,7 +226,7 @@ function StudySource() {
             data-study-popover=""
             aria-hidden
             className={cn(
-              'pointer-events-none absolute left-0 top-full z-50 mt-1 w-max max-w-[min(36rem,90vw)] space-y-0.5 whitespace-normal rounded-sm border border-line bg-raised px-2 py-1 text-body-sm text-fg shadow-overlay',
+              'pointer-events-none absolute left-0 top-full z-50 mt-1 w-max max-w-[min(36rem,90vw)] space-y-0.5 whitespace-normal rounded-sm border border-line glass-float px-2 py-1 text-body-sm text-fg',
               shown === 'open' ? 'block' : shown === 'closed' ? 'hidden' : 'hidden group-hover:block group-focus:block'
             )}
           >
@@ -291,7 +291,7 @@ export const TopBar = memo(function TopBar({
   inspector?: { open: boolean; toggle(): void } | undefined;
 }) {
   return (
-    <header className="flex h-10 shrink-0 items-center gap-2 border-b border-line bg-panel pl-3 pr-2 sm:gap-3 sm:pl-4">
+    <header className="flex h-10 shrink-0 items-center gap-2 border-b border-line glass pl-3 pr-2 sm:gap-3 sm:pl-4">
       <div className="flex shrink-0 items-center gap-2 sm:gap-3">
         <button
           type="button"
