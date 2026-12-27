@@ -8,6 +8,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- Pathology: "Apply the slide's colour profile" shows a slide through the ICC profile its scanner
+  embedded (converted to sRGB with LittleCMS), and brightness, contrast and gamma sliders work on any
+  slide, with a Reset button. All of it is for display only: models and data exports use the stored
+  pixels. The Current view PNG's caption states the settings, a locked study plan sets the colour
+  profile switch, and a review decision records the settings in use (#286).
 - Box detectors (RF-DETR, Deformable DETR, DETR) from local files, in Review and Pathology: boxes drawn locked in the viewer and saved as box JSON for Evaluate › Detection.
 - Instance segmentation (SOLO, Decoupled SOLO, SOLOv2) from local files, in Review and Pathology: one segment per instance in the viewer, outlines on slides.
 - Evaluate › Product evaluation: load a case list, reference labels and the exam-level outputs of

@@ -171,6 +171,46 @@ coarsest pyramid level (16-bit CZI files work the same way). **Display window** 
 and accepts a manual minimum and maximum; **Automatic** restores the
 computed one. Inference reads the slide through the same window.
 
+### Colour profile, brightness, contrast and gamma
+
+Many scanners embed an ICC colour profile in the slide (Aperio writes one in
+TIFF tag 34675). The slide details say whether the file has one, give its
+description, and say whether it is applied. **Apply the slide's colour
+profile** under Display converts the stored colours to sRGB through that
+profile with LittleCMS 2.16 (`lcms-wasm`, MIT, about 316 KB of WebAssembly,
+precached for offline use), at the rendering intent the profile's header
+names. The conversion runs in the tile decode workers. TAMIAS makes no claim
+about how close the screen is to the glass.
+
+**Brightness**, **contrast** and **gamma** work on any slide. For each
+colour channel with x = value / 255 the view shows
+`clamp((x^(1 / gamma) − 0.5) × contrast + 0.5 + brightness)`. They apply
+after the colour profile and, for slides above 8 bits, after the display
+window. When any of them is off its default, the values are shown next to
+the sliders with a **Reset** button.
+
+All of this is for display only. Model input, SAM input, the label mask,
+the overlay PNG, the Result JSON and the other data exports are made from
+the stored pixels, whatever the display settings. `e2e/pathology-display.spec.ts`
+checks this byte for byte, with the profile on and off and every slider moved.
+**Current view PNG**, a figure of the screen, has a caption band that states
+the settings it was made with, for example "Display: slide's colour profile
+applied; brightness +10 %, contrast 1.00, gamma 1.00."
+
+A locked study plan says whether slides are shown through their colour
+profile (`slideDisplay` in the plan, see
+[Slide lists for a product evaluation](#slide-lists-for-a-product-evaluation)). A slide that
+matches a locked study's slide list opens with the plan's setting, and the
+switch is locked to it. A review decision records the display settings in
+use (`review.decided` in the study's audit chain), so a reviewer's view can
+be set up again.
+
+With `340DD_HE.svs` (a real Aperio AT2 slide, Zenodo 14225659, CC BY 4.0) and
+reference tiles made by `scripts/build_icc_reference.py` in `E2E_WSI_DIR`,
+`tests/pathology.display.test.ts` compares tissue tiles converted by TAMIAS
+with LittleCMS through Pillow's ImageCms: ΔE00 p95 at most 2 (it measures
+0.3 to 0.9).
+
 ### Scan resolution
 
 Models and the ruler need the scan resolution in µm per pixel. The Slide
@@ -339,7 +379,7 @@ TAMIAS; nothing was sent anywhere."
 | Result JSON | slide size, SHA-256 and the resolution the run used with its source, model name, version, licence, SHA-256, settings (including activation and pad colour), labels and colours, the covered region, the transparent label, provider, duration, per-label pixel counts, classification or detection records, the measurement, and the names of the PNG files |
 | Brush mask and measurement | greyscale PNG with the brush labels (if anything was painted) and a JSON with its placement on the slide and the measurement |
 | SAM mask PNG and JSON | 0/255 mask over the SAM region, with the region, model name and prompts |
-| Current view PNG | the viewer as shown, including overlays |
+| Current view PNG | the viewer as shown, including overlays, with a caption band stating the display settings |
 
 The result PNGs cover the region in the JSON (`result.roi`, level-0 pixels)
 at `result.mpp` on both axes. `result.slideMpp` gives the slide's resolution
@@ -389,6 +429,13 @@ a slide id in a locked study's slide list, or whose SHA-256 is in it, the
 Open panel says whether it matches. A file under a listed slide id with
 another SHA-256 shows "This file is not the slide the locked study was
 planned on".
+
+The plan also says whether the readers see slides through their colour
+profile (`slideDisplay.colourProfile`: `applied` or `not-applied`; new plans
+start at `not-applied`, the slides as stored). A slide that matches opens
+with that setting, and the switch under Display is locked to it. Changing it
+after the lock is an amendment. See
+[Colour profile, brightness, contrast and gamma](#colour-profile-brightness-contrast-and-gamma).
 
 ## Limits
 

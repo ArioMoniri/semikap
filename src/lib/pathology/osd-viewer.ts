@@ -149,6 +149,7 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
 
   /** How tiles are drawn (#286); only the slide view's own tile reads use it. */
   let display: SlideDisplaySettings = { ...DEFAULT_DISPLAY };
+  let displayTimer: ReturnType<typeof setTimeout> | null = null;
   // Set right after the viewer is made; tiles asked for before that are wanted.
   let viewerRef: OpenSeadragon.Viewer | null = null;
   const tileQueue: TileQueue = createTileQueue({
@@ -198,10 +199,19 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     tileRetryDelay: 300,
     // Parked tiles (tile-queue.ts) stay open requests; see PARKED_RESUME_MS.
     timeout: TILE_TIMEOUT_MS,
+    // While tiles are re-read (refreshTiles), the old and the new tile set
+    // are the same slide at the same place, so the viewport's coordinate
+    // conversions stay exact with two items in the world.
+    silenceMultiImageWarnings: true,
     ...(drawer ? { drawer } : {}),
     tileSources: buildTileSource(meta, 0, tileQueue) as unknown as OpenSeadragon.TileSourceOptions,
   } as OpenSeadragon.Options);
   viewerRef = viewer;
+  // Whether every tile of the current view is drawn, on the viewer element,
+  // for tests (with data-tiles-reading).
+  viewer.addHandler('fully-loaded-change', (e) => {
+    opts.element.dataset.viewLoaded = String((e as unknown as { fullyLoaded: boolean }).fullyLoaded);
+  });
   const reviewTiles = () => tileQueue.review();
   viewer.addHandler('animation', reviewTiles);
   viewer.addHandler('animation-finish', reviewTiles);
@@ -485,7 +495,12 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
         return;
       }
       display = next;
-      api.refreshTiles();
+      // A slider sends many values while it moves: re-read once it rests.
+      if (displayTimer) clearTimeout(displayTimer);
+      displayTimer = setTimeout(() => {
+        displayTimer = null;
+        if (!destroyed) api.refreshTiles();
+      }, 120);
     },
     probeAt(canvasX, canvasY) {
       if (canvasX === null || canvasY === undefined) {
@@ -495,13 +510,34 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
       emitProbe(toImage(new OpenSeadragon.Point(canvasX, canvasY)));
     },
     refreshTiles() {
-      // New tile URLs, so OSD's tile cache cannot serve the old pixels.
+      // New tile URLs, so OSD's tile cache cannot serve the old pixels. The
+      // new tiles are drawn over the old ones, which are removed once the
+      // new view is complete, so the slide does not blank while they load.
       tileGeneration++;
       tileQueue.clear();
+      const generation = tileGeneration;
       viewer.addTiledImage({
-        tileSource: buildTileSource(meta, tileGeneration, tileQueue),
-        index: 0,
-        replace: true,
+        tileSource: buildTileSource(meta, generation, tileQueue),
+        index: viewer.world.getItemCount(),
+        success: (e: { item: OpenSeadragon.TiledImage }) => {
+          const item = e.item;
+          const dropOld = () => {
+            if (destroyed || generation !== tileGeneration) return;
+            for (let i = viewer.world.getItemCount() - 1; i >= 0; i--) {
+              const other = viewer.world.getItemAt(i);
+              if (other !== item) viewer.world.removeItem(other);
+            }
+          };
+          if (item.getFullyLoaded()) dropOld();
+          else {
+            const onLoaded = (ev: { fullyLoaded: boolean }) => {
+              if (!ev.fullyLoaded) return;
+              item.removeHandler('fully-loaded-change', onLoaded as never);
+              dropOld();
+            };
+            item.addHandler('fully-loaded-change', onLoaded as never);
+          }
+        },
       } as unknown as Parameters<OpenSeadragon.Viewer['addTiledImage']>[0]);
     },
     setOverlay(layer, overlay) {
@@ -560,6 +596,7 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     destroy() {
       destroyed = true;
       clearInterval(parkedTimer);
+      if (displayTimer) clearTimeout(displayTimer);
       tileQueue.clear();
       hiddenWatch.disconnect();
       window.removeEventListener('resize', repaint);

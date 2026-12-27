@@ -1,0 +1,23 @@
+import { expect, test } from '@playwright/test';
+import { wideGamutTestProfile } from './fixtures/icc';
+import { realJpegTiledSlide } from './fixtures/real-jpeg-slide';
+test.use({ serviceWorkers: 'block' });
+test('shot', async ({ page }) => {
+  page.on('console', (m) => console.log('CONSOLE', m.type(), m.text().slice(0, 300)));
+  await page.addInitScript(() => { const w = window as unknown as Record<string, unknown>; delete w.showOpenFilePicker; });
+  await page.goto('/#/review/pathology/open');
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Open slide' }).first().click();
+  await (await chooser).setFiles({ name: 'example-with-profile.svs', buffer: Buffer.from(await realJpegTiledSlide({ iccProfile: wideGamutTestProfile() })), mimeType: 'application/octet-stream' });
+  await expect(page.getByRole('status', { name: 'Slide metadata' })).toContainText('example-with-profile');
+  const g = page.getByRole('group', { name: 'Slide display' });
+  await page.waitForTimeout(2500);
+  await page.getByTestId('pathology-viewer').screenshot({ path: '/tmp/claude-0/s/555561789824/scratchpad/i285/probe/v-off.png' });
+  await g.getByLabel('Gamma').evaluate((el) => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, '0.85'); el.dispatchEvent(new Event('input', { bubbles: true })); });
+  await page.waitForTimeout(2500);
+  await page.getByTestId('pathology-viewer').screenshot({ path: '/tmp/claude-0/s/555561789824/scratchpad/i285/probe/v-gamma.png' });
+  await g.getByLabel('Gamma').evaluate((el) => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, '1'); el.dispatchEvent(new Event('input', { bubbles: true })); });
+  await g.getByRole('switch').check();
+  await page.waitForTimeout(3000);
+  await page.getByTestId('pathology-viewer').screenshot({ path: '/tmp/claude-0/s/555561789824/scratchpad/i285/probe/v-icc.png' });
+});

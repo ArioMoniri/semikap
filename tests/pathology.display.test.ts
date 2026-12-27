@@ -234,3 +234,18 @@ describe('real Aperio AT2 slide: the profile against LittleCMS through Pillow', 
     expect(far / (stored.length / 4)).toBeGreaterThan(10);
   }, 120_000);
 });
+
+describe('no colour fidelity claims (#286)', () => {
+  // The profile converts the stored colours with the profile the file holds;
+  // that says nothing about how close the screen is to the glass.
+  const CLAIM = /\b(accurate|accuracy|true|faithful|fidelity|correct(ed)?|calibrated|exact|real)\b[^.\n]{0,20}\bcolou?rs?\b|\bcolou?rs?\b[^.\n]{0,20}\b(accurate|faithful|fidelity|correct(ed)?|calibrated|exact)\b/gi;
+  for (const file of [
+    'src/components/pathology/SlideDisplayControls.tsx',
+    'src/lib/pathology/display.ts',
+    'src/lib/pathology/colour-profile.ts',
+  ]) {
+    it(file, () => {
+      expect(readFileSync(file, 'utf8').match(CLAIM) ?? []).toEqual([]);
+    });
+  }
+});
