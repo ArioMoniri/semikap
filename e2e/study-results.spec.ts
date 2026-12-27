@@ -173,7 +173,10 @@ test('radiology: import to rendered results, equal to the engine; an amendment a
   expect(changed).not.toBe(readFileSync(`${D1}/product-a.csv`, 'utf8'));
   await page.getByLabel('Load again: Outputs of Product A').setInputFiles({ name: 'product-a.csv', mimeType: 'text/csv', buffer: Buffer.from(changed) });
   await expect(page.getByRole('alert').filter({ hasText: 'Outputs of Product A: refused.' })).toContainText('This is not the file the plan was locked with');
-  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/reload-refused-1440-dark.png`, fullPage: true });
+  if (process.env.SHOTS) {
+    await page.getByRole('alert').filter({ hasText: 'Outputs of Product A: refused.' }).scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `${process.env.SHOTS}/reload-refused-1440-dark.png` });
+  }
   await page.getByLabel('Load again: Case list').setInputFiles(file(D1, 'cases.csv'));
   await page.getByLabel('Load again: Reference').setInputFiles(file(D1, 'reference.tsv', 'text/tab-separated-values'));
   await page.getByLabel('Load again: Outputs of Product B').setInputFiles(file(D1, 'product-b.xlsx', XLSX));

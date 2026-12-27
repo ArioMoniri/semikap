@@ -119,16 +119,16 @@
     },
     "A-B:intention-to-diagnose:mcnemar-positives": {
       "label": "Sensitivity, paired",
-      "value": "exact McNemar p = 1.000 (mid-p 0.500)",
+      "value": "exact McNemar p = 1.000",
       "interval": "Difference Product A − Product B +50.0%, 95% CI −27.3% to +90.5% (Newcombe, paired)",
-      "other": null,
+      "other": "Mid-p 0.500.",
       "n": "2 reference-positive patients: only Product A right on 1, only Product B right on 0"
     },
     "A-B:intention-to-diagnose:mcnemar-negatives": {
       "label": "Specificity, paired",
-      "value": "exact McNemar p = 1.000 (mid-p 1.000)",
+      "value": "exact McNemar p = 1.000",
       "interval": "Difference Product A − Product B 0.0%, 95% CI −56.1% to +56.1% (Newcombe, paired)",
-      "other": "No discordant pairs: the two products made the same call on every reference-negative patient, so the test cannot show a difference.",
+      "other": "No discordant pairs: the two products made the same call on every reference-negative patient, so the test cannot show a difference. Mid-p 1.000.",
       "n": "3 reference-negative patients: only Product A right on 0, only Product B right on 0"
     },
     "A-B:intention-to-diagnose:delta-auc": {
@@ -140,16 +140,16 @@
     },
     "A-B:exclude:mcnemar-positives": {
       "label": "Sensitivity, paired",
-      "value": "exact McNemar p = 1.000 (mid-p 1.000)",
+      "value": "exact McNemar p = 1.000",
       "interval": "Difference Product A − Product B 0.0%, 95% CI −79.3% to +79.3% (Newcombe, paired)",
-      "other": "No discordant pairs: the two products made the same call on every reference-positive patient, so the test cannot show a difference.",
+      "other": "No discordant pairs: the two products made the same call on every reference-positive patient, so the test cannot show a difference. Mid-p 1.000.",
       "n": "1 reference-positive patients: only Product A right on 0, only Product B right on 0"
     },
     "A-B:exclude:mcnemar-negatives": {
       "label": "Specificity, paired",
-      "value": "exact McNemar p = 1.000 (mid-p 1.000)",
+      "value": "exact McNemar p = 1.000",
       "interval": "Difference Product A − Product B 0.0%, 95% CI −56.1% to +56.1% (Newcombe, paired)",
-      "other": "No discordant pairs: the two products made the same call on every reference-negative patient, so the test cannot show a difference.",
+      "other": "No discordant pairs: the two products made the same call on every reference-negative patient, so the test cannot show a difference. Mid-p 1.000.",
       "n": "3 reference-negative patients: only Product A right on 0, only Product B right on 0"
     },
     "A-B:exclude:delta-auc": {

@@ -152,10 +152,11 @@ export function showMcNemar(s: McNemarSide, alpha: number, unit: ResultUnit, nam
     d.estimate === null || d.low === null || d.high === null
       ? `Difference ${names.a} ${MINUS} ${names.b} not estimable`
       : `Difference ${names.a} ${MINUS} ${names.b} ${pct(d.estimate, true)}, ${ciLevel(alpha)} CI ${pct(d.low, true)} to ${pct(d.high, true)} (Newcombe, paired)`;
+  const mid = `Mid-p ${formatP(s.pMid, { digits: pDigitsFor(alpha) })}.`;
   return {
-    value: `exact McNemar ${pText(s.pExact, alpha)} (mid-p ${formatP(s.pMid, { digits: pDigitsFor(alpha) })})`,
+    value: `exact McNemar ${pText(s.pExact, alpha)}`,
     interval: diff,
-    other: s.note,
+    other: s.note ? `${s.note} ${mid}` : mid,
     n: `${s.n} ${s.population} ${plural(unit)}: only ${names.a} right on ${s.onlyA}, only ${names.b} right on ${s.onlyB}`,
     unit,
   };

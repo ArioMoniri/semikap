@@ -205,14 +205,14 @@ describe('every number has its interval, its n and its unit (strict review §6)'
     };
     const s = showMcNemar(side, 0.05, 'exam', { a: 'Product A', b: 'Product B' });
     expect(s).toEqual({
-      value: 'exact McNemar p = 0.500 (mid-p 0.250)',
+      value: 'exact McNemar p = 0.500',
       interval: 'Difference Product A − Product B +25.0%, 95% CI −10.0% to +59.0% (Newcombe, paired)',
-      other: null,
+      other: 'Mid-p 0.250.',
       n: '8 reference-positive exams: only Product A right on 2, only Product B right on 0',
       unit: 'exam',
     });
     const none = showMcNemar({ ...side, onlyA: 0, onlyB: 0, discordant: 0, pExact: 1, pMid: 1, note: 'No discordant pairs: the two products made the same call on every reference-positive exam, so the test cannot show a difference.', difference: { estimate: 0, low: -0.3, high: 0.3 } }, 0.05, 'exam', { a: 'Product A', b: 'Product B' });
-    expect(none.other).toBe('No discordant pairs: the two products made the same call on every reference-positive exam, so the test cannot show a difference.');
+    expect(none.other).toBe('No discordant pairs: the two products made the same call on every reference-positive exam, so the test cannot show a difference. Mid-p 1.000.');
   });
 });
 

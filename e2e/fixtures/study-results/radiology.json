@@ -133,16 +133,16 @@
     },
     "A-B:intention-to-diagnose:mcnemar-positives": {
       "label": "Sensitivity, paired",
-      "value": "exact McNemar p = 1.000 (mid-p 0.500)",
+      "value": "exact McNemar p = 1.000",
       "interval": "Difference Product A − Product B −12.5%, 95% CI −47.1% to +21.5% (Newcombe, paired)",
-      "other": null,
+      "other": "Mid-p 0.500.",
       "n": "8 reference-positive exams: only Product A right on 0, only Product B right on 1"
     },
     "A-B:intention-to-diagnose:mcnemar-negatives": {
       "label": "Specificity, paired",
-      "value": "exact McNemar p = 0.219 (mid-p 0.125)",
+      "value": "exact McNemar p = 0.219",
       "interval": "Difference Product A − Product B +26.7%, 95% CI −5.3% to +53.2% (Newcombe, paired)",
-      "other": null,
+      "other": "Mid-p 0.125.",
       "n": "15 reference-negative exams: only Product A right on 5, only Product B right on 1"
     },
     "A-B:intention-to-diagnose:delta-auc": {
@@ -154,16 +154,16 @@
     },
     "A-B:exclude:mcnemar-positives": {
       "label": "Sensitivity, paired",
-      "value": "exact McNemar p = 1.000 (mid-p 1.000)",
+      "value": "exact McNemar p = 1.000",
       "interval": "Difference Product A − Product B 0.0%, 95% CI −35.4% to +35.4% (Newcombe, paired)",
-      "other": "No discordant pairs: the two products made the same call on every reference-positive exam, so the test cannot show a difference.",
+      "other": "No discordant pairs: the two products made the same call on every reference-positive exam, so the test cannot show a difference. Mid-p 1.000.",
       "n": "7 reference-positive exams: only Product A right on 0, only Product B right on 0"
     },
     "A-B:exclude:mcnemar-negatives": {
       "label": "Specificity, paired",
-      "value": "exact McNemar p = 0.063 (mid-p 0.031)",
+      "value": "exact McNemar p = 0.063",
       "interval": "Difference Product A − Product B +35.7%, 95% CI +6.8% to +61.2% (Newcombe, paired)",
-      "other": null,
+      "other": "Mid-p 0.031.",
       "n": "14 reference-negative exams: only Product A right on 5, only Product B right on 0"
     },
     "A-B:exclude:delta-auc": {
