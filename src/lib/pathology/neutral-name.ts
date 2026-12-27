@@ -66,7 +66,7 @@ export function pathologyRunAudit(i: {
   model: { name: string; hash: string };
   kind: string;
   roi: PathologyROI;
-  calibration: { x: number; source: MppSource };
+  calibration: { x: number; y: number; source: MppSource };
   provider: string;
   durationMs: number;
 }): Omit<AuditEntry, 'ts'> {
@@ -80,6 +80,7 @@ export function pathologyRunAudit(i: {
       modelHash: i.model.hash,
       roi: i.roi,
       slideMpp: i.calibration.x,
+      slideMppY: i.calibration.y,
       mppSource: i.calibration.source,
       provider: i.provider,
       durationMs: Math.round(i.durationMs),

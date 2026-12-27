@@ -459,7 +459,7 @@ that arrives while the form is open is not decided unseen, and one decided on it
 skipped (`decisionTargets` in `alert-rules.ts`). The rule's name opens its firings, one line each (status,
 what fired, the field, when); the statistics, window, model and every decision sit behind each
 line's own disclosure, the same chevron button as the rule's. Each firing has its own **Record decision** (or **Change decision**) button
-that opens its form in place: **Continue**, **Pause the model** or **Retrain or escalate**, a reason (required) and
+that opens its form in place: **Continue**, **Pause the model** or **Inform the vendor / report an incident**, a reason (required) and
 who decided, which is the name of the open profile. A decision can be changed later; every
 decision is kept, and the latest one is the event's status. TAMIAS does not stop the model
 itself: it records what the people responsible decided.

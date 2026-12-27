@@ -213,6 +213,8 @@ test('keyboard: Tab reaches the rail and the cards, Enter opens', async ({ page 
   }
   await expect(compare).toBeFocused();
   await expect(compare).toHaveAccessibleDescription(/same cases.*Opens Evaluate › New comparison/);
+  // Neutral wording (#263): it does not promise a winner.
+  await expect(compare).toHaveAccessibleDescription(/^Score both on the same cases and see whether they differ/);
   await page.keyboard.press('Tab');
   await expect(card(page, 'Check a model over time')).toBeFocused();
   await page.keyboard.press('Shift+Tab');

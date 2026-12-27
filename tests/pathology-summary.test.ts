@@ -19,7 +19,7 @@ function out(partial: Partial<PathologyRunOutput>): PathologyRunOutput {
 }
 
 describe('summarizePathologyRun', () => {
-  it('segmentation: area per class in mm² (largest first) and the share of the region', () => {
+  it('segmentation: area per class in mm² (largest first) and the share of the analysed area, glass included', () => {
     // 8 pixels at 500 µm/px: each pixel is 0.25 mm².
     const s = summarizePathologyRun(
       out({ mpp: 500, buffer: new Uint8Array([0, 0, 1, 1, 1, 2, 0, 0]) }),
@@ -32,7 +32,9 @@ describe('summarizePathologyRun', () => {
       { label: 'Stroma', value: '0.25 mm²', share: 0.125 },
     ]);
     expect(s.duration).toBe('1.2 s');
-    expect(s.headline).toBe('Region of 2 mm², 3 classes found');
+    expect(s.headline).toBe('Analysed area 2 mm², 3 classes found');
+    // #263: a "background" share counts glass; it is not a tissue property.
+    expect(s.note).toBe('Shares are of the analysed area, glass included, not of the tissue.');
   });
 
   it('uses "Class N" for an index the manifest does not name and leaves out empty classes', () => {
@@ -71,6 +73,9 @@ describe('summarizePathologyRun', () => {
     expect(s.rows[0]).toEqual({ label: 'Tumour probability ≥ 0.5', value: '37.5%', share: 0.375 });
     expect(s.rows[1]?.label).toBe('Mean score');
     expect(s.rows[1]?.value).toBe('0.38');
+    // #263: 0.5 is a fixed cut-off, never read as a calibrated probability.
+    expect(s.headline).toBe('37.5% of the analysed area scored 0.5 or more');
+    expect(s.note).toBe("Score 0.5 is a fixed cut-off, not a calibrated probability or the vendor's operating point.");
   });
 
   it('formats short and long durations', () => {

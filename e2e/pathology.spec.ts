@@ -65,8 +65,10 @@ async function loadExampleKit(page: Page) {
   const meta = page.getByRole('status', { name: 'Slide metadata' });
   await expect(meta).toContainText(SLIDE);
   await expect(meta).toContainText('2,560 × 1,024 px');
-  await expect(meta).toContainText('4.000 µm/px');
-  await expect(page.getByTestId('pathology-model-current')).toContainText('Tissue mask');
+  // #263: µm/px with the objective it corresponds to.
+  await expect(meta).toContainText('4.000 µm/px (≈ 2.5× objective, from the sidecar file)');
+  // #263: in pathology "reference" means ground truth; the example model is called an example.
+  await expect(page.getByTestId('pathology-model-current')).toContainText('Tissue mask (example model)');
 }
 
 async function pickFileVia(
@@ -211,6 +213,12 @@ test('example kit: open, navigate, run the tissue model, measure and export', as
     .toBeGreaterThan(1000);
   await expect(page.getByRole('button', { name: /Overlay PNG/ })).toBeVisible();
   await expect(page.getByRole('tab', { name: 'Export', selected: true })).toBeVisible();
+  // #263: the summary names the analysed area, glass included, not the tissue.
+  await step(page, 'Run');
+  const lastRun = page.getByRole('region', { name: 'Last run' });
+  await expect(lastRun).toContainText(/Analysed area [\d.]+ mm², 2 classes found/);
+  await expect(lastRun).toContainText('Shares are of the analysed area, glass included, not of the tissue.');
+  await step(page, 'Export');
 
   // Reset keeps the model overlay.
   await page.getByRole('button', { name: 'Reset' }).click();
@@ -248,7 +256,7 @@ test('example kit: open, navigate, run the tissue model, measure and export', as
     page.getByRole('button', { name: /Overlay PNG/ }).click()
   );
   expect(overlay!.suggestedFilename()).toMatch(
-    /^colon_he_cptac_coad__Tissue_mask_reference_manifest__\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d__overlay\.png$/
+    /^colon_he_cptac_coad__Tissue_mask_example_model__\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d__overlay\.png$/
   );
   expect([...(await bytesOf(overlay!)).subarray(0, 8)]).toEqual(PNG_MAGIC);
   const stem = overlay!.suggestedFilename().replace(/__overlay\.png$/, '');
@@ -335,11 +343,11 @@ test('local files: pyramidal OME-TIFF, uncalibrated JPEG and the visible-region 
   await pickFileVia(page, 'Open slide', { name: 'fixture.ome.tif', buffer: Buffer.from(tiff) });
   const meta = page.getByRole('status', { name: 'Slide metadata' });
   await expect(meta).toContainText('fixture.ome.tif');
-  await expect(meta).toContainText('2,048 × 1,536 px · 3 levels · 0.250 µm/px (from the slide file) · OME');
+  await expect(meta).toContainText('2,048 × 1,536 px · 3 levels · 0.250 µm/px (≈ 40× objective, from the slide file) · OME');
   // Slide info is in Details (the top bar toggle).
   await page.getByRole('button', { name: 'Show details' }).click();
   await expect(page.getByText('L2: 512 × 384 px')).toBeVisible();
-  await expect(page.getByText(/0\.2500 µm\/px \(from the slide file\)/)).toBeVisible();
+  await expect(page.getByText('0.2500 µm/px (≈ 40× objective, from the slide file)')).toBeVisible();
 
   // The example image opened as a plain file (without its sidecar) has no
   // calibration: running is blocked until a resolution is entered.
