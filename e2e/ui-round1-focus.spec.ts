@@ -313,8 +313,14 @@ test.describe('the rest of the round 1 findings (#270)', () => {
     await page.evaluate(() => (location.hash = '#/home'));
     await page.getByTestId('home-example-compare').click();
     await expect(setup.getByText('Step 4 of 4')).toBeVisible({ timeout: 60_000 });
+    const run = setup.getByRole('button', { name: /^Run comparison/ });
+    await expect(run).toBeEnabled({ timeout: 30_000 });
+    await expect(page).toHaveURL(/#\/evaluate\/new\/review$/);
     await expect(page.getByRole('alertdialog')).toHaveCount(0);
-    await expect(page.getByRole('dialog', { name: /Replace the comparison/ })).toHaveCount(0);
+    // And the same address typed again, after a reload.
+    await page.goto('/#/evaluate/new/review?example=segmentation');
+    await expect(run).toBeEnabled({ timeout: 60_000 });
+    await expect(page.getByRole('alertdialog')).toHaveCount(0);
 
     await setup.getByRole('button', { name: /^Run comparison/ }).click();
     await expect(page).toHaveURL(/#\/evaluate\/cmp-[a-z0-9]+\/summary$/, { timeout: 120_000 });

@@ -52,7 +52,7 @@ import { comparisonProblem, MAX_NAME, type CaseSource } from '../../lib/benchmar
 import { addExampleDataset, shortVersion } from '../../lib/datasets/store';
 import { deleteReads, readsLabel, type ReadsTable } from '../../lib/benchmark/reads';
 import { ReadsImport } from './ReadsImport';
-import { addExampleDatasetResults, addExampleResults } from '../../lib/benchmark/example-import';
+import { EXAMPLE_RESULT_SET, addExampleDatasetResults, addExampleResults } from '../../lib/benchmark/example-import';
 import { IMAGE_EXAMPLE, IMAGE_EXAMPLE_NOTE, prepareImageExample } from '../../lib/benchmark/image-example';
 import { pairImagesAndMasks } from '../../lib/benchmark/batch';
 import type { BatchProgress } from '../../lib/benchmark/batch-runner';
@@ -349,14 +349,16 @@ export function NewComparison({
   draftRef.current = draft;
   /** A starting choice that would replace a setup in progress waits for a yes. */
   const [replacing, setReplacing] = useState<{ apply(): void } | null>(null);
-  /** The setup the 24-case example made, so opening the same example again does not ask (#270). */
-  const exampleDraft = useRef<string | null>(null);
   useEffect(() => {
+    // Once the address is tidied, the same starting choice can come again (Home's example link twice).
+    if (!pendingQuery) applied.current = null;
     if (!ready || !pendingQuery || applied.current === queryKey) return;
     const example = query.example === 'segmentation';
     const imageExample = query.example === IMAGE_EXAMPLE;
     const current = draftRef.current;
-    const sameExample = example && exampleDraft.current === JSON.stringify(current);
+    // The 24-case example is already the setup: opening it again replaces nothing, so it does not ask (#270).
+    const sameExample =
+      example && current.type === 'segmentation' && current.source === 'import' && current.dataset === EXAMPLE_RESULT_SET;
     const needsYes = current.type !== null && !sameExample && (example || imageExample || applyQuery(current, query) !== current);
     // Never ask over another view: the question waits until Evaluate is shown.
     if (needsYes && hidden) return;
@@ -389,9 +391,7 @@ export function NewComparison({
         setBusy('Adding the example results…');
         void addExampleResults(profileId)
           .then((ex) => {
-            const next = { ...EMPTY_DRAFT, type: 'segmentation' as const, source: 'import' as const, dataset: ex.dataset, models: ex.models };
-            exampleDraft.current = JSON.stringify(next);
-            setDraft(next);
+            setDraft({ ...EMPTY_DRAFT, type: 'segmentation', source: 'import', dataset: ex.dataset, models: ex.models });
             onStep('review', true);
           })
           .catch((e: Error) => {
