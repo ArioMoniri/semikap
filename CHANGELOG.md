@@ -21,6 +21,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   declared patient id scope, a check for one patient at two sites and one slide file under two ids,
   and the slide-to-case or slide-to-patient rule as a plan field. An opened slide is checked against
   a locked study's slide list. No screen yet beyond that message.
+- Evaluate › Product evaluation: the analysis plan (#258, P2). A plan form after the data checks,
+  a pre-lock view with data counts, the data fingerprint and a checklist of what is missing, a lock
+  with confirmation, "Open results" (recorded once as results opened), amendments with a written
+  reason, and the study's audit chain. Results stay hidden until the plan is locked and opened, and
+  an amendment made after results were seen gets a red banner while the version locked when they
+  were opened stays first. The draft and its data checks are kept, so a reload keeps the study. The
+  results themselves are a placeholder until the results engine lands.
 - Locked analysis plans, storage layer (#258): a plan schema that holds every parameter a result
   uses, a data fingerprint of per-file byte and content hashes (computed in a worker), a lock with
   an append-only version chain, amendments with a written reason, refusal of changes that need a

@@ -874,8 +874,8 @@ reader against a consensus of the others (leave-one-out) as well.
 
 ## 5. Locked analysis plans (#258, in progress)
 
-This is the storage and hashing layer for locked-plan product evaluation. There is no screen
-for it yet; the plan editor and the results gate come next. Code: `src/lib/plan/` and
+This is the storage and hashing layer for locked-plan product evaluation; the screen is
+Evaluate › Product evaluation (section 7). Code: `src/lib/plan/` and
 `src/lib/state/study-store.ts`.
 
 **The plan** (`tamias.plan.v1`, `plan.ts`) holds every parameter a result uses: endpoints
@@ -950,6 +950,45 @@ has, the exams each product has no output for (counted as no output, never dropp
 on more than one row (all their rows are refused, and the lock waits until they are fixed), and rows whose
 exam is not in the case list (not used). The reference's positive, negative and not-known counts are
 shown, because they are needed to judge feasibility.
+
+## 7. Product evaluation: plan, lock and results gate
+
+After the data checks, Evaluate › Product evaluation (#258 P2) takes the analysis plan. Code:
+`src/components/evaluate/StudyPlan.tsx`, `PlanEditor.tsx`, `src/lib/plan/gate.ts` and
+`src/lib/plan/from-import.ts`.
+
+**Draft.** "Start the analysis plan" creates a study in the profile's study store. The form sets the
+title, intended use, population and sites, each product's version and threshold (a typed number: no
+slider and no "best threshold" button), the product under test, the primary endpoint, how exams with
+no output count, and under "More plan settings" alpha, the bootstrap resamples, seed and cluster, and
+notes. The draft is saved as it is typed, and the import's file hashes and same-exams report are kept
+with the study (`src/lib/state/study-checks.ts`; counts only, no ids), so a reload keeps both and the
+plan can be locked without loading the files again.
+
+**Before the lock** the page shows data-integrity facts only: exams, patients, the reference's
+positive, negative and not-known counts, exams every product has, and the data fingerprint. A
+checklist names what is still missing; the lock button shows only when nothing is. No result
+component renders before the lock.
+
+**Products.** The import names a product by the name typed for it; the plan and its fingerprint by a
+short plan id (A, B, …). `planProductsFromImport` keeps a product's id while its name is unchanged and
+gives a new product the first free id; `importFingerprint` keys each output and box file by that id,
+and refuses an output whose product is not in the plan or a plan product with no outputs file. Box
+files keep their own roles (`reference-boxes`, `output-boxes`) in the fingerprint, and their content
+hashes are the import's (`table-content-v1`, `boxes-content-v1`).
+
+**Locked.** The page lists every version (reason and changed fields for each amendment), the head lock
+hash and the audit head with a copy button ("record these hashes outside TAMIAS"), the saved data
+checks, and the study's audit chain. "Open results" records `results.opened` the first time. "Amend the
+plan" opens the same form with a reason of at least 20 characters; a change that needs a new study is
+refused with a button that starts the following study.
+
+**Results gate.** Result components live in `src/components/evaluate/results/`, render only when
+`resultsVisible` is true (locked and opened), and each carries `data-result` (a unit test fails when
+one does not). `resultsView` orders the versions: the version locked when results were first opened is
+primary and first, and each amendment made after that has a red banner, "Amendment k, made after
+results were seen: <reason>", shown above every result. The results engine (#258 S2) is not in this
+build: each version shows a placeholder and no outcome number.
 
 ## Verification
 

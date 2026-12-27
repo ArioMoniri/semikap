@@ -1443,7 +1443,7 @@ export function BenchmarkWorkspace({
         <Page
           active={page === 'study'}
           title="Product evaluation"
-          description="Load cases, reference labels and each product's outputs, and check they cover the same exams. Read on this device."
+          description="Load the study files, check they cover the same exams, and lock an analysis plan before any result. Read on this device."
         >
           <StudyImportPage />
         </Page>
