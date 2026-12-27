@@ -4,6 +4,7 @@
 // axis on most engines). Whole-slide images should be OME-TIFF.
 
 import type { SlideMetadata, TileLoader } from '../../../types';
+import { abortError } from './tiff-decode-pool';
 
 export async function createSingleFileTileLoader(
   bytes: Uint8Array,
@@ -37,7 +38,12 @@ export async function createSingleFileTileLoader(
 
   return {
     meta,
-    async readRegion(x0, y0, w, h, targetW, targetH) {
+    async readRegion(x0, y0, w, h, targetW, targetH, read) {
+      // One region per task: the slide view asks for many tiles in one frame,
+      // and cutting them all in one go would hold the page (#285). A tile
+      // that left the view meanwhile is not cut at all.
+      await nextTask();
+      if (read?.signal?.aborted) throw abortError();
       const out = makeCanvas(targetW, targetH);
       const ctx = out.getContext('2d') as CanvasRenderingContext2D | null;
       if (!ctx) throw new Error('Could not acquire a 2D canvas context for a region read.');
@@ -57,6 +63,10 @@ export async function createSingleFileTileLoader(
       bg.height = 0;
     },
   };
+}
+
+function nextTask(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
 function makeCanvas(w: number, h: number): OffscreenCanvas | HTMLCanvasElement {

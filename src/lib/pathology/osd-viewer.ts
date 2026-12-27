@@ -3,11 +3,15 @@
 // Tiles never come from a URL: a custom tile source overrides
 // `downloadTileStart`, maps the OSD tile to a level-0 rectangle
 // (tile-geometry.ts) and paints the loader's RGBA pixels into a canvas.
-// Every byte stays in memory.
+// Every byte stays in memory. Tile reads go through a queue that cancels
+// the tiles that leave the view (tile-queue.ts, #285).
 
 import OpenSeadragon from 'openseadragon';
 import type { SlideDisplayWindow, SlideMetadata, TileLoader } from '../../types';
-import { osdMaxLevel, osdTileRegion } from './tile-geometry';
+import { drawerForRenderer, webglRendererName } from './osd-drawer';
+import { osdMaxLevel, osdTileRegion, tileWanted, type SlideView, type TileRegion } from './tile-geometry';
+import { createTileQueue, type TileQueue } from './tile-queue';
+import { isAbortError } from './tilesources/tiff-decode-pool';
 import { parseHex } from './overlay';
 
 export type DragMode = 'pan' | 'distance' | 'brush' | 'eraser';
@@ -23,6 +27,10 @@ export const BRUSH_PALETTE: ReadonlyArray<{ label: number; name: string; hex: st
 ];
 
 const TILE_SIZE = 512;
+/** A tile parked out of view is read anyway after this long, so that
+ *  OpenSeadragon's own request timeout (below) is never reached. */
+const PARKED_RESUME_MS = 60_000;
+const TILE_TIMEOUT_MS = 300_000;
 
 export interface DistanceMeasurement {
   /** Length in microns (null when MPP unknown). */
@@ -120,6 +128,21 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
   const { loader } = opts;
   const meta: SlideMetadata = { ...loader.meta };
 
+  // Set right after the viewer is made; tiles asked for before that are wanted.
+  let viewerRef: OpenSeadragon.Viewer | null = null;
+  const tileQueue: TileQueue = createTileQueue({
+    read: (r, signal) => loader.readRegion(r.x, r.y, r.width, r.height, r.targetWidth, r.targetHeight, { signal }),
+    wanted: (r) => (viewerRef ? tileWanted(r, currentViews(viewerRef)) : true),
+    isAbort: isAbortError,
+    resumeAfterMs: PARKED_RESUME_MS,
+    // Tiles being read, on the viewer element: lets tests wait for the view
+    // to settle without taking screenshots.
+    onChange: ({ reading }) => {
+      opts.element.dataset.tilesReading = String(reading);
+    },
+  });
+  const drawer = drawerForRenderer(webglRendererName());
+
   const viewer = OpenSeadragon({
     element: opts.element,
     showNavigationControl: false,
@@ -143,8 +166,17 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     // A failed decode is retried before the tile is given up.
     tileRetryMax: 2,
     tileRetryDelay: 300,
-    tileSources: buildTileSource(loader, meta, 0) as unknown as OpenSeadragon.TileSourceOptions,
+    // Parked tiles (tile-queue.ts) stay open requests; see PARKED_RESUME_MS.
+    timeout: TILE_TIMEOUT_MS,
+    ...(drawer ? { drawer } : {}),
+    tileSources: buildTileSource(meta, 0, tileQueue) as unknown as OpenSeadragon.TileSourceOptions,
   } as OpenSeadragon.Options);
+  viewerRef = viewer;
+  const reviewTiles = () => tileQueue.review();
+  viewer.addHandler('animation', reviewTiles);
+  viewer.addHandler('animation-finish', reviewTiles);
+  viewer.addHandler('resize', reviewTiles);
+  const parkedTimer = setInterval(reviewTiles, 10_000);
   let tileGeneration = 0;
 
   const measureListeners = new Set<(m: DistanceMeasurement | null) => void>();
@@ -185,7 +217,9 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
   let brushLabel = 1;
   let brushRadius = 24;
   let brushStrokeActive = false;
-  let brushCanvas: HTMLCanvasElement | null = null;
+  /** The painted brush layer; 'empty' when nothing is painted, so a repaint
+   *  (twice per animation frame) does not scan the whole buffer again. */
+  let brushCanvas: HTMLCanvasElement | 'empty' | null = null;
 
   // OSD can flush a queued draw after destroy(); repaint must then no-op.
   let destroyed = false;
@@ -400,8 +434,9 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     refreshTiles() {
       // New tile URLs, so OSD's tile cache cannot serve the old pixels.
       tileGeneration++;
+      tileQueue.clear();
       viewer.addTiledImage({
-        tileSource: buildTileSource(loader, meta, tileGeneration),
+        tileSource: buildTileSource(meta, tileGeneration, tileQueue),
         index: 0,
         replace: true,
       } as unknown as Parameters<OpenSeadragon.Viewer['addTiledImage']>[0]);
@@ -461,6 +496,8 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     },
     destroy() {
       destroyed = true;
+      clearInterval(parkedTimer);
+      tileQueue.clear();
       hiddenWatch.disconnect();
       window.removeEventListener('resize', repaint);
       viewer.element.removeEventListener('contextmenu', suppressContextMenu);
@@ -532,9 +569,9 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
         rgba[i * 4 + 2] = rgb[2];
         rgba[i * 4 + 3] = 220;
       }
-      if (!any) return;
-      brushCanvas = rgbaToCanvas({ rgba, width: brushW, height: brushH });
+      brushCanvas = any ? rgbaToCanvas({ rgba, width: brushW, height: brushH }) : 'empty';
     }
+    if (brushCanvas === 'empty') return;
     drawImageOverSlide(
       ctx,
       brushCanvas,
@@ -584,9 +621,9 @@ export function formatLength(m: Pick<DistanceMeasurement, 'microns' | 'pixels'>)
 }
 
 function buildTileSource(
-  loader: TileLoader,
   meta: SlideMetadata,
-  generation: number
+  generation: number,
+  tiles: TileQueue
 ): OpenSeadragon.TileSource {
   const source = new OpenSeadragon.TileSource({
     width: meta.width,
@@ -601,33 +638,47 @@ function buildTileSource(
 
   source.downloadTileStart = (job) => {
     const m = /^tile:\/\/\d+\/(\d+)\/(\d+)\/(\d+)$/.exec(String(job.src));
-    const region = m
+    const region: TileRegion | null = m
       ? osdTileRegion(Number(m[1]), Number(m[2]), Number(m[3]), TILE_SIZE, meta.width, meta.height)
       : null;
     if (!region) {
       job.fail('Tile outside the slide', null);
       return;
     }
-    loader
-      .readRegion(
-        region.x,
-        region.y,
-        region.width,
-        region.height,
-        region.targetWidth,
-        region.targetHeight
-      )
-      .then((bm) => {
+    tiles.start(
+      {
         // OSD's "context2d" cache type is a CanvasRenderingContext2D, not a
         // canvas: its destructor clears ctx.canvas when tiles are evicted
         // or the viewer is destroyed.
-        job.finish(rgbaToCanvas(bm).getContext('2d'), null, 'context2d');
-      })
-      .catch((e: Error) => job.fail(e.message, null));
+        finish: (bm) => job.finish(rgbaToCanvas(bm).getContext('2d'), null, 'context2d'),
+        fail: (message) => job.fail(message, null),
+        // A replaced tile set or a closed viewer: stop OSD's timer so the
+        // request is not reported as failed later.
+        drop: () => {
+          const id = (job as unknown as { jobId?: number | null }).jobId;
+          if (id) window.clearTimeout(id);
+        },
+      },
+      region
+    );
   };
-  // In-flight reads cannot be cancelled; OSD discards late results.
+  // OSD only aborts on its own timeout; the tile queue cancels reads itself.
   source.downloadTileAbort = () => undefined;
   return source;
+}
+
+/** The view now and where an animation is heading, in level-0 pixels. */
+function currentViews(viewer: OpenSeadragon.Viewer): SlideView[] {
+  const vp = viewer.viewport;
+  const dpr = Math.max(1, window.devicePixelRatio || 1);
+  const views: SlideView[] = [];
+  for (const current of [true, false]) {
+    const r = vp.viewportToImageRectangle(vp.getBounds(current));
+    const imageZoom = vp.viewportToImageZoom(vp.getZoom(current));
+    if (!(imageZoom > 0)) continue;
+    views.push({ x: r.x, y: r.y, width: r.width, height: r.height, level0PerPx: 1 / (imageZoom * dpr) });
+  }
+  return views;
 }
 
 function rgbaToCanvas(img: {

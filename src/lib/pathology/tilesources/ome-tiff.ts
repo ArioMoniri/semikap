@@ -29,7 +29,7 @@
 // Slides with more than 8 bits per sample are mapped to 0..255 through one
 // display window per slide (`display`), never per tile.
 
-import { addDecoder, BaseDecoder, fromArrayBuffer, getDecoder, GeoTIFFImage } from 'geotiff';
+import { fromArrayBuffer, GeoTIFFImage, type Pool } from 'geotiff';
 import { isPlausibleMpp } from '../../../types/pathology';
 import type {
   DisplayRange,
@@ -40,9 +40,14 @@ import type {
   TileLoader,
 } from '../../../types';
 import { SlideFormatError } from './errors';
-import { decodeJp2kOffThread } from './jp2k-pool';
-import { withStandardHuffmanTables } from './jpeg-tables';
 import { isLeicaScn, parseLeicaScn, type ScnLayout } from './leica-scn';
+import { installTiffDecoders, JPEG2000_COMPRESSION } from './tiff-decoders';
+import {
+  abortError,
+  sharedTiffDecodePool,
+  type GeotiffDecoderPool,
+  type TiffDecodePool,
+} from './tiff-decode-pool';
 
 interface LevelInfo {
   image: GeoTIFFImage;
@@ -72,8 +77,6 @@ type Sample =
   | Float32Array
   | Float64Array;
 
-/** Aperio 33003 (YCbCr) and 33005 (RGB), 33004, and OME 34712: JPEG 2000. */
-const JPEG2000_COMPRESSION = [33003, 33004, 33005, 34712];
 /** Aperio JPEG 2000: the decoder returns RGB whatever the photometric tag says. */
 const APERIO_JPEG2000 = new Set([33003, 33005]);
 /** Codecs geotiff decodes, plus JPEG 2000 through OpenJPEG. */
@@ -86,11 +89,17 @@ const AS_STORED_PHOTOMETRIC = new Set([1, 2]);
 const CONVERTED_PHOTOMETRIC = new Set([0, 3, 5, 6, 8]);
 
 /** Build a tile loader for any TIFF-based slide. Errors fast (with an
- *  explanatory message) when the file is not a readable TIFF. */
+ *  explanatory message) when the file is not a readable TIFF. Tiles are
+ *  decoded on `decodePool` (by default the page's worker pool; none in a
+ *  worker or in Node, where geotiff decodes in the calling thread). */
 export async function createOmeTiffTileLoader(
   bytes: Uint8Array,
-  filename: string
+  filename: string,
+  opts: { decodePool?: TiffDecodePool | null } = {}
 ): Promise<TileLoader> {
+  const decodePool = opts.decodePool === undefined ? sharedTiffDecodePool() : opts.decodePool;
+  const poolFor = (signal?: AbortSignal): GeotiffDecoderPool | null =>
+    decodePool ? decodePool.forRead(signal) : null;
   const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
 
   let tiff: Awaited<ReturnType<typeof fromArrayBuffer>>;
@@ -99,8 +108,7 @@ export async function createOmeTiffTileLoader(
   } catch (e) {
     throw new Error(`Could not open ${filename} as a TIFF: ${(e as Error).message}.`);
   }
-  await installJpegDecoder();
-  installJp2kDecoder();
+  await installTiffDecoders();
 
   // geotiff 3.0.5 decodes lazily loaded tag arrays (tile offsets, SubIFDs)
   // as little-endian whatever the file's byte order; re-read them here.
@@ -177,10 +185,10 @@ export async function createOmeTiffTileLoader(
     lvl.dsY = base.height / lvl.height;
     checkCodec(lvl.image, filename);
   }
-  await probeJp2k(levels[levels.length - 1]!, filename);
+  await probeJp2k(levels[levels.length - 1]!, filename, poolFor());
 
   const display = levels.some((l) => l.highBit)
-    ? createDisplayWindow(await autoDisplayRange(levels[levels.length - 1]!))
+    ? createDisplayWindow(await autoDisplayRange(levels[levels.length - 1]!, poolFor()))
     : undefined;
 
   const fd = base.image.getFileDirectory();
@@ -213,13 +221,17 @@ export async function createOmeTiffTileLoader(
   return {
     meta,
     ...(display ? { display } : {}),
-    async readRegion(x0, y0, w, h, targetW, targetH) {
+    async readRegion(x0, y0, w, h, targetW, targetH, read) {
       const requested = Math.max(w / targetW, h / targetH);
       let lvl = levels[0]!;
       for (const l of levels) {
         if (Math.max(l.dsX, l.dsY) <= requested * 1.001) lvl = l;
       }
-      return readLevelRegion(lvl, x0, y0, w, h, targetW, targetH, display?.current() ?? null);
+      if (read?.signal?.aborted) throw abortError();
+      return readLevelRegion(lvl, x0, y0, w, h, targetW, targetH, display?.current() ?? null, {
+        pool: poolFor(read?.signal),
+        signal: read?.signal,
+      });
     },
     dispose() {
       levels.length = 0;
@@ -321,7 +333,8 @@ async function readLevelRegion(
   h: number,
   targetW: number,
   targetH: number,
-  range: DisplayRange | null
+  range: DisplayRange | null,
+  read: { pool: GeotiffDecoderPool | null; signal: AbortSignal | undefined }
 ): Promise<TileBitmap> {
   const out = new Uint8ClampedArray(targetW * targetH * 4);
   // Requested rectangle in this level's pixel grid (fractional).
@@ -340,13 +353,15 @@ async function readLevelRegion(
 
   const window = [wx0, wy0, wx1, wy1];
   const rgba = new Uint8ClampedArray(ww * wh * 4);
+  const decode = geotiffReadOptions(read.pool, read.signal);
   if (lvl.convert) {
-    const rgb = (await lvl.image.readRGB({ window, interleave: true })) as unknown as Uint8Array;
+    const rgb = (await lvl.image.readRGB({ window, interleave: true, ...decode })) as unknown as Uint8Array;
     toRgba(rgb, 3, rgba, null);
   } else {
-    const raster = (await lvl.image.readRasters({ window, interleave: true })) as unknown as Sample;
+    const raster = (await lvl.image.readRasters({ window, interleave: true, ...decode })) as unknown as Sample;
     toRgba(raster, lvl.samples, rgba, lvl.highBit ? range : null);
   }
+  if (read.signal?.aborted) throw abortError();
 
   // Where the window lands in the target image.
   const sx = targetW / (fx1 - fx0);
@@ -385,6 +400,15 @@ async function readLevelRegion(
     height: targetH,
     rgba: dstCtx.getImageData(0, 0, targetW, targetH).data,
   };
+}
+
+/** geotiff's `pool` and `signal` options. geotiff types `pool` as its own
+ *  Pool class; it only calls `bindParameters`. */
+function geotiffReadOptions(
+  pool: GeotiffDecoderPool | null,
+  signal: AbortSignal | undefined
+): { pool?: Pool; signal?: AbortSignal } {
+  return { ...(pool ? { pool: pool as unknown as Pool } : {}), ...(signal ? { signal } : {}) };
 }
 
 function makeCanvas(w: number, h: number): OffscreenCanvas | HTMLCanvasElement {
@@ -583,7 +607,7 @@ function createDisplayWindow(auto: DisplayRange): SlideDisplayWindow {
 
 /** 0.5th to 99.5th percentile of the colour samples of the coarsest level,
  *  decoded at no more than 1024 px on the long side. */
-async function autoDisplayRange(lvl: LevelInfo): Promise<DisplayRange> {
+async function autoDisplayRange(lvl: LevelInfo, pool: GeotiffDecoderPool | null): Promise<DisplayRange> {
   // Bound the decode for single-level slides: use a central window.
   const maxSide = 4096;
   const ww = Math.min(lvl.width, maxSide);
@@ -596,6 +620,7 @@ async function autoDisplayRange(lvl: LevelInfo): Promise<DisplayRange> {
     width: Math.max(1, Math.round(ww * f)),
     height: Math.max(1, Math.round(wh * f)),
     interleave: true,
+    ...geotiffReadOptions(pool, undefined),
   })) as unknown as Sample;
   const colour = Math.min(lvl.samples, 3);
   const values: number[] = [];
@@ -634,11 +659,11 @@ function checkCodec(image: GeoTIFFImage, filename: string): void {
 /** Decode one tile of the coarsest level when the slide opens, so a JPEG 2000
  *  problem (an unsupported variant, a decoder that cannot load) is reported
  *  then, with the file name, instead of as blank tiles. */
-async function probeJp2k(lvl: LevelInfo, filename: string): Promise<void> {
+async function probeJp2k(lvl: LevelInfo, filename: string, pool: GeotiffDecoderPool | null): Promise<void> {
   const c = Number(lvl.image.getFileDirectory().getValue('Compression') ?? 1);
   if (!JPEG2000_COMPRESSION.includes(c)) return;
   try {
-    await lvl.image.readRasters({ window: [0, 0, 1, 1] });
+    await lvl.image.readRasters({ window: [0, 0, 1, 1], ...geotiffReadOptions(pool, undefined) });
   } catch (e) {
     throw new SlideFormatError(
       `${filename} uses JPEG 2000 compression (TIFF compression ${c}) and its tiles could not ` +
@@ -646,108 +671,6 @@ async function probeJp2k(lvl: LevelInfo, filename: string): Promise<void> {
         `  vips tiffsave "${filename}" out.tif --tile --pyramid --compression jpeg --Q 90 --bigtiff`
     );
   }
-}
-
-interface Jp2kDecoderParameters {
-  tileWidth: number;
-  tileHeight: number;
-  compression: number;
-  samplesPerPixel: number;
-}
-
-/** Rows in one tile or strip. RowsPerStrip may exceed ImageLength (it is
- *  often 2^32 - 1, meaning one strip); a strip then holds ImageLength rows,
- *  as in geotiff's own getTileHeight. */
-async function blockRows(fd: FileDirectory, tiled: boolean): Promise<number> {
-  if (tiled) return Number(await fd.loadValue('TileLength'));
-  const length = Number(await fd.loadValue('ImageLength'));
-  const perStrip = Number(await fd.loadValue('RowsPerStrip')) || length;
-  return Math.min(perStrip, length);
-}
-
-let jp2kDecoderInstalled = false;
-
-/** Register JPEG 2000 (OpenJPEG) for the TIFF compressions that carry it.
- *  Each tile is one codestream; Aperio 33003 tiles hold YCbCr. Tiles are
- *  padded or cropped to the TIFF tile size, as libtiff does. */
-function installJp2kDecoder(): void {
-  if (jp2kDecoderInstalled) return;
-  jp2kDecoderInstalled = true;
-  class Jp2kTiffDecoder extends BaseDecoder {
-    async decodeBlock(buffer: ArrayBufferLike): Promise<ArrayBufferLike> {
-      const p = this.parameters as unknown as Jp2kDecoderParameters;
-      const img = await decodeJp2kOffThread(new Uint8Array(buffer), { ycbcr: p.compression === 33003 });
-      if (img.components !== p.samplesPerPixel) {
-        throw new Error(
-          `JPEG 2000 tile has ${img.components} components, the TIFF says ${p.samplesPerPixel}.`
-        );
-      }
-      if (img.width === p.tileWidth && img.height === p.tileHeight) return img.data.buffer;
-      const Ctor = img.data instanceof Uint16Array ? Uint16Array : Uint8Array;
-      const out = new Ctor(p.tileWidth * p.tileHeight * img.components);
-      const rowLen = Math.min(img.width, p.tileWidth) * img.components;
-      for (let y = 0; y < Math.min(img.height, p.tileHeight); y++) {
-        const from = y * img.width * img.components;
-        out.set(img.data.subarray(from, from + rowLen), y * p.tileWidth * img.components);
-      }
-      return out.buffer;
-    }
-  }
-  addDecoder(
-    JPEG2000_COMPRESSION,
-    async () => Jp2kTiffDecoder,
-    async (fd) => {
-      const tiled = !fd.hasTag('StripOffsets');
-      return {
-        tileWidth: Number(await fd.loadValue(tiled ? 'TileWidth' : 'ImageWidth')),
-        tileHeight: await blockRows(fd, tiled),
-        planarConfiguration: Number(await fd.loadValue('PlanarConfiguration')),
-        bitsPerSample: (await fd.loadValue('BitsPerSample')) as number[],
-        predictor: 1,
-        compression: Number(await fd.loadValue('Compression')),
-        samplesPerPixel: Number((await fd.loadValue('SamplesPerPixel')) ?? 1),
-      };
-    },
-    false
-  );
-}
-
-type DecoderClass = Awaited<ReturnType<Parameters<typeof addDecoder>[1]>>;
-let jpegDecoderReady: Promise<void> | null = null;
-
-/** Register geotiff's JPEG decoder again with the JPEG Annex K Huffman
- *  tables as defaults (see jpeg-tables.ts). geotiff keeps one registry, so
- *  this applies to every TIFF opened afterwards; it runs once. */
-function installJpegDecoder(): Promise<void> {
-  jpegDecoderReady ??= (async () => {
-    const probe = await getDecoder(7, {
-      tileWidth: 1,
-      tileHeight: 1,
-      predictor: 1,
-      bitsPerSample: 8,
-      planarConfiguration: 1,
-    });
-    const JpegDecoder = probe.constructor as DecoderClass;
-    addDecoder(
-      7,
-      async () => JpegDecoder,
-      async (fd) => {
-        const tiled = !fd.hasTag('StripOffsets');
-        const params = {
-          tileWidth: Number(await fd.loadValue(tiled ? 'TileWidth' : 'ImageWidth')),
-          tileHeight: await blockRows(fd, tiled),
-          planarConfiguration: Number(await fd.loadValue('PlanarConfiguration')),
-          bitsPerSample: (await fd.loadValue('BitsPerSample')) as number[],
-          predictor: Number((await fd.loadValue('Predictor')) || 1),
-          JPEGTables: withStandardHuffmanTables(
-            (await fd.loadValue('JPEGTables')) as Uint8Array | undefined
-          ),
-        };
-        return params;
-      }
-    );
-  })();
-  return jpegDecoderReady;
 }
 
 /** BitsPerSample (258) and SampleFormat (339) should hold one value per
