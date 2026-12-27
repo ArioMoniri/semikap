@@ -210,3 +210,32 @@ describe('pathology tiles and the seam merge', () => {
     expect(rows[0]!.mpp).toBe(0.25);
   });
 });
+
+describe('boxes as locked viewer rectangles', () => {
+  it('puts the corners on the image plane, half a pixel before the first pixel centre', async () => {
+    const { boxAnnotations } = await import('../src/lib/ohif/bridge-core');
+    const plane = {
+      imagePositionPatient: [10, 20, 30] as [number, number, number],
+      rowCosines: [1, 0, 0] as [number, number, number],
+      columnCosines: [0, 1, 0] as [number, number, number],
+      rowPixelSpacing: 2,
+      columnPixelSpacing: 0.5,
+      rows: 4,
+      columns: 4,
+      frameOfReferenceUID: '1.2.3',
+    };
+    const [a] = boxAnnotations([{ slice: 1, x0: 0, y0: 0, x1: 2, y1: 1, label: 'nodule 0.90' }], ['a', 'b'], (id) => (id === 'b' ? plane : undefined), (n) => `box-${n}`);
+    expect(a).toMatchObject({ annotationUID: 'box-0', isLocked: true, metadata: { toolName: 'RectangleROI', referencedImageId: 'b', FrameOfReferenceUID: '1.2.3' } });
+    const points = (a!.data as { handles: { points: number[][] } }).handles.points;
+    // x 0 → column -0.5 → 10 - 0.25 mm; y 1 → row 0.5 → 20 + 1 mm.
+    expect(points).toEqual([
+      [9.75, 19, 30],
+      [10.75, 19, 30],
+      [9.75, 21, 30],
+      [10.75, 21, 30],
+    ]);
+    // An image with no geometry (DX) is drawn on the plain pixel grid.
+    const [flat] = boxAnnotations([{ slice: 0, x0: 1, y0: 1, x1: 2, y1: 2, label: 'x' }], ['a'], () => undefined, () => 'u');
+    expect((flat!.data as { handles: { points: number[][] } }).handles.points[0]).toEqual([0.5, 0.5, 0]);
+  });
+});

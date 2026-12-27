@@ -11,7 +11,8 @@ import { ensureStudyDisplayed } from '../lib/ohif/session';
 import { endReviewInference, reviewBoxRun } from '../lib/inference/worker-runs';
 import { sliceBoxRecords, type SliceBoxFinding } from '../lib/boxes/coords';
 import { appendAudit } from '../lib/fs/audit';
-import { downloadBlob } from '../lib/ui/download';
+import { saveBytes } from '../lib/fs/filesystem';
+import { asBytes } from '../types';
 import { useSmoothedProgress, useThrottledBusy } from '../lib/ui/useThrottledBusy';
 import { count } from '../lib/ui/format';
 import type { ModelRecord } from '../lib/state/store';
@@ -79,12 +80,12 @@ export function BoxRunPanel({ model }: { model: ModelRecord }) {
     }
   }, [model, setProgress, pushError]);
 
-  const save = useCallback(() => {
+  const save = useCallback(async () => {
     if (!found) return;
     const rows = sliceBoxRecords(caseId.trim() || 'case-1', found.findings);
     // The file name names the model only: no study, series or patient text.
     const name = `${model.manifest.name.replace(/[^A-Za-z0-9._-]+/g, '-')}-boxes.json`;
-    downloadBlob(name, new Blob([JSON.stringify(rows, null, 1)], { type: 'application/json' }));
+    await saveBytes(asBytes(new TextEncoder().encode(JSON.stringify(rows, null, 1))), name, 'Boxes JSON', '.json');
   }, [found, caseId, model]);
 
   const pct = smoothed.fraction >= 0 ? Math.round(smoothed.fraction * 100) : 0;
@@ -128,7 +129,7 @@ export function BoxRunPanel({ model }: { model: ModelRecord }) {
             <Field label="Case ID in the file" help="Your study's case key, not a patient ID." className="min-w-0 flex-1">
               <Input value={caseId} onChange={(e) => setCaseId(e.target.value)} data-testid="box-case-id" />
             </Field>
-            <Button size="sm" onClick={save} disabled={found.findings.length === 0} data-testid="box-export">
+            <Button size="sm" onClick={() => void save()} disabled={found.findings.length === 0} data-testid="box-export">
               <Download /> Save boxes
             </Button>
           </div>

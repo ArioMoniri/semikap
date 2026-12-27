@@ -231,6 +231,10 @@ The model receives `[1, 3, patch_h, patch_w]` float32.
   detection is listed in the JSON at level-0 coordinates and drawn as a
   5-pixel marker in its class colour. In the label mask, 255 means no
   detection and unlabelled detections are class 0.
+- **detection with a `decoder`** (RF-DETR, Deformable DETR, DETR): a box
+  detector. `patch` is the model input; boxes go to level 0 and are merged
+  where patches overlap, drawn as outlines in their class colour, and saved
+  with **Boxes JSON** in Export. See docs/MODEL_LOADING.md §14.
 
 ## Running inference
 

@@ -372,3 +372,108 @@ when the model is added.
 
 Code: `src/lib/inference/preprocess.ts` (`normalize`),
 `src/lib/inference/manifest.ts`; tests: `tests/normalize.test.ts`.
+
+## 14. Box detectors: RF-DETR, Deformable DETR, DETR
+
+A box detector finds objects and gives each a box, a class and a score. TAMIAS
+runs DETR-family detectors: RF-DETR (Roboflow, Apache-2.0), Deformable DETR and
+the original DETR. Add one like any model: its ONNX file and a manifest, chosen
+from local files in Library › Add a model. Nothing is downloaded.
+
+A model trained on everyday photos (the RF-DETR COCO checkpoints) does not find
+anything meaningful in a scan or a slide. Use a model trained for the task.
+
+### Radiology manifest
+
+```json
+{
+  "name": "Nodule boxes",
+  "version": "1.0.0",
+  "license": "Apache-2.0",
+  "modality": "CT",
+  "normalization": { "type": "window", "level": -600, "width": 1500 },
+  "inference": { "type": "slice", "inputSize": [384, 384], "resize": "stretch" },
+  "output": {
+    "type": "detection",
+    "decoder": "rf-detr",
+    "boxFormat": "cxcywh-normalized",
+    "labels": { "1": "nodule" },
+    "scoreThreshold": 0.3,
+    "topK": 300
+  }
+}
+```
+
+| Field | Rules |
+|---|---|
+| `normalization` | `window` or `minmax`: turns each image into grey 0 to 1 |
+| `inference.type` | `slice`: the model runs on each image of the series as the viewer shows it |
+| `inference.inputSize` | `[width, height]` of the model input in pixels. RF-DETR Nano 384, Small 512, Base 560 (or the size it was exported at) |
+| `inference.resize` | `stretch` (default, what RF-DETR does) or `letterbox` (one scale, centred, black around) |
+| `inference.mean`, `inference.std` | per channel, on the 0 to 1 scale; default ImageNet (0.485, 0.456, 0.406 / 0.229, 0.224, 0.225) |
+| `spacing`, `orientation` | not used: leave them out |
+| `output.decoder` | `rf-detr` or `deformable-detr`: a sigmoid per class, the best `topK` pairs of query and class. `detr`: softmax, the last class is "no object" and is dropped, the best class per query |
+| `output.boxFormat` | `cxcywh-normalized`: centre x, centre y, width, height, each 0 to 1 of the model input |
+| `output.labels` | class index → name. Boxes of classes not named here are left out |
+| `output.scoreThreshold` | boxes scoring this or less are left out (0 to 1) |
+| `output.topK` | most boxes per image, taken before the threshold |
+| `output.outputs` | optional `{"boxes": "...", "logits": "..."}` when the output names are not `dets`/`labels` (RF-DETR) or `pred_boxes`/`logits` (DETR) |
+
+The ONNX file must take `[1, 3, height, width]` float32 and give
+`[1, queries, 4]` boxes and `[1, queries, classes]` class scores. That is what
+`rfdetr`'s `model.export()` writes (outputs `dets` and `labels`, tested with
+rfdetr 1.14.1). There is no NMS: the queries already compete in the model.
+
+**What you see.** In Review › Run the button reads **Find boxes on this
+series**. Each image is windowed, resized and run in the inference worker. The
+boxes are drawn in the viewer as locked rectangles with their class and score;
+they cannot be moved. **Save boxes** writes them as the JSON Evaluate ›
+Detection reads.
+
+### Pathology manifest
+
+The same `output`, plus `mergeOverlap`. `patch` is the model's input size, at
+`mpp`. Patches that overlap (a `stride` smaller than `patch`) can see one
+object twice: two boxes of one class from neighbouring patches are one box
+when their overlap covers `mergeOverlap` (default 0.5) of the smaller one. The
+box kept is the one its patch saw whole, else the higher score. Inside one
+patch nothing is merged.
+
+```json
+"output": {
+  "type": "detection", "decoder": "rf-detr", "boxFormat": "cxcywh-normalized",
+  "labels": { "0": "mitosis" }, "scoreThreshold": 0.3, "topK": 100, "mergeOverlap": 0.5
+}
+```
+
+Without `decoder`, a pathology `detection` model is the point detector of
+docs/PATHOLOGY.md, unchanged.
+
+### Coordinates and the saved file
+
+Boxes are kept as continuous pixels on a named image, the origin at the
+top-left corner of the top-left pixel (as DICOM SR SCOORD), as `x0, y0, x1, y1`
+(decision 3 on #258):
+
+- radiology: pixels of the image (DICOM instance) of the series shown;
+- pathology: level-0 pixels of the slide, with its µm per pixel.
+
+The saved JSON is the box import's format: one row per box with `caseId`, `x`,
+`y`, `w`, `h`, `score` and `label`; radiology rows add the image index as `z`
+with `d` 1, pathology rows add `mpp`. It holds the case key you type
+(radiology) or a key from the slide's SHA-256 (pathology): no UID, file name
+or patient text.
+
+### Making an RF-DETR ONNX file
+
+```
+pip install --index-url https://download.pytorch.org/whl/cpu torch torchvision
+pip install "rfdetr[onnx]==1.14.1"
+python -c "from rfdetr import RFDETRNano; RFDETRNano(pretrain_weights='your-checkpoint.pth').export(output_dir='out')"
+```
+
+Code: `src/lib/boxes/` (decoder, preprocessing, coordinates, seam merge),
+`src/lib/inference/manifest.ts`, `src/lib/pathology/tile-inference.ts`; tests:
+`tests/boxes-detr.test.ts` (against rfdetr's own decoder, on the outputs of a
+real RF-DETR model on the example H&E and the chest CT) and
+`tests/boxes-run.test.ts`.
