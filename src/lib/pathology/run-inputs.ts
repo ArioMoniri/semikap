@@ -2,7 +2,7 @@
 // with a message that names the problem instead of an ONNX or geotiff error
 // deep inside the patch walk.
 
-import type { DisplayRange, PathologyManifest, PathologyROI, SlideFile } from '../../types';
+import type { DisplayRange, PathologyManifest, PathologyROI, SlideFile, SlideMetadata } from '../../types';
 import { parsePathologyManifest } from './manifest';
 
 export interface PathologyRunInputs {
@@ -13,8 +13,8 @@ export interface PathologyRunInputs {
   modelBytes: Uint8Array;
   manifest: PathologyManifest;
   roi: PathologyROI;
-  /** Microns per pixel to use when the slide file carries none (from a
-   *  sidecar or entered by the user). The file's own value wins. */
+  /** Microns per pixel from a sidecar or entered by the user. It wins over
+   *  the file's own value, which may be wrong (#262). */
   mppOverride?: number | null;
   /** Display window for slides with more than 8 bits per sample, so the
    *  model sees what the viewer shows. */
@@ -69,4 +69,11 @@ export function validatePathologyRunInputs(inputs: PathologyRunInputs): Patholog
     throw new Error('Display window needs a finite minimum below its maximum.');
   }
   return manifest;
+}
+
+/** The resolution a run uses: the one given with the request (sidecar or
+ *  entered by the user) over the file's own, which the user may have
+ *  corrected (#262). Null when neither gives one. */
+export function runSlideMpp(meta: Pick<SlideMetadata, 'mppX'>, override: number | null | undefined): number | null {
+  return override ?? meta.mppX ?? null;
 }

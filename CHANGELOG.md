@@ -53,6 +53,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Monitoring: the audit log text now says changes to it can be detected, instead of "cannot be
   edited" (#259).
 
+### Fixed
+
+- Pathology: a scan resolution that is only a file default (72 or 96 dpi), has no unit, or lies outside 0.05 to 20 µm/px is no longer used; the Run step says why, always lets you enter the value, shows where the value in use came from, and the model run uses the value entered (#262).
+- Pathology: label, macro and overview images are dropped by their tags (Aperio description and NewSubfileType, NDPI SourceLens, other OME series), and an image that is not a whole-number downsample of the slide is never a zoom level, so it is not shown or exported (#262).
+- Pathology: exports, the result JSON, the audit log and Recent files name a slide `slide-<SHA-256 start>` instead of its file name, which stays on screen while the slide is open. The export statement now says nothing was sent anywhere (#262).
+
 ## [0.21.1] — The brush paints into your own segmentation; no pause when a study opens
 
 A small release with two fixes from the 0.21.0 Known limits. With only a tool's preview on the
