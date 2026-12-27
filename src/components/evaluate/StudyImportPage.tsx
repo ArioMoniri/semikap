@@ -43,7 +43,7 @@ import { InlineMessage } from '../ui/Panel';
 import { Table, Td, Th, THead, Tr } from '../ui/Table';
 
 const TABLES = '.csv,.tsv,.txt,.xlsx';
-const BOXES = '.csv,.tsv,.txt,.json';
+const BOXES = '.csv,.tsv,.txt,.json,.geojson';
 
 interface Picked {
   name: string;
@@ -169,9 +169,9 @@ function OptionalBoxes({
   return (
     <div className="space-y-1">
       <FilePicker
-        label="Boxes (optional, .csv or .json)"
+        label="Boxes (optional: TAMIAS .csv or .json, COCO .json or GeoJSON)"
         inputLabel={inputLabel}
-        help='Image pixels with a declared frame: first line "# frame units=px order=xywh".'
+        help='Image pixels. A TAMIAS file declares its frame: first line "# frame units=px order=xywh". COCO and GeoJSON are pixels already.'
         accept={BOXES}
         onFiles={(f) => void pick(f).then(onPicked)}
       />
@@ -378,6 +378,16 @@ function Report({ input }: { input: StudyInput }) {
           <h3 className="text-body font-medium text-fg">Fix before a plan can be locked</h3>
           {r.blocking.map((t) => (
             <InlineMessage key={t} tone="danger" role="note">
+              {t}
+            </InlineMessage>
+          ))}
+        </div>
+      )}
+      {r.warnings.length > 0 && (
+        <div className="space-y-1" data-testid="study-warnings">
+          <h3 className="text-body font-medium text-fg">Counted, not blocking</h3>
+          {r.warnings.map((t) => (
+            <InlineMessage key={t} tone="warning">
               {t}
             </InlineMessage>
           ))}

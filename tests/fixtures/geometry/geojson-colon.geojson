@@ -1,0 +1,477 @@
+{
+ "type": "FeatureCollection",
+ "features": [
+  {
+   "type": "Feature",
+   "id": "region-1",
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       688.0,
+       496.0
+      ],
+      [
+       560.0,
+       528.0
+      ],
+      [
+       144.0,
+       688.0
+      ],
+      [
+       144.0,
+       752.0
+      ],
+      [
+       400.0,
+       720.0
+      ],
+      [
+       656.0,
+       624.0
+      ],
+      [
+       688.0,
+       592.0
+      ],
+      [
+       720.0,
+       528.0
+      ],
+      [
+       688.0,
+       496.0
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "objectType": "annotation",
+    "classification": {
+     "name": "Tissue",
+     "color": [
+      0,
+      160,
+      0
+     ]
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "region-2",
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       1680.0,
+       144.0
+      ],
+      [
+       1264.0,
+       176.0
+      ],
+      [
+       1008.0,
+       304.0
+      ],
+      [
+       880.0,
+       432.0
+      ],
+      [
+       944.0,
+       624.0
+      ],
+      [
+       976.0,
+       656.0
+      ],
+      [
+       1200.0,
+       816.0
+      ],
+      [
+       1584.0,
+       976.0
+      ],
+      [
+       1648.0,
+       976.0
+      ],
+      [
+       1680.0,
+       944.0
+      ],
+      [
+       1680.0,
+       144.0
+      ]
+     ],
+     [
+      [
+       1560.0,
+       273.59
+      ],
+      [
+       1296.64,
+       293.84
+      ],
+      [
+       1079.08,
+       402.62
+      ],
+      [
+       1017.29,
+       464.41
+      ],
+      [
+       1048.88,
+       559.18
+      ],
+      [
+       1053.83,
+       564.12
+      ],
+      [
+       1258.69,
+       710.46
+      ],
+      [
+       1560.0,
+       836.0
+      ],
+      [
+       1560.0,
+       273.59
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "objectType": "annotation",
+    "classification": {
+     "name": "Tissue",
+     "color": [
+      0,
+      160,
+      0
+     ]
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "region-3",
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       1936.0,
+       80.0
+      ],
+      [
+       1744.0,
+       112.0
+      ],
+      [
+       1712.0,
+       144.0
+      ],
+      [
+       1712.0,
+       944.0
+      ],
+      [
+       2288.0,
+       912.0
+      ],
+      [
+       2352.0,
+       528.0
+      ],
+      [
+       2320.0,
+       400.0
+      ],
+      [
+       2224.0,
+       208.0
+      ],
+      [
+       2032.0,
+       80.0
+      ],
+      [
+       1936.0,
+       80.0
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "objectType": "annotation",
+    "classification": {
+     "name": "Tissue",
+     "color": [
+      0,
+      160,
+      0
+     ]
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "box-1",
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       1456.0,
+       400.0
+      ],
+      [
+       1456.0,
+       592.0
+      ],
+      [
+       1200.0,
+       592.0
+      ],
+      [
+       1200.0,
+       400.0
+      ],
+      [
+       1456.0,
+       400.0
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "objectType": "annotation",
+    "classification": {
+     "name": "Tumor"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "points-1",
+   "geometry": {
+    "type": "MultiPoint",
+    "coordinates": [
+     [
+      2128.0,
+      912.0
+     ],
+     [
+      2000.0,
+      880.0
+     ],
+     [
+      2160.0,
+      816.0
+     ],
+     [
+      976.0,
+      592.0
+     ],
+     [
+      1424.0,
+      624.0
+     ],
+     [
+      1968.0,
+      432.0
+     ],
+     [
+      1584.0,
+      560.0
+     ],
+     [
+      1520.0,
+      880.0
+     ],
+     [
+      1776.0,
+      272.0
+     ],
+     [
+      1648.0,
+      304.0
+     ],
+     [
+      1424.0,
+      464.0
+     ],
+     [
+      1840.0,
+      816.0
+     ]
+    ]
+   },
+   "properties": {
+    "objectType": "annotation",
+    "classification": {
+     "name": "Mitosis"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "point-1",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1808.0,
+     720.0
+    ]
+   },
+   "properties": {
+    "objectType": "annotation",
+    "classification": {
+     "name": "Mitosis"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "point-2",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1712.0,
+     368.0
+    ]
+   },
+   "properties": {
+    "objectType": "annotation",
+    "classification": {
+     "name": "Mitosis"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "point-3",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     2000.0,
+     624.0
+    ]
+   },
+   "properties": {
+    "objectType": "annotation",
+    "classification": {
+     "name": "Mitosis"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "point-4",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1520.0,
+     592.0
+    ]
+   },
+   "properties": {
+    "objectType": "annotation",
+    "classification": {
+     "name": "Mitosis"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "point-5",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1296.0,
+     368.0
+    ]
+   },
+   "properties": {
+    "objectType": "annotation",
+    "classification": {
+     "name": "Mitosis"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "multi-1",
+   "geometry": {
+    "type": "MultiPolygon",
+    "coordinates": [
+     [
+      [
+       [
+        400.0,
+        300.0
+       ],
+       [
+        400.0,
+        380.0
+       ],
+       [
+        300.0,
+        380.0
+       ],
+       [
+        300.0,
+        300.0
+       ],
+       [
+        400.0,
+        300.0
+       ]
+      ]
+     ],
+     [
+      [
+       [
+        520.0,
+        300.0
+       ],
+       [
+        520.0,
+        360.0
+       ],
+       [
+        450.0,
+        360.0
+       ],
+       [
+        450.0,
+        300.0
+       ],
+       [
+        520.0,
+        300.0
+       ]
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "objectType": "annotation",
+    "classification": {
+     "name": "Tissue"
+    }
+   }
+  }
+ ]
+}

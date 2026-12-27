@@ -1,0 +1,3 @@
+# frame units=normalized order=xyxy
+exam_id,image,x0,y0,x1,y1
+EX-01000,slice-18,0.1953125,0.16326530612244897,0.4609375,0.7857142857142857

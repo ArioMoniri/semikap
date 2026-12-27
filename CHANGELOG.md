@@ -15,6 +15,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   bytes and a content SHA-256, identifier-like columns are refused, ids are kept as pseudonyms, and a
   "same exams" check lists missing outputs, duplicate ids and ids not in the case list. No result is
   shown yet (#258, D1).
+- Evaluate › Product evaluation reads box files as COCO (boxes, polygons and run-length masks) and
+  GeoJSON (QuPath points and regions, pathology level-0 pixels) as well as TAMIAS CSV/JSON with a
+  declared frame. Every box goes through one check that names the file, the row and the field and
+  says how to fix it: missing frame, image not found, empty or outside boxes, mixed 2D/3D or scored
+  and unscored boxes, implausible or mismatched slide resolution, invalid polygons, classes outside
+  the plan, duplicates and image-size mismatches. Annotations for SCN, CZI and MRXS slides are
+  refused until their frame is verified (#258, G1).
 - Locked analysis plans, storage layer (#258): a plan schema that holds every parameter a result
   uses, a data fingerprint of per-file byte and content hashes (computed in a worker), a lock with
   an append-only version chain, amendments with a written reason, refusal of changes that need a
