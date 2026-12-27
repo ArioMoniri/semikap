@@ -11,6 +11,7 @@ import { panelNav, takeReopen, watchReopen } from '../../lib/ui/commands';
 import type { PanelId } from '../../lib/ui/workspace';
 import { useAppStore } from '../../lib/state/store';
 import { PathologySlidePicker } from './PathologySlidePicker';
+import { useSlideChooser } from './useSlideChooser';
 import { PathologyModelSection } from '../library/PathologyModelSection';
 import { useLibraryStore } from '../../lib/state/libraryStore';
 import { useBenchmarkStore } from '../../lib/state/benchmarkStore';
@@ -442,6 +443,9 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
     const el = lastFocus.current;
     if (el?.isConnected && el.getClientRects().length > 0) el.focus({ preventScroll: true });
   }, [replaceAsk]);
+  const onSlidePicked = useCallback((s: PickedSlide) => void handleSlide(s), [handleSlide]);
+  const onSlidePickError = useCallback((message: string) => setError(slideProblem(null, message)), []);
+  const { pick: chooseSlide } = useSlideChooser({ onPicked: onSlidePicked, onError: onSlidePickError });
   const requestExample = useCallback(() => {
     const name = unsavedWorkOn();
     if (name === null) void openExample();
@@ -525,8 +529,8 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
             {source === 'local' && (
               <Section title="Slide">
                 <PathologySlidePicker
-                  onPicked={(s) => void handleSlide(s)}
-                  onError={(message) => setError(slideProblem(null, message))}
+                  onPicked={onSlidePicked}
+                  onError={onSlidePickError}
                   current={slide}
                 />
                 {problem}
@@ -631,13 +635,13 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
         {/* Readouts sit bottom left, clear of the tool bar (top) and the navigator (bottom right). */}
         <div className="pointer-events-none absolute bottom-2 left-2 z-20 flex max-w-[60%] flex-col items-start gap-1">
           {samMissed > 0 && samPlacing && (
-            <div role="status" className="rounded-sm border border-line bg-danger px-2.5 py-1.5 text-caption text-danger backdrop-blur">
+            <div role="status" className="rounded-sm border border-line bg-viewer px-2.5 py-1.5 text-caption text-danger">
               That click was outside the slide.
             </div>
           )}
           {measurement && (
             <div
-              className="rounded-sm border border-line bg-viewer px-2.5 py-1.5 text-caption text-warning backdrop-blur"
+              className="rounded-sm border border-line bg-viewer px-2.5 py-1.5 text-caption text-warning"
               role="status"
               aria-label="Distance measurement"
             >
@@ -646,7 +650,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
           )}
           {probe && meta && (
             <div
-              className="flex items-center gap-2 rounded-sm border border-line bg-viewer px-2.5 py-1.5 text-caption text-muted backdrop-blur"
+              className="flex items-center gap-2 rounded-sm border border-line bg-viewer px-2.5 py-1.5 text-caption text-muted"
               role="status"
               aria-label="Cursor position"
             >
@@ -664,7 +668,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
           )}
           {meta && (
             <div
-              className="max-w-full rounded-sm border border-line bg-viewer px-2.5 py-1.5 text-caption text-muted backdrop-blur"
+              className="max-w-full rounded-sm border border-line bg-viewer px-2.5 py-1.5 text-caption text-muted"
               role="status"
               aria-label="Slide metadata"
             >
@@ -692,8 +696,10 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
                   <Button
                     variant="primary"
                     onClick={() => {
+                      // The file picker itself, as Radiology's "Choose files"; the panel shows Local beside it (#270).
                       setSource('local');
                       onStep('open');
+                      void chooseSlide();
                     }}
                   >
                     Choose a slide

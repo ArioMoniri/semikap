@@ -83,7 +83,7 @@ import { RESULTS_TEMPLATE } from '../lib/ui/templates';
 import { addExampleResults } from '../lib/benchmark/example-import';
 import { scoringPair, scoringPrediction } from '../lib/benchmark/batch-pair';
 import { MaskDiffCanvas } from './MaskDiffCanvas';
-import { Button } from './ui/Button';
+import { ActionButton, Button } from './ui/Button';
 import { PrerequisiteLink, Prerequisites } from './ui/Prerequisites';
 import { FilePicker } from './ui/FilePicker';
 import { Progress } from './ui/Progress';
@@ -1226,7 +1226,14 @@ export function BenchmarkWorkspace({
     <main hidden={hidden} data-view="evaluate" tabIndex={-1} className={cn('flex min-h-0 min-w-0 flex-1 outline-none', NARROW_MAIN)} aria-label="Evaluate">
       {/* New comparison has its own step list where the page list would be. */}
       {!setup && (
-        <LeftPanel width={NAV_WIDTH} collapsed={nav.collapsed.evaluate} label="Evaluate navigation" stackWhenNarrow>
+        // Narrower from 1024 to 1279 px, so the comparison tables beside it fit (#270).
+        <LeftPanel
+          width={NAV_WIDTH}
+          collapsed={nav.collapsed.evaluate}
+          label="Evaluate navigation"
+          stackWhenNarrow
+          className="lg:max-xl:!w-[200px]"
+        >
           <SideNav
             title="Evaluate"
             items={NAV}
@@ -1371,13 +1378,22 @@ export function BenchmarkWorkspace({
                   </Field>
                 )}
                 <div className="flex flex-wrap items-start gap-2">
-                  <Button
+                  <ActionButton
                     variant="primary"
                     onClick={() => void onScore()}
                     disabled={!!busy || (!result && !predSegId) || !reference}
+                    reason={
+                      busy
+                        ? null
+                        : !result && !predSegId
+                          ? 'Run a model or choose a viewer segmentation first.'
+                          : !reference
+                            ? 'Set a reference first.'
+                            : null
+                    }
                   >
                     <Play /> Score against reference
-                  </Button>
+                  </ActionButton>
                   {result && reference && (
                     <Button onClick={onShowDiff} disabled={!!busy}>
                       <Crosshair /> Show difference

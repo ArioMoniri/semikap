@@ -314,7 +314,7 @@ function PaletteDialog({
         data-command-palette=""
         onKeyDown={onDialogKey}
         onMouseDown={(e) => e.stopPropagation()}
-        className="flex max-h-[70vh] w-full max-w-[640px] flex-col overflow-hidden rounded-md border border-line bg-panel text-fg shadow-overlay"
+        className="flex max-h-[70vh] w-full max-w-[640px] flex-col overflow-hidden rounded-md border border-line glass-float text-fg"
       >
         <div className="flex items-center gap-2 border-b border-line px-4">
           <Search aria-hidden="true" className="h-4 w-4 shrink-0 text-muted" />

@@ -119,7 +119,7 @@ export function ReviewSwitch({ mode, onSwitch }: { mode: ReviewMode; onSwitch(mo
             onKeyUp={(e) => {
               if (e.key === ' ') choose(REVIEW_MODES[active]!);
             }}
-            className="absolute left-0 top-full z-50 mt-1 w-56 rounded-md border border-line bg-panel py-1 text-fg shadow-overlay"
+            className="absolute left-0 top-full z-50 mt-1 w-56 rounded-md border border-line glass-float py-1 text-fg"
           >
             {REVIEW_MODES.map((m, i) => {
               const checked = m === mode;
