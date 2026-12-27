@@ -152,6 +152,12 @@ export function AboutPanel() {
           models and results stay on this computer.
         </p>
       </div>
+      <section aria-labelledby="about-updates" className="space-y-3 border-y border-line py-4">
+        <h2 id="about-updates" className="text-body font-medium text-fg">
+          Updates
+        </h2>
+        {desktop ? <DesktopUpdates /> : <WebUpdates />}
+      </section>
       <KeyValue
         className="max-w-sm"
         rows={[
@@ -164,12 +170,6 @@ export function AboutPanel() {
         <p className="break-words text-body-sm text-muted">{SHIPPED_EXAMPLE.credit}</p>
         <p className="text-body-sm text-muted">{SHIPPED_EXAMPLE.noEndorsement}</p>
       </div>
-      <section aria-labelledby="about-updates" className="space-y-3 border-t border-line pt-4">
-        <h2 id="about-updates" className="text-body font-medium text-fg">
-          Updates
-        </h2>
-        {desktop ? <DesktopUpdates /> : <WebUpdates />}
-      </section>
       <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3">
         <Button variant="ghost" asChild>
           <ExternalLink href={RELEASES_URL}>

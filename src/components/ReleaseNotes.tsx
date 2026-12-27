@@ -15,7 +15,11 @@ function Inlines({ parts }: { parts: Inline[] }) {
             {p.text}
           </code>
         ) : p.kind === 'link' ? (
-          <ExternalLink key={i} href={p.href} className="text-accent underline-offset-2 hover:underline">
+          <ExternalLink
+            key={i}
+            href={p.href}
+            className="text-accent underline-offset-2 hover:underline"
+          >
             {p.text}
           </ExternalLink>
         ) : (

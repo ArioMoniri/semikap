@@ -47,7 +47,15 @@ async function stubUpdater(page: Page): Promise<void> {
           w.__calls.push(cmd);
           if (cmd === 'plugin:updater|check') {
             const version = localStorage.getItem('__stubVersion') ?? '0.22.0';
-            return { rid: 7, available: true, currentVersion: '0.21.1', version, date: '2026-12-20T10:00:00Z', body: notes, rawJson: {} };
+            return {
+              rid: 7,
+              available: true,
+              currentVersion: '0.21.1',
+              version,
+              date: '2026-12-20T10:00:00Z',
+              body: notes,
+              rawJson: {},
+            };
           }
           if (cmd === 'plugin:updater|download_and_install') {
             downloads++;
@@ -62,7 +70,8 @@ async function stubUpdater(page: Page): Promise<void> {
             }
             send({ event: 'Progress', data: { chunkLength: first } }, 1);
             return new Promise((_resolve, reject) => {
-              w.__failDownload = () => reject('error sending request for url (https://github.com/): connection refused');
+              w.__failDownload = () =>
+                reject('error sending request for url (https://github.com/): connection refused');
             });
           }
           if (cmd === 'plugin:process|restart') return null;
@@ -87,16 +96,23 @@ async function stubUpdater(page: Page): Promise<void> {
 const banner = (page: Page) => page.getByRole('region', { name: 'Update', exact: true });
 const statusBar = (page: Page) => page.getByRole('contentinfo', { name: 'Status' });
 const updates = (page: Page) => page.getByRole('region', { name: 'Updates', exact: true });
-const calls = (page: Page) => page.evaluate(() => (window as unknown as { __calls: string[] }).__calls);
+const calls = (page: Page) =>
+  page.evaluate(() => (window as unknown as { __calls: string[] }).__calls);
 
 test.use({ serviceWorkers: 'block' });
 
-test('the banner offers the new version; "Later" puts it off until a newer one', async ({ page }) => {
+test('the banner offers the new version; "Later" puts it off until a newer one', async ({
+  page,
+}) => {
   await stubUpdater(page);
   await page.goto('/#/home');
   await expect(banner(page)).toBeVisible({ timeout: 60_000 });
   await expect(banner(page)).toContainText('TAMIAS 0.22.0 is available');
-  await expect(banner(page).getByRole('button')).toHaveText(["What's new", 'Install and restart', 'Later']);
+  await expect(banner(page).getByRole('button')).toHaveText([
+    "What's new",
+    'Install and restart',
+    'Later',
+  ]);
   // One quiet line: no dialog opened by itself, nothing laid over the page.
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expectNothingFloatsOverWork(page, 'banner on Home');
@@ -108,7 +124,9 @@ test('the banner offers the new version; "Later" puts it off until a newer one',
 
   // The same version after a restart: no banner.
   await page.reload();
-  await expect(statusBar(page).getByRole('button', { name: 'Update ready' })).toBeVisible({ timeout: 60_000 });
+  await expect(statusBar(page).getByRole('button', { name: 'Update ready' })).toBeVisible({
+    timeout: 60_000,
+  });
   await page.waitForTimeout(500);
   await expect(banner(page)).toHaveCount(0);
 
@@ -118,7 +136,9 @@ test('the banner offers the new version; "Later" puts it off until a newer one',
   await expect(banner(page)).toContainText('TAMIAS 0.22.1 is available', { timeout: 60_000 });
 });
 
-test("\"What's new\" opens the update page: both versions, the notes as written, and where updates come from", async ({ page }) => {
+test('"What\'s new" opens the update page: both versions, the notes as written, and where updates come from', async ({
+  page,
+}) => {
   await stubUpdater(page);
   await page.goto('/#/home');
   await banner(page).getByRole('button', { name: "What's new" }).click();
@@ -140,16 +160,22 @@ test("\"What's new\" opens the update page: both versions, the notes as written,
   );
   await expect(region).not.toContainText('##');
   await expect(region).not.toContainText('**');
-  await expect(region).toContainText("Updates are signed and come only from the project's GitHub releases.");
+  await expect(region).toContainText(
+    "Updates are signed and come only from the project's GitHub releases."
+  );
   // The banner is not repeated on the page that already says it all.
   await expect(banner(page)).toHaveCount(0);
 });
 
-test('the page shows the download, a plain error with "Try again", and restarts once installed', async ({ page }) => {
+test('the page shows the download, a plain error with "Try again", and restarts once installed', async ({
+  page,
+}) => {
   await stubUpdater(page);
   await page.goto('/#/settings/about');
   const region = updates(page);
-  await expect(region.getByRole('button', { name: 'Install and restart' })).toBeVisible({ timeout: 60_000 });
+  await expect(region.getByRole('button', { name: 'Install and restart' })).toBeVisible({
+    timeout: 60_000,
+  });
   await region.getByRole('button', { name: 'Install and restart' }).click();
 
   const bar = region.getByRole('progressbar', { name: 'Download' });
@@ -158,16 +184,22 @@ test('the page shows the download, a plain error with "Try again", and restarts 
   await expect(region.getByRole('button', { name: 'Install and restart' })).toHaveCount(0);
 
   await page.evaluate(() => (window as unknown as { __failDownload(): void }).__failDownload());
-  await expect(region.getByRole('alert')).toHaveText('The update could not be downloaded. Check the connection and try again.');
+  await expect(region.getByRole('alert')).toHaveText(
+    'The update could not be downloaded. Check the connection and try again.'
+  );
   await expect(bar).toHaveCount(0);
   expect(await calls(page)).not.toContain('plugin:process|restart');
 
   await region.getByRole('button', { name: 'Try again' }).click();
   await expect.poll(() => calls(page)).toContain('plugin:process|restart');
-  expect((await calls(page)).filter((c) => c === 'plugin:updater|download_and_install')).toHaveLength(2);
+  expect(
+    (await calls(page)).filter((c) => c === 'plugin:updater|download_and_install')
+  ).toHaveLength(2);
 });
 
-test('with a study open, "Install and restart" first says what restarting closes', async ({ page }) => {
+test('with a study open, "Install and restart" first says what restarting closes', async ({
+  page,
+}) => {
   await stubUpdater(page);
   await page.goto('/#/radiology');
   await page.evaluate(() => localStorage.setItem('__stubInstall', 'ok'));
@@ -198,7 +230,11 @@ test('the web app says a new version is ready, with Reload', async ({ page }) =>
 for (const theme of ['light', 'dark'] as const) {
   for (const width of [1024, 1440]) {
     test(`banner and page fit at ${width} px, ${theme} theme`, async ({ browser }) => {
-      const context = await browser.newContext({ viewport: { width, height: 768 }, colorScheme: theme, serviceWorkers: 'block' });
+      const context = await browser.newContext({
+        viewport: { width, height: 768 },
+        colorScheme: theme,
+        serviceWorkers: 'block',
+      });
       const page = await context.newPage();
       await page.addInitScript((t) => localStorage.setItem('tamias-theme', t), theme);
       await stubUpdater(page);
@@ -228,14 +264,20 @@ for (const theme of ['light', 'dark'] as const) {
       const overflow = await region.evaluate((el) => {
         const r = el.getBoundingClientRect();
         let worst = r.right;
-        for (const c of Array.from(el.querySelectorAll('*'))) worst = Math.max(worst, c.getBoundingClientRect().right);
-        return { right: worst, scroll: document.documentElement.scrollWidth - document.documentElement.clientWidth };
+        for (const c of Array.from(el.querySelectorAll('*')))
+          worst = Math.max(worst, c.getBoundingClientRect().right);
+        return {
+          right: worst,
+          scroll: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        };
       });
       expect(overflow.right).toBeLessThanOrEqual(width);
       expect(overflow.scroll).toBe(0);
       if (SHOTS) {
         await page.screenshot({ path: join(SHOTS, `page-progress-${theme}-${width}.png`) });
-        await page.evaluate(() => (window as unknown as { __failDownload(): void }).__failDownload());
+        await page.evaluate(() =>
+          (window as unknown as { __failDownload(): void }).__failDownload()
+        );
         await expect(region.getByRole('alert')).toBeVisible();
         await page.screenshot({ path: join(SHOTS, `page-error-${theme}-${width}.png`) });
       }

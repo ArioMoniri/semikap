@@ -17,7 +17,11 @@ import {
 
 function memoryStore() {
   const m = new Map<string, string>();
-  return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), m };
+  return {
+    getItem: (k: string) => m.get(k) ?? null,
+    setItem: (k: string, v: string) => void m.set(k, v),
+    m,
+  };
 }
 
 describe('compareVersions', () => {
@@ -89,9 +93,11 @@ describe('download progress', () => {
 
 describe('install errors', () => {
   it('are said plainly, with what to do', () => {
-    expect(installErrorText(new Error('error sending request for url (https://github.com/...): connection refused'))).toBe(
-      'The update could not be downloaded. Check the connection and try again.'
-    );
+    expect(
+      installErrorText(
+        new Error('error sending request for url (https://github.com/...): connection refused')
+      )
+    ).toBe('The update could not be downloaded. Check the connection and try again.');
     expect(installErrorText(new Error('signature verification failed: invalid signature'))).toBe(
       'The downloaded update did not match its signature, so it was not installed. Try again later.'
     );

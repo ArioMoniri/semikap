@@ -28,7 +28,8 @@ function inline(text: string): Inline[] {
     if (i > at) push({ kind: 'text', text: text.slice(at, i) });
     if (m[1] !== undefined) push({ kind: 'strong', text: m[1] });
     else if (m[2] !== undefined) push({ kind: 'code', text: m[2] });
-    else if (/^https:\/\/[^\s"'<>]+$/i.test(m[4] ?? '')) push({ kind: 'link', text: m[3]!, href: m[4]! });
+    else if (/^https:\/\/[^\s"'<>]+$/i.test(m[4] ?? ''))
+      push({ kind: 'link', text: m[3]!, href: m[4]! });
     else push({ kind: 'text', text: m[3]! });
     at = i + m[0].length;
   }
