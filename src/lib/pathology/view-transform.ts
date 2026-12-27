@@ -21,6 +21,13 @@ export interface Orientation {
   mirrored: boolean;
 }
 
+/**
+ * TAMIAS's own turn and mirror keys, on the focused slide: ] turns clockwise,
+ * [ anticlockwise, M mirrors. OpenSeadragon's own R, F, J and K stay off
+ * (#281); Ctrl/Cmd+K and ? stay the shell's.
+ */
+export const ORIENTATION_KEYS = { turnRight: ']', turnLeft: '[', mirror: 'm' } as const;
+
 export const UPRIGHT: Orientation = { rotation: 0, mirrored: false };
 
 export const ORIENTATIONS: readonly Orientation[] = ([0, 90, 180, 270] as const).flatMap((rotation) => [
