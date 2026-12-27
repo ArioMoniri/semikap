@@ -103,7 +103,7 @@ export const PathologyInferencePanel = forwardRef<PathologyInferenceHandle, Prop
                 modelBytes: model.bytes,
                 manifest: model.manifest,
                 roi,
-                ...(calibration.source !== 'file' ? { mppOverride: calibration.x } : {}),
+                ...(calibration.source !== 'file' ? { mppOverride: { x: calibration.x, y: calibration.y } } : {}),
                 ...(displayRange ? { displayRange } : {}),
               },
               Comlink.transfer(progress.port2, [progress.port2])
@@ -276,7 +276,8 @@ function MppInput({
   useEffect(() => setDraft(shown), [shown]);
   const value = Number(draft);
   const valid = Number.isFinite(value) && isPlausibleMpp(value);
-  const changed = !mpp || Math.abs(value - mpp.x) > 1e-9;
+  const square = !mpp || Math.abs(mpp.x - mpp.y) <= 1e-9 * Math.max(mpp.x, mpp.y);
+  const changed = !mpp || !square || Math.abs(value - mpp.x) > 1e-9;
   return (
     <div
       data-testid="pathology-mpp"
@@ -285,9 +286,12 @@ function MppInput({
       {mpp ? (
         <div>
           Scan resolution{' '}
-          <span className="font-mono tabular-nums text-fg">{mpp.x.toFixed(4)} µm/px</span>,{' '}
-          {mppSourceText(mpp.source)}.
+          <span className="font-mono tabular-nums text-fg">
+            {square ? mpp.x.toFixed(4) : `${mpp.x.toFixed(4)} × ${mpp.y.toFixed(4)}`} µm/px
+          </span>
+          , {mppSourceText(mpp.source)}.
           {ignored && mpp.source !== 'file' ? <> {mppIgnoredText(ignored)}</> : null}
+          {square ? null : <> The pixels are not square. A value applied here is used across and down.</>}
         </div>
       ) : (
         <div>

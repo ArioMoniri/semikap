@@ -49,6 +49,20 @@ async function tissueModel(input: Float32Array, dims: [1, 3, number, number]): P
   return { data, dims: [1, 2, h, w] };
 }
 
+/** Nearest-pixel resize. The loader resamples on a canvas, which Node has
+ *  not; the region itself is read from the slide 1:1. */
+function nearest(t: { width: number; height: number; rgba: Uint8ClampedArray }, tw: number, th: number) {
+  const rgba = new Uint8ClampedArray(tw * th * 4);
+  for (let y = 0; y < th; y++) {
+    const sy = Math.floor((y * t.height) / th);
+    for (let x = 0; x < tw; x++) {
+      const o = (sy * t.width + Math.floor((x * t.width) / tw)) * 4;
+      rgba.set(t.rgba.subarray(o, o + 4), (y * tw + x) * 4);
+    }
+  }
+  return { width: tw, height: th, rgba };
+}
+
 async function open(): Promise<TileLoader> {
   return openSlide({ bytes, filename: 'colon_aniso_4x8.tif' });
 }
@@ -73,9 +87,9 @@ describe('a slide with non-square pixels', () => {
       const reads: number[][] = [];
       const out = await runTileInference({
         loader: {
-          readRegion: (x, y, w, h, tw, th) => {
+          readRegion: async (x, y, w, h, tw, th) => {
             reads.push([x, y, w, h, tw, th]);
-            return loader.readRegion(x, y, w, h, tw, th);
+            return nearest(await loader.readRegion(x, y, w, h, w, h), tw, th);
           },
         },
         manifest,

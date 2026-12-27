@@ -113,8 +113,10 @@ export function buildResultSidecar(i: SidecarInputs) {
       kind: i.result.kind,
       /** Level-0 rectangle the result covers. */
       roi: i.result.roi,
-      /** The result grid is sampled at this MPP. */
+      /** The result grid is sampled at this MPP, on both axes. */
       mpp: i.result.mpp,
+      /** The slide's level-0 resolution the run resampled each axis by (#282). */
+      slideMpp: i.result.slideMpp ?? null,
       width: i.result.resultWidth,
       height: i.result.resultHeight,
       /** Label-mask value drawn transparent on the overlay (null: none). */

@@ -2,7 +2,8 @@
 // supplies the tile loader and a `runPatch` function (ONNX Runtime in the
 // worker, a stub in tests).
 //
-// The ROI is walked in `stride` steps at the manifest's MPP. Each patch is
+// The ROI is walked in `stride` steps at the manifest's MPP, each axis
+// resampled by the slide's own resolution on that axis (#282). Each patch is
 // read as the full `patch` footprint (the part outside the slide is filled
 // with the manifest's padColor, white by default, rather than stretched),
 // run through the model and stitched back:
@@ -14,6 +15,7 @@
 // Probabilities come from the manifest's `activation` (see activationFor).
 
 import type {
+  MppPair,
   PathologyActivation,
   PathologyManifest,
   PathologyROI,
@@ -34,13 +36,15 @@ export interface TileInferenceArgs {
   loader: Pick<TileLoader, 'readRegion'>;
   manifest: PathologyManifest;
   roi: PathologyROI;
-  /** Microns per pixel of the slide at level 0. */
-  slideMpp: number;
+  /** Microns per pixel of the slide at level 0, on each axis. A number
+   *  means square pixels. */
+  slideMpp: number | MppPair;
   runPatch(input: Float32Array, dims: [1, 3, number, number]): Promise<PatchOutput>;
   onProgress?(done: number, total: number): void;
 }
 
-export type TileInferenceResult = Pick<
+export type TileInferenceResult = Required<Pick<PathologyRunOutput, 'slideMpp'>> &
+  Pick<
   PathologyRunOutput,
   | 'kind'
   | 'roi'
@@ -62,9 +66,13 @@ export function activationFor(
 
 export async function runTileInference(args: TileInferenceArgs): Promise<TileInferenceResult> {
   const { manifest, roi, loader } = args;
-  const scale = args.slideMpp / manifest.mpp;
-  const resultW = Math.max(1, Math.round(roi.width * scale));
-  const resultH = Math.max(1, Math.round(roi.height * scale));
+  const slideMpp: MppPair =
+    typeof args.slideMpp === 'number' ? { x: args.slideMpp, y: args.slideMpp } : { ...args.slideMpp };
+  // Result pixels per level-0 pixel, on each axis.
+  const scaleX = slideMpp.x / manifest.mpp;
+  const scaleY = slideMpp.y / manifest.mpp;
+  const resultW = Math.max(1, Math.round(roi.width * scaleX));
+  const resultH = Math.max(1, Math.round(roi.height * scaleY));
   if (resultW > MAX_RESULT_SIDE || resultH > MAX_RESULT_SIDE) {
     throw new Error(
       `The result would be ${resultW} × ${resultH} px at the model's ${manifest.mpp} µm/px, ` +
@@ -94,9 +102,9 @@ export async function runTileInference(args: TileInferenceArgs): Promise<TileInf
       // Patch origin in result pixels, and its footprint at level 0.
       const dstX = c * sw;
       const dstY = r * sh;
-      const srcX = roi.x + dstX / scale;
-      const srcY = roi.y + dstY / scale;
-      const tile = await loader.readRegion(srcX, srcY, pw / scale, ph / scale, pw, ph);
+      const srcX = roi.x + dstX / scaleX;
+      const srcY = roi.y + dstY / scaleY;
+      const tile = await loader.readRegion(srcX, srcY, pw / scaleX, ph / scaleY, pw, ph);
       flattenOnto(tile.rgba, pad);
       const out = await args.runPatch(preprocessPatch(tile.rgba, pw, ph, manifest), [1, 3, ph, pw]);
 
@@ -106,7 +114,7 @@ export async function runTileInference(args: TileInferenceArgs): Promise<TileInf
         stitchHeatmap(out, activation, heatSum!, heatCount!, resultW, resultH, dstX, dstY, pw, ph);
       } else if (kind === 'classification') {
         const { label, score } = classify(out.data, activation);
-        patches.push({ x: srcX, y: srcY, width: pw / scale, height: ph / scale, label, score });
+        patches.push({ x: srcX, y: srcY, width: pw / scaleX, height: ph / scaleY, label, score });
         fillRect(buffer, resultW, resultH, dstX, dstY, pw, ph, label);
       } else {
         const stride = out.dims[out.dims.length - 1] ?? 0;
@@ -117,8 +125,8 @@ export async function runTileInference(args: TileInferenceArgs): Promise<TileInf
             const label = stride >= 4 ? Math.round(out.data[i + 3] as number) : -1;
             // Unlabelled detections paint as class 0; 255 means empty.
             patches.push({
-              x: srcX + px / scale,
-              y: srcY + py / scale,
+              x: srcX + px / scaleX,
+              y: srcY + py / scaleY,
               width: 1,
               height: 1,
               label,
@@ -154,6 +162,7 @@ export async function runTileInference(args: TileInferenceArgs): Promise<TileInf
     kind,
     roi,
     mpp: manifest.mpp,
+    slideMpp,
     resultWidth: resultW,
     resultHeight: resultH,
     buffer,

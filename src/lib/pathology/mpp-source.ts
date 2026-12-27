@@ -18,6 +18,14 @@ export function mppSourceText(source: MppSource | null): string {
   }
 }
 
+/** The resolution in use and its source, as on screen: one value for
+ *  square pixels, x × y when they are not (#282). */
+export function slideMppText(mpp: { x: number; y: number; source: MppSource | null }, digits: number): string {
+  const square = Math.abs(mpp.x - mpp.y) <= 1e-9 * Math.max(mpp.x, mpp.y);
+  const value = square ? mpp.x.toFixed(digits) : `${mpp.x.toFixed(digits)} × ${mpp.y.toFixed(digits)}`;
+  return `${value} µm/px (${mppSourceText(mpp.source)})`;
+}
+
 const fmt = (v: number) => (v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toPrecision(3));
 
 export function mppIgnoredText(m: MppIgnored): string {

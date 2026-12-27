@@ -46,7 +46,7 @@ import {
 import { labelBufferToRgba, resolveLabelColors } from '../../lib/pathology/overlay';
 import { roiAround } from '../../lib/pathology/sam-roi';
 import { sha256Streamed } from '../../lib/pathology/sha256';
-import { mppIgnoredText, mppSourceText, type MppSource } from '../../lib/pathology/mpp-source';
+import { mppIgnoredText, slideMppText, type MppSource } from '../../lib/pathology/mpp-source';
 import { slideRecentFile } from '../../lib/pathology/neutral-name';
 import { buildModelRecord } from '../../lib/pathology/model-record';
 import { BUNDLED_SLIDE, bundledPathologyExample, isBundledSlide } from '../../lib/fs/bundled-examples';
@@ -677,7 +677,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
               <div className="text-muted">
                 {meta.width.toLocaleString('en')} × {meta.height.toLocaleString('en')} px · {meta.levels}{' '}
                 level{meta.levels === 1 ? '' : 's'} ·{' '}
-                {mpp ? `${mpp.x.toFixed(3)} µm/px (${mppSourceText(mpp.source)})` : 'resolution unknown'}
+                {mpp ? slideMppText(mpp, 3) : 'resolution unknown'}
                 {meta.vendor ? ` · ${meta.vendor}` : ''}
               </div>
             </div>
@@ -777,7 +777,7 @@ function SlideInfo({
     <dl className="space-y-1 text-body-sm text-muted">
       <div>
         <dt className="inline text-subtle">Resolution: </dt>
-        <dd className="inline">{mpp ? `${mpp.x.toFixed(4)} µm/px (${mppSourceText(mpp.source)})` : 'unknown'}</dd>
+        <dd className="inline">{mpp ? slideMppText(mpp, 4) : 'unknown'}</dd>
       </div>
       {meta.mppIgnored ? <div className="text-warning">{mppIgnoredText(meta.mppIgnored)}</div> : null}
       {meta.vendor ? (
