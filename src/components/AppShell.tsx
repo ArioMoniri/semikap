@@ -476,6 +476,11 @@ export function AppShell() {
 
   const view = nav.view;
   const shown = (v: View) => view === v || visited.has(v);
+  // A viewer on screen: menus, popovers and dialogs are solid, so no glass is drawn over the image (index.css).
+  const viewerOnScreen = view === 'radiology' || view === 'pathology';
+  useEffect(() => {
+    document.documentElement.toggleAttribute('data-viewer', viewerOnScreen);
+  }, [viewerOnScreen]);
   // Radiology (and its viewer) mounts on first use, or once Home has loaded
   // and the browser is idle, so the first study still opens quickly.
   const prewarmed = useViewerPrewarm();

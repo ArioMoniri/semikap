@@ -141,7 +141,7 @@ export const StatusBar = memo(function StatusBar() {
     // 24 px items: the top line is drawn over them, not above them (L2).
     <footer
       aria-label="Status"
-      className="relative flex h-6 shrink-0 items-stretch overflow-hidden bg-canvas text-caption text-muted tabular-nums before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:z-10 before:border-t before:border-line"
+      className="relative flex h-6 shrink-0 items-stretch overflow-hidden glass text-caption text-muted tabular-nums before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:z-10 before:border-t before:border-line"
     >
       {hint ? (
         <RailHint hint={hint} />

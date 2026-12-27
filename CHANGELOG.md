@@ -14,6 +14,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- The top bar, the rail, the status bar, menus, popovers, the command palette, dialogs and sheets
+  are frosted glass. Menus, popovers, the palette and dialogs are solid while a viewer is on screen,
+  and every one of them is solid where the system asks for less transparency, more contrast or less
+  motion, or where the browser cannot blur. Nothing over the image or the slide is blurred; the
+  slide's readouts had a blur behind them, now removed.
+- On the slide, the "That click was outside the slide" notice was red text on red; it is red on
+  the viewer's black now.
 - Examples and tests use real images (#143). Library's example dataset is now "Example: chest CT", the
   real chest CT that ships with the app, instead of the drawn CT. The Foundation toy demo's 24 images
   and 4-frame clip are now crops of the shipped chest CT and colon H&E slide (labels lung, bone,

@@ -634,13 +634,13 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
         {/* Readouts sit bottom left, clear of the tool bar (top) and the navigator (bottom right). */}
         <div className="pointer-events-none absolute bottom-2 left-2 z-20 flex max-w-[60%] flex-col items-start gap-1">
           {samMissed > 0 && samPlacing && (
-            <div role="status" className="rounded-sm border border-line bg-danger px-2.5 py-1.5 text-caption text-danger backdrop-blur">
+            <div role="status" className="rounded-sm border border-line bg-viewer px-2.5 py-1.5 text-caption text-danger">
               That click was outside the slide.
             </div>
           )}
           {measurement && (
             <div
-              className="rounded-sm border border-line bg-viewer px-2.5 py-1.5 text-caption text-warning backdrop-blur"
+              className="rounded-sm border border-line bg-viewer px-2.5 py-1.5 text-caption text-warning"
               role="status"
               aria-label="Distance measurement"
             >
@@ -649,7 +649,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
           )}
           {probe && meta && (
             <div
-              className="flex items-center gap-2 rounded-sm border border-line bg-viewer px-2.5 py-1.5 text-caption text-muted backdrop-blur"
+              className="flex items-center gap-2 rounded-sm border border-line bg-viewer px-2.5 py-1.5 text-caption text-muted"
               role="status"
               aria-label="Cursor position"
             >
@@ -667,7 +667,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
           )}
           {meta && (
             <div
-              className="max-w-full rounded-sm border border-line bg-viewer px-2.5 py-1.5 text-caption text-muted backdrop-blur"
+              className="max-w-full rounded-sm border border-line bg-viewer px-2.5 py-1.5 text-caption text-muted"
               role="status"
               aria-label="Slide metadata"
             >

@@ -172,7 +172,7 @@ export function WorkspacePicker() {
         <div
           role="dialog"
           aria-label="Profiles"
-          className="absolute right-0 z-50 mt-1 w-72 rounded-md border border-line bg-panel text-fg shadow-overlay"
+          className="absolute right-0 z-50 mt-1 w-72 rounded-md border border-line glass-float text-fg"
         >
           <div className="border-b border-line px-3 py-2">
             <div className="text-title font-semibold">Profiles</div>
