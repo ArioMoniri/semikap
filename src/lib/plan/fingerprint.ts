@@ -28,8 +28,12 @@ import { sha256OfBlob } from '../foundation/sha256';
 
 export const FINGERPRINT_SCHEMA = 'tamias.data-fingerprint.v1' as const;
 
-/** What an input file is for. */
-export type FileRole = 'cases' | 'reference' | 'output' | 'slide-manifest';
+/**
+ * What an input file is for. `slide-manifest` is the pathology case list
+ * (slide, part, block, patient, site, scanner, stain); `exclusions` lists
+ * patients left out of the study, for example a product's training patients.
+ */
+export type FileRole = 'cases' | 'reference' | 'output' | 'slide-manifest' | 'exclusions';
 
 /**
  * How the content hash is formed. `csv` and `tsv` are tables, `json` any JSON
@@ -198,16 +202,21 @@ export async function fingerprintFile(input: FingerprintInput): Promise<FileFing
 // The manifest
 // ---------------------------------------------------------------------------
 
-const ROLE_ORDER: Record<FileRole, number> = { cases: 0, reference: 1, output: 2, 'slide-manifest': 3 };
+const ROLE_ORDER: Record<FileRole, number> = { cases: 0, reference: 1, output: 2, 'slide-manifest': 3, exclusions: 4 };
 const SHA256 = /^[0-9a-f]{64}$/;
 
-/** The fingerprint of a study's files (and its slide manifest's slide hashes). */
+/**
+ * The fingerprint of a study's files (and its slide manifest's slide hashes).
+ * It needs a reference file, and a case list: a cases file or, for
+ * pathology, the slide manifest.
+ */
 export function buildDataFingerprint(files: readonly FileFingerprint[], slides: readonly SlideHash[] | null = null): DataFingerprint {
   if (files.length === 0) throw new Error('A data fingerprint needs at least one file.');
+  const hasManifest = files.some((x) => x.role === 'slide-manifest');
   for (const r of ['cases', 'reference'] as const) {
+    if (r === 'cases' && hasManifest) continue;
     if (!files.some((x) => x.role === r)) throw new Error(`A data fingerprint needs a ${r} file.`);
   }
-  const hasManifest = files.some((x) => x.role === 'slide-manifest');
   if (hasManifest !== (slides !== null)) throw new Error('Slide hashes come with a slide manifest, and a slide manifest needs its slide hashes.');
   const sortedFiles = [...files].sort(
     (a, b) =>

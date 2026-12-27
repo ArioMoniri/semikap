@@ -1,0 +1,313 @@
+/**
+ * Join a pathology study's files into evaluation units, and check the data
+ * before the plan is locked (#258 slice D2; strict review T3 and T6).
+ *
+ * The output is the same as the radiology import's: one {@link EvalUnit}
+ * per slide (level `slide`, `clusterId` the patient), the files' hashes in
+ * the {@link StudyFileHash} shape, and the plan's {@link DataFingerprint},
+ * so the results engine takes either domain.
+ *
+ * The data check holds counts only (strict review T2: no product score, call
+ * or result before the lock). It lists, by file row:
+ * - problems that keep the plan from being locked: a slide id given twice, one
+ *   slide file listed under two slide ids (the same SHA-256), a slide without a
+ *   patient when the plan refuses those, a file giving one slide twice, and a
+ *   score file for a product the plan does not have;
+ * - warnings: one patient at more than one site (with global patient ids: it
+ *   stays one patient, so its slides are resampled together), slides with no
+ *   SHA-256 (they cannot be checked when opened), slides used as their own
+ *   cluster, and patients left out by the exclusion list.
+ *
+ * {@link aggregateSlides} applies the plan's aggregation rule: slide units
+ * become one unit per part (case) or per patient.
+ */
+import type { DataFingerprint, SlideHash } from '../../plan/fingerprint';
+import { buildDataFingerprint } from '../../plan/fingerprint';
+import type { AggregationPlan, AnalysisPlan } from '../../plan/plan';
+import { byCodePoint } from '../../plan/canonical';
+import { maxOf } from '../../stats/extent';
+import type { EvalUnit, EvalReference } from '../../study/eval-unit';
+import type { ParsedExclusions, ParsedSlideManifest, SlideRecord } from './slide-manifest';
+import type { ParsedSlideReference, ParsedSlideScores } from './slide-scores';
+import { rowList, studyFileHash, type StudyFileHash } from './table';
+
+export interface SlideStudyInput {
+  manifest: ParsedSlideManifest;
+  reference: ParsedSlideReference;
+  /** One score file per product. */
+  outputs: ParsedSlideScores[];
+  exclusions?: ParsedExclusions | null;
+}
+
+/** Counts per product. No score, call or result. */
+export interface ProductCheck {
+  productId: string;
+  /** Slides in the study with a score from this product. */
+  slidesWithScore: number;
+  /** Slides in the study with no output from this product (counted, never dropped). */
+  slidesWithoutOutput: number;
+  /** File rows whose slide is not in the slide list. */
+  rowsNotInSlideList: number[];
+  /** Groups of file rows that give one slide twice. */
+  duplicateRows: number[][];
+}
+
+export interface SlideDataCheck {
+  /** Slides in the study (after duplicates and exclusions are taken out). */
+  slides: number;
+  patients: number;
+  parts: number;
+  sites: number;
+  /** Slides with a SHA-256 in the slide list. */
+  slidesWithSha256: number;
+  /** Slides with no patient id, each its own cluster. */
+  slidesWithoutPatient: number;
+  reference: { positive: number; negative: number; missing: number; rowsNotInSlideList: number[]; duplicateRows: number[][] };
+  products: ProductCheck[];
+  /** Patients and their slides left out by the exclusion list; null without one. */
+  excluded: { patients: number; slides: number } | null;
+  leakage: {
+    /** Slide-list rows of each patient seen at more than one site. */
+    patientsAtSeveralSites: number[][];
+    /** Slide-list rows that list one slide file (one SHA-256) under different slide ids. */
+    sameSlideUnderSeveralIds: number[][];
+  };
+  /** Groups of slide-list rows with the same slide id. */
+  duplicateSlideRows: number[][];
+  /** Why the plan cannot be locked on this data. Empty when it can. */
+  problems: string[];
+  /** Things to know before locking. */
+  notes: string[];
+}
+
+export interface SlideStudy {
+  /** One unit per slide, sorted by slide key. */
+  units: EvalUnit[];
+  /** The slides behind the units, in the same order. */
+  slides: SlideRecord[];
+  /** Every file's hashes, D1 shape. */
+  files: StudyFileHash[];
+  /** The plan's data fingerprint; null while {@link SlideDataCheck.problems} is not empty. */
+  fingerprint: DataFingerprint | null;
+  check: SlideDataCheck;
+}
+
+const STRATA: readonly (keyof SlideRecord)[] = ['site', 'scanner', 'scannerModel', 'stain', 'stainBatch', 'specimen', 'tissue', 'magnification'];
+
+function strataOf(s: SlideRecord): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const k of STRATA) {
+    const v = s[k];
+    if (typeof v === 'string') out[k] = v;
+  }
+  return out;
+}
+
+const groupRows = <T>(items: readonly T[], key: (x: T) => string | null, row: (x: T) => number): number[][] => {
+  const m = new Map<string, number[]>();
+  for (const x of items) {
+    const k = key(x);
+    if (k !== null) m.set(k, [...(m.get(k) ?? []), row(x)]);
+  }
+  return [...m.values()].filter((r) => r.length > 1).map((r) => [...r].sort((a, b) => a - b)).sort((a, b) => a[0]! - b[0]!);
+};
+
+/**
+ * Join the files of a pathology study. `plan` gives the products and the
+ * slide id rules; the manifest, reference and scores must have been read
+ * with the same profile salt.
+ */
+export function joinSlideStudy(input: SlideStudyInput, plan: Pick<AnalysisPlan, 'products' | 'slideIds'>): SlideStudy {
+  if (!plan.slideIds) throw new Error('A pathology plan needs its slide id rules (slideIds).');
+  const problems: string[] = [];
+  const notes: string[] = [];
+  const all = input.manifest.slides;
+
+  // Same slide id on two rows: none of them is used.
+  const duplicateSlideRows = groupRows(all, (s) => s.slideKey, (s) => s.row);
+  const dupKeys = new Set(all.filter((s) => duplicateSlideRows.some((g) => g.includes(s.row))).map((s) => s.slideKey));
+  if (duplicateSlideRows.length > 0) {
+    problems.push(`Slide list: ${duplicateSlideRows.map((g) => rowList(g)).join('; ')} give the same slide id. Each slide must be listed once.`);
+  }
+  // One slide file under two slide ids: it would be counted twice.
+  const sameSlideUnderSeveralIds = groupRows(
+    all.filter((s, i, xs) => xs.findIndex((y) => y.slideKey === s.slideKey && y.sha256 === s.sha256) === i),
+    (s) => s.sha256,
+    (s) => s.row,
+  );
+  if (sameSlideUnderSeveralIds.length > 0) {
+    problems.push(`Slide list: ${sameSlideUnderSeveralIds.map((g) => rowList(g)).join('; ')} have the same slide SHA-256 under different slide ids: one slide file is listed more than once.`);
+  }
+
+  // Exclusions (for example a product's training patients).
+  const excludedKeys = input.exclusions?.patientKeys ?? new Set<string>();
+  const kept = all.filter((s) => !dupKeys.has(s.slideKey) && !(s.patientKey && excludedKeys.has(s.patientKey)));
+  const excluded = input.exclusions
+    ? {
+        patients: new Set(all.filter((s) => s.patientKey && excludedKeys.has(s.patientKey)).map((s) => s.patientKey)).size,
+        slides: all.filter((s) => !dupKeys.has(s.slideKey) && s.patientKey && excludedKeys.has(s.patientKey)).length,
+      }
+    : null;
+  if (excluded && excluded.slides > 0) notes.push(`${excluded.slides} slide(s) of ${excluded.patients} patient(s) on the exclusion list were left out.`);
+
+  const withoutPatient = kept.filter((s) => s.patientKey === null);
+  if (withoutPatient.length > 0) {
+    const rows = rowList(withoutPatient.map((s) => s.row));
+    if (plan.slideIds.slidesWithoutPatient === 'refuse') problems.push(`Slide list: ${rows} have no patient id. Add it, or let the plan use such slides as their own cluster.`);
+    else notes.push(`${withoutPatient.length} slide(s) have no patient id and are used as their own cluster.`);
+  }
+
+  // One patient at two sites (global ids only: per-site ids make them two patients).
+  const sitesOf = new Map<string, Set<string>>();
+  for (const s of kept) if (s.patientKey && s.site) sitesOf.set(s.patientKey, (sitesOf.get(s.patientKey) ?? new Set()).add(s.site));
+  const multiSite = new Set([...sitesOf].filter(([, v]) => v.size > 1).map(([k]) => k));
+  const patientsAtSeveralSites = groupRows(
+    kept.filter((s) => s.patientKey && multiSite.has(s.patientKey)),
+    (s) => s.patientKey,
+    (s) => s.row,
+  );
+  if (patientsAtSeveralSites.length > 0) {
+    notes.push(
+      `${patientsAtSeveralSites.length} patient(s) have slides at more than one site (${patientsAtSeveralSites.map((g) => rowList(g)).join('; ')}). Each stays one patient, so its slides are resampled together.`,
+    );
+  }
+
+  const noSha = kept.filter((s) => s.sha256 === null).length;
+  if (noSha > 0) notes.push(`${noSha} slide(s) have no SHA-256 in the slide list, so they cannot be checked when opened.`);
+
+  const keptKeys = new Set(kept.map((s) => s.slideKey));
+  const allKeys = new Set(all.map((s) => s.slideKey));
+  const notIn = (values: Map<string, { row: number }>) =>
+    [...values]
+      .filter(([k]) => !allKeys.has(k))
+      .map(([, v]) => v.row)
+      .sort((a, b) => a - b);
+
+  // Reference.
+  const ref = input.reference;
+  if (ref.duplicates.length > 0) problems.push(`Reference file: ${ref.duplicates.map((d) => rowList(d.rows)).join('; ')} give one slide twice.`);
+  const refDup = new Set(ref.duplicates.map((d) => d.slideKey));
+  const reference = { positive: 0, negative: 0, missing: 0, rowsNotInSlideList: notIn(ref.values), duplicateRows: ref.duplicates.map((d) => d.rows) };
+  const refOf = (k: string): boolean | null => (refDup.has(k) ? null : (ref.values.get(k)?.value ?? null));
+  for (const s of kept) {
+    const v = refOf(s.slideKey);
+    if (v === true) reference.positive++;
+    else if (v === false) reference.negative++;
+    else reference.missing++;
+  }
+
+  // Products.
+  const productIds = new Set(plan.products.map((p) => p.id));
+  const seen = new Set<string>();
+  const products: ProductCheck[] = [];
+  for (const o of input.outputs) {
+    if (!productIds.has(o.productId)) problems.push(`Score file for ${JSON.stringify(o.productId)}: the plan has no such product.`);
+    if (seen.has(o.productId)) problems.push(`Two score files are for ${JSON.stringify(o.productId)}. Give one file per product.`);
+    seen.add(o.productId);
+    if (o.duplicates.length > 0) problems.push(`Score file for ${JSON.stringify(o.productId)}: ${o.duplicates.map((d) => rowList(d.rows)).join('; ')} give one slide twice.`);
+    const dup = new Set(o.duplicates.map((d) => d.slideKey));
+    let withScore = 0;
+    for (const k of keptKeys) if (!dup.has(k) && o.values.get(k)?.value != null) withScore++;
+    products.push({
+      productId: o.productId,
+      slidesWithScore: withScore,
+      slidesWithoutOutput: keptKeys.size - withScore,
+      rowsNotInSlideList: notIn(o.values),
+      duplicateRows: o.duplicates.map((d) => d.rows),
+    });
+  }
+  products.sort((a, b) => byCodePoint(a.productId, b.productId));
+
+  const slides = [...kept].sort((a, b) => byCodePoint(a.slideKey, b.slideKey));
+  const units: EvalUnit[] = slides.map((s) => {
+    const scores: Record<string, number | null> = {};
+    for (const o of input.outputs) {
+      const dup = o.duplicates.some((d) => d.slideKey === s.slideKey);
+      scores[o.productId] = dup ? null : (o.values.get(s.slideKey)?.value ?? null);
+    }
+    return { unitId: s.slideKey, clusterId: s.clusterKey, level: 'slide', strata: strataOf(s), reference: { positive: refOf(s.slideKey) }, scores };
+  });
+
+  const fileFps = [input.manifest.file, ref.file, ...input.outputs.map((o) => o.file), ...(input.exclusions ? [input.exclusions.file] : [])];
+  let fingerprint: DataFingerprint | null = null;
+  if (problems.length === 0) {
+    const hashes: SlideHash[] = all.filter((s) => s.sha256 !== null).map((s) => ({ slideKey: s.slideKey, size: s.size, sha256: s.sha256! }));
+    fingerprint = buildDataFingerprint(fileFps, hashes);
+  }
+
+  const check: SlideDataCheck = {
+    slides: kept.length,
+    patients: new Set(kept.map((s) => s.clusterKey)).size,
+    parts: new Set(kept.filter((s) => s.partKey).map((s) => s.partKey)).size,
+    sites: new Set(kept.filter((s) => s.site).map((s) => s.site)).size,
+    slidesWithSha256: kept.length - noSha,
+    slidesWithoutPatient: withoutPatient.length,
+    reference,
+    products,
+    excluded,
+    leakage: { patientsAtSeveralSites, sameSlideUnderSeveralIds },
+    duplicateSlideRows,
+    problems,
+    notes,
+  };
+  return { units, slides, files: fileFps.map(studyFileHash), fingerprint, check };
+}
+
+/** One part (case) or patient made from its slides by the plan's aggregation rule. */
+export interface AggregatedUnit {
+  /** The part key or the patient (cluster) key. */
+  unitId: string;
+  clusterId: string;
+  level: 'case' | 'patient';
+  /** The slide units combined, by unit id, sorted. */
+  slideIds: string[];
+  /** Stratum values shared by every slide of the group; a field that differs is left out. */
+  strata: Record<string, string>;
+  reference: EvalReference;
+  scores: Record<string, number | null>;
+}
+
+/**
+ * Combine slide units into parts or patients by the plan's rule:
+ * - score: the highest (`max`, `any-positive`) or the mean (`mean`) slide
+ *   score. A group in which any slide has no output has no output itself (a
+ *   technical failure of part of a case is a failure of the case).
+ * - reference: positive when any slide is positive; otherwise unknown when
+ *   any slide has no reference; otherwise negative.
+ * Slides without a part are their own part. Order-independent: groups and
+ * their slides are taken in code-point order of their keys.
+ */
+export function aggregateSlides(units: readonly EvalUnit[], slides: readonly SlideRecord[], rule: AggregationPlan): AggregatedUnit[] {
+  const slideOf = new Map(slides.map((s) => [s.slideKey, s]));
+  const groups = new Map<string, EvalUnit[]>();
+  for (const u of units) {
+    const s = slideOf.get(u.unitId);
+    if (!s) throw new Error('A unit has no slide in the slide list.');
+    const g = rule.to === 'patient' ? u.clusterId : (s.partKey ?? s.slideKey);
+    groups.set(g, [...(groups.get(g) ?? []), u]);
+  }
+  const products = [...new Set(units.flatMap((u) => Object.keys(u.scores)))].sort(byCodePoint);
+  return [...groups.keys()].sort(byCodePoint).map((g) => {
+    const us = [...groups.get(g)!].sort((a, b) => byCodePoint(a.unitId, b.unitId));
+    const refs = us.map((u) => u.reference.positive);
+    const positive = refs.includes(true) ? true : refs.includes(null) ? null : false;
+    const scores: Record<string, number | null> = {};
+    for (const p of products) {
+      const xs = us.map((u) => u.scores[p] ?? null);
+      if (xs.some((x) => x === null)) scores[p] = null;
+      else scores[p] = rule.rule === 'mean' ? (xs as number[]).reduce((a, b) => a + b, 0) / xs.length : maxOf(xs as number[]);
+    }
+    const strata: Record<string, string> = {};
+    for (const [k, v] of Object.entries(us[0]!.strata)) if (us.every((u) => u.strata[k] === v)) strata[k] = v;
+    const clusters = new Set(us.map((u) => u.clusterId));
+    return {
+      unitId: g,
+      clusterId: clusters.size === 1 ? us[0]!.clusterId : g,
+      level: rule.to,
+      slideIds: us.map((u) => u.unitId),
+      strata,
+      reference: { positive },
+      scores,
+    };
+  });
+}
