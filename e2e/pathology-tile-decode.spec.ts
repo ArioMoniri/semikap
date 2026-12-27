@@ -138,8 +138,30 @@ test('the example as a JPEG-tiled Aperio-layout slide: tiles decode off the main
   await waitForQuietPage(page);
   const { tasks } = await zoomSixTimes(page);
   expect(longest(tasks), `long tasks: ${tasks.map(Math.round).join(', ')}`).toBeLessThanOrEqual(LONG_TASK_MS);
+  // Decoded in the workers, the tiles still show H&E colours: no YCbCr left unconverted.
+  expect(await tealShare(page)).toBeLessThan(0.05);
   expect(errors).toEqual([]);
 });
+
+/** Share of the slide view that is teal (YCbCr shown as RGB would be). */
+async function tealShare(page: Page): Promise<number> {
+  const png = await page.getByTestId('pathology-viewer').screenshot();
+  return page.evaluate(async (b64) => {
+    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    const bmp = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+    const c = Object.assign(document.createElement('canvas'), { width: bmp.width, height: bmp.height });
+    const ctx = c.getContext('2d')!;
+    ctx.drawImage(bmp, 0, 0);
+    const d = ctx.getImageData(0, 0, c.width, c.height).data;
+    let n = 0;
+    let teal = 0;
+    for (let i = 0; i < d.length; i += 4 * 97) {
+      n++;
+      if (d[i + 1]! > d[i]! + 40 && d[i + 2]! > d[i]! + 40) teal++;
+    }
+    return teal / n;
+  }, png.toString('base64'));
+}
 
 // The real Aperio AT2 slide of the viewer review. Put 340DD_HE.svs in
 // E2E_WSI_DIR to run.
