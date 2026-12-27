@@ -30,7 +30,7 @@ model. The same animation is on the <a href="https://ariomoniri.github.io/semika
 </p>
 
 <p><small>CT · MR · pathology slides · ONNX models — free · private, images stay on your computer ·
-macOS 10.13 or later, Apple silicon and Intel · Windows x64 · Linux x86-64</small></p>
+macOS on Apple silicon and Intel · Windows x64 · Linux x86-64</small></p>
 
 Each button downloads the release currently marked latest; its version is in the badge above.
 Other formats: [Windows .msi](https://github.com/ArioMoniri/semikap/releases/latest/download/Tamias_x64_en-US.msi) ·
