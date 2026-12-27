@@ -79,6 +79,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- Evaluate › Product evaluation: an edit to the analysis plan draft made just before a reload or a
+  closed tab is no longer lost. Each edit is kept at once and saved to the study store after a reload,
+  the plan shows when the draft is saved, and the lock waits until the plan on screen is saved (#258).
 - Pathology docs: the audit log records a run's slide by its neutral name and SHA-256, not its file name. The ruler e2e check is exact to 0.5 %, the current-view PNG check compares its size and pixels with the view, and the optional real-slide e2e takes slides over 50 MB (#287).
 - Clinical wording and defaults (#263). Monitor Overview leads with sensitivity and specificity
   against the read (PPA, NPA), each with its 95% CI and n; overall agreement comes second. Failed AI
