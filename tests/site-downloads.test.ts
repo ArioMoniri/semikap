@@ -50,7 +50,7 @@ describe('release asset names', () => {
 });
 
 describe('README and site', () => {
-  it('link only to names the release makes, and both link every button', () => {
+  it('link only to names the release makes, and every page links every button', () => {
     expect(checkDownloads(root)).toEqual([]);
   });
 
@@ -81,6 +81,24 @@ describe('README and site', () => {
     });
     expect(errors.join('\n')).toMatch(/README\.md links Tamias_x64_setup\.exe/);
     expect(errors.join('\n')).toMatch(/README\.md has no link to Tamias_x64-setup\.exe/);
+  });
+
+  it('checks the install page too, and each site button names its platform target', () => {
+    const install = read('site/install.html');
+    const errors = checkDownloads(root, {
+      install: install
+        .replace('Tamias_amd64.AppImage', 'Tamias_amd64.AppImg')
+        .replace('data-target="mac-x64"', 'data-target="mac-arm"'),
+      site: read('site/index.html').replace(' data-target="windows"', ''),
+    });
+    expect(errors).toEqual(
+      expect.arrayContaining([
+        'site/install.html links Tamias_amd64.AppImg, which the release does not make',
+        'site/install.html has no link to Tamias_amd64.AppImage',
+        'site/install.html: the Tamias_x64.dmg button has data-target "mac-arm", not "mac-x64"',
+        'site/index.html: the Tamias_x64-setup.exe button has no data-target (want "windows")',
+      ])
+    );
   });
 
   it('reports a button image that is missing', () => {

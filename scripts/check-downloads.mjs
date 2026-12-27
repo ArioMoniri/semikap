@@ -1,5 +1,6 @@
 /**
- * Check the download links in README.md and the Pages site (site/index.html).
+ * Check the download links in README.md and the Pages site (site/index.html,
+ * site/install.html).
  *
  *   node scripts/check-downloads.mjs          # repository files only
  *   node scripts/check-downloads.mjs --assets names.txt   # also a release's asset list
@@ -8,8 +9,10 @@
  * release workflow (.github/workflows/tauri-release.yml) uploads: its alias
  * step copies each versioned bundle, Tamias_0.21.1_x64.dmg, to a versionless
  * name, Tamias_x64.dmg, and those are what the links use. Each button in
- * site/downloads.json must be linked from both pages, with its light and dark
- * images present. With --assets, each linked name must also be in the given
+ * site/downloads.json must be linked from every page (the other formats from
+ * README.md and site/index.html), with its light and dark
+ * images present, and on the site each button carries its data-target (the
+ * install page rings the button for this computer by it). With --assets, each linked name must also be in the given
  * list of a release's asset names (the Pages workflow passes the latest
  * release's list; this script itself makes no network request).
  */
@@ -78,8 +81,18 @@ function buttonImages(text) {
   return [...text.matchAll(/(?:src|srcset)="([^"]*assets\/buttons\/[^"]+\.svg)"/g)].map((m) => m[1]);
 }
 
+/** The data-target of each site button, by the asset it links. */
+function buttonTargets(text) {
+  const out = new Map();
+  for (const m of text.matchAll(/<a class="dl"[^>]*>/g)) {
+    const asset = /releases\/latest\/download\/([A-Za-z0-9_.-]+)"/.exec(m[0])?.[1];
+    if (asset) out.set(asset, /data-target="([^"]*)"/.exec(m[0])?.[1] ?? null);
+  }
+  return out;
+}
+
 /**
- * Check README.md and site/index.html against the release workflow. Returns a
+ * Check README.md and the site's pages against the release workflow. Returns a
  * list of problems, empty when all is well. `override` replaces file contents
  * (for tests).
  */
@@ -97,20 +110,30 @@ export function checkDownloads(root, override = {}) {
   for (const n of made) if (!notes.has(n)) errors.push(`the alias step makes ${n}, which the release notes do not list`);
 
   const pages = {
-    'README.md': { text: override.readme ?? read('README.md'), base: '' },
-    'site/index.html': { text: override.site ?? read('site/index.html'), base: 'site/' },
+    'README.md': { text: override.readme ?? read('README.md'), base: '', all: true },
+    'site/index.html': { text: override.site ?? read('site/index.html'), base: 'site/', all: true },
+    // The Mac install page shows the four buttons, not the other formats.
+    'site/install.html': { text: override.install ?? read('site/install.html'), base: 'site/', all: false },
   };
-  const wanted = [...downloads.primary, ...downloads.other].map((d) => d.asset);
   for (const d of [...downloads.primary, ...downloads.other]) {
     if (!made.has(d.asset)) errors.push(`site/downloads.json names ${d.asset}, which the release does not make`);
   }
-  for (const [page, { text, base }] of Object.entries(pages)) {
+  for (const [page, { text, base, all }] of Object.entries(pages)) {
+    const wanted = (all ? [...downloads.primary, ...downloads.other] : downloads.primary).map((d) => d.asset);
     const links = latestLinks(text);
     for (const l of links) if (!made.has(l)) errors.push(`${page} links ${l}, which the release does not make`);
     for (const w of wanted) if (!links.includes(w)) errors.push(`${page} has no link to ${w}`);
     for (const img of buttonImages(text)) {
       const path = img.startsWith('assets/') ? `docs/${img}` : img.replace(/^\.?\//, '');
       if (!existsSync(join(root, path))) errors.push(`${page} uses ${img}, which does not exist (${base}${img})`);
+    }
+    if (!base) continue;
+    const targets = buttonTargets(text);
+    for (const d of downloads.primary) {
+      if (!targets.has(d.asset)) continue; // reported above as a missing link
+      const t = targets.get(d.asset);
+      if (t === null) errors.push(`${page}: the ${d.asset} button has no data-target (want "${d.target}")`);
+      else if (t !== d.target) errors.push(`${page}: the ${d.asset} button has data-target "${t}", not "${d.target}"`);
     }
   }
   for (const d of downloads.primary) {
@@ -143,5 +166,5 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (at > 0) errors.push(...checkAssetList(root, readFileSync(process.argv[at + 1], 'utf8')));
   for (const e of errors) console.error(`check-downloads: ${e}`);
   if (errors.length) process.exit(1);
-  console.log('check-downloads: README.md and site/index.html link only to release asset names');
+  console.log('check-downloads: README.md and the site pages link only to release asset names');
 }

@@ -1,0 +1,54 @@
+/* TAMIAS install motion spec. One source for the install page (install.html) and the Move to Applications dialog.
+   CSS uses these directly; motion.js reads the same variables for requestAnimationFrame and Web Animations,
+   so a curve or a duration is changed here and nowhere else. Everything animates transform or opacity. */
+:root {
+  /* Curves */
+  --m-ease-out: cubic-bezier(0.22, 1, 0.36, 1);      /* arriving: hover lift, text in, settle */
+  --m-ease-in: cubic-bezier(0.55, 0, 1, 0.45);       /* leaving: sink into the folder, text out, close */
+  --m-ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);   /* travelling: autoplay along the path, nudge, flap close */
+  --m-linear: linear;                                /* determinate progress: copy bar, countdown */
+  /* Durations */
+  --m-hover: 180ms;          /* lift on hover or focus */
+  --m-press: 80ms;           /* button press to 0.98 */
+  --m-swap-out: 120ms;       /* text or hint out */
+  --m-swap-in: 150ms;        /* text or hint in, starts after swap-out */
+  --m-target: 140ms;         /* folder outline and accent label in or out */
+  --m-pickup: 160ms;         /* held scale and lift shadow */
+  --m-travel: 900ms;         /* autoplay along the path */
+  --m-settle: 180ms;         /* over the folder's mouth */
+  --m-sink: 220ms;           /* into the folder */
+  --m-flap-close: 160ms;
+  --m-squash: 300ms;         /* one squash, one 1 % rebound */
+  --m-badge: 250ms;          /* Lottie check badge (15 frames at 60 fps) */
+  --m-line-delay: 200ms;     /* done line fades up this long after the badge starts */
+  --m-line: 200ms;
+  --m-clear: 240ms;          /* path and slot dissolve after install */
+  --m-centre-delay: 300ms;   /* after the badge settles */
+  --m-centre: 360ms;         /* the folder and its message glide to the stage centre (ease-in-out) */
+  --m-uncentre: 300ms;       /* back again on Replay */
+  --m-centre-dialog: 300ms;  /* the dialog's folder to the strip centre */
+  --m-ring-in: 200ms;        /* the download button ring */
+  --m-ring-hold: 1600ms;
+  --m-nudge: 500ms;          /* each way */
+  --m-nudge-delay: 700ms;
+  --m-copy: 1200ms;          /* dialog copy bar */
+  --m-countdown: 3000ms;     /* dialog reopen countdown */
+  --m-open: 200ms;           /* dialog in */
+  --m-close: 140ms;          /* dialog out */
+  /* Amounts */
+  --m-lift: -6px;           /* hover lift */
+  --m-held-scale: 0.96;     /* while held, far from the folder */
+  --m-enter-scale: 0.62;     /* icon size over the folder; its bottom sits 6 px above the front, so the mouth shows */
+  --m-mouth-gap: 6px;
+  --m-flap-open: 0.26;       /* the front's scaleY drops by this much when fully open */
+  --m-squash-x: 1.08;
+  --m-squash-y: 0.92;
+  --m-tilt-max: 5;           /* degrees */
+  --m-tilt-gain: 0.015;      /* degrees per px/s */
+  --m-tilt-tau: 90;          /* ms, low-pass on the tilt */
+  --m-trail-gain: 0.02;      /* shadow px per px/s */
+  --m-trail-max: 6;          /* px */
+  --m-spring-along: 16;      /* 1/s, critically damped */
+  --m-spring-across: 26;
+  --m-press-scale: 0.98;
+}

@@ -17,6 +17,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   release, on changes to site/ or README.md on main, and by hand. It loads nothing from other
   sites; its two small animations (lottie-web, MIT, served from the page) show a still frame when
   the system asks for reduced motion.
+- An install page on the project page (site/install.html, linked as "See how installing works" under
+  the download buttons): a practice run of the Mac install step. Drag the TAMIAS icon onto the
+  Applications folder, or click or press Enter, and the folder takes it; the download button for this
+  computer is then ringed once, picked from the platform alone (no graphics-card probe). With reduced
+  motion it shows three still steps. It makes no request outside the site; `scripts/build-site.mjs`
+  now checks every page and its stylesheets for that, and each site button carries a `data-target`.
 - Pathology: turn the slide 90° left or right and mirror it, with buttons and the `[`, `]` and `M` keys on the focused slide. Every layer (model mask, outlines, heatmaps, SAM, brush, ruler, cursor readout) is drawn through one view transform, so it stays on the tissue (#287, PV1).
 - Box detectors (RF-DETR, Deformable DETR, DETR) from local files, in Review and Pathology: boxes drawn locked in the viewer and saved as box JSON for Evaluate › Detection.
 - Instance segmentation (SOLO, Decoupled SOLO, SOLOv2) from local files, in Review and Pathology: one segment per instance in the viewer, outlines on slides.

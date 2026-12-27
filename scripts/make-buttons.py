@@ -13,8 +13,10 @@ One source for every button (site/downloads.json). Writes:
   browser and in GitHub's image proxy, which loads no web fonts.
 - site/anim/icon-<icon>.json, the Lottie the site plays on hover: the mark lifts
   by 2 px and settles. Written here, from the same paths as the SVGs.
-- The button rows in README.md and site/index.html, between the
-  "buttons:start" and "buttons:end" comments.
+- The button rows in README.md, site/index.html and site/install.html, between
+  the "buttons:start" and "buttons:end" comments. Each site button carries
+  data-icon (its mark) and data-target (mac-arm, mac-x64, windows, linux), which
+  main.js uses to ring the button for this computer.
 
 Platform marks (see docs/assets/buttons/README.md), copied below unchanged from
 Simple Icons (https://simpleicons.org, CC0-1.0): Apple and Linux (Tux) from
@@ -196,9 +198,12 @@ def lottie_icon(icon):
 # ---- Output ---------------------------------------------------------------
 
 def replace_block(path, block):
+    """Write block between the markers. A callable block gets the start marker's indent."""
     text = path.read_text()
-    new, n = re.subn(r"(<!-- buttons:start[^>]*-->\n).*?(\n[ \t]*<!-- buttons:end -->)",
-                     lambda m: m.group(1) + block + m.group(2), text, flags=re.S)
+    new, n = re.subn(r"([ \t]*)(<!-- buttons:start[^>]*-->\n).*?(\n?[ \t]*<!-- buttons:end -->)",
+                     lambda m: m.group(1) + m.group(2) + (block(m.group(1)) if callable(block) else block)
+                     + "\n" + m.group(3).lstrip("\n"),
+                     text, flags=re.S)
     if n != 1:
         raise SystemExit(f"{path}: expected one buttons:start ... buttons:end block")
     path.write_text(new)
@@ -244,16 +249,20 @@ def main():
         for i in downloads
     )
     replace_block(ROOT / "README.md", readme)
-    site = "\n".join(
-        f'      <a class="dl" href="{BASE}{i["asset"]}" data-icon="{i["icon"]}" aria-label="{html.escape(i["label"])}">\n'
-        f'        <span class="dl-icon" aria-hidden="true"><svg viewBox="0 0 {ICON_BOX} {ICON_BOX}">'
-        f'{mark_svg(i["icon"], "currentColor")}</svg></span>\n'
-        f'        <span class="dl-text" aria-hidden="true"><small>{html.escape(i["top"])}</small>'
-        f'<strong>{html.escape(i["bottom"])}</strong></span>\n'
-        "      </a>"
-        for i in downloads
-    )
-    replace_block(ROOT / "site/index.html", site)
+    def site(indent):
+        return "\n".join(
+            f'{indent}<a class="dl" href="{BASE}{i["asset"]}" data-icon="{i["icon"]}" data-target="{i["target"]}" '
+            f'aria-label="{html.escape(i["label"])}">\n'
+            f'{indent}  <span class="dl-icon" aria-hidden="true"><svg viewBox="0 0 {ICON_BOX} {ICON_BOX}">'
+            f'{mark_svg(i["icon"], "currentColor")}</svg></span>\n'
+            f'{indent}  <span class="dl-text" aria-hidden="true"><small>{html.escape(i["top"])}</small>'
+            f'<strong>{html.escape(i["bottom"])}</strong></span>\n'
+            f"{indent}</a>"
+            for i in downloads
+        )
+
+    for page in ("index.html", "install.html"):
+        replace_block(ROOT / "site" / page, site)
 
 
 if __name__ == "__main__":

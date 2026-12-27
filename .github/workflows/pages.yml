@@ -25,6 +25,7 @@ on:
       - 'README.md'
       - 'docs/assets/buttons/**'
       - 'docs/assets/screenshots/**'
+      - 'src-tauri/icons/icon.svg'
       - 'scripts/build-site.mjs'
       - 'scripts/check-downloads.mjs'
       - '.github/workflows/pages.yml'

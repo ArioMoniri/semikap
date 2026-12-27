@@ -1,10 +1,10 @@
 {
-  "$comment": "The download buttons in README.md and site/index.html. asset is the versionless name the release workflow's alias step uploads (.github/workflows/tauri-release.yml); scripts/check-downloads.mjs checks that README.md, the site and the workflow agree. icon picks the mark drawn on the button (scripts/make-buttons.py).",
+  "$comment": "The download buttons in README.md, site/index.html and site/install.html. asset is the versionless name the release workflow's alias step uploads (.github/workflows/tauri-release.yml); scripts/check-downloads.mjs checks that README.md, the site and the workflow agree. icon picks the mark drawn on the button and target names it in the page (data-target), for the ring the install page puts on the button for this computer (scripts/make-buttons.py).",
   "primary": [
-    {"id": "download-macos-arm64", "asset": "Tamias_aarch64.dmg", "top": "Download for Mac", "bottom": "Apple silicon", "label": "Download the Mac DMG for Apple silicon", "icon": "apple"},
-    {"id": "download-macos-x64", "asset": "Tamias_x64.dmg", "top": "Download for Mac", "bottom": "Intel", "label": "Download the Mac DMG for Intel", "icon": "apple"},
-    {"id": "download-windows", "asset": "Tamias_x64-setup.exe", "top": "Download for", "bottom": "Windows", "label": "Download the Windows installer", "icon": "windows"},
-    {"id": "download-linux", "asset": "Tamias_amd64.AppImage", "top": "Download for Linux", "bottom": "AppImage", "label": "Download the Linux AppImage", "icon": "linux"}
+    {"id": "download-macos-arm64", "target": "mac-arm", "asset": "Tamias_aarch64.dmg", "top": "Download for Mac", "bottom": "Apple silicon", "label": "Download the Mac DMG for Apple silicon", "icon": "apple"},
+    {"id": "download-macos-x64", "target": "mac-x64", "asset": "Tamias_x64.dmg", "top": "Download for Mac", "bottom": "Intel", "label": "Download the Mac DMG for Intel", "icon": "apple"},
+    {"id": "download-windows", "target": "windows", "asset": "Tamias_x64-setup.exe", "top": "Download for", "bottom": "Windows", "label": "Download the Windows installer", "icon": "windows"},
+    {"id": "download-linux", "target": "linux", "asset": "Tamias_amd64.AppImage", "top": "Download for Linux", "bottom": "AppImage", "label": "Download the Linux AppImage", "icon": "linux"}
   ],
   "other": [
     {"asset": "Tamias_x64_en-US.msi", "label": "Windows .msi"},
