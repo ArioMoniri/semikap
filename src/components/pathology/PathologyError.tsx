@@ -65,7 +65,7 @@ export function PathologyError({ problem, onDismiss }: { problem: SlideProblem; 
           </p>
         )}
       </div>
-      <Button variant="ghost" size="icon-sm" aria-label="Dismiss" onClick={onDismiss} className="-mr-1 -mt-0.5">
+      <Button variant="ghost" size="icon-sm" aria-label="Dismiss" title="Dismiss" onClick={onDismiss} className="-mr-1 -mt-0.5">
         <X />
       </Button>
     </div>

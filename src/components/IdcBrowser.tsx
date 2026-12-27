@@ -427,7 +427,7 @@ export function IdcBrowser() {
                   Retry
                 </Button>
               ) : (
-                <Button variant="ghost" onClick={goOnline} title="Fetch the list of IDC collections">
+                <Button variant="secondary" onClick={goOnline} title="Fetch the list of IDC collections">
                   List collections
                 </Button>
               ))}

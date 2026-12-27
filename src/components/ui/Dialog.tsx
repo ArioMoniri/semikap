@@ -70,7 +70,7 @@ export function Dialog({
           data-dialog=""
           data-question={questionId}
           className={cn(
-            'flex max-h-full w-full flex-col rounded-sm border border-line bg-panel text-fg shadow-overlay outline-none',
+            'flex max-h-full w-full flex-col rounded-sm border border-line glass-float text-fg outline-none',
             alert ? 'max-w-[440px]' : 'max-w-[560px]',
             className
           )}
@@ -86,7 +86,7 @@ export function Dialog({
                 </p>
               )}
             </div>
-            <Button variant="ghost" size="xs" onClick={() => close.current()} aria-label="Close">
+            <Button variant="ghost" size="xs" onClick={() => close.current()} aria-label="Close" title="Close">
               <X />
             </Button>
           </div>

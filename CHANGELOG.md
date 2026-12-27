@@ -10,12 +10,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - Box detectors (RF-DETR, Deformable DETR, DETR) from local files, in Review and Pathology: boxes drawn locked in the viewer and saved as box JSON for Evaluate › Detection.
 - Instance segmentation (SOLO, Decoupled SOLO, SOLOv2) from local files, in Review and Pathology: one segment per instance in the viewer, outlines on slides.
+- Locked analysis plans, storage layer (#258): a plan schema that holds every parameter a result
+  uses, a data fingerprint of per-file byte and content hashes (computed in a worker), a lock with
+  an append-only version chain, amendments with a written reason, refusal of changes that need a
+  new study, and a per-study audit chain whose changes can be detected. No screen yet.
+- Stats library for locked-plan evaluation (#258, S1): an α-aware Wilson interval (moved to
+  `src/lib/stats/proportions.ts`, same numbers for existing callers), Newcombe intervals for independent
+  and paired differences, an exact Poisson interval for false alarms per exam, slide or mm², and a
+  seeded, row-order-independent patient-cluster bootstrap for ratios with strata and a count of
+  degenerate draws. No screen uses them yet.
 - A slice map under the viewer: on which slices each label is drawn, its gaps and the slice on screen.
   Click a slice, or press Enter on it, to go there; "Show as table" lists first, last, count, gaps and
   origin per label. Closed until you open it, remembered per profile (#129).
 
 ### Changed
 
+- The top bar, the rail, the status bar, menus, popovers, the command palette, dialogs and sheets
+  are frosted glass. Menus, popovers, the palette and dialogs are solid while a viewer is on screen,
+  and every one of them is solid where the system asks for less transparency, more contrast or less
+  motion, or where the browser cannot blur. Nothing over the image or the slide is blurred; the
+  slide's readouts had a blur behind them, now removed.
+- On the slide, the "That click was outside the slide" notice was red text on red; it is red on
+  the viewer's black now.
 - Examples and tests use real images (#143). Library's example dataset is now "Example: chest CT", the
   real chest CT that ships with the app, instead of the drawn CT. The Foundation toy demo's 24 images
   and 4-frame clip are now crops of the shipped chest CT and colon H&E slide (labels lung, bone,
@@ -31,6 +47,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- UI test round 1 (#270): Home's "Try the example comparison" and the palette's "Compare the two
+  example models" open the 24-case example, which gives a verdict ("Run two test models on the
+  chest CT" keeps the one-case example). At 1024 px the Radiology top bar keeps the series size and
+  spacing on a second line, and the patient note opens on click, tap or Enter. Pathology's "Choose a
+  slide" opens the file picker. The only, active profile can't be deleted, and says why. Text links
+  such as More tasks, Details and case IDs are 24 px high to hit. Create profile, Run on visible area
+  and Score against reference say why they are off. Comparison tables keep model names whole, and the
+  Evaluate page list is narrower from 1024 to 1279 px. Close and Dismiss icons have tooltips. "More
+  examples" is hidden while the list shows. The tissue slide example stays on Home after the CT is
+  opened. Forget records, Choose model files and List collections are drawn as buttons.
+- Score cases: results now record which reference reader scored them, and the Leaderboard says
+  when a result was scored against a DICOM file before the DICOM-SEG fix (#174), so you know to
+  score it again if it was a DICOM-SEG. A DICOM-SEG reference is now read in a worker, so a large
+  one no longer holds the page while it loads (#188).
 - SAM now smooths an image larger than its input before shrinking it, as SAM 2.1 does (antialiased
   bilinear), so thin structures in large radiographs and slide regions no longer alias in what the
   encoder sees (#249).
@@ -50,6 +80,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   file where only some boxes have a score is refused (#259).
 - Monitoring: the audit log text now says changes to it can be detected, instead of "cannot be
   edited" (#259).
+- Pathology: a scan resolution that is only a file default (72 or 96 dpi), has no unit, or lies outside 0.05 to 20 µm/px is no longer used; the Run step says why, always lets you enter the value, shows where the value in use came from, and the model run uses the value entered (#262).
+- Pathology: label, macro and overview images are dropped by their tags (Aperio description and NewSubfileType, NDPI SourceLens, other OME series), and an image that is not a whole-number downsample of the slide is never a zoom level, so it is not shown or exported (#262).
+- Pathology: exports, the result JSON, the audit log and Recent files name a slide `slide-<SHA-256 start>` instead of its file name, which stays on screen while the slide is open. The export statement now says nothing was sent anywhere (#262).
 
 ## [0.21.1] — The brush paints into your own segmentation; no pause when a study opens
 

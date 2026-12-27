@@ -15,6 +15,8 @@ test.use({ serviceWorkers: 'block' });
 
 const SLIDE = 'colon_he_cptac_coad.jpg';
 const OWN = 'my-section.jpg';
+/** How Recent files lists that slide (#262): its format and size, not its name. */
+const OWN_RECENT = 'JPEG slide (2,560 × 1,024 px)';
 
 const panel = (page: Page) => page.getByRole('complementary', { name: 'Pathology panel' });
 const slideMeta = (page: Page) => page.getByRole('status', { name: 'Slide metadata' });
@@ -161,9 +163,12 @@ test("Home: a recent file of one's own says it has to be chosen again, and opens
   const recent = page
     .getByRole('main', { name: 'Home' })
     .getByRole('region', { name: 'Continue where you left off' });
-  await recent.getByRole('button', { name: OWN, exact: true }).click();
+  // Listed by format and size: a slide's file name is kept on screen only while it is open (#262).
+  await expect(recent).not.toContainText(OWN);
+  await recent.getByRole('button', { name: OWN_RECENT, exact: true }).click();
   await expect(
-    page.getByText(`The browser no longer has access to ${OWN}. Choose it again to open it.`)
+    page.getByText(`The browser no longer has access to this ${OWN_RECENT}. Choose it again to open it.`)
   ).toBeVisible();
+  await expect(page.getByText(OWN)).toHaveCount(0);
   await expect(page.locator('[data-reopen="pathology-slide"]')).toBeFocused();
 });

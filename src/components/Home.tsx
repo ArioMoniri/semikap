@@ -201,7 +201,7 @@ function MoreTasks({ onRun }: { onRun(c: Command): void }) {
         aria-expanded={open}
         aria-controls={id}
         onClick={() => setOpen((o) => !o)}
-        className="inline-flex items-center gap-1 rounded-sm text-accent underline-offset-2 hover:underline"
+        className="inline-flex min-h-6 items-center gap-1 rounded-sm text-accent underline-offset-2 hover:underline"
       >
         <ChevronRight
           aria-hidden="true"
@@ -315,6 +315,20 @@ function GettingStarted({
                   {step.title}
                 </span>
                 {step.done && <span className="sr-only"> (done)</span>}
+                {step.done && step.id === 'open-example' && (
+                  // The step is done once either example opened; the other one stays one click away (#270).
+                  <div>
+                    <button
+                      type="button"
+                      data-testid="home-example-slide-again"
+                      onClick={() => onRun(commandById('task:open-example-slide')!)}
+                      title={commandById('task:open-example-slide')!.description}
+                      className="inline-flex min-h-6 items-center rounded-sm text-body-sm text-accent underline-offset-2 hover:underline"
+                    >
+                      Open the tissue slide example
+                    </button>
+                  </div>
+                )}
                 {next && (
                   <>
                     {actions.length > 0 ? (
@@ -386,7 +400,7 @@ function GettingStarted({
         <button
           type="button"
           onClick={onHide}
-          className="rounded-sm text-body-sm text-accent underline-offset-2 hover:underline"
+          className="inline-flex min-h-6 items-center rounded-sm text-body-sm text-accent underline-offset-2 hover:underline"
         >
           Hide this list
         </button>
@@ -478,7 +492,7 @@ export function Home({ onRun }: { onRun(c: Command): void }) {
               <button
                 type="button"
                 data-testid="home-example-compare"
-                className="rounded-sm text-accent underline-offset-2 hover:underline"
+                className="inline-flex min-h-6 items-center rounded-sm align-middle text-accent underline-offset-2 hover:underline"
                 aria-describedby="home-example-compare-what"
                 onClick={() => onRun(commandById('task:compare-examples')!)}
               >

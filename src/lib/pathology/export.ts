@@ -7,9 +7,10 @@ import { resolveLabelColors } from './overlay';
 import { activationFor } from './tile-inference';
 
 export const RUO_STATEMENT =
-  'Research use only. Not for diagnostic use. Generated locally by TAMIAS; no image data left the device.';
+  'Research use only. Not for diagnostic use. Generated on this device by TAMIAS; nothing was sent anywhere.';
 
-/** `<slide>__<model>__<UTC timestamp>` with only [A-Za-z0-9._-] characters. */
+/** `<slide>__<model>__<UTC timestamp>` with only [A-Za-z0-9._-] characters.
+ *  The slide part is its neutral name (neutral-name.ts), not its file name. */
 export function exportStem(parts: string[], date = new Date()): string {
   const clean = parts.map((p, i) => {
     const base = i === 0 ? p.replace(/(\.ome)?\.[a-z0-9]+$/i, '') : p;
@@ -25,6 +26,7 @@ export function exportStem(parts: string[], date = new Date()): string {
 export interface SidecarInputs {
   appVersion: string;
   slide: {
+    /** Neutral name (`slide-<sha>`, neutral-name.ts), never the file name. */
     name: string;
     bytes: number;
     /** SHA-256 of the slide file; null while it is still being computed. */

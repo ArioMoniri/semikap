@@ -48,7 +48,7 @@ export const GETTING_STARTED_STEPS = [
   {
     id: 'compare',
     title: 'Compare two models',
-    hint: 'Two test models on the example CT, both chosen. Choose Run comparison for the answer.',
+    hint: 'Two example models scored on 24 cases, both chosen. Choose Run comparison for the verdict.',
     command: 'task:compare-examples',
   },
   {

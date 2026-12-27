@@ -6,7 +6,7 @@
  * profile removes its data from this computer (lib/state/profile-delete.ts).
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Check, Lock, LogOut, Plus, Trash2 } from 'lucide-react';
 import {
   listProfiles,
@@ -20,9 +20,12 @@ import { listRecords } from '../lib/benchmark/store';
 import { deleteProfileWhenAsked } from '../lib/workspace/delete-profile';
 import { useBenchmarkStore } from '../lib/state/benchmarkStore';
 import { confirmCloseStudy } from '../lib/ohif/session';
-import { Button } from './ui/Button';
+import { ActionButton, Button } from './ui/Button';
 import { Input } from './ui/Input';
 import { InlineMessage } from './ui/Panel';
+
+/** Why the one profile, open now, has no Delete. */
+const ONLY_PROFILE = 'The only profile can’t be deleted. Create another one first.';
 
 export function WorkspacePicker() {
   const currentProfileId = useBenchmarkStore((s) => s.currentProfileId);
@@ -32,6 +35,7 @@ export function WorkspacePicker() {
   const tick = useBenchmarkStore((s) => s.tick);
 
   const [open, setOpen] = useState(false);
+  const onlyId = useId();
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [newName, setNewName] = useState('');
   const [newPass, setNewPass] = useState('');
@@ -145,6 +149,9 @@ export function WorkspacePicker() {
     setOpen(false);
   }
 
+  // The one profile, open now, is never deleted: that would leave no profile at all (#270).
+  const onlyActive = (p: Profile) => profiles.length === 1 && p.id === currentProfileId;
+
   const initial = (current?.name ?? '?').trim().charAt(0).toUpperCase() || '?';
 
   return (
@@ -172,7 +179,7 @@ export function WorkspacePicker() {
         <div
           role="dialog"
           aria-label="Profiles"
-          className="absolute right-0 z-50 mt-1 w-72 rounded-md border border-line bg-panel text-fg shadow-overlay"
+          className="absolute right-0 z-50 mt-1 w-72 rounded-md border border-line glass-float text-fg"
         >
           <div className="border-b border-line px-3 py-2">
             <div className="text-title font-semibold">Profiles</div>
@@ -199,7 +206,17 @@ export function WorkspacePicker() {
                     </span>
                     <span className="truncate">{p.name}</span>
                   </button>
-                  <Button variant="ghost" size="icon-sm" onClick={() => void onDelete(p)} aria-label={`Delete profile ${p.name}`}>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    onClick={() => void onDelete(p)}
+                    aria-label={`Delete profile ${p.name}`}
+                    title={onlyActive(p) ? ONLY_PROFILE : `Delete profile ${p.name}`}
+                    disabled={onlyActive(p)}
+                    aria-describedby={onlyActive(p) ? onlyId : undefined}
+                    // Disabled here only for the reason: the menu's look stays as it is.
+                    className="disabled:border-0 disabled:bg-transparent"
+                  >
                     <Trash2 />
                   </Button>
                 </div>
@@ -224,6 +241,11 @@ export function WorkspacePicker() {
               </li>
             ))}
           </ul>
+          {profiles.length === 1 && profiles[0]!.id === currentProfileId && (
+            <p id={onlyId} className="px-3 pb-2 text-caption text-subtle">
+              {ONLY_PROFILE}
+            </p>
+          )}
           <div className="space-y-1.5 border-t border-line p-3">
             <Input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="New profile name" aria-label="New profile name" />
             <Input
@@ -233,9 +255,16 @@ export function WorkspacePicker() {
               placeholder="Passphrase (optional)"
               aria-label="Passphrase for the new profile (optional)"
             />
-            <Button variant="secondary" className="w-full" onClick={() => void onCreate()} disabled={!newName.trim()}>
+            <ActionButton
+              variant="secondary"
+              className="w-full"
+              wrapperClassName="flex w-full flex-col items-stretch"
+              onClick={() => void onCreate()}
+              disabled={!newName.trim()}
+              reason="Type a name for the new profile first."
+            >
               <Plus /> Create profile
-            </Button>
+            </ActionButton>
             {error && <InlineMessage tone="danger">{error}</InlineMessage>}
           </div>
           {current && (
