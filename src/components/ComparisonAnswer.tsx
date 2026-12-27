@@ -5,7 +5,7 @@
  * the details below compute. Wording: src/lib/benchmark/verdict.ts.
  */
 
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { meanWord, type Answer } from '../lib/benchmark/answer';
 import { ciLabel, decimalsFor, signed, type MetricVerdict } from '../lib/benchmark/verdict';
@@ -39,6 +39,22 @@ function useChangeAnnouncement(text: string): string {
     setAnnounced(text);
   }, [text]);
   return announced;
+}
+
+/** A model name that wraps only at its spaces: "UNet-baseline" never breaks after the hyphen. */
+export function ModelName({ name }: { name: string }) {
+  const words = name.split(' ');
+  return (
+    <bdi data-model-name="">
+      {words.map((w, i) => (
+        // The space sits between the pieces, where the line may break.
+        <Fragment key={i}>
+          {i > 0 && ' '}
+          <span className="whitespace-nowrap">{w}</span>
+        </Fragment>
+      ))}
+    </bdi>
+  );
 }
 
 function capitalize(s: string): string {
@@ -212,19 +228,20 @@ export function ComparisonAnswer({ answer, action }: { answer: Answer | null; ac
           <THead>
             <tr>
               <Th>Measure</Th>
-              <Th numeric className="max-w-[16ch] truncate" title={answer.pair.a}>
-                {names.a}
+              {/* Whole names, wrapping only between words: never cut, never split at a hyphen (#270). */}
+              <Th numeric className="max-w-[18ch] whitespace-normal" title={answer.pair.a}>
+                <ModelName name={names.a} />
                 <span className="block font-normal text-muted">{capitalize(meanWord(answer))}</span>
               </Th>
-              <Th numeric className="max-w-[16ch] truncate" title={answer.pair.b}>
-                {names.b}
+              <Th numeric className="max-w-[18ch] whitespace-normal" title={answer.pair.b}>
+                <ModelName name={names.b} />
                 <span className="block font-normal text-muted">{capitalize(meanWord(answer))}</span>
               </Th>
               {/* The pair on its own line, so the Verdict column fits at 1024 px. */}
-              <Th numeric>
+              <Th numeric data-testid="difference-header">
                 Difference{' '}
-                <span className="block min-w-[14ch] whitespace-normal font-normal">
-                  ({names.a} − {names.b})
+                <span className={cn('block font-normal', names.a.length + names.b.length <= 28 ? 'whitespace-nowrap' : 'whitespace-normal')}>
+                  (<ModelName name={names.a} /> − <ModelName name={names.b} />)
                 </span>
               </Th>
               <Th>Verdict</Th>

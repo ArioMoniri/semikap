@@ -1,4 +1,4 @@
-import { memo, useMemo, type ReactNode } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, PanelRight, Search } from 'lucide-react';
 import { useAppStore } from '../../lib/state/store';
 import { selectVolume, useAppStoreLater } from '../../lib/state/use-app-store-later';
@@ -17,6 +17,15 @@ import { BrandMark } from './BrandMark';
 import { cn } from '../../lib/ui/cn';
 
 
+type VolumeMeta = NonNullable<ReturnType<typeof useAppStore.getState>['volume']>['meta'];
+
+/** "CT · 256 × 242 × 154 · 0.80 × 0.80 × 1.00 mm", or '' with no series open. */
+function studyDetails(meta: VolumeMeta | undefined): string {
+  return meta
+    ? `${meta.modality ? `${meta.modality} · ` : ''}${meta.dims.join(' × ')} · ${meta.spacing.map((s) => s.toFixed(2)).join(' × ')} mm`
+    : '';
+}
+
 /** Study and series open in the viewer (centre of the top bar in Radiology). */
 export function StudyContext() {
   const volume = useAppStore((s) => s.volume);
@@ -25,11 +34,7 @@ export function StudyContext() {
   const startFailed = useAppStore((s) => s.viewerStartFailed);
   const studyProgress = useAppStore((s) => s.studyProgress);
   const returnTo = useAppStore((s) => s.returnTo);
-  const meta = volume?.meta;
-  // "CT · 256 × 242 × 154 · 0.80 × 0.80 × 1.00 mm"
-  const details = meta
-    ? `${meta.modality ? `${meta.modality} · ` : ''}${meta.dims.join(' × ')} · ${meta.spacing.map((s) => s.toFixed(2)).join(' × ')} mm`
-    : '';
+  const details = studyDetails(volume?.meta);
   return (
     <div className="flex min-w-0 items-center gap-3">
       {returnTo && volume?.name === returnTo.study && (
@@ -47,15 +52,16 @@ export function StudyContext() {
       {/*
         The file name comes first and is the last thing to be cut. The
         details sit on the same line while they fit whole; when they do not
-        they wrap to a second line that this one-line box does not show, so
-        a size is never cut mid-number. The full text is in the title (and
-        is still read out: the wrapped line is only clipped).
+        they wrap to a second, smaller line, still on screen (#270), so a size
+        is never cut mid-number and never only in a hover tooltip. The title
+        keeps the whole text for a mouse; the patient note beside it shows
+        the study and its details too, by keyboard and touch.
       */}
       <div
         role="status"
         aria-label="Study"
         title={volume ? (details ? `${volume.name} · ${details}` : volume.name) : undefined}
-        className="flex h-5 min-w-0 flex-wrap items-baseline gap-x-2 overflow-hidden text-body leading-5"
+        className="flex max-h-9 min-w-0 flex-wrap content-center items-baseline gap-x-2 overflow-hidden text-body leading-5"
       >
         {volume ? (
           <>
@@ -64,7 +70,7 @@ export function StudyContext() {
             </span>
             {isExampleStudy(volume) && <Tag className="shrink-0 self-center">Example</Tag>}
             {details && (
-              <span data-study-details="" className="whitespace-nowrap text-body-sm text-muted tabular-nums">
+              <span data-study-details="" className="whitespace-nowrap text-body-sm leading-4 text-muted tabular-nums">
                 {details}
               </span>
             )}
@@ -139,23 +145,52 @@ function StudySource() {
       : [`Patient ${text.patientId}`, `Study ${text.studyDescription} · Series ${text.seriesDescription}`]
     : ['', ''];
   const patient = patientPart ? `${patientPart} · ${studyPart}` : '';
+  // Open by a click or tap too, not only on hover or focus (#270): touch has neither.
+  // 'auto': shown on hover or focus; 'open' and 'closed' are what a click, tap or key asked for.
+  const [shown, setShown] = useState<'auto' | 'open' | 'closed'>('auto');
+  const noteRef = useRef<HTMLDivElement>(null);
+  useEffect(() => setShown('auto'), [openNow]);
+  useEffect(() => {
+    if (shown !== 'open') return;
+    const away = (e: PointerEvent) => {
+      if (!noteRef.current?.contains(e.target as Node)) setShown('auto');
+    };
+    document.addEventListener('pointerdown', away);
+    return () => document.removeEventListener('pointerdown', away);
+  }, [shown]);
+  const toggle = () => setShown((v) => (v === 'open' ? 'closed' : 'open'));
   if ((volume?.displaySetInstanceUID ?? null) !== openNow) return null;
+  const series = volume ? [volume.name, studyDetails(volume.meta)].filter(Boolean).join(' · ') : '';
   return (
     <>
       {/*
         Gives way first when the bar is narrow, down to the patient ID,
-        which stays whole. Hover or keyboard focus shows the whole text.
+        which stays whole. Hover, keyboard focus, a click or a tap shows the
+        whole text: the patient and study, and the series with its size and
+        spacing, which the bar may have had to drop.
       */}
       {patient && (
         <div
+          ref={noteRef}
           role="note"
           aria-label="Patient and study"
           aria-description={patient}
           title={patient}
           tabIndex={0}
           data-study-patient=""
+          onClick={toggle}
+          onBlur={() => setShown('auto')}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              toggle();
+            } else if (e.key === 'Escape' && shown !== 'closed') {
+              e.stopPropagation();
+              setShown('closed');
+            }
+          }}
           className={cn(
-            'group relative flex shrink-[10] items-baseline overflow-visible whitespace-nowrap rounded-sm text-body-sm text-muted outline-none focus-visible:ring-1 focus-visible:ring-accent',
+            'group relative flex shrink-[10] cursor-default items-baseline overflow-visible whitespace-nowrap rounded-sm text-body-sm text-muted outline-none focus-visible:ring-1 focus-visible:ring-accent',
             // A converted file has no patient ID to keep whole: the note gives way before the file name.
             converted && 'min-w-0'
           )}
@@ -165,11 +200,21 @@ function StudySource() {
           </span>
           <span className="min-w-0 truncate">&nbsp;· {studyPart}</span>
           <span
-            data-study-full=""
+            data-study-popover=""
             aria-hidden
-            className="pointer-events-none absolute left-0 top-full z-50 mt-1 hidden w-max max-w-[min(36rem,90vw)] whitespace-normal rounded-sm border border-line bg-raised px-2 py-1 text-body-sm text-fg shadow-overlay group-hover:block group-focus:block"
+            className={cn(
+              'pointer-events-none absolute left-0 top-full z-50 mt-1 w-max max-w-[min(36rem,90vw)] space-y-0.5 whitespace-normal rounded-sm border border-line bg-raised px-2 py-1 text-body-sm text-fg shadow-overlay',
+              shown === 'open' ? 'block' : shown === 'closed' ? 'hidden' : 'hidden group-hover:block group-focus:block'
+            )}
           >
-            {patient}
+            <span data-study-full="" className="block">
+              {patient}
+            </span>
+            {series && (
+              <span data-study-series="" className="block text-muted tabular-nums">
+                {series}
+              </span>
+            )}
           </span>
         </div>
       )}

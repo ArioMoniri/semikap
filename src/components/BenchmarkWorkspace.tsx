@@ -1201,7 +1201,14 @@ export function BenchmarkWorkspace({
     <main hidden={hidden} data-view="evaluate" tabIndex={-1} className={cn('flex min-h-0 min-w-0 flex-1 outline-none', NARROW_MAIN)} aria-label="Evaluate">
       {/* New comparison has its own step list where the page list would be. */}
       {!setup && (
-        <LeftPanel width={NAV_WIDTH} collapsed={nav.collapsed.evaluate} label="Evaluate navigation" stackWhenNarrow>
+        // Narrower from 1024 to 1279 px, so the comparison tables beside it fit (#270).
+        <LeftPanel
+          width={NAV_WIDTH}
+          collapsed={nav.collapsed.evaluate}
+          label="Evaluate navigation"
+          stackWhenNarrow
+          className="lg:max-xl:!w-[200px]"
+        >
           <SideNav
             title="Evaluate"
             items={NAV}

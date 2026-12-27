@@ -62,7 +62,7 @@ import { Term } from '../ui/Term';
 import { RankVerdictChip } from '../ui/VerdictChip';
 import { Tag } from '../ui/Tag';
 import { FreezePanel } from './FreezePanel';
-import { ComparisonAnswer } from '../ComparisonAnswer';
+import { ComparisonAnswer, ModelName } from '../ComparisonAnswer';
 import { TraceEvalPanel } from '../TraceEvalPanel';
 import { SubgroupsTab } from './ComparisonSubgroups';
 import { useComparisonAnswer, usePairedComparison, type PairedComparison } from '../usePairedComparison';
@@ -641,8 +641,9 @@ function CaseTable({
         <tr>
           <Th>Case</Th>
           {order.map((id) => (
-            <Th key={id} numeric className="max-w-[16ch] truncate" title={id}>
-              {names(id)}
+            // Whole names, wrapping only between words (#270).
+            <Th key={id} numeric className="max-w-[18ch] whitespace-normal" title={id}>
+              <ModelName name={names(id)} />
               <span className="block font-normal text-muted">
                 <MeasureLabel info={info} />
               </span>
