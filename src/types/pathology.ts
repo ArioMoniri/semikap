@@ -5,7 +5,7 @@
 // (MPP). All coordinates in this module are in level-0 pixels unless the
 // type name says otherwise.
 
-import type { Bytes } from './index';
+import type { Bytes, DetectionOutputSpec } from './index';
 
 /** Microns per pixel. The single most important pathology calibration
  *  number: AI models are trained at a specific MPP (commonly 0.25 µm/px
@@ -203,7 +203,15 @@ export interface PathologyManifest {
         type: 'detection';
         labels: Record<number, string>;
         colors?: Record<number, string>;
-      };
+      }
+    /** A DETR-family box detector (RF-DETR) run on each patch; `patch` is
+     *  the model's input size. A box found twice where patches overlap is
+     *  merged (`mergeOverlap`). See src/lib/boxes/detr.ts. */
+    | (DetectionOutputSpec & {
+        /** Two boxes of one class from neighbouring patches are one box when
+         *  their overlap covers this share of the smaller (default 0.5). */
+        mergeOverlap: number;
+      });
 
   /** Optional preferred ONNX execution provider. */
   preferredEP?: 'auto' | 'webgpu' | 'webnn' | 'wasm';
@@ -261,9 +269,12 @@ export interface PathologyRunOutput {
   buffer: Uint8Array;
   /** Buffer value drawn transparent on the overlay: the manifest's
    *  background label for segmentation (default 0), 255 for detection
-   *  (no detection), null when every value is a class. */
+   *  (no detection), null when every value is a class. A box detector's
+   *  buffer holds the box outlines, painted with the class index. */
   transparentLabel: number | null;
-  /** For classification / detection: structured per-patch results. */
+  /** For classification / detection: structured per-patch results. For
+   *  a box detector: one row per box, its level-0 rectangle, merged across
+   *  patches. */
   patches?: Array<{
     /** Top-left of the patch at level 0. */
     x: number;

@@ -15,6 +15,8 @@ import { imageForModel, noValuePositions, nonFiniteOutputMessage, restoreNoValue
 import { createSession, type CreatedSession, type Provider } from '../lib/inference/ort';
 import { SESSION_GONE } from '../lib/inference/session-gone';
 import type { ort as Ort } from '../lib/inference/ort-runtime';
+import { runSliceDetector } from '../lib/boxes/slice-run';
+import type { ProductRef, SliceBoxFinding } from '../lib/boxes/coords';
 
 export interface InferenceInputs {
   /** Raw voxel data of the loaded volume. */
@@ -50,6 +52,27 @@ export interface InferenceInputs {
    * may be empty: the model is not copied to the worker again.
    */
   modelKey?: string;
+}
+
+export interface BoxRunInputs {
+  /** Voxels on the viewer's display grid: i along a row, j down a column, k the image index. */
+  voxels: InferenceInputs['voxels'];
+  dims: [number, number, number];
+  modelBytes: Bytes;
+  manifest: ModelManifest;
+  model: ProductRef;
+  sopInstanceUids?: string[];
+  /** Images to run (default all). */
+  slices?: number[];
+}
+
+export interface BoxRunOutput {
+  findings: SliceBoxFinding[];
+  provider: Provider;
+  attempted: Provider[];
+  nativeError?: string;
+  elapsedMs: number;
+  timings: WorkerTimings;
 }
 
 export interface InferenceProgressEvent {
@@ -94,6 +117,12 @@ export interface InferenceApi {
     inputs: InferenceInputs,
     onProgress: (e: InferenceProgressEvent) => void
   ): Promise<Awaited<ReturnType<InferenceApi['run']>> | { sessionGone: true; voxels: InferenceInputs['voxels'] }>;
+  /**
+   * A box detector (manifest `inference.type` "slice") on the images of the series shown:
+   * one input per image, boxes on the image (src/lib/boxes/slice-run.ts). The session is
+   * released after the run.
+   */
+  runBoxes(inputs: BoxRunInputs, onProgress: (e: InferenceProgressEvent) => void): Promise<BoxRunOutput>;
   /**
    * Release every kept session (the model was removed, the profile changed, memory is short).
    * During a run the release waits for the run to end, and that run's session is not kept.
@@ -279,17 +308,23 @@ async function inferOn(
       for (const t of Object.values(output)) t.dispose?.();
     }
   }
+  const inf = inputs.manifest.inference;
+  if (inf.type !== 'sliding_window') throw new Error(NOT_A_SEGMENTATION);
   // Patch, overlap and padding as the manifest says (padding: the constant 0 when it says nothing).
   // The sliding window disposes each patch's tensors itself.
   const sw = await slidingWindowInference(session, pre.data, pre.dims, {
-    ...manifestWindowOptions(inputs.manifest.inference),
+    ...manifestWindowOptions(inf),
     onProgress: (f) => onProgress({ stage: 'inference', fraction: f }),
   });
   if (sw.nonFiniteVoxels > 0) throw new Error(nonFiniteOutputMessage(sw.nonFiniteVoxels));
   return { mask: sw.mask, dims: sw.dims };
 }
 
+/** Said when a box detector is sent to the segmentation run. */
+const NOT_A_SEGMENTATION = 'This model finds boxes, not a segmentation: it runs from Run model on this series.';
+
 async function runModel(inputs: InferenceInputs, onProgress: (e: InferenceProgressEvent) => void): Promise<RunOutput> {
+  if (inputs.manifest.output.type !== 'segmentation') throw new Error(NOT_A_SEGMENTATION);
   const t0 = performance.now();
   const ep = inputs.manifest.preferredEP ?? 'auto';
   const sessions = inputs.reuse && !inputs.manifest.ensemble ? Math.max(1, Math.min(SESSION_KEEP_MAX, inputs.reuse.sessions ?? 1)) : 0;
@@ -421,6 +456,58 @@ const api: InferenceApi = {
       if (!(e instanceof Error && e.message === SESSION_GONE)) throw e;
       return Comlink.transfer({ sessionGone: true as const, voxels: inputs.voxels }, [inputs.voxels.buffer as ArrayBuffer]);
     }
+  },
+
+  runBoxes(inputs, onProgress) {
+    return exclusive(async () => {
+      const t0 = performance.now();
+      onProgress({ stage: 'inference', fraction: 0, message: 'Loading model…' });
+      const created = await createSession(inputs.modelBytes, inputs.manifest.preferredEP ?? 'auto', { native: true });
+      const tLoad = performance.now();
+      try {
+        const { ort } = await import('../lib/inference/ort-runtime');
+        const session = created.session;
+        const inputName = session.inputNames[0]!;
+        const findings = await runSliceDetector({
+          voxels: inputs.voxels,
+          dims: inputs.dims,
+          manifest: inputs.manifest,
+          model: inputs.model,
+          ...(inputs.sopInstanceUids ? { sopInstanceUids: inputs.sopInstanceUids } : {}),
+          ...(inputs.slices ? { slices: inputs.slices } : {}),
+          async run(input, dims) {
+            const tensor = new ort.Tensor('float32', input, dims);
+            let out: Ort.InferenceSession.OnnxValueMapType;
+            try {
+              out = await session.run({ [inputName]: tensor });
+            } catch (e) {
+              throw new Error(`The model did not run on a ${dims[3]} × ${dims[2]} image (the manifest's inference.inputSize): ${(e as Error).message}`);
+            } finally {
+              tensor.dispose?.();
+            }
+            const all: Record<string, { data: Float32Array; dims: readonly number[] }> = {};
+            for (const [name, t] of Object.entries(out)) {
+              all[name] = { data: Float32Array.from(t.data as Float32Array), dims: [...t.dims] };
+              t.dispose?.();
+            }
+            return all;
+          },
+          onProgress: (done, total) => onProgress({ stage: 'inference', fraction: done / total, message: `Image ${done} of ${total}` }),
+        });
+        onProgress({ stage: 'done', fraction: 1 });
+        const tEnd = performance.now();
+        return {
+          findings,
+          provider: created.provider,
+          attempted: created.attempted,
+          ...(created.nativeError ? { nativeError: created.nativeError } : {}),
+          elapsedMs: tEnd - t0,
+          timings: { preprocessMs: 0, loadMs: tLoad - t0, inferMs: tEnd - tLoad, postprocessMs: 0 },
+        };
+      } finally {
+        await release(created);
+      }
+    });
   },
 
   async hasSession(modelKey, preferredEP) {

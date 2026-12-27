@@ -10,7 +10,9 @@
 //   heatmap        positive-class (last channel) probability per pixel,
 //                  averaged where patches overlap
 //   classification one (label, probability) per patch, also painted
-//   detection      (x, y, score, class) rows, collected as points
+//   detection      (x, y, score, class) rows, collected as points; with a
+//                  "decoder" (RF-DETR): boxes, taken to level 0, merged where
+//                  patches overlap and drawn as outlines
 // Probabilities come from the manifest's `activation` (see activationFor).
 
 import type {
@@ -21,6 +23,11 @@ import type {
   TileLoader,
 } from '../../types';
 import { DETECTION_EMPTY, parseHex, transparentLabelFor } from './overlay';
+import { decodeDetr, findDetrOutputs } from '../boxes/detr';
+import { activationOf } from '../boxes/manifest';
+import { inputTransform } from '../boxes/preprocess';
+import { tileBoxes } from '../boxes/coords';
+import { mergeTileBoxes, type TileBoxes } from '../boxes/merge';
 
 /** Largest result buffer on either axis. */
 const MAX_RESULT_SIDE = 16384;
@@ -37,6 +44,8 @@ export interface TileInferenceArgs {
   /** Microns per pixel of the slide at level 0. */
   slideMpp: number;
   runPatch(input: Float32Array, dims: [1, 3, number, number]): Promise<PatchOutput>;
+  /** Every output of the model by name: box detectors give two (boxes and class scores). */
+  runPatchOutputs?(input: Float32Array, dims: [1, 3, number, number]): Promise<Record<string, PatchOutput>>;
   onProgress?(done: number, total: number): void;
 }
 
@@ -87,6 +96,10 @@ export async function runTileInference(args: TileInferenceArgs): Promise<TileInf
   const heatSum = kind === 'heatmap' ? new Float32Array(resultW * resultH) : null;
   const heatCount = kind === 'heatmap' ? new Uint16Array(resultW * resultH) : null;
   const patches: NonNullable<PathologyRunOutput['patches']> = [];
+  const out0 = manifest.output;
+  const detector = out0.type === 'detection' && 'decoder' in out0 ? out0 : null;
+  const tiles: TileBoxes<ReturnType<typeof tileBoxes>[number]>[] = [];
+  let names: { boxes: string; logits: string } | null = null;
 
   let done = 0;
   for (let r = 0; r < rows; r++) {
@@ -98,6 +111,22 @@ export async function runTileInference(args: TileInferenceArgs): Promise<TileInf
       const srcY = roi.y + dstY / scale;
       const tile = await loader.readRegion(srcX, srcY, pw / scale, ph / scale, pw, ph);
       flattenOnto(tile.rgba, pad);
+      if (detector) {
+        // A box detector: the patch is the model's input; boxes go to level 0 and are merged below.
+        if (!args.runPatchOutputs) throw new Error('This run cannot read a box detector\'s outputs.');
+        const outs = await args.runPatchOutputs(preprocessPatch(tile.rgba, pw, ph, manifest), [1, 3, ph, pw]);
+        names ??= findDetrOutputs(outs, detector.outputs);
+        const t = inputTransform({ width: pw, height: ph }, { width: pw, height: ph }, 'stretch');
+        const spec = { activation: activationOf(detector.decoder), scoreThreshold: detector.scoreThreshold, topK: detector.topK };
+        const decoded = decodeDetr(outs[names.boxes]!, outs[names.logits]!, spec, t);
+        tiles.push({
+          tile: { x0: srcX, y0: srcY, x1: srcX + pw / scale, y1: srcY + ph / scale },
+          boxes: tileBoxes(decoded, { x: srcX, y: srcY, scale }, detector.labels),
+        });
+        done++;
+        args.onProgress?.(done, total);
+        continue;
+      }
       const out = await args.runPatch(preprocessPatch(tile.rgba, pw, ph, manifest), [1, 3, ph, pw]);
 
       if (kind === 'segmentation') {
@@ -140,6 +169,19 @@ export async function runTileInference(args: TileInferenceArgs): Promise<TileInf
       }
       done++;
       args.onProgress?.(done, total);
+    }
+  }
+
+  if (detector) {
+    const region = { x0: roi.x, y0: roi.y, x1: roi.x + roi.width, y1: roi.y + roi.height };
+    for (const b of mergeTileBoxes(tiles, region, detector.mergeOverlap, 1 / scale)) {
+      const s = b.shape;
+      // Only boxes centred inside the region run (the last patches reach past it).
+      const cx = (s.x0 + s.x1) / 2;
+      const cy = (s.y0 + s.y1) / 2;
+      if (cx < region.x0 || cy < region.y0 || cx >= region.x1 || cy >= region.y1) continue;
+      patches.push({ x: s.x0, y: s.y0, width: s.x1 - s.x0, height: s.y1 - s.y0, label: b.labelIndex, score: b.score });
+      outlineRect(buffer, resultW, resultH, (s.x0 - roi.x) * scale, (s.y0 - roi.y) * scale, (s.x1 - roi.x) * scale, (s.y1 - roi.y) * scale, Math.min(DETECTION_EMPTY - 1, b.labelIndex));
     }
   }
 
@@ -290,6 +332,20 @@ function stitchHeatmap(
       count[i] = (count[i] as number) + 1;
     }
   }
+}
+
+/** A 2 px outline of a box (result pixels), clipped to the buffer. */
+function outlineRect(buf: Uint8Array, outW: number, outH: number, x0: number, y0: number, x1: number, y1: number, value: number): void {
+  const l = Math.max(0, Math.floor(x0));
+  const t = Math.max(0, Math.floor(y0));
+  const r = Math.min(outW, Math.ceil(x1));
+  const b = Math.min(outH, Math.ceil(y1));
+  if (r <= l || b <= t) return;
+  const line = 2;
+  fillRect(buf, outW, outH, l, t, r - l, Math.min(line, b - t), value);
+  fillRect(buf, outW, outH, l, Math.max(t, b - line), r - l, Math.min(line, b - t), value);
+  fillRect(buf, outW, outH, l, t, Math.min(line, r - l), b - t, value);
+  fillRect(buf, outW, outH, Math.max(l, r - line), t, Math.min(line, r - l), b - t, value);
 }
 
 function fillRect(
