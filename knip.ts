@@ -36,8 +36,9 @@ const config: KnipConfig = {
   ],
   // System tools scripts/build-dmg-background.mjs calls (macOS tiffutil, else ImageMagick).
   ignoreBinaries: ['tiffutil', 'convert'],
-  // Static design mockups (docs/design/mockups/*.html link their own CSS).
-  ignore: ['docs/**'],
+  // Static design mockups (docs/design/mockups/*.html link their own CSS), and the
+  // README launch video: video/ is its own package (Remotion), outside the app build.
+  ignore: ['docs/**', 'video/**'],
   // Exported types that are used in their own file are part of a module's
   // public signature (parameter and return types); only flag types nobody uses.
   ignoreExportsUsedInFile: { interface: true, type: true },

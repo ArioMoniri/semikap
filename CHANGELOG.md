@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- A launch video at the top of the README (about a minute, the real app on its own examples), with a poster and a looping preview; recorded by video/capture.mjs and edited with Remotion in video/, outside the app build.
 - Box detectors (RF-DETR, Deformable DETR, DETR) from local files, in Review and Pathology: boxes drawn locked in the viewer and saved as box JSON for Evaluate › Detection.
 - Instance segmentation (SOLO, Decoupled SOLO, SOLOv2) from local files, in Review and Pathology: one segment per instance in the viewer, outlines on slides.
 - Evaluate › Product evaluation: load a case list, reference labels and the exam-level outputs of

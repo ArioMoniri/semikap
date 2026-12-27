@@ -8,7 +8,7 @@ const NATIVE_DIALOG =
   'On the macOS desktop app the WebView answers confirm / alert / prompt at once without showing anything (#234). Ask with ask() from src/lib/ui/ask, or show the message in the app.';
 
 export default tseslint.config(
-  { ignores: ['dist', 'dev-dist', 'node_modules', 'public/ohif', '.cache', 'public/coi-serviceworker.js', '.claude', 'src-tauri/target'] },
+  { ignores: ['dist', 'dev-dist', 'node_modules', 'public/ohif', '.cache', 'public/coi-serviceworker.js', '.claude', 'src-tauri/target', 'video'] },
   {
     extends: [js.configs.recommended, ...tseslint.configs.recommended],
     files: ['**/*.{ts,tsx}'],
