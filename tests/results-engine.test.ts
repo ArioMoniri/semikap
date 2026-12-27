@@ -648,4 +648,6 @@ describe('order independence and web/desktop parity (strict review T5)', () => {
 
 // Re-pinned when D2 (#280) added `slideIds` to the plan schema: the plan and lock hashes inside the
 // results changed, and every other byte of the results stayed identical (checked against the S2 branch).
-const PINNED_DIGEST = '0bab28a89bbb1a41c0dfc0589f1948fbdf195cef7b62ba29713487a56573b1be';
+// Re-pinned for H1: the plan gained `detection`, so the plan and lock hashes changed, and the results gained
+// `detection: null`. Every other byte is identical to the results on 9117c33 (diffed as JSON).
+const PINNED_DIGEST = 'fbc6fe45138226096da91c5603e1cd9f60e2d4e67ed5b6124ace3ae871c672dd';
