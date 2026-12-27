@@ -9,7 +9,7 @@ import { InspectorFrame } from '../shell/Inspector';
 import { panelNav, takeReopen, watchReopen } from '../../lib/ui/commands';
 import type { PanelId } from '../../lib/ui/workspace';
 import { useAppStore } from '../../lib/state/store';
-import { PathologySlidePicker } from './PathologySlidePicker';
+import { PathologySlidePicker, useSlideChooser } from './PathologySlidePicker';
 import { PathologyModelSection } from '../library/PathologyModelSection';
 import { useLibraryStore } from '../../lib/state/libraryStore';
 import { useBenchmarkStore } from '../../lib/state/benchmarkStore';
@@ -446,6 +446,9 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
     const el = lastFocus.current;
     if (el?.isConnected && el.getClientRects().length > 0) el.focus({ preventScroll: true });
   }, [replaceAsk]);
+  const onSlidePicked = useCallback((s: PickedSlide) => void handleSlide(s), [handleSlide]);
+  const onSlidePickError = useCallback((message: string) => setError(slideProblem(null, message)), []);
+  const { pick: chooseSlide } = useSlideChooser({ onPicked: onSlidePicked, onError: onSlidePickError });
   const requestExample = useCallback(() => {
     const name = unsavedWorkOn();
     if (name === null) void openExample();
@@ -529,8 +532,8 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
             {source === 'local' && (
               <Section title="Slide">
                 <PathologySlidePicker
-                  onPicked={(s) => void handleSlide(s)}
-                  onError={(message) => setError(slideProblem(null, message))}
+                  onPicked={onSlidePicked}
+                  onError={onSlidePickError}
                   current={slide}
                 />
                 {problem}
@@ -695,8 +698,10 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
                   <Button
                     variant="primary"
                     onClick={() => {
+                      // The file picker itself, as Radiology's "Choose files"; the panel shows Local beside it (#270).
                       setSource('local');
                       onStep('open');
+                      void chooseSlide();
                     }}
                   >
                     Choose a slide

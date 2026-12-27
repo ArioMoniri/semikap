@@ -4,9 +4,10 @@ import { ohifFrame, openShippedExample } from './fixtures/ohif';
 import { answerQuestions } from './fixtures/ask';
 
 /**
- * #155: the example comparison is one click from Home and from step 1 of
- * Evaluate, both models chosen, and the verdict is one more click (Run
- * comparison). It is made from real images: the two test models of the kit
+ * #155: the example comparison from real images is one click from step 1
+ * of Evaluate and from the palette, both models chosen, and the result is
+ * one more click (Run comparison). (Home's example is the 24-case one, which
+ * gives a verdict, #270.) It is made from real images: the two test models of the kit
  * run on the chest CT that ships with the app. "Where they disagree most"
  * opens that case in Review with both models' masks, each its own
  * segmentation named by the model, in two colours, and "Back to comparison"
@@ -65,11 +66,18 @@ async function runExample(page: Page): Promise<void> {
 test.describe('example comparison from real images (#155)', () => {
   test.setTimeout(300_000);
 
-  test('from Home: two clicks to the verdict, then the disagreement case opens in Review with both masks and Back returns', async ({ page }) => {
+  test('from the palette: two steps to the result, then the disagreement case opens in Review with both masks and Back returns', async ({ page }) => {
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
     await page.goto('/');
-    await page.getByTestId('home-example-compare').click();
+    const palette = page.getByRole('dialog', { name: 'Command palette' });
+    const field = palette.getByRole('combobox', { name: 'Search or run a command' });
+    await expect(async () => {
+      if (!(await palette.isVisible())) await page.keyboard.press('Control+K');
+      await expect(field).toBeFocused({ timeout: 1000 });
+    }).toPass();
+    await field.fill('Run two test models on the example CT');
+    await page.keyboard.press('Enter');
     await runExample(page);
     const result = page.url();
 

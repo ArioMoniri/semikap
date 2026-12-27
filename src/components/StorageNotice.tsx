@@ -35,7 +35,7 @@ export function StorageNotice() {
     >
       <TriangleAlert aria-hidden="true" className="h-4 w-4 shrink-0 text-warning" />
       <span className="min-w-0 flex-1">{STORAGE_UNAVAILABLE_NOTICE}</span>
-      <Button size="icon-sm" variant="ghost" aria-label="Dismiss" onClick={() => useNotices.setState({ storageStripClosed: true })}>
+      <Button size="icon-sm" variant="ghost" aria-label="Dismiss" title="Dismiss" onClick={() => useNotices.setState({ storageStripClosed: true })}>
         <X />
       </Button>
     </div>

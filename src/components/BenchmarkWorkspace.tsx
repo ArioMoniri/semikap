@@ -81,7 +81,7 @@ import { RESULTS_TEMPLATE } from '../lib/ui/templates';
 import { addExampleResults } from '../lib/benchmark/example-import';
 import { scoringPair, scoringPrediction } from '../lib/benchmark/batch-pair';
 import { MaskDiffCanvas } from './MaskDiffCanvas';
-import { Button } from './ui/Button';
+import { ActionButton, Button } from './ui/Button';
 import { PrerequisiteLink, Prerequisites } from './ui/Prerequisites';
 import { FilePicker } from './ui/FilePicker';
 import { Progress } from './ui/Progress';
@@ -1346,13 +1346,22 @@ export function BenchmarkWorkspace({
                   </Field>
                 )}
                 <div className="flex flex-wrap items-start gap-2">
-                  <Button
+                  <ActionButton
                     variant="primary"
                     onClick={() => void onScore()}
                     disabled={!!busy || (!result && !predSegId) || !reference}
+                    reason={
+                      busy
+                        ? null
+                        : !result && !predSegId
+                          ? 'Run a model or choose a viewer segmentation first.'
+                          : !reference
+                            ? 'Set a reference first.'
+                            : null
+                    }
                   >
                     <Play /> Score against reference
-                  </Button>
+                  </ActionButton>
                   {result && reference && (
                     <Button onClick={onShowDiff} disabled={!!busy}>
                       <Crosshair /> Show difference

@@ -172,11 +172,14 @@ export const PathologyInferencePanel = forwardRef<PathologyInferenceHandle, Prop
           )}
           Run on whole slide
         </ActionButton>
+        {/* The reason is the one shown under "Run on whole slide", which is why both are off (#270). */}
         <Button
           size="sm"
           variant="outline"
           onClick={runVisible}
           disabled={!ready}
+          title={!ready && !active && reason ? reason : undefined}
+          aria-description={!ready && !active && reason ? reason : undefined}
           className="gap-1.5"
         >
           <ScanSearch className="h-3.5 w-3.5" />

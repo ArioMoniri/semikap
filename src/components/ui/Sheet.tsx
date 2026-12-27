@@ -87,7 +87,7 @@ export function Sheet({
                 </p>
               )}
             </div>
-            <Button variant="ghost" size="xs" onClick={() => close.current()} aria-label="Close">
+            <Button variant="ghost" size="xs" onClick={() => close.current()} aria-label="Close" title="Close">
               <X />
             </Button>
           </div>

@@ -22,9 +22,12 @@ interface Props {
   current: PickedSlide | null;
 }
 
-export function PathologySlidePicker({ onPicked, onError, current }: Props) {
-  const [dragOver, setDragOver] = useState(false);
-
+/**
+ * Choosing a slide: one file, or for MRXS the folder that holds it. Shared by
+ * the Open panel and the empty viewer's "Choose a slide", which opens the
+ * file picker itself, as Radiology's "Choose files" does (#270).
+ */
+export function useSlideChooser({ onPicked, onError }: Pick<Props, 'onPicked' | 'onError'>) {
   const choose = useCallback(
     (files: PickedFile[]) => {
       let slide: PickedSlide | null;
@@ -39,16 +42,23 @@ export function PathologySlidePicker({ onPicked, onError, current }: Props) {
     [onPicked, onError]
   );
 
-  const handlePick = useCallback(async () => {
+  const pick = useCallback(async () => {
     // Any file: the loader detects the format from the file header.
     const file = await pickFile(SLIDE_ACCEPT, { anyFile: true });
     if (file) choose([file]);
   }, [choose]);
 
   // MRXS slides are a .mrxs file and a folder: pick the folder holding both.
-  const handlePickFolder = useCallback(async () => {
+  const pickFolder = useCallback(async () => {
     choose(await pickDirectoryFiles());
   }, [choose]);
+
+  return { choose, pick, pickFolder };
+}
+
+export function PathologySlidePicker({ onPicked, onError, current }: Props) {
+  const [dragOver, setDragOver] = useState(false);
+  const { choose, pick: handlePick, pickFolder: handlePickFolder } = useSlideChooser({ onPicked, onError });
 
   const handleDrop = useCallback(
     async (e: React.DragEvent) => {

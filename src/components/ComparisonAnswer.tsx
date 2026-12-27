@@ -151,7 +151,7 @@ function HowWeDecided({
             aria-expanded={open}
             aria-controls={listId}
             onClick={() => setOpen(!open)}
-            className="mt-0.5 inline-flex items-center gap-1 rounded-sm text-body-sm text-accent hover:underline"
+            className="mt-0.5 inline-flex min-h-6 items-center gap-1 rounded-sm text-body-sm text-accent hover:underline"
           >
             <ChevronRight aria-hidden="true" className={cn('h-3.5 w-3.5 transition-transform', open && 'rotate-90')} />
             Details
