@@ -21,6 +21,16 @@ const Z_95 = 1.959963984540054;
 /** Which label the AI output is compared against. */
 export type ReferenceKind = 'read' | 'truth';
 
+/**
+ * What a failed AI output counts as. 'as-miss' (the default for agreement):
+ * a failure is an AI-negative call, so on a reference-positive exam it is a
+ * miss (intention to diagnose; for triage, no result means no alert).
+ * 'exclude': failures are left out, as a sensitivity analysis.
+ * Indeterminate outputs are left out either way.
+ */
+export type FailureHandling = 'as-miss' | 'exclude';
+export const DEFAULT_FAILURE_HANDLING: FailureHandling = 'as-miss';
+
 /** 2×2 table: a = AI+/ref+, b = AI+/ref−, c = AI−/ref+, d = AI−/ref−. */
 export interface TwoByTwo {
   a: number;
@@ -38,6 +48,7 @@ export interface BinaryPair {
 
 export interface ExclusionCounts {
   aiIndeterminate: number;
+  /** Failed AI outputs: left out with 'exclude', counted as AI-negative with 'as-miss'. */
   aiFailed: number;
   referenceUncertain: number;
   referenceMissing: number;
@@ -64,12 +75,18 @@ export function proportion(x: number, n: number): Proportion {
 }
 
 /**
- * Keep the records where both sides are binary. Indeterminate or failed AI
- * outputs and uncertain or missing reference labels are excluded and counted.
+ * Keep the records where both sides are binary. Indeterminate AI outputs and
+ * uncertain or missing reference labels are excluded and counted. Failed AI
+ * outputs are excluded too unless `failures` is 'as-miss', when they count
+ * as AI-negative (and `excluded.aiFailed` counts those with a usable reference).
+ * The default here stays 'exclude' for the drift and registry checks; the
+ * agreement summaries ({@link monitorConcordance}, {@link concordanceSeries})
+ * default to {@link DEFAULT_FAILURE_HANDLING}.
  */
 export function binaryPairs(
   records: readonly MonitorRecord[],
   reference: ReferenceKind = 'read',
+  failures: FailureHandling = 'exclude',
 ): { pairs: BinaryPair[]; excluded: ExclusionCounts } {
   const excluded: ExclusionCounts = { aiIndeterminate: 0, aiFailed: 0, referenceUncertain: 0, referenceMissing: 0 };
   const pairs: BinaryPair[] = [];
@@ -78,7 +95,8 @@ export function binaryPairs(
       excluded.aiIndeterminate++;
       continue;
     }
-    if (r.aiResult.result === 'failed') {
+    const failed = r.aiResult.result === 'failed';
+    if (failed && failures === 'exclude') {
       excluded.aiFailed++;
       continue;
     }
@@ -91,6 +109,7 @@ export function binaryPairs(
       excluded.referenceUncertain++;
       continue;
     }
+    if (failed) excluded.aiFailed++;
     pairs.push({ accessionNumber: r.accessionNumber, ai: r.aiResult.result === 'positive' ? 1 : 0, ref: ref === 'positive' ? 1 : 0, record: r });
   }
   return { pairs, excluded };
@@ -194,6 +213,8 @@ function pabak(t: TwoByTwo): number {
 
 export interface ConcordanceSummary {
   reference: ReferenceKind;
+  /** How failed AI outputs were handled; `excluded.aiFailed` counts them. */
+  failures: FailureHandling;
   n: number;
   table: TwoByTwo;
   agreement: Proportion;
@@ -210,11 +231,17 @@ export interface ConcordanceSummary {
   excluded: ExclusionCounts;
 }
 
-function summarisePairs(pairs: readonly BinaryPair[], excluded: ExclusionCounts, reference: ReferenceKind): ConcordanceSummary {
+function summarisePairs(
+  pairs: readonly BinaryPair[],
+  excluded: ExclusionCounts,
+  reference: ReferenceKind,
+  failures: FailureHandling,
+): ConcordanceSummary {
   const t = tableOf(pairs);
   const n = t.a + t.b + t.c + t.d;
   return {
     reference,
+    failures,
     n,
     table: t,
     agreement: proportion(t.a + t.d, n),
@@ -233,14 +260,18 @@ function summarisePairs(pairs: readonly BinaryPair[], excluded: ExclusionCounts,
   };
 }
 
-/** Full concordance summary of AI output against the read (default) or truth. */
+/**
+ * Full concordance summary of AI output against the read (default) or truth.
+ * Failed AI outputs count as misses unless `failures` is 'exclude'.
+ */
 export function monitorConcordance(
   records: readonly MonitorRecord[],
-  opts: { reference?: ReferenceKind } = {},
+  opts: { reference?: ReferenceKind; failures?: FailureHandling } = {},
 ): ConcordanceSummary {
   const reference = opts.reference ?? 'read';
-  const { pairs, excluded } = binaryPairs(records, reference);
-  return summarisePairs(pairs, excluded, reference);
+  const failures = opts.failures ?? DEFAULT_FAILURE_HANDLING;
+  const { pairs, excluded } = binaryPairs(records, reference, failures);
+  return summarisePairs(pairs, excluded, reference, failures);
 }
 
 export interface OrdinalAgreement {
@@ -315,11 +346,12 @@ export interface PeriodPoint {
 /** Concordance per calendar month or ISO week of the exam date, oldest first. */
 export function concordanceSeries(
   records: readonly MonitorRecord[],
-  opts: { period?: PeriodUnit; reference?: ReferenceKind } = {},
+  opts: { period?: PeriodUnit; reference?: ReferenceKind; failures?: FailureHandling } = {},
 ): PeriodPoint[] {
   const unit = opts.period ?? 'month';
   const reference = opts.reference ?? 'read';
-  const { pairs } = binaryPairs(records, reference);
+  const failures = opts.failures ?? DEFAULT_FAILURE_HANDLING;
+  const { pairs } = binaryPairs(records, reference, failures);
   const groups = new Map<string, BinaryPair[]>();
   for (const p of pairs) {
     const key = periodKey(p.record.examDate, unit);
@@ -328,7 +360,7 @@ export function concordanceSeries(
     groups.set(key, arr);
   }
   return [...groups.keys()].sort().map((period) => {
-    const s = summarisePairs(groups.get(period)!, { aiIndeterminate: 0, aiFailed: 0, referenceUncertain: 0, referenceMissing: 0 }, reference);
+    const s = summarisePairs(groups.get(period)!, { aiIndeterminate: 0, aiFailed: 0, referenceUncertain: 0, referenceMissing: 0 }, reference, failures);
     return { period, n: s.n, agreement: s.agreement, ppa: s.ppa, npa: s.npa, aiPositiveRate: s.aiPositiveRate, kappa: s.kappa };
   });
 }

@@ -2,7 +2,7 @@
  * Stop-rule log: every drift or performance alarm (Bernoulli CUSUM,
  * Page–Hinkley, PSI, chi-square, KS, a new category, or the agreement
  * z-test; warnings do not count) opens a stop-rule event that needs a
- * person's decision: continue, pause the model, or retrain / escalate, with a
+ * person's decision: continue, pause the model, or inform the vendor / report an incident, with a
  * reason and who decided. Alarms of other detectors (embedding drift, for
  * one) open events too: they need only the fields of {@link StopRuleAlarm},
  * may have no onset exam, and can name the separate model (`encoder`) whose
@@ -25,7 +25,7 @@ export type StopDecision = 'continue' | 'pause' | 'retrain-escalate';
 export const STOP_DECISIONS: readonly { value: StopDecision; label: string }[] = [
   { value: 'continue', label: 'Continue' },
   { value: 'pause', label: 'Pause the model' },
-  { value: 'retrain-escalate', label: 'Retrain or escalate' },
+  { value: 'retrain-escalate', label: 'Inform the vendor / report an incident' },
 ];
 
 export interface ModelVersion {

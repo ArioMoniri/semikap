@@ -129,9 +129,40 @@ export interface MatchingPlan {
   mpp: { x: number; y: number; source: 'file' | 'sidecar' | 'manual' } | null;
 }
 
+/**
+ * How slide results make one result per case (part) or per patient
+ * (pathology). Null in the plan when the analysis stays at slide level.
+ */
 export interface AggregationPlan {
-  /** How slide scores become one patient-level score (pathology). */
-  slideToPatient: 'max' | 'mean' | 'any-positive';
+  /** What the slides are combined into: each part (case) or each patient. */
+  to: 'case' | 'patient';
+  /**
+   * How the slide scores become one score. `max`: the highest slide score.
+   * `mean`: the mean slide score. `any-positive`: the group is positive when
+   * any of its slides is positive at the product's threshold (its score is
+   * the highest slide score, so it gives the same calls as `max`).
+   */
+  rule: 'max' | 'mean' | 'any-positive';
+}
+
+/**
+ * How slides are tied to patients (pathology, review T3 and T6). Null for
+ * radiology.
+ */
+export interface SlideIdPlan {
+  /**
+   * `global`: patient ids are the department's own pseudonyms, the same at
+   * every site, so one patient at two sites is one cluster (and is listed).
+   * `per-site`: an id is only unique within its site, so `P1` at two sites
+   * is two patients.
+   */
+  patientIdScope: 'global' | 'per-site';
+  /**
+   * A slide with no patient id: `refuse` keeps the plan from being locked;
+   * `own-cluster` counts the slide as its own patient, and the data check
+   * says how many slides were.
+   */
+  slidesWithoutPatient: 'refuse' | 'own-cluster';
 }
 
 export interface BootstrapPlan {
@@ -164,6 +195,7 @@ export interface AnalysisPlan {
   vendorPairs: VendorPair[];
   matching: MatchingPlan | null;
   aggregation: AggregationPlan | null;
+  slideIds: SlideIdPlan | null;
   bootstrap: BootstrapPlan;
   /** Two-sided alpha; intervals are (1 − alpha) intervals. */
   alpha: number;
@@ -290,7 +322,11 @@ export const PLAN_SCHEMA_TABLE: Readonly<Record<keyof AnalysisPlan, Field>> = {
     },
     'amendment',
   ),
-  aggregation: f({ t: 'nullable', of: obj({ slideToPatient: inner(en('max', 'mean', 'any-positive')) }) }, 'amendment'),
+  aggregation: f({ t: 'nullable', of: obj({ to: inner(en('case', 'patient')), rule: inner(en('max', 'mean', 'any-positive')) }) }, 'amendment'),
+  slideIds: f(
+    { t: 'nullable', of: obj({ patientIdScope: inner(en('global', 'per-site')), slidesWithoutPatient: inner(en('refuse', 'own-cluster')) }) },
+    'amendment',
+  ),
   bootstrap: f(
     obj({
       resamples: inner({ t: 'number', int: true, min: 1, max: 1_000_000 }),
@@ -452,6 +488,8 @@ export function validatePlan(plan: unknown, opts: { locked?: boolean } = {}): st
   if (p.domain === 'pathology' && p.unitLevel !== 'slide') out.push('unitLevel must be slide for pathology');
   if (p.domain === 'radiology' && p.unitLevel !== 'exam') out.push('unitLevel must be exam for radiology');
   if (p.domain === 'radiology' && p.aggregation) out.push('aggregation is for pathology; set it to null');
+  if (p.domain === 'radiology' && p.slideIds) out.push('slideIds is for pathology; set it to null');
+  if (p.domain === 'pathology' && !p.slideIds) out.push('slideIds is required for pathology: say whether patient ids are global or per site');
   if (opts.locked) {
     if (p.appVersion === null) out.push('appVersion is set when the plan is locked');
     if (p.statsVersion === null) out.push('statsVersion is set when the plan is locked');
@@ -466,7 +504,8 @@ const DEFAULT_FAILURE_HANDLING: FailureHandling = { primary: 'intention-to-diagn
 /**
  * A new draft with the defaults filled in: sensitivity on the product under
  * test as the primary endpoint and specificity as a secondary one,
- * intention-to-diagnose, 2000 patient-cluster resamples, alpha 0.05. The
+ * intention-to-diagnose, 2000 patient-cluster resamples, alpha 0.05, and for
+ * pathology global patient ids with slides without a patient refused. The
  * thresholds are left empty on purpose: the plan cannot be locked until each
  * scored product has one.
  */
@@ -492,6 +531,7 @@ export function draftPlan(init: Pick<AnalysisPlan, 'title' | 'domain' | 'intende
     vendorPairs: [],
     matching: null,
     aggregation: null,
+    slideIds: init.domain === 'pathology' ? { patientIdScope: 'global', slidesWithoutPatient: 'refuse' } : null,
     bootstrap: { resamples: 2000, seed: 20261227, cluster: 'patient' },
     alpha: 0.05,
     appVersion: null,

@@ -691,7 +691,7 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
   {
     id: 'task:compare-models',
     title: 'Compare two models',
-    description: 'Score both on the same cases and see which is better',
+    description: 'Score both on the same cases and see whether they differ',
     // "Try with example data" and "verdict": the words the Leaderboard and Get started use.
     keywords: [
       'compare',

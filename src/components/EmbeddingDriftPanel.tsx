@@ -543,7 +543,7 @@ export function EmbeddingDriftPanel({
           <p className="text-body-sm text-fg">
             <Term id="domain-classifier-auc">How well a classifier tells the two sets apart (AUC)</Term>:{' '}
             <span className="tabular-nums">
-              {f3(result.classifier.auc)} ({f3(result.classifier.low)}–{f3(result.classifier.high)}, 95% range)
+              {f3(result.classifier.auc)} ({f3(result.classifier.low)}–{f3(result.classifier.high)}, 95% CI)
             </span>
           </p>
           <div className="text-caption text-subtle">

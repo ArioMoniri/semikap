@@ -143,7 +143,8 @@ describe('plan schema', () => {
       ...plan(),
       domain: 'pathology',
       unitLevel: 'slide',
-      aggregation: { slideToPatient: 'max' },
+      aggregation: { to: 'patient', rule: 'max' },
+      slideIds: { patientIdScope: 'global', slidesWithoutPatient: 'refuse' },
       matching: { ...plan().matching!, unit: 'um', threshold: 7.5, mpp: { x: 0.252, y: 0.252, source: 'file' } },
     };
     expect(validatePlan(p)).toEqual([]);

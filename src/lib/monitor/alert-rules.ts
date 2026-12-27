@@ -164,7 +164,7 @@ export function ruleCondition(rule: RuleDraft): string {
 
 /**
  * How far one period's estimate can sit from the truth at the rule's minimum:
- * the Wilson 95% range of an estimate equal to the threshold, read as the
+ * the Wilson 95% CI of an estimate equal to the threshold, read as the
  * true values it is consistent with. Empty for a draft that is not valid yet.
  */
 export function periodRangeText(rule: Omit<MetricRule, 'id'>): string {
@@ -173,7 +173,7 @@ export function periodRangeText(rule: Omit<MetricRule, 'id'>): string {
   const r = wilsonInterval(t * n, n);
   const d = decimalsOf(t);
   const word = Object.hasOwn(METRIC_WORDS, rule.metric) ? METRIC_WORDS[rule.metric] : 'value';
-  return `With ${exams(n)}, an observed ${thr(t)} is consistent with a true ${word} of ${r.low.toFixed(d)} to ${r.high.toFixed(d)} (95% range).`;
+  return `With ${exams(n)}, an observed ${thr(t)} is consistent with a true ${word} of ${r.low.toFixed(d)} to ${r.high.toFixed(d)} (95% CI).`;
 }
 
 /** A name for a rule nobody named: "Agreement below 0.85 for 2 months". */
@@ -961,7 +961,7 @@ export function nextSteps(t: StopRuleTrigger, opts: { records: boolean } = { rec
   return out.slice(0, 3);
 }
 
-/** One side of "Compare with the period before": the pooled estimate with its Wilson 95% range. */
+/** One side of "Compare with the period before": the pooled estimate with its Wilson 95% CI. */
 export interface PeriodEstimate {
   label: string;
   x: number;
@@ -974,7 +974,7 @@ export interface PeriodEstimate {
 /**
  * A metric rule's firing next to as many periods just before it: the
  * estimate pooled over the fired periods and over the ones before, each with
- * its Wilson 95% range, compared with the reference the rule fired with. Null
+ * its Wilson 95% CI, compared with the reference the rule fired with. Null
  * for a built-in check (its evidence already compares baseline and monitoring
  * windows) or when the periods before hold no usable exams.
  */
@@ -1029,8 +1029,12 @@ export interface ModelOverview {
   status: ModelStatus;
   /** Why, in plain words; empty when OK. */
   reasons: string[];
-  /** The latest 30 days of data: the 30 days up to this model's latest exam. */
-  last30: { from: string; to: string; exams: number; agreement: Proportion };
+  /**
+   * The latest 30 days of data: the 30 days up to this model's latest exam.
+   * PPA and NPA (sensitivity and specificity against the reference) lead;
+   * overall agreement comes second. Failed AI outputs count as misses.
+   */
+  last30: { from: string; to: string; exams: number; ppa: Proportion; npa: Proportion; agreement: Proportion; failed: number };
 }
 
 const DAY = 86_400_000;
@@ -1071,6 +1075,7 @@ export function monitorOverview(input: {
     if (recent) reasons.push(`${plural(recent, 'alert', 'alerts')} decided in this window`);
     if (warnings) reasons.push(`${plural(warnings, 'drift warning', 'drift warnings')}`);
     const status: ModelStatus = pending ? 'alert' : recent || warnings ? 'watch' : 'ok';
+    const c = monitorConcordance(window, { reference: input.reference });
     return {
       model,
       versions: [...new Set(sorted.map((r) => r.aiResult.swVersion))],
@@ -1080,7 +1085,10 @@ export function monitorOverview(input: {
         from: window[0]!.examDate,
         to,
         exams: window.length,
-        agreement: monitorConcordance(window, { reference: input.reference }).agreement,
+        ppa: c.ppa,
+        npa: c.npa,
+        agreement: c.agreement,
+        failed: window.filter((r) => r.aiResult.result === 'failed').length,
       },
     };
   });

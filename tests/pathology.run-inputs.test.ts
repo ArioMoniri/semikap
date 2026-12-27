@@ -35,7 +35,8 @@ describe('validatePathologyRunInputs', () => {
     [{ manifest: { ...manifest, mpp: -1 } }, /invalid manifest.*mpp/],
     [{ roi: { x: 0, y: 0, width: 0, height: 10 } }, /positive size/],
     [{ roi: { x: NaN, y: 0, width: 1, height: 1 } }, /finite/],
-    [{ mppOverride: 0 }, /µm per pixel/],
+    [{ mppOverride: { x: 0, y: 0.5 } }, /µm per pixel/],
+    [{ mppOverride: 0.5 }, /µm per pixel/],
     [{ displayRange: { low: 5, high: 5 } }, /minimum below/],
   ])('rejects %j', (over, message) => {
     expect(() => run(over)).toThrow(message);

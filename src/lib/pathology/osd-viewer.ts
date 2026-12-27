@@ -124,6 +124,13 @@ export interface OsdViewer {
   destroy(): void;
 }
 
+/**
+ * OpenSeadragon keys that are off (#281): R rotate, F flip, J and K previous
+ * and next page. By `keyCode`, as OpenSeadragon's own key handler reads them,
+ * so they are off on every keyboard layout.
+ */
+const VIEWER_KEYS_OFF = new Set([82, 70, 74, 75]);
+
 export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader }): OsdViewer {
   const { loader } = opts;
   const meta: SlideMetadata = { ...loader.meta };
@@ -178,6 +185,16 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
   viewer.addHandler('resize', reviewTiles);
   const parkedTimer = setInterval(reviewTiles, 10_000);
   let tileGeneration = 0;
+
+  // OpenSeadragon's own R (rotate), F (flip), J and K (page) keys turn or
+  // mirror the tiles only: the masks, brush, ruler and cursor readout are not
+  // drawn through that view, so they would sit over the wrong tissue
+  // (issue #281). Turn those keys off; the arrow, W/A/S/D, + / - and 0 keys
+  // still pan, zoom and fit.
+  viewer.addHandler('canvas-key', (e) => {
+    const key = e.originalEvent as KeyboardEvent | undefined;
+    if (key && VIEWER_KEYS_OFF.has(key.keyCode)) e.preventDefaultAction = true;
+  });
 
   const measureListeners = new Set<(m: DistanceMeasurement | null) => void>();
   const probeListeners = new Set<(p: ProbeReading | null) => void>();

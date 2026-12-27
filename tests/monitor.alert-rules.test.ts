@@ -108,14 +108,14 @@ describe('rules in plain words', () => {
   });
 
   it('says how far one period can be from the threshold by chance, at the minimum', () => {
-    // Wilson 95% range of an observed 0.85 at 30 exams.
+    // Wilson 95% CI of an observed 0.85 at 30 exams.
     expect(periodRangeText({ ...agreementRule, minN: 30 })).toBe(
-      'With 30 exams, an observed 0.85 is consistent with a true agreement of 0.68 to 0.94 (95% range).',
+      'With 30 exams, an observed 0.85 is consistent with a true agreement of 0.68 to 0.94 (95% CI).',
     );
     expect(periodRangeText({ ...agreementRule, minN: 1 })).toMatch(/^With 1 exam, an observed 0\.85 is consistent with a true agreement of 0\.\d\d to \d\.\d\d/);
     expect(periodRangeText({ ...agreementRule, minN: 0 })).toBe('');
     expect(periodRangeText({ ...agreementRule, metric: 'aiPositiveRate', direction: 'above', threshold: 0.3, minN: 30 })).toBe(
-      'With 30 exams, an observed 0.30 is consistent with a true AI positive rate of 0.17 to 0.48 (95% range).',
+      'With 30 exams, an observed 0.30 is consistent with a true AI positive rate of 0.17 to 0.48 (95% CI).',
     );
   });
 
@@ -124,7 +124,7 @@ describe('rules in plain words', () => {
     const tiny = { ...agreementRule, threshold: 0.0001, minN: 30 };
     expect(ruleCondition(tiny)).toBe('Below 0.0001 in each of the last 2 months, with at least 30 exams each');
     expect(defaultRuleName({ ...tiny, name: '' })).toBe('Agreement below 0.0001 for 2 months');
-    expect(periodRangeText(tiny)).toMatch(/^With 30 exams, an observed 0\.0001 is consistent with a true agreement of 0\.0000 to 0\.\d{4} \(95% range\)\.$/);
+    expect(periodRangeText(tiny)).toMatch(/^With 30 exams, an observed 0\.0001 is consistent with a true agreement of 0\.0000 to 0\.\d{4} \(95% CI\)\.$/);
     expect(ruleCondition({ ...agreementRule, threshold: 0.855 })).toMatch(/^Below 0\.855 /);
     expect(ruleCondition({ ...agreementRule, threshold: 0.3 })).toMatch(/^Below 0\.30 /);
     // The signature keeps the number itself, so saved rules keep theirs.
@@ -635,7 +635,7 @@ describe('next steps after a firing (§8.2)', () => {
     for (const x of stopRuleTriggers(sample, drift)) expect(nextSteps(x).length).toBeLessThanOrEqual(3);
   });
 
-  it('compares the fired periods with as many periods just before, each with its 95% range', () => {
+  it('compares the fired periods with as many periods just before, each with its 95% CI', () => {
     const [t] = customRuleTriggers([{ ...agreementRule, minN: 30 }], { records: sample, reference: 'read', drift: null });
     const c = compareWithBefore(sample, t!, 'read')!;
     expect(c.fired.label).toBe('Apr to May 2024');
