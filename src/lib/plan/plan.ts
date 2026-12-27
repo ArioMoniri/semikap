@@ -305,11 +305,6 @@ export const PLAN_SCHEMA_TABLE: Readonly<Record<keyof AnalysisPlan, Field>> = {
   dataSha256: f({ t: 'nullable', of: { t: 'sha256' } }, 'new-study'),
 };
 
-/** The change class of a top-level plan field. */
-export function changeClassOf(field: keyof AnalysisPlan): ChangeClass {
-  return PLAN_SCHEMA_TABLE[field].change;
-}
-
 /** The change class of a nested path, for fields whose parts differ (only `endpoints`). */
 export function changeClassOfPath(path: readonly string[]): ChangeClass {
   const top = PLAN_SCHEMA_TABLE[path[0] as keyof AnalysisPlan];
@@ -466,7 +461,7 @@ export function validatePlan(plan: unknown, opts: { locked?: boolean } = {}): st
 }
 
 /** Failure handling unless the plan says otherwise: intention-to-diagnose, with exclusion as a sensitivity analysis. */
-export const DEFAULT_FAILURE_HANDLING: FailureHandling = { primary: 'intention-to-diagnose', sensitivityAnalysis: 'exclude', missingReference: 'exclude' };
+const DEFAULT_FAILURE_HANDLING: FailureHandling = { primary: 'intention-to-diagnose', sensitivityAnalysis: 'exclude', missingReference: 'exclude' };
 
 /**
  * A new draft with the defaults filled in: sensitivity on the product under

@@ -8,6 +8,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- Locked analysis plans, storage layer (#258): a plan schema that holds every parameter a result
+  uses, a data fingerprint of per-file byte and content hashes (computed in a worker), a lock with
+  an append-only version chain, amendments with a written reason, refusal of changes that need a
+  new study, and a per-study audit chain whose changes can be detected. No screen yet.
 - A slice map under the viewer: on which slices each label is drawn, its gaps and the slice on screen.
   Click a slice, or press Enter on it, to go there; "Show as table" lists first, last, count, gaps and
   origin per label. Closed until you open it, remembered per profile (#129).

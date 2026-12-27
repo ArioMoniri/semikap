@@ -8,7 +8,7 @@ import { lockSha256, planSha256 } from '../src/lib/plan/lock';
 import { draftPlan, type AnalysisPlan } from '../src/lib/plan/plan';
 import { BuildChangedError, type Study, type StudyContext } from '../src/lib/plan/study';
 import { memoryKV, type AsyncKV } from '../src/lib/state/profile-data';
-import { createStudyStore, StudyStorageError, type StoredStudies } from '../src/lib/state/study-store';
+import { createStudyStore, studyStore, StudyStorageError, type StoredStudies } from '../src/lib/state/study-store';
 
 const KEY = 'tamias.data.studies.v1__u_alice';
 const ctx: StudyContext = { actor: 'Dr A', now: '2026-12-01T10:00:00.000Z', appVersion: '0.22.0', statsVersion: 'tamias-stats-1' };
@@ -50,6 +50,7 @@ describe('study store', () => {
   it('keeps studies per profile under a profile-scoped key, and they verify', async () => {
     const { kv, store, id } = await setup();
     expect(await kv.listKeys()).toEqual([KEY]);
+    expect(studyStore()).toBe(studyStore());
     expect(await createStudyStore({ kv, locks: null }).list('bob')).toEqual([]);
     const s = (await store.get('alice', id))!;
     expect(s.versions).toHaveLength(1);

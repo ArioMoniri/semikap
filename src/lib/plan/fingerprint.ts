@@ -83,7 +83,7 @@ export async function sha256Text(text: string): Promise<string> {
 }
 
 /** Compare two strings by Unicode code point. */
-export function compareCodePoints(a: string, b: string): number {
+function compareCodePoints(a: string, b: string): number {
   const x = [...a];
   const y = [...b];
   const n = Math.min(x.length, y.length);

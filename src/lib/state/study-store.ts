@@ -129,7 +129,7 @@ function indexEvent(s: Study, actor: string): AuditEvent | null {
 const INDEXED = new Set(['plan.created', 'plan.locked', 'plan.amended', 'study.superseded', 'study.tombstoned']);
 
 /** Check the profile's studies against the index chain, and each study on its own. */
-export async function verifyStudies(state: StoredStudies, opts: { anchors?: { index?: AuditHead; studies?: Record<string, AuditHead> } } = {}): Promise<ProfileVerification> {
+async function verifyStudies(state: StoredStudies, opts: { anchors?: { index?: AuditHead; studies?: Record<string, AuditHead> } } = {}): Promise<ProfileVerification> {
   const problems: StudyProblem[] = [];
   const add = (where: string, message: string) => problems.push({ where, message });
   const idx = await verifyAuditLog(state.index, opts.anchors?.index ? { anchor: opts.anchors.index } : {});

@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { canonicalV2 } from '../src/lib/plan/canonical';
 import { buildDataFingerprint, type DataFingerprint, type FileFingerprint } from '../src/lib/plan/fingerprint';
 import { classifyChange, MIN_REASON_LENGTH, NewStudyRequiredError, planSha256 } from '../src/lib/plan/lock';
+import { STATS_MODULE_VERSION } from '../src/lib/stats/version';
 import { draftPlan, planFieldPaths, validatePlan, PLAN_SCHEMA_TABLE, type AnalysisPlan } from '../src/lib/plan/plan';
 import {
   amendStudy,
@@ -20,8 +21,11 @@ import {
   openResults,
   PlanParameterError,
   recordReviewDecision,
+  resultsOpened,
   startFollowingStudy,
   strictPlan,
+  studyJson,
+  StudyStateError,
   tombstoneStudy,
   updateDraft,
   verifyStudy,
@@ -31,7 +35,7 @@ import {
 } from '../src/lib/plan/study';
 
 const h = (c: string) => c.repeat(64);
-const ctx: StudyContext = { actor: 'Dr A', now: '2026-12-01T10:00:00.000Z', appVersion: '0.22.0', statsVersion: 'tamias-stats-1' };
+const ctx: StudyContext = { actor: 'Dr A', now: '2026-12-01T10:00:00.000Z', appVersion: '0.22.0', statsVersion: STATS_MODULE_VERSION };
 const at = (min: number): StudyContext => ({ ...ctx, now: `2026-12-01T10:${String(min).padStart(2, '0')}:00.000Z` });
 const REASON = 'The threshold in the protocol was 0.40, not 0.45.';
 
@@ -320,7 +324,7 @@ describe('lock and version chain (decision 1 acceptance 2)', () => {
     expect(d.draft!.alpha).toBe(0.01);
     const l = await lockStudy(d, DATA, at(1));
     expect(l.draft).toBeNull();
-    expect(() => updateDraft(l, plan())).toThrow(/locked/);
+    expect(() => updateDraft(l, plan())).toThrow(StudyStateError);
     await expect(lockStudy(l, DATA, at(2))).rejects.toThrow(/already locked/);
   });
 
@@ -444,6 +448,8 @@ describe('results gate', () => {
   it('records results.opened once per version and build', async () => {
     const s = await locked();
     const a = await openResults(s, at(2));
+    expect(resultsOpened(s)).toBe(false);
+    expect(resultsOpened(a.study)).toBe(true);
     const b = await openResults(a.study, at(3));
     expect(b.study.audit.filter((r) => r.kind === 'results.opened')).toHaveLength(1);
     expect(b.study).toBe(a.study);
@@ -506,6 +512,10 @@ describe('per-study audit chain', () => {
     const v = await verifyStudy(s);
     expect(v).toMatchObject({ ok: true, problems: [], headLockSha256: s.versions[1]!.lockSha256 });
     expect(v.auditHead).toEqual({ seq: 4, hash: s.audit[4]!.hash });
+    // The JSON view: pretty, keys in canonical order, round-trips to the same study.
+    const json = studyJson(s);
+    expect(JSON.parse(json)).toEqual(JSON.parse(JSON.stringify(s)));
+    expect(json.split('\n')[1]).toBe('  "audit": [');
   });
 
   it('an edited audit record is detected', async () => {
