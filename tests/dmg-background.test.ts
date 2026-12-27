@@ -218,7 +218,6 @@ describe('macOS installer window', () => {
     const below = visible - ys[1].y;
     expect(below).toBeGreaterThanOrEqual(30);
     expect(Math.abs(above - below)).toBeLessThanOrEqual(8);
-    expect(svg).toContain(`Drag ${conf.productName} to Applications`);
     expect(svg).toContain('Not a medical device');
     // The app icon comes from the bundle at build time, never from the art.
     expect(svg).not.toMatch(/<image\b/);
@@ -285,18 +284,44 @@ describe('macOS installer window', () => {
     expect(worstWhite).toBeGreaterThanOrEqual(4);
   });
 
-  it('keeps its own white text at AA contrast against the background beside it', () => {
+  it('is plain flat art in the app colours: no gradients, glow, blur or see-through layers', () => {
+    const svg = art('background.svg').toString('utf8');
+    expect(svg).not.toMatch(/<(linear|radial)Gradient\b|<filter\b|<mask\b|<image\b/);
+    expect(svg).not.toMatch(/\b(opacity|fill-opacity|stroke-opacity)=/);
+    // Light where the heading and the arrow are: the paper of the light theme (#F5F6F8).
     const img = decodePng(art('background.png'));
-    let worst = Infinity;
-    for (const [y0, y1] of [
-      [40, 64],
-      [312, 330],
-    ]) {
-      for (let y = y0; y <= y1; y += 2) {
-        for (const x of [24, 100, 560, 636])
-          worst = Math.min(worst, contrast(luminance(img.rgb(x, y)), 1));
-      }
-    }
-    expect(worst).toBeGreaterThanOrEqual(4.5);
+    for (const [x, y] of [
+      [24, 24],
+      [330, 120],
+      [636, 200],
+    ])
+      expect(luminance(img.rgb(x, y))).toBeGreaterThan(0.85);
+  });
+
+  it('says what to do in one short line, with the research-use note', () => {
+    const svg = art('background.svg').toString('utf8');
+    const texts = [...svg.matchAll(/<text\b[^>]*>([^<]*)<\/text>/g)].map((m) => m[1]);
+    expect(texts).toEqual([
+      `Drag ${conf.productName.toUpperCase()} to Applications`,
+      'Research use only. Not a medical device.',
+    ]);
+  });
+
+  it('keeps its own text at AA contrast against the background beside it', () => {
+    const img = decodePng(art('background.png'));
+    const svg = art('background.svg').toString('utf8');
+    const ink = (i: number) => {
+      const fill = [...svg.matchAll(/<text\b[^>]*fill="#([0-9A-Fa-f]{6})"/g)][i]![1]!;
+      return luminance([0, 2, 4].map((k) => parseInt(fill.slice(k, k + 2), 16)));
+    };
+    const worst = (y0: number, y1: number, text: number) => {
+      let w = Infinity;
+      for (let y = y0; y <= y1; y += 2)
+        for (const x of [24, 100, 560, 636]) w = Math.min(w, contrast(luminance(img.rgb(x, y)), ink(text)));
+      return w;
+    };
+    // The heading, dark on the light paper; the note, white on the band under the icons.
+    expect(worst(36, 56, 0)).toBeGreaterThanOrEqual(7);
+    expect(worst(320, 334, 1)).toBeGreaterThanOrEqual(4.5);
   });
 });
