@@ -256,19 +256,20 @@ export interface DrawStats {
 }
 
 /**
- * Draw one layer's shapes on screen into two paths: outlines and point
- * markers into `stroke`, dots and density cells into `fill`. Coordinates
- * are CSS pixels of the viewer element.
+ * Draw one layer's shapes on screen into three paths: outlines into
+ * `stroke` (dashed in the layer's style), point markers into `marker`
+ * (solid: their shape is the cue), dots and density cells into `fill`.
+ * Coordinates are CSS pixels of the viewer element.
  */
 export function drawShapes(
-  sink: { stroke: PathSink; fill: PathSink },
+  sink: { stroke: PathSink; fill: PathSink; marker: PathSink },
   packed: PackedShapes,
   index: ShapeIndex,
   m: Affine,
   view: { width: number; height: number },
   marker: Marker,
 ): DrawStats {
-  const { stroke, fill } = sink;
+  const { stroke, fill, marker: mark } = sink;
   const scale = viewScale(m);
   const visible: number[] = [];
   index.query(viewRect(m, view.width, view.height, MARKER_RADIUS + 2), (k) => visible.push(k));
@@ -316,27 +317,27 @@ export function drawShapes(
       const i = k - nb;
       const [x, y] = at(packed.points[2 * i]!, packed.points[2 * i + 1]!);
       if (marker === 'circle') {
-        stroke.moveTo(x + r, y);
-        stroke.arc(x, y, r, 0, Math.PI * 2);
+        mark.moveTo(x + r, y);
+        mark.arc(x, y, r, 0, Math.PI * 2);
       } else if (marker === 'square') {
-        stroke.moveTo(x - r, y - r);
-        stroke.lineTo(x + r, y - r);
-        stroke.lineTo(x + r, y + r);
-        stroke.lineTo(x - r, y + r);
-        stroke.closePath();
+        mark.moveTo(x - r, y - r);
+        mark.lineTo(x + r, y - r);
+        mark.lineTo(x + r, y + r);
+        mark.lineTo(x - r, y + r);
+        mark.closePath();
       } else if (marker === 'diamond') {
         const d = r * 1.3;
-        stroke.moveTo(x, y - d);
-        stroke.lineTo(x + d, y);
-        stroke.lineTo(x, y + d);
-        stroke.lineTo(x - d, y);
-        stroke.closePath();
+        mark.moveTo(x, y - d);
+        mark.lineTo(x + d, y);
+        mark.lineTo(x, y + d);
+        mark.lineTo(x - d, y);
+        mark.closePath();
       } else {
         const t = r * 1.3;
-        stroke.moveTo(x, y - t);
-        stroke.lineTo(x + t, y + t * 0.75);
-        stroke.lineTo(x - t, y + t * 0.75);
-        stroke.closePath();
+        mark.moveTo(x, y - t);
+        mark.lineTo(x + t, y + t * 0.75);
+        mark.lineTo(x - t, y + t * 0.75);
+        mark.closePath();
       }
     } else {
       if (small) {

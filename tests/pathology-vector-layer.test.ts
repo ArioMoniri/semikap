@@ -142,7 +142,7 @@ describe('level-0 pixel → screen, through the view transform', () => {
       const m = viewTransform(GEOM, v);
       const packed = packFindings([finding({ kind: 'polygon', rings: [ring(200, 100, 600, 100, 600, 500)] })], SLIDE);
       const rec = new Recorder();
-      drawShapes({ stroke: rec, fill: new Recorder() }, packed, new ShapeIndex(packed), m, { width: 1000, height: 600 }, 'circle');
+      drawShapes({ stroke: rec, fill: new Recorder(), marker: rec }, packed, new ShapeIndex(packed), m, { width: 1000, height: 600 }, 'circle');
       expect(rec.vertices[0]).toEqual(want);
       // And it is the same point the shared map gives.
       expect(rec.vertices[0]).toEqual(applyAffine(m, 200, 100).map(r6));
@@ -154,7 +154,7 @@ describe('level-0 pixel → screen, through the view transform', () => {
       const m = viewTransform(GEOM, v);
       const packed = packFindings([finding({ kind: 'box2d', x0: 200, y0: 100, x1: 600, y1: 300 })], SLIDE);
       const rec = new Recorder();
-      drawShapes({ stroke: rec, fill: new Recorder() }, packed, new ShapeIndex(packed), m, { width: 1000, height: 600 }, 'circle');
+      drawShapes({ stroke: rec, fill: new Recorder(), marker: rec }, packed, new ShapeIndex(packed), m, { width: 1000, height: 600 }, 'circle');
       const want = [
         [200, 100],
         [600, 100],
@@ -174,7 +174,7 @@ describe('level-0 pixel → screen, through the view transform', () => {
       const m = viewTransform(GEOM, v);
       const packed = packFindings([finding({ kind: 'point', x, y }, aniso)], aniso);
       const rec = new Recorder();
-      drawShapes({ stroke: rec, fill: new Recorder() }, packed, new ShapeIndex(packed), m, { width: 1000, height: 600 }, 'circle');
+      drawShapes({ stroke: rec, fill: new Recorder(), marker: rec }, packed, new ShapeIndex(packed), m, { width: 1000, height: 600 }, 'circle');
       const arc = rec.ops.find((op) => op[0] === 'A')!;
       const [dx, dy] = rule[name(v)]!;
       expect([r6(arc[1] as number), r6(arc[2] as number)]).toEqual([500 + dx, 300 + dy]);
@@ -241,7 +241,7 @@ describe('culling', () => {
     // Zoomed in on the top-left corner: level-0 0..1000 × 0..600 at 1 px per pixel.
     const m = viewTransform({ scale: 1, originX: 0, originY: 0, pivotX: 500, pivotY: 300, mirrorX: 500 }, o(0));
     const rec = new Recorder();
-    const stats = drawShapes({ stroke: rec, fill: new Recorder() }, packed, new ShapeIndex(packed), m, { width: 1000, height: 600 }, 'circle');
+    const stats = drawShapes({ stroke: rec, fill: new Recorder(), marker: rec }, packed, new ShapeIndex(packed), m, { width: 1000, height: 600 }, 'circle');
     expect(rec.ops).toEqual([]);
     expect(stats.visible).toBe(0);
   });
@@ -255,7 +255,7 @@ describe('level of detail', () => {
     const packed = packFindings([finding({ kind: 'polygon', rings: [ring(200, 100, 204, 100, 204, 104)] })], SLIDE);
     const stroke = new Recorder();
     const fill = new Recorder();
-    const stats = drawShapes({ stroke, fill }, packed, new ShapeIndex(packed), m, { width: 1000, height: 600 }, 'circle');
+    const stats = drawShapes({ stroke, fill, marker: new Recorder() }, packed, new ShapeIndex(packed), m, { width: 1000, height: 600 }, 'circle');
     expect(stroke.ops).toEqual([]);
     expect(fill.ops).toHaveLength(1);
     expect(fill.ops[0]![0]).toBe('R');
@@ -269,7 +269,7 @@ describe('level of detail', () => {
     xy.push(400, 300);
     const packed = packFindings([finding({ kind: 'polygon', rings: [new Float32Array(xy)] })], SLIDE);
     const stroke = new Recorder();
-    drawShapes({ stroke, fill: new Recorder() }, packed, new ShapeIndex(packed), m, { width: 1000, height: 600 }, 'circle');
+    drawShapes({ stroke, fill: new Recorder(), marker: new Recorder() }, packed, new ShapeIndex(packed), m, { width: 1000, height: 600 }, 'circle');
     const v = stroke.vertices;
     expect(v.length).toBeLessThan(30);
     expect(v[0]).toEqual(applyAffine(m, 200, 100).map(r6));
@@ -283,7 +283,7 @@ describe('level of detail', () => {
     const packed = packFindings(fs, SLIDE);
     const stroke = new Recorder();
     const fill = new Recorder();
-    const stats = drawShapes({ stroke, fill }, packed, new ShapeIndex(packed), m, { width: 1000, height: 600 }, 'square');
+    const stats = drawShapes({ stroke, fill, marker: new Recorder() }, packed, new ShapeIndex(packed), m, { width: 1000, height: 600 }, 'square');
     expect(stats.mode).toBe('density');
     expect(stroke.ops).toEqual([]);
     // Fewer cells than shapes: the cost is per screen cell.

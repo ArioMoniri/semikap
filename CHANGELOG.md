@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- Pathology › Open › Overlays: the reference's and up to three products' boxes, points and polygons from GeoJSON or TAMIAS box files, in level-0 pixels or µm (x and y by their own µm per pixel), drawn as outlines over the slide through the same view transform, so they stay on the tissue when the slide is turned or mirrored. Read off the main thread, only what is on screen is drawn, with dots and density cells when zoomed out. A key names the layers "Reference", "Product 1", … with a check box each to show or hide it. Read-only: never unsaved work (#258, V2).
 - Pathology: turn the slide 90° left or right and mirror it, with buttons and the `[`, `]` and `M` keys on the focused slide. Every layer (model mask, outlines, heatmaps, SAM, brush, ruler, cursor readout) is drawn through one view transform, so it stays on the tissue (#287, PV1).
 - Box detectors (RF-DETR, Deformable DETR, DETR) from local files, in Review and Pathology: boxes drawn locked in the viewer and saved as box JSON for Evaluate › Detection.
 - Instance segmentation (SOLO, Decoupled SOLO, SOLOv2) from local files, in Review and Pathology: one segment per instance in the viewer, outlines on slides.
