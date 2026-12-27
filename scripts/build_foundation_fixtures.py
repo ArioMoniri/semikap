@@ -2,7 +2,7 @@
 """
 Build the tiny foundation-model fixtures under examples/foundation/.
 
-Everything here is synthetic and exists to exercise TAMIAS's foundation-model
+The encoders here are made up and exist to exercise TAMIAS's foundation-model
 code paths (embedding extraction, kNN / linear probe / retrieval / CKA,
 JEPA-style latent prediction) in unit and end-to-end tests. None of it is a
 medical model.
@@ -18,10 +18,12 @@ Outputs (all a few KB):
                             token at the same position one frame earlier with the
                             mean of the context tokens
   *.json                    tamias.foundation.v1 manifests with sha256
-  images/*.png + labels.csv 24 labelled 32x32 RGB images, 3 classes
-  clip/frame_*.png          4-frame 16x16 clip of a square moving right
 
-Requirements: numpy, onnx, onnxruntime, pillow.
+The images they are tried on (images/*.png + labels.csv, clip/frame_*.png) are
+real: crops of the chest CT and the H&E slide that ship with the app, built by
+scripts/build_foundation_images.py, which this script runs at the end.
+
+Requirements: numpy, onnx, onnxruntime (and pillow for the images script).
 Run from the repo root: python3 scripts/build_foundation_fixtures.py
 """
 from __future__ import annotations
@@ -33,7 +35,6 @@ from pathlib import Path
 import numpy as np
 import onnx
 from onnx import TensorProto, helper, numpy_helper
-from PIL import Image
 
 OUT = Path(__file__).resolve().parent.parent / "examples" / "foundation"
 OPSET = 17
@@ -187,55 +188,6 @@ def build_jepa_predictor(path: Path) -> None:
     save_model(graph, path)
 
 
-# ---------------------------------------------------------------------------
-# Synthetic images
-# ---------------------------------------------------------------------------
-CLASSES = ["left", "upper", "central"]
-PER_CLASS = 8
-
-
-def make_image(cls: str, rng: np.random.Generator) -> np.ndarray:
-    img = rng.normal(90, 40, size=(32, 32, 3))
-    jitter = int(rng.integers(-5, 6))
-    if cls == "left":
-        img[:, : 14 + jitter, :] += 22
-    elif cls == "upper":
-        img[: 14 + jitter, :, :] += 22
-    else:
-        c = 16 + jitter
-        img[c - 7 : c + 7, c - 7 : c + 7, :] += 26
-    img[..., 0] += rng.normal(0, 25)  # slight per-image tint
-    return np.clip(img, 0, 255).astype(np.uint8)
-
-
-def build_images() -> list[tuple[str, str]]:
-    rng = np.random.default_rng(13)
-    img_dir = OUT / "images"
-    img_dir.mkdir(parents=True, exist_ok=True)
-    rows = []
-    for cls in CLASSES:
-        for i in range(PER_CLASS):
-            name = f"{cls}_{i:02d}.png"
-            Image.fromarray(make_image(cls, rng), "RGB").save(img_dir / name, optimize=True)
-            rows.append((name, cls))
-    with open(OUT / "images" / "labels.csv", "w", encoding="utf-8") as f:
-        f.write("file,label\n")
-        for name, cls in rows:
-            f.write(f"{name},{cls}\n")
-    return rows
-
-
-def build_clip(frames: int = 4) -> None:
-    clip_dir = OUT / "clip"
-    clip_dir.mkdir(parents=True, exist_ok=True)
-    rng = np.random.default_rng(5)
-    for t in range(frames):
-        img = np.full((SIDE, SIDE, 3), 40.0) + rng.normal(0, 4, size=(SIDE, SIDE, 3))
-        x0 = 2 + 3 * t
-        img[5:11, x0 : x0 + 5, :] = 220
-        Image.fromarray(np.clip(img, 0, 255).astype(np.uint8), "RGB").save(clip_dir / f"frame_{t}.png", optimize=True)
-
-
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
 
@@ -295,8 +247,11 @@ def main() -> None:
     for name, m in manifests.items():
         (OUT / name).write_text(json.dumps(m, indent=2) + "\n", encoding="utf-8")
 
-    build_images()
-    build_clip()
+    # The real image patches (nothing drawn): see scripts/build_foundation_images.py.
+    import subprocess
+    import sys
+
+    subprocess.run([sys.executable, str(Path(__file__).with_name("build_foundation_images.py"))], check=True)
 
     # Sanity check with onnxruntime (CPU).
     import onnxruntime as ort

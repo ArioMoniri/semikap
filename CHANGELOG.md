@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Changed
+
+- Examples and tests use real images (#143). Library's example dataset is now "Example: chest CT", the
+  real chest CT that ships with the app, instead of the drawn CT. The Foundation toy demo's 24 images
+  and 4-frame clip are now crops of the shipped chest CT and colon H&E slide (labels lung, bone,
+  colon), listed in `examples/foundation/SOURCES.json`; the encoders are still made up and the app
+  says so. The Readers vs AI end-to-end tests cut their reader masks from the real chest CT.
+
 ### Fixed
 
 - Pathology: a scan resolution that is only a file default (72 or 96 dpi), has no unit, or lies outside 0.05 to 20 µm/px is no longer used; the Run step says why, always lets you enter the value, shows where the value in use came from, and the model run uses the value entered (#262).

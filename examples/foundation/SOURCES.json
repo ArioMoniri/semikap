@@ -1,0 +1,435 @@
+{
+  "schema": "tamias.example-sources.v1",
+  "about": "Where the images of the Foundation toy demo come from. Every image is a crop of one of the two real images that ship with the app; nothing is drawn. Built by scripts/build_foundation_images.py. The encoders (toy_encoder*.onnx, toy_jepa*.onnx) are made up and are not described here: see scripts/build_foundation_fixtures.py. Written for maintainers; the app does not load this file.",
+  "sources": {
+    "chest_ct.nii.gz": {
+      "path": "examples/real/chest_ct.nii.gz",
+      "license": "CC BY 4.0",
+      "attribution": "Chest CT from the collection Lung-PET-CT-Dx (Li, Wang, Li, Lu, HuangFu and Wang, 2020, The Cancer Imaging Archive, https://doi.org/10.7937/TCIA.2020.NNC2-0461), obtained from the NCI Imaging Data Commons. Licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).",
+      "record": "examples/real/SOURCES.json"
+    },
+    "colon_he_cptac_coad.jpg": {
+      "path": "examples/pathology/colon_he_cptac_coad.jpg",
+      "license": "CC BY 4.0",
+      "attribution": "Clunie, D., Clifford, W., Pot, D., Wagner, U., Farahani, K., Kim, E., & Fedorov, A. (2024). DICOM converted Slide Microscopy images for the CPTAC-COAD collection [Data set]. Zenodo. https://doi.org/10.5281/zenodo.12666784. Licensed under CC BY 4.0.",
+      "record": "examples/pathology/SOURCES.json"
+    }
+  },
+  "derived": {
+    "built_by": "scripts/build_foundation_images.py",
+    "ct_window_hu": [
+      -1100.0,
+      500.0
+    ],
+    "steps": [
+      "CT patches: 32 x 32 voxels (1.316 mm each) of one axial slice, values mapped from -1100..500 HU to 0..255 grey, saved as RGB PNG.",
+      "Lung patches: on slices z 10, 13, ..., 31, the patch on an 8-voxel grid with the most voxels between -950 and -500 HU, right and left half of the image in turn.",
+      "Bone patches: on the same slices, the patch with the most voxels over 200 HU.",
+      "Colon patches: 32 x 32 px crops (4 um/px) of the H&E JPEG on a 32-px grid where at least 90% of pixels are darker than bare glass (mean RGB under 220), eight spread evenly over those crops in row order.",
+      "Clip: axial slices z 18 to 21, the central 192 x 192 voxels averaged in 12 x 12 blocks to 16 x 16, same window."
+    ],
+    "changes": "Cropped, windowed and (clip only) averaged. Changes were made; the licensors do not endorse TAMIAS or this use."
+  },
+  "files": [
+    {
+      "file": "images/lung_00.png",
+      "from": "chest_ct.nii.gz",
+      "slice_z": 10,
+      "rows": [
+        24,
+        56
+      ],
+      "columns": [
+        72,
+        104
+      ],
+      "sha256": "b6bce31d9b3f004230ea50c6eadc5d3d2b6f93ec549c8325f31163637185cf8a"
+    },
+    {
+      "file": "images/lung_01.png",
+      "from": "chest_ct.nii.gz",
+      "slice_z": 13,
+      "rows": [
+        96,
+        128
+      ],
+      "columns": [
+        176,
+        208
+      ],
+      "sha256": "8a9678891991f5161e42301ad2819f1789c2385c3e03d02d4b776d43aeb948fe"
+    },
+    {
+      "file": "images/lung_02.png",
+      "from": "chest_ct.nii.gz",
+      "slice_z": 16,
+      "rows": [
+        56,
+        88
+      ],
+      "columns": [
+        56,
+        88
+      ],
+      "sha256": "646c479c22a372e38d9f36d2ea46907d5a55ea47551220b837ed730cb396bec1"
+    },
+    {
+      "file": "images/lung_03.png",
+      "from": "chest_ct.nii.gz",
+      "slice_z": 19,
+      "rows": [
+        96,
+        128
+      ],
+      "columns": [
+        176,
+        208
+      ],
+      "sha256": "b1d1034af6666e6b63add2864ecac51acb9791ebe283e3297f68f9d916d8f98e"
+    },
+    {
+      "file": "images/lung_04.png",
+      "from": "chest_ct.nii.gz",
+      "slice_z": 22,
+      "rows": [
+        48,
+        80
+      ],
+      "columns": [
+        72,
+        104
+      ],
+      "sha256": "2fff5f9699b69f7488d22931e107c140fb2b034253085e004877cd91b24bc80b"
+    },
+    {
+      "file": "images/lung_05.png",
+      "from": "chest_ct.nii.gz",
+      "slice_z": 25,
+      "rows": [
+        80,
+        112
+      ],
+      "columns": [
+        168,
+        200
+      ],
+      "sha256": "bf18393e4fede2dedf93810837c909bfb00e5dcdc87f4f89fe977d3d28c9facc"
+    },
+    {
+      "file": "images/lung_06.png",
+      "from": "chest_ct.nii.gz",
+      "slice_z": 28,
+      "rows": [
+        96,
+        128
+      ],
+      "columns": [
+        56,
+        88
+      ],
+      "sha256": "75dc20cf88c1476058964d185112233bb1064a78ba66278673986e3eab9c767e"
+    },
+    {
+      "file": "images/lung_07.png",
+      "from": "chest_ct.nii.gz",
+      "slice_z": 31,
+      "rows": [
+        72,
+        104
+      ],
+      "columns": [
+        152,
+        184
+      ],
+      "sha256": "cea4b15d954ecf89a1d947662a304916d1e70d10889dce257d5427a705477c38"
+    },
+    {
+      "file": "images/bone_00.png",
+      "from": "chest_ct.nii.gz",
+      "slice_z": 10,
+      "rows": [
+        136,
+        168
+      ],
+      "columns": [
+        112,
+        144
+      ],
+      "sha256": "4b1919d1dff1238f32e1afdb69c676158f323661a3118423226a633bcd5062d2"
+    },
+    {
+      "file": "images/bone_01.png",
+      "from": "chest_ct.nii.gz",
+      "slice_z": 13,
+      "rows": [
+        128,
+        160
+      ],
+      "columns": [
+        112,
+        144
+      ],
+      "sha256": "269fe0570bf0895d3624eef363ee73a6327507735a3d07d15ccf16a9c5161c3d"
+    },
+    {
+      "file": "images/bone_02.png",
+      "from": "chest_ct.nii.gz",
+      "slice_z": 16,
+      "rows": [
+        136,
+        168
+      ],
+      "columns": [
+        112,
+        144
+      ],
+      "sha256": "65126879b13769ce2c7a83023194359f9f539bbbff75cf60fef38fc90e364acd"
+    },
+    {
+      "file": "images/bone_03.png",
+      "from": "chest_ct.nii.gz",
+      "slice_z": 19,
+      "rows": [
+        128,
+        160
+      ],
+      "columns": [
+        32,
+        64
+      ],
+      "sha256": "2b866a9a8cf9eb3ba624c9981cc4a34ac847ce5cceb784dff77b0cc802fd7d6f"
+    },
+    {
+      "file": "images/bone_04.png",
+      "from": "chest_ct.nii.gz",
+      "slice_z": 22,
+      "rows": [
+        128,
+        160
+      ],
+      "columns": [
+        112,
+        144
+      ],
+      "sha256": "ade5401db7a921373dc7f56a597102ccff55633fe77f0ab51421d04d56ca89e5"
+    },
+    {
+      "file": "images/bone_05.png",
+      "from": "chest_ct.nii.gz",
+      "slice_z": 25,
+      "rows": [
+        128,
+        160
+      ],
+      "columns": [
+        104,
+        136
+      ],
+      "sha256": "f462218c17435bd9a1923ce872c8b52ce102b651f6bdd6461ff92f42b3e0f4ed"
+    },
+    {
+      "file": "images/bone_06.png",
+      "from": "chest_ct.nii.gz",
+      "slice_z": 28,
+      "rows": [
+        144,
+        176
+      ],
+      "columns": [
+        56,
+        88
+      ],
+      "sha256": "65a8c84d91108008b46c671d6a08ee5d13121155ceacb1543687b6ad535c8971"
+    },
+    {
+      "file": "images/bone_07.png",
+      "from": "chest_ct.nii.gz",
+      "slice_z": 31,
+      "rows": [
+        120,
+        152
+      ],
+      "columns": [
+        24,
+        56
+      ],
+      "sha256": "94b1f9b1f061ae76362e7323a3cb28f94231f41d34e955585dbdd369882bd33a"
+    },
+    {
+      "file": "images/colon_00.png",
+      "from": "colon_he_cptac_coad.jpg",
+      "rows": [
+        192,
+        224
+      ],
+      "columns": [
+        1824,
+        1856
+      ],
+      "sha256": "1b05cf91b347318c98ce817863081e87539f4273e69a53de58b74733d8a68dd6"
+    },
+    {
+      "file": "images/colon_01.png",
+      "from": "colon_he_cptac_coad.jpg",
+      "rows": [
+        320,
+        352
+      ],
+      "columns": [
+        2208,
+        2240
+      ],
+      "sha256": "2803156198789c8bc5944f0288a94cb82d6160945ef9b284b537fa7ae686522c"
+    },
+    {
+      "file": "images/colon_02.png",
+      "from": "colon_he_cptac_coad.jpg",
+      "rows": [
+        544,
+        576
+      ],
+      "columns": [
+        2112,
+        2144
+      ],
+      "sha256": "a3b0975c357c952c2e54ee08d11ae37c0ef69df3a5a89dec386e8a33c9422425"
+    },
+    {
+      "file": "images/colon_03.png",
+      "from": "colon_he_cptac_coad.jpg",
+      "rows": [
+        640,
+        672
+      ],
+      "columns": [
+        1248,
+        1280
+      ],
+      "sha256": "05f2a568315553f74e872a2c582ca803b9dec08f3eba7e99c388265ed7f58156"
+    },
+    {
+      "file": "images/colon_04.png",
+      "from": "colon_he_cptac_coad.jpg",
+      "rows": [
+        672,
+        704
+      ],
+      "columns": [
+        2176,
+        2208
+      ],
+      "sha256": "e8ed7fcff964295b8c09abb445a066ad22c1d5534c2dcdc9dedf6adcd74884aa"
+    },
+    {
+      "file": "images/colon_05.png",
+      "from": "colon_he_cptac_coad.jpg",
+      "rows": [
+        768,
+        800
+      ],
+      "columns": [
+        2144,
+        2176
+      ],
+      "sha256": "fa308693198447bf0d62d9f95808fe7eb8849ef43af4ac9fe1bf1fbd85b122b7"
+    },
+    {
+      "file": "images/colon_06.png",
+      "from": "colon_he_cptac_coad.jpg",
+      "rows": [
+        864,
+        896
+      ],
+      "columns": [
+        1664,
+        1696
+      ],
+      "sha256": "c3a05183e955ed754242ae89d4fbfb5edb10d259351373c1db277584b4a7cddf"
+    },
+    {
+      "file": "images/colon_07.png",
+      "from": "colon_he_cptac_coad.jpg",
+      "rows": [
+        960,
+        992
+      ],
+      "columns": [
+        1632,
+        1664
+      ],
+      "sha256": "e12e29cd07e7683b50216e11e96917b8338de80bca4c81e3691b229467d59a34"
+    },
+    {
+      "file": "clip/frame_0.png",
+      "from": "chest_ct.nii.gz",
+      "slice_z": 18,
+      "rows": [
+        2,
+        194
+      ],
+      "columns": [
+        32,
+        224
+      ],
+      "block_average": [
+        12,
+        12
+      ],
+      "sha256": "3917a2c49fcf443ac484992e0f623e4da641575e6515c1a956bf1bbe122c2f95"
+    },
+    {
+      "file": "clip/frame_1.png",
+      "from": "chest_ct.nii.gz",
+      "slice_z": 19,
+      "rows": [
+        2,
+        194
+      ],
+      "columns": [
+        32,
+        224
+      ],
+      "block_average": [
+        12,
+        12
+      ],
+      "sha256": "9451af29f95919d8352e73ca4253c6fbf9f26baed77652427ba8a459b7b808f0"
+    },
+    {
+      "file": "clip/frame_2.png",
+      "from": "chest_ct.nii.gz",
+      "slice_z": 20,
+      "rows": [
+        2,
+        194
+      ],
+      "columns": [
+        32,
+        224
+      ],
+      "block_average": [
+        12,
+        12
+      ],
+      "sha256": "4f49114c98a1313f56e0fef0ce032075e861bffc1a70c7d4088af1bfa71a8b8e"
+    },
+    {
+      "file": "clip/frame_3.png",
+      "from": "chest_ct.nii.gz",
+      "slice_z": 21,
+      "rows": [
+        2,
+        194
+      ],
+      "columns": [
+        32,
+        224
+      ],
+      "block_average": [
+        12,
+        12
+      ],
+      "sha256": "3822005ed9906f7b2bc099e35dc2de7c6fae1c6c1a64de0d60c3a6efcc3a4435"
+    }
+  ]
+}

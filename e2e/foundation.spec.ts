@@ -66,9 +66,11 @@ test('toy encoders: load from local files, compare by kNN, probe and CKA', async
   await page.getByTestId('foundation-bench-csv').setInputFiles(join(FX, 'images', 'labels.csv'));
   await page.getByTestId('foundation-bench-run').click();
   const results = page.getByTestId('foundation-bench-encoder-results');
-  await expect(results).toContainText('24 images, 3 classes (central, left, upper)');
-  // Leave-one-out kNN accuracy of encoder A matches the NumPy reference (22 of 24).
-  await expect(results.getByTestId('foundation-bench-knn').first()).toHaveText('0.917');
+  await expect(results).toContainText('24 images, 3 classes (bone, colon, lung)');
+  // Leave-one-out kNN accuracy of each encoder matches the NumPy reference (k 5, cosine, τ 0.07, run with
+  // onnxruntime on the same 24 patches): encoder A 24 of 24, its int8 copy 24 of 24, encoder B 22 of 24.
+  await expect(results.getByTestId('foundation-bench-knn').first()).toHaveText('1.000');
+  await expect(results.getByTestId('foundation-bench-knn')).toHaveText(['1.000', '1.000', '0.917']);
   await expect(results.getByTestId('foundation-bench-probe')).toHaveCount(3);
   await expect(results.getByTestId('foundation-bench-pooling').first()).toHaveText('none');
   const pairs = page.getByTestId('foundation-bench-pairs');
@@ -201,7 +203,7 @@ test('Florence-2: tasks and the hallucination benchmark (opt-in)', async ({ page
 
   // Two images with made-up object lists: the tables and records must come out.
   const objects = info.outputPath('objects.csv');
-  writeFileSync(objects, 'image,objects\ncentral_00.png,person;dog\nleft_00.png,car\n');
+  writeFileSync(objects, 'image,objects\nlung_00.png,person;dog\nbone_00.png,car\n');
   await go(page, '#/evaluate/new/cases?kind=foundation');
   const bench = page.getByTestId('foundation-benchmark-panel');
   await page.getByTestId('foundation-bench-mode-hallucination').click();
