@@ -3,8 +3,8 @@
  * profile's datasets, one row each (Name · Cases · Reference · Source ·
  * Added), with the selected one in Details; Esc closes Details. One primary
  * action, "Add a folder of cases"; Import a manifest and Download a template
- * wait in the overflow menu. Empty, it offers the example set: the bundled
- * synthetic CT as a one-case dataset, nothing downloaded.
+ * wait in the overflow menu. Empty, it offers the example set: the real
+ * chest CT that ships with the app as a one-case dataset, nothing downloaded.
  */
 
 import { useEffect, useId, useState, type KeyboardEvent } from 'react';
