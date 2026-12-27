@@ -142,3 +142,15 @@ test('a reload keeps the study: the draft and its data checks, and it can be loc
   await expect(page.getByRole('button', { name: 'Open results' })).toBeVisible();
   await expectNoResults(page);
 });
+
+test('a reload straight after typing keeps the last edit (the draft is saved when the page goes away)', async ({ page }) => {
+  await importStudy(page);
+  await page.getByRole('button', { name: 'Start the analysis plan' }).click();
+  await fillPlan(page);
+  // The last edit, then a reload at once: no wait for the 300 ms save timer.
+  await page.getByTestId('study-plan').getByLabel('Sites').fill('site-a, site-b');
+  await page.reload();
+  const plan = page.getByTestId('study-plan');
+  await expect(plan.getByLabel('Title')).toHaveValue('Head CT triage, local check');
+  await expect(plan.getByLabel('Sites')).toHaveValue('site-a, site-b');
+});

@@ -258,6 +258,8 @@ function Draft({ study, profileId, live, onStudy }: { study: Study; profileId: s
   const [error, setError] = useState<string | null>(null);
   const pending = useRef<Promise<unknown>>(Promise.resolve());
   const timer = useRef<number | null>(null);
+  /** The edit the timer will save, so it can be saved at once when the page goes away. */
+  const unsaved = useRef<AnalysisPlan | null>(null);
 
   // The saved checks of this study, for a draft opened again after a reload.
   useEffect(() => {
@@ -281,14 +283,39 @@ function Draft({ study, profileId, live, onStudy }: { study: Study; profileId: s
   const change = useCallback(
     (next: AnalysisPlan) => {
       setPlan(next);
+      unsaved.current = next;
       if (timer.current !== null) window.clearTimeout(timer.current);
       timer.current = window.setTimeout(() => {
         timer.current = null;
+        unsaved.current = null;
         void persist(next);
       }, 300);
     },
     [persist]
   );
+
+  // A reload, a closed tab or leaving the page within the 300 ms after typing
+  // must not lose the last edit: save it at once instead of waiting.
+  useEffect(() => {
+    const flush = () => {
+      const next = unsaved.current;
+      if (next === null) return;
+      if (timer.current !== null) window.clearTimeout(timer.current);
+      timer.current = null;
+      unsaved.current = null;
+      void persist(next);
+    };
+    const onHidden = () => {
+      if (document.visibilityState === 'hidden') flush();
+    };
+    window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', onHidden);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      document.removeEventListener('visibilitychange', onHidden);
+      flush();
+    };
+  }, [persist]);
 
   // A new import: keep its checks, and its products in the plan.
   useEffect(() => {
