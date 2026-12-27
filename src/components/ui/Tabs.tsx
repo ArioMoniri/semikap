@@ -106,9 +106,10 @@ export function tabPanelProps(idBase: string, id: string, active: boolean) {
  * A radio group: arrow keys move the selection.
  *
  * Each segment is 26 px high (24 px target size, WCAG 2.5.8) with 2 px
- * between segments. The selected one has the accent fill, at 3:1 or more
- * against the track in both themes (WCAG 1.4.11; #270): a panel fill and a
- * line border were only 1.0–1.2:1. Unselected segments have no fill or
+ * between segments. The selected one has the control border, at 3:1 or
+ * more against the track in both themes (WCAG 1.4.11; #270): the line border
+ * it had was only 1.0–1.2:1. Not the accent fill: that is the primary
+ * button's, one per panel. Unselected segments have no fill or
  * border, so the selected state is the only one marked. `fill` stretches the
  * control across its row, every segment taking the same share of the spare
  * room (the viewers' source controls).
@@ -162,7 +163,7 @@ export function Segmented<T extends string>({
               'min-w-6 whitespace-nowrap rounded-[3px] border px-2 text-body-sm transition-colors',
               fill && 'flex-auto',
               selected
-                ? 'border-transparent bg-accent-fill font-medium text-accent-contrast'
+                ? 'border-line-control bg-panel font-medium text-fg'
                 : 'border-transparent text-muted hover:text-fg'
             )}
           >

@@ -63,8 +63,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   examples" is hidden while the list shows. The tissue slide example stays on Home after the CT is
   opened. Forget records, Choose model files and List collections are drawn as buttons.
 - UI test round 1, the rest (#270): segmented controls (data source, slide source, theme) are 26 px
-  high with a gap between segments, and the selected segment has the accent fill, at 3:1 or more
-  against the track in both themes; both viewers size them the same way. The 2 px focus ring is no
+  high with a gap between segments, and the selected segment has a border at 3:1 or more against
+  the track in both themes; both viewers size them the same way. The 2 px focus ring is no
   longer cut off on the rail, the Open/Run/Segment/Export tabs, "Manage downloads" and other folding
   headers, or table header buttons such as the Statistics measures. The TAMIAS Home button is 28 px
   high. The IDC heading stays on one line at 1024 px. Monitor's empty state has "Import exam

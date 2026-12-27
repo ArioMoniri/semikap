@@ -100,6 +100,8 @@ function contrastOf(page: Page, a: string, b: string) {
  */
 async function expectSegmented(page: Page, group: Locator, name: string) {
   await expect(group).toBeVisible();
+  // Colours are read once the selection's colour transition has ended.
+  await group.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)));
   const segs = group.getByRole('radio');
   const n = await segs.count();
   expect(n, name).toBeGreaterThan(1);
