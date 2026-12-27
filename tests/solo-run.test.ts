@@ -115,6 +115,8 @@ describe('SOLOv2 on the real H&E example', () => {
     const labels = instanceLabelmap(found, [W, image.height, 1]);
     // Segment n + 1 holds instance n's pixels that no better instance holds.
     const taken = new Uint8Array(labels.length);
+    const inMapOf = new Map<number, number>();
+    for (const v of labels) inMapOf.set(v, (inMapOf.get(v) ?? 0) + 1);
     found.forEach((f, n) => {
       const b = f.shape.bbox;
       const [mh, mw] = f.shape.rle.size;
@@ -127,11 +129,9 @@ describe('SOLOv2 on the real H&E example', () => {
           own++;
         }
       }
-      let inMap = 0;
-      for (const v of labels) if (v === n + 1) inMap++;
-      expect(inMap, `instance ${n}`).toBe(own);
+      expect(inMapOf.get(n + 1) ?? 0, `instance ${n}`).toBe(own);
     });
-  });
+  }, 60_000);
 
   it('keeps masks as COCO run lengths of the crop', () => {
     const m = Uint8Array.from([0, 1, 1, 0, 1, 0]); // 3 × 2, row-major

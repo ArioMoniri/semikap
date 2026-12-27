@@ -7,7 +7,7 @@
  * cut by its tile's edge (a tile sees only part of an object lying across its
  * edge), else the higher score. Coordinates: level-0 pixels, xyxy. Pure.
  */
-import type { Box2d } from './coords';
+import type { Box2D } from '../geometry/types';
 
 export interface Rect {
   x0: number;
@@ -17,7 +17,7 @@ export interface Rect {
 }
 
 export interface MergeBox {
-  shape: Box2d;
+  shape: Box2D;
   labelIndex: number;
   score: number;
 }

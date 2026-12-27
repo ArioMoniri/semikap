@@ -10,54 +10,24 @@
  *              shows it (the numbering goToSlice takes) for drawing;
  *   pathology  level-0 pixels of a named slide, with its µm per pixel.
  *
- * The types below are drafts of src/lib/geometry/types.ts (slice G0); when it
- * lands they are replaced by its ImageRef, Shape and Finding and only this file
- * changes. Exports are the JSON the box import reads (src/lib/datasets/boxes.ts)
+ * Findings are src/lib/geometry/types.ts's (slice G0): an ImageRef, a Box2D
+ * or Mask shape, and the source (format "tamias-decoder", the model file's
+ * SHA-256, the finding's rank in its image). Exports are the JSON the box import reads (src/lib/datasets/boxes.ts)
  * so a run can be scored in Evaluate › Detection: x, y, w, h from the xyxy,
  * the slice index as z with d = 1 (radiology), `mpp` (pathology). The file
  * carries the case key only: no UID, file name or patient text.
  */
 import type { Box } from '../datasets/boxes';
+import type { Box2D, Finding, FindingSource, Mask } from '../geometry/types';
 import type { DecodedBox } from './detr';
 
-/** Draft of geometry/types.ts `Shape` 'box2d': x0 < x1, y0 < y1. */
-export interface Box2d {
-  kind: 'box2d';
-  x0: number;
-  y0: number;
-  x1: number;
-  y1: number;
-}
-
-/** Draft of geometry/types.ts `ImageRef`, the two kinds the detectors emit. */
-export type ImageRef =
-  | { kind: 'dicom-instance'; sopInstanceUid: string; frame?: number }
-  | {
-      kind: 'slide-level0';
-      /** Pseudonymous key of the slide (its SHA-256). */
-      slideKey: string;
-      dims: [number, number];
-      mppX: number;
-      mppY: number;
-      mppSource: 'file' | 'sidecar' | 'manual';
-      reader: 'tamias';
-    };
-
-/** Draft of geometry/types.ts `Finding`, for a box. */
-export interface BoxFinding {
-  /** Stable within the run: image, then rank. */
-  id: string;
-  image: ImageRef;
-  shape: Box2d;
+/** A box finding of a TAMIAS decoder: the shared Finding, with a box, its class and score. */
+export interface BoxFinding extends Finding {
+  shape: Box2D;
   /** The manifest's name for the class, and its index in the model output. */
   label: string;
   labelIndex: number;
   score: number;
-  /** The model, as "TAMIAS run of <name> <version>". */
-  product: string;
-  /** The model file's SHA-256. */
-  version: string;
-  source: 'tamias-run';
 }
 
 /** A radiology finding, with the index of its image in the series shown (for drawing and export). */
@@ -72,6 +42,9 @@ export interface ProductRef {
 }
 
 const productOf = (m: ProductRef) => `TAMIAS run of ${m.name} ${m.version}`;
+
+/** Where a decoder's finding came from: the model file and the finding's rank in its image. */
+const sourceOf = (m: ProductRef, index: number): FindingSource => ({ format: 'tamias-decoder', fileSha256: m.sha256, index });
 
 /**
  * Decoded boxes of one slice (pixels of the image, top-left corner origin)
@@ -97,8 +70,8 @@ export function sliceFindings(
       labelIndex: b.label,
       score: b.score,
       product: productOf(model),
-      version: model.sha256,
-      source: 'tamias-run',
+      version: model.version,
+      source: sourceOf(model, out.length),
     });
   }
   return out;
@@ -113,8 +86,8 @@ export function tileBoxes(
   boxes: readonly DecodedBox[],
   tile: { x: number; y: number; scale: number },
   labels: Readonly<Record<number, string>>
-): { shape: Box2d; label: string; labelIndex: number; score: number }[] {
-  const out: { shape: Box2d; label: string; labelIndex: number; score: number }[] = [];
+): { shape: Box2D; label: string; labelIndex: number; score: number }[] {
+  const out: { shape: Box2D; label: string; labelIndex: number; score: number }[] = [];
   for (const b of boxes) {
     const label = labels[b.label];
     if (label === undefined || !(b.x1 > b.x0 && b.y1 > b.y0)) continue;
@@ -140,11 +113,11 @@ export function sliceBoxRecords(caseId: string, findings: readonly SliceBoxFindi
 }
 
 /** Rows for the box import, level-0 pixels, with the slide's µm per pixel. */
-export function slideBoxRecords(caseId: string, boxes: readonly { shape: Box2d; label: string; score: number }[], mpp: number): (Box & { mpp: number })[] {
+export function slideBoxRecords(caseId: string, boxes: readonly { shape: Box2D; label: string; score: number }[], mpp: number): (Box & { mpp: number })[] {
   return boxes.map((b) => ({ caseId, ...xywh(b.shape), score: b.score, label: b.label, mpp }));
 }
 
-function xywh(s: Box2d): { x: number; y: number; w: number; h: number } {
+function xywh(s: Box2D): { x: number; y: number; w: number; h: number } {
   return { x: s.x0, y: s.y0, w: s.x1 - s.x0, h: s.y1 - s.y0 };
 }
 
@@ -154,7 +127,7 @@ function xywh(s: Box2d): { x: number; y: number; w: number; h: number } {
  * corner of the image is at (-0.5, -0.5). Order: top-left, top-right,
  * bottom-left, bottom-right (the order the viewer's rectangle tool keeps).
  */
-export function boxCornersAsIndices(s: Box2d): [number, number][] {
+export function boxCornersAsIndices(s: Box2D): [number, number][] {
   return [
     [s.x0 - 0.5, s.y0 - 0.5],
     [s.x1 - 0.5, s.y0 - 0.5],
@@ -163,19 +136,17 @@ export function boxCornersAsIndices(s: Box2d): [number, number][] {
   ];
 }
 
-/**
- * Draft of geometry/types.ts `Shape` 'mask': the mask cropped to its box, as
- * COCO run lengths (column-major, starting with a run of 0), and the box.
- */
-export interface MaskShape {
-  kind: 'mask';
-  bbox: Box2d;
-  rle: { size: [number, number]; counts: number[] };
+/** A mask whose run lengths are a plain list (as TAMIAS's decoders write them). */
+export interface PlainMask extends Mask {
+  rle: { size: readonly [number, number]; counts: number[] };
 }
 
 /** A radiology instance: its mask on one image of the series shown. */
-export interface SliceMaskFinding extends Omit<BoxFinding, 'shape'> {
-  shape: MaskShape;
+export interface SliceMaskFinding extends Finding {
+  shape: PlainMask;
+  label: string;
+  labelIndex: number;
+  score: number;
   slice: number;
 }
 
@@ -232,8 +203,8 @@ export function sliceInstanceFindings(
       labelIndex: d.label,
       score: d.score,
       product: productOf(model),
-      version: model.sha256,
-      source: 'tamias-run',
+      version: model.version,
+      source: sourceOf(model, out.length),
     });
   }
   return out;
