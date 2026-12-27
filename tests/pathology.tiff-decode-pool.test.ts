@@ -2,7 +2,9 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fromArrayBuffer, type Pool } from 'geotiff';
 import { describe, expect, it } from 'vitest';
+import { buildPyramidalOmeTiff } from '../e2e/fixtures/ome-tiff';
 import { realJpegTiledSlide } from '../e2e/fixtures/real-jpeg-slide';
+import { realSlide } from '../e2e/fixtures/real-slide';
 import { createOmeTiffTileLoader } from '../src/lib/pathology/tilesources/ome-tiff';
 import { decodeTiffTile } from '../src/lib/pathology/tilesources/tiff-decoders';
 import {
@@ -75,6 +77,31 @@ describe('TIFF tile decode pool', () => {
     // Every tile went through the pool.
     expect(log.calls).toBeGreaterThan(20);
     expect(pool.pending()).toBe(0);
+  }, 60_000);
+
+  it('puts 8-bit RGB tiles from the pool together byte for byte as geotiff does', async () => {
+    // The real example as stored RGB tiles (no colour conversion on the way),
+    // the layout the SVS tiles of the opt-in suite also take.
+    const slide = await realSlide();
+    const bytes = buildPyramidalOmeTiff({
+      width: slide.width,
+      height: slide.height,
+      levels: 3,
+      tileSize: 240,
+      layout: 'ifd-chain',
+      mpp: 4,
+      pixel: slide.pixel,
+    });
+    const log = { calls: 0 };
+    const pool = createTiffDecodePool({ size: 3, spawn: () => inProcessBackend(log) });
+    const pooled = await createOmeTiffTileLoader(bytes, 'example-rgb.tif', { decodePool: pool });
+    const direct = await createOmeTiffTileLoader(bytes, 'example-rgb.tif', { decodePool: null });
+    for (const r of READS) {
+      const a = await pooled.readRegion(...r);
+      const b = await direct.readRegion(...r);
+      expect(Buffer.from(a.rgba).equals(Buffer.from(b.rgba)), `read ${r.join(',')}`).toBe(true);
+    }
+    expect(log.calls).toBeGreaterThan(20);
   }, 60_000);
 
   it('runs no more decodes at a time than it has workers', async () => {
