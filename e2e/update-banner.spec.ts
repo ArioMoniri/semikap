@@ -222,6 +222,11 @@ test('the web app says a new version is ready, with Reload', async ({ page }) =>
   await setStores(page, null, { updateReady: true });
   await expect(banner(page)).toHaveText(/A new version of the web app is ready/);
   await expect(banner(page).getByRole('button')).toHaveText(['Reload', 'Later']);
+  await expectNothingFloatsOverWork(page, 'web banner');
+  if (SHOTS) {
+    mkdirSync(SHOTS, { recursive: true });
+    await page.screenshot({ path: join(SHOTS, 'web-banner-dark.png') });
+  }
   await banner(page).getByRole('button', { name: 'Later' }).click();
   await expect(banner(page)).toHaveCount(0);
   await expect(statusBar(page).getByRole('button', { name: 'Update ready' })).toBeVisible();
