@@ -52,6 +52,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- Readers vs AI: a comparison open on a table of reads no longer starts its interval again when the list of reads is read again (after any save). A cancelled interval stays cancelled, a worked-out one stays shown, and "Work it out" is no longer swapped for Cancel under the pointer (#293).
 - UI test round 1 (#270): Home's "Try the example comparison" and the palette's "Compare the two
   example models" open the 24-case example, which gives a verdict ("Run two test models on the
   chest CT" keeps the one-case example). At 1024 px the Radiology top bar keeps the series size and
