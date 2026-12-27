@@ -88,7 +88,7 @@ export function refuseUnverifiedSlide(format: string, file: string): void {
 }
 
 /** The key an image is known by: its pseudonymous key or UID (with the frame of a multi-frame instance). */
-function imageKey(r: ImageRef): string {
+export function imageKey(r: ImageRef): string {
   switch (r.kind) {
     case 'dicom-instance':
       return r.frame !== undefined ? `${r.sopInstanceUid}#${r.frame}` : r.sopInstanceUid;
