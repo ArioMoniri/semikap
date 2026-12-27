@@ -321,10 +321,10 @@ async function inferOn(
 }
 
 /** Said when a box detector is sent to the segmentation run. */
-const NOT_A_SEGMENTATION = 'This model finds boxes, not a segmentation: it runs from Run model on this series.';
+const NOT_A_SEGMENTATION = 'This model finds boxes, not a segmentation. Run it in Review › Run with Find boxes on this series.';
 
 async function runModel(inputs: InferenceInputs, onProgress: (e: InferenceProgressEvent) => void): Promise<RunOutput> {
-  if (inputs.manifest.output.type !== 'segmentation') throw new Error(NOT_A_SEGMENTATION);
+  if (inputs.manifest.inference.type === 'slice') throw new Error(NOT_A_SEGMENTATION);
   const t0 = performance.now();
   const ep = inputs.manifest.preferredEP ?? 'auto';
   const sessions = inputs.reuse && !inputs.manifest.ensemble ? Math.max(1, Math.min(SESSION_KEEP_MAX, inputs.reuse.sessions ?? 1)) : 0;
