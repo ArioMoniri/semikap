@@ -397,6 +397,28 @@ describe('the plan holds the slide id rules and the aggregation rule', () => {
   });
 });
 
+describe('the slide display field (#286)', () => {
+  it("pathology says whether the slide's colour profile is applied; radiology has none; changing it is an amendment", async () => {
+    const p = plan();
+    expect(p.slideDisplay).toEqual({ colourProfile: 'not-applied' });
+    expect(validatePlan({ ...p, slideDisplay: { colourProfile: 'applied' } })).toEqual([]);
+    expect(validatePlan({ ...p, slideDisplay: null })).toContain(
+      "slideDisplay is required for pathology: say whether the slide's colour profile is applied"
+    );
+    expect(validatePlan({ ...p, slideDisplay: { colourProfile: 'on' } as never })).toContain(
+      'slideDisplay.colourProfile must be one of applied, not-applied'
+    );
+    expect(validatePlan({ ...p, slideDisplay: { colourProfile: 'on' } as never })).toHaveLength(1);
+    const r = draftPlan({ ...p, domain: 'radiology' });
+    expect(r.slideDisplay).toBeNull();
+    expect(validatePlan({ ...r, thresholds: p.thresholds, slideDisplay: { colourProfile: 'applied' } })).toContain(
+      'slideDisplay is for pathology; set it to null'
+    );
+    const { changeClassOfPath } = await import('../src/lib/plan/plan');
+    expect(changeClassOfPath(['slideDisplay'])).toBe('amendment');
+  });
+});
+
 describe('the e2e fixture', () => {
   /** The salt the e2e test gives the profile. */
   const E2E_SALT = 'fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210';

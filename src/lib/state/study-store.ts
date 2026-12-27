@@ -95,7 +95,7 @@ export interface StudyStore {
   lock(profileId: string, studyId: string, data: DataFingerprint, ctx: StudyContext): Promise<Study>;
   amend(profileId: string, studyId: string, change: { plan: AnalysisPlan; data?: DataFingerprint; reason: string }, ctx: StudyContext): Promise<Study>;
   openResults(profileId: string, studyId: string, ctx: StudyContext & { version?: number; acceptBuildChange?: boolean }): Promise<{ study: Study; analysis: LockedAnalysis }>;
-  recordReview(profileId: string, studyId: string, item: { itemId: string; version: number; decision: string; category?: string | null }, ctx: { actor: string; now?: string }): Promise<Study>;
+  recordReview(profileId: string, studyId: string, item: Parameters<typeof recordReviewDecision>[1], ctx: { actor: string; now?: string }): Promise<Study>;
   startFollowing(profileId: string, studyId: string, draft: AnalysisPlan, ctx: { actor: string; now?: string }): Promise<{ prev: Study; next: Study }>;
   tombstone(profileId: string, studyId: string, reason: string, ctx: { actor: string; now?: string }): Promise<Study>;
   verify(profileId: string, opts?: { anchors?: { index?: AuditHead; studies?: Record<string, AuditHead> } }): Promise<ProfileVerification>;
