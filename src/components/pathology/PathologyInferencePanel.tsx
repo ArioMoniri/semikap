@@ -7,8 +7,12 @@ import type {
   PathologyROI,
   PathologyRunOutput,
   PickedSlide,
+  MppIgnored,
   SlideMetadata,
 } from '../../types';
+import { isPlausibleMpp, PLAUSIBLE_MPP } from '../../types';
+import { mppIgnoredText, mppSourceText } from '../../lib/pathology/mpp-source';
+import { cn } from '../../lib/ui/cn';
 import type { PathologyModelRecord } from '../../lib/pathology/model-record';
 import type { SlideCalibration } from './PathologyShell';
 import { ActionButton, Button } from '../ui/Button';
@@ -154,7 +158,7 @@ export const PathologyInferencePanel = forwardRef<PathologyInferenceHandle, Prop
 
   return (
     <div className="space-y-2 text-body-sm">
-      {meta && !mpp ? <MppInput onApply={onManualMpp} /> : null}
+      {meta ? <MppInput mpp={mpp} ignored={meta.mppIgnored ?? null} onApply={onManualMpp} /> : null}
 
       <div className="grid grid-cols-1 gap-1.5">
         <ActionButton
@@ -243,18 +247,44 @@ function RunSummary({ summary }: { summary: PathologySummary }) {
   );
 }
 
-/** Scan resolution entry for slides without calibration (PNG, JPEG,
- *  stripped TIFFs). Applies to inference and the ruler. */
-function MppInput({ onApply }: { onApply(mpp: number): void }) {
-  const [draft, setDraft] = useState('0.5');
+/** Scan resolution: the value in use and where it came from, and an entry
+ *  that overrides it whatever its source (#262). Without a value, or with a
+ *  file value that was not used, it says so. Applies to inference, the
+ *  ruler and areas. */
+function MppInput({
+  mpp,
+  ignored,
+  onApply,
+}: {
+  mpp: SlideCalibration | null;
+  ignored: MppIgnored | null;
+  onApply(mpp: number): void;
+}) {
+  const shown = mpp ? String(Number(mpp.x.toFixed(4))) : '0.5';
+  const [draft, setDraft] = useState(shown);
+  // A new slide, or a value applied: the entry starts from the value in use.
+  useEffect(() => setDraft(shown), [shown]);
   const value = Number(draft);
-  const valid = Number.isFinite(value) && value >= 0.05 && value <= 20;
+  const valid = Number.isFinite(value) && isPlausibleMpp(value);
+  const changed = !mpp || Math.abs(value - mpp.x) > 1e-9;
   return (
-    <div className="space-y-1.5 rounded-sm border border-line p-2 text-warning">
-      <div>
-        This slide has no scan resolution. Models and the ruler need it. Typical values: 0.25 µm/px
-        (40×), 0.5 (20×), 1.0 (10×).
-      </div>
+    <div
+      data-testid="pathology-mpp"
+      className={cn('space-y-1.5 rounded-sm border border-line p-2', mpp ? 'text-muted' : 'text-warning')}
+    >
+      {mpp ? (
+        <div>
+          Scan resolution{' '}
+          <span className="font-mono tabular-nums text-fg">{mpp.x.toFixed(4)} µm/px</span>,{' '}
+          {mppSourceText(mpp.source)}.
+          {ignored && mpp.source !== 'file' ? <> {mppIgnoredText(ignored)}</> : null}
+        </div>
+      ) : (
+        <div>
+          {ignored ? `${mppIgnoredText(ignored)} ` : 'This slide has no scan resolution. '}
+          Models and the ruler need it. Typical values: 0.25 µm/px (40×), 0.5 (20×), 1.0 (10×).
+        </div>
+      )}
       <div className="flex items-center gap-1.5">
         <label htmlFor="pathology-mpp" className="text-caption font-medium">
           Resolution
@@ -262,8 +292,8 @@ function MppInput({ onApply }: { onApply(mpp: number): void }) {
         <input
           id="pathology-mpp"
           type="number"
-          min={0.05}
-          max={20}
+          min={PLAUSIBLE_MPP.min}
+          max={PLAUSIBLE_MPP.max}
           step={0.01}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
@@ -273,7 +303,7 @@ function MppInput({ onApply }: { onApply(mpp: number): void }) {
         <Button
           size="sm"
           variant="outline"
-          disabled={!valid}
+          disabled={!valid || !changed}
           onClick={() => onApply(value)}
           className="ml-auto h-6 text-caption"
         >

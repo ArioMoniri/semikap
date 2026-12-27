@@ -3,13 +3,20 @@
 //   1. Open the file and collect every image: the top-level IFD chain plus
 //      any SubIFDs of IFD 0 (OME-TIFF 6 and raw2ometiff store reduced
 //      resolutions there, older exports chain them as top-level IFDs).
-//   2. Keep the chain of images whose width and height strictly decrease;
-//      that drops label / macro thumbnails stored alongside the pyramid.
-//      Leica SCN files say in their XML which directories form the main
-//      image's pyramid (leica-scn.ts); that list is used instead.
+//   2. Drop label, macro and overview images by their tags first: an Aperio
+//      ImageDescription line starting "label" or "macro", a NewSubfileType
+//      other than 0 in an Aperio file, NDPI SourceLens -1 (macro) or -2
+//      (map), and, when IFD 0 has SubIFDs, every other top-level IFD
+//      (another OME series). Then keep the chain of images whose width and
+//      height strictly decrease, keep the base image's aspect ratio, and
+//      are a whole-number downsample of it (#262). Leica SCN files say in
+//      their XML which directories form the main image's pyramid
+//      (leica-scn.ts); that list is used instead.
 //   3. Read MPP from, in order: the Leica SCN XML, OME-XML PhysicalSizeX/Y,
 //      the Aperio "MPP = " token, TIFF XResolution/YResolution with
-//      ResolutionUnit.
+//      ResolutionUnit. A value that is only a default (72 or 96 dpi), has
+//      no absolute unit, or lies outside 0.05 to 20 µm/px is not used; the
+//      metadata says why (`mppIgnored`).
 //   4. readRegion picks the coarsest level that still satisfies the
 //      requested downsample, reads that window and resamples to the target
 //      size. Parts of the region outside the slide come back transparent.
@@ -23,8 +30,10 @@
 // display window per slide (`display`), never per tile.
 
 import { addDecoder, BaseDecoder, fromArrayBuffer, getDecoder, GeoTIFFImage } from 'geotiff';
+import { isPlausibleMpp } from '../../../types/pathology';
 import type {
   DisplayRange,
+  MppIgnored,
   SlideDisplayWindow,
   SlideMetadata,
   TileBitmap,
@@ -47,6 +56,8 @@ interface LevelInfo {
   convert: boolean;
   /** More than 8 bits per sample, or floating point. */
   highBit: boolean;
+  /** A label, macro or overview image by its tags, or another series. */
+  associated: boolean;
 }
 
 type FileDirectory = ReturnType<GeoTIFFImage['getFileDirectory']>;
@@ -120,10 +131,23 @@ export async function createOmeTiffTileLoader(
       : typeof subIfds === 'number' || typeof subIfds === 'bigint'
         ? [subIfds]
         : Array.from(subIfds);
+  const subImages: GeoTIFFImage[] = [];
   for (const offset of subOffsets) {
     const ifd = await tiff.parser.parseFileDirectoryAt(Number(offset));
     fixByteOrder(ifd);
-    images.push(new GeoTIFFImage(ifd, tiff.littleEndian, tiff.cache, tiff.source));
+    subImages.push(new GeoTIFFImage(ifd, tiff.littleEndian, tiff.cache, tiff.source));
+  }
+  images.push(...subImages);
+
+  // Label, macro and overview images, by their tags (#262). With a SubIFD
+  // pyramid the other top-level IFDs are other series (OME) or associated
+  // images, never levels of image 0.
+  const aperio = /aperio/i.test((await loadString(images[0]!.getFileDirectory(), 'ImageDescription')) ?? '');
+  const associated = new Set<GeoTIFFImage>();
+  for (const [i, image] of images.entries()) {
+    if (i === 0) continue;
+    const otherSeries = subImages.length > 0 && !subImages.includes(image);
+    if (otherSeries || (await isAssociatedImage(image, aperio))) associated.add(image);
   }
 
   const scn = await readScnLayout(images[0]!, filename);
@@ -142,6 +166,7 @@ export async function createOmeTiffTileLoader(
       highBit:
         AS_STORED_PHOTOMETRIC.has(photometric) &&
         (image.getBitsPerSample(0) > 8 || image.getSampleFormat(0) === 3),
+      associated: associated.has(image),
     };
   };
   const levels = scn ? scnLevels(scn, images, toLevel, filename) : pyramidLevels(images.map(toLevel));
@@ -160,15 +185,16 @@ export async function createOmeTiffTileLoader(
 
   const fd = base.image.getFileDirectory();
   const desc = await loadString(fd, 'ImageDescription');
-  const mpp =
-    scn?.mpp ??
-    parseOmeMpp(desc) ??
-    parseAperioMpp(desc) ??
-    parseResolutionMpp(
-      await fd.loadValue('XResolution'),
-      await fd.loadValue('YResolution'),
-      await fd.loadValue('ResolutionUnit')
-    );
+  const stated = scn?.mpp ?? parseOmeMpp(desc) ?? parseAperioMpp(desc);
+  const read = stated
+    ? checkMpp(stated)
+    : parseResolutionMpp(
+        await fd.loadValue('XResolution'),
+        await fd.loadValue('YResolution'),
+        await fd.loadValue('ResolutionUnit')
+      );
+  const mpp = read && 'mpp' in read ? read.mpp : null;
+  const mppIgnored = read && 'ignored' in read ? read.ignored : undefined;
   const vendor = scn ? 'Leica' : parseVendor(desc, filename);
 
   const meta: SlideMetadata = {
@@ -180,6 +206,7 @@ export async function createOmeTiffTileLoader(
     downsamples: levels.map((l) => l.dsX),
     levelDims: levels.map((l) => [l.width, l.height] as [number, number]),
     sourceName: filename,
+    ...(mppIgnored ? { mppIgnored } : {}),
     ...(vendor ? { vendor } : {}),
   };
 
@@ -201,25 +228,55 @@ export async function createOmeTiffTileLoader(
 }
 
 /** Largest first, then strictly shrinking images with the base image's
- *  aspect ratio. This drops SVS label and macro images, which sit in the
- *  same IFD chain but show the glass slide, not the scanned area. */
-function pyramidLevels(all: LevelInfo[]): LevelInfo[] {
+ *  aspect ratio whose size is a whole-number downsample of the base. Images
+ *  tagged as label, macro or overview never take part. The shape rules are
+ *  the second safeguard: an untagged macro with the slide's aspect ratio
+ *  still has a size no downsample of the base gives (#262). */
+export function pyramidLevels<L extends { width: number; height: number; associated: boolean }>(all: L[]): L[] {
   const byArea = all
-    .filter((l) => l.width > 0 && l.height > 0)
+    .filter((l) => !l.associated && l.width > 0 && l.height > 0)
     .sort((a, b) => b.width * b.height - a.width * a.height);
   const top = byArea[0];
   if (!top) return [];
-  const sameShape = (l: LevelInfo) => {
+  const sameShape = (l: L) => {
     const expectedH = (l.width * top.height) / top.width;
     return Math.abs(l.height - expectedH) <= Math.max(2, expectedH * 0.02);
   };
-  const levels: LevelInfo[] = [];
+  // Writers round base / d down or up; allow one pixel more for halving step by step.
+  const fits = (base: number, size: number, d: number) =>
+    size >= Math.floor(base / d) - 1 && size <= Math.ceil(base / d) + 1;
+  const downsampleOfBase = (l: L) => {
+    const d = Math.round(top.width / l.width);
+    return d >= 2 && fits(top.width, l.width, d) && fits(top.height, l.height, d);
+  };
+  const levels: L[] = [];
   for (const lvl of byArea) {
     const prev = levels[levels.length - 1];
     if (!prev) levels.push(lvl);
-    else if (lvl.width < prev.width && lvl.height < prev.height && sameShape(lvl)) levels.push(lvl);
+    else if (lvl.width < prev.width && lvl.height < prev.height && sameShape(lvl) && downsampleOfBase(lvl)) {
+      levels.push(lvl);
+    }
   }
   return levels;
+}
+
+/** NDPI SourceLens: the objective of a pyramid page, -1 for the macro, -2 for the map. */
+const NDPI_SOURCE_LENS = 65421;
+
+/** A label, macro or overview image by its own tags: an ImageDescription
+ *  line that starts with "label", "macro" or "overview" (Aperio writes
+ *  "label 387x463"), a NewSubfileType other than 0 in an Aperio file (its
+ *  levels are 0, label 1, macro 9), a transparency mask, or an NDPI
+ *  SourceLens of 0 or less. Its pixels are never read. */
+async function isAssociatedImage(image: GeoTIFFImage, aperio: boolean): Promise<boolean> {
+  const fd = image.getFileDirectory();
+  const desc = await loadString(fd, 'ImageDescription');
+  if (desc && /(?:^|[\r\n|])\s*(?:label|macro|overview)\b/i.test(desc)) return true;
+  const subfile = Number(firstOf(fd.getValue('NewSubfileType')) ?? 0);
+  if (aperio && subfile !== 0) return true;
+  if (subfile & 4) return true;
+  const lens = Number(firstOf(await fd.loadValue(NDPI_SOURCE_LENS)));
+  return Number.isFinite(lens) && lens <= 0;
 }
 
 /** Leica SCN layout from the first directory's XML, or null for other TIFFs. */
@@ -379,18 +436,37 @@ function parseAperioMpp(desc: string | undefined): MppPair | null {
   return { x: v, y: v };
 }
 
+type MppRead = { mpp: MppPair } | { ignored: MppIgnored };
+
+/** A stated resolution, used only inside the range a scanner can give. */
+function checkMpp(m: MppPair): MppRead {
+  return isPlausibleMpp(m.x) && isPlausibleMpp(m.y)
+    ? { mpp: m }
+    : { ignored: { x: m.x, y: m.y, reason: 'out-of-range' } };
+}
+
+/** Dots per inch image programs write when nothing is known (ImageMagick, Photoshop, Windows). */
+const DEFAULT_DPI = new Set([72, 96]);
+
 /** TIFF XResolution/YResolution (pixels per ResolutionUnit). NDPI and
- *  plain pyramidal TIFFs carry calibration this way. */
-function parseResolutionMpp(xRes: unknown, yRes: unknown, unitRaw: unknown): MppPair | null {
+ *  plain pyramidal TIFFs carry calibration this way. It is used only with
+ *  an absolute unit, when it is not a default dpi, and in range (#262). */
+function parseResolutionMpp(xRes: unknown, yRes: unknown, unitRaw: unknown): MppRead | null {
   const x = readResolution(xRes);
   const y = readResolution(yRes);
   if (x === null || y === null) return null;
-  // ResolutionUnit: 1 = no absolute unit (skip), 2 = inch, 3 = cm.
-  // Absent means inch (the TIFF 6.0 default).
-  const unit = unitRaw === undefined ? 2 : Number(firstOf(unitRaw) ?? 0);
-  const micronsPerUnit = unit === 2 ? 25400 : unit === 3 ? 10000 : null;
-  if (micronsPerUnit === null) return null;
-  return { x: micronsPerUnit / x, y: micronsPerUnit / y };
+  // ResolutionUnit: 1 = no absolute unit, 2 = inch, 3 = cm. Absent means
+  // inch by TIFF 6.0, but writers that leave it out did not state a size.
+  const unit = unitRaw === undefined ? null : Number(firstOf(unitRaw) ?? 0);
+  if (unit !== 2 && unit !== 3) {
+    return { ignored: { x: 25400 / x, y: 25400 / y, reason: 'no-unit' } };
+  }
+  const micronsPerUnit = unit === 2 ? 25400 : 10000;
+  const m = { x: micronsPerUnit / x, y: micronsPerUnit / y };
+  if (unit === 2 && DEFAULT_DPI.has(Math.round(x * 1000) / 1000) && DEFAULT_DPI.has(Math.round(y * 1000) / 1000)) {
+    return { ignored: { ...m, reason: 'default-dpi' } };
+  }
+  return checkMpp(m);
 }
 
 /** A RATIONAL tag value. geotiff 3 returns [numerator, denominator] as a

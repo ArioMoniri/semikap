@@ -44,6 +44,20 @@ export function detectPathologyFormat(filename: string): PathologyFormat {
   return 'unknown';
 }
 
+/** Why a resolution read from a slide file was not used. */
+export interface MppIgnored {
+  /** The value the file gives, in µm/px. */
+  x: number;
+  y: number;
+  reason: 'default-dpi' | 'no-unit' | 'out-of-range';
+}
+
+/** Scan resolutions a slide scanner can give, in µm/px. Outside it the value is not a scan resolution. */
+export const PLAUSIBLE_MPP = { min: 0.05, max: 20 } as const;
+
+export const isPlausibleMpp = (v: number): boolean =>
+  Number.isFinite(v) && v >= PLAUSIBLE_MPP.min && v <= PLAUSIBLE_MPP.max;
+
 /** Calibration metadata extracted from the slide. MPP is the only field
  *  that matters for AI inference; vendor/scanner are surfaced in the UI
  *  for user trust but never drive code paths. */
@@ -63,6 +77,11 @@ export interface SlideMetadata {
   downsamples: number[];
   /** Per-level (width, height) in pixels. */
   levelDims: Array<[number, number]>;
+  /** A resolution the file states but that is not used (#262): only a
+   *  default of the program that wrote it (72 or 96 dpi), without an
+   *  absolute unit, or outside 0.05 to 20 µm/px. mppX and mppY are then
+   *  null and the user is asked for the value. */
+  mppIgnored?: MppIgnored;
   /** Vendor / scanner string, if the format exposes one. Display-only. */
   vendor?: string;
   /** Original file name, for the audit log. */

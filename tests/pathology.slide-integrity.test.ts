@@ -7,7 +7,8 @@
  * 2560 x 1024 px at 4 µm/px): the same pixels written with other resolution
  * tags, as a pyramid, and with a "macro" image that is the section shrunk.
  */
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { GeoTIFFImage } from 'geotiff';
 import { buildPyramidalOmeTiff, type AssociatedImage, type OmeTiffOptions } from '../e2e/fixtures/ome-tiff';
 import { realSlide, type RealSlide } from '../e2e/fixtures/real-slide';
 import { createOmeTiffTileLoader } from '../src/lib/pathology/tilesources/ome-tiff';
@@ -167,12 +168,18 @@ describe('label and macro images are never pyramid levels (#262)', () => {
     expect(loader.meta.levelDims).toEqual(PYRAMID);
   });
 
-  it('shows the section, not the macro, at the coarsest zoom', async () => {
+  it('never reads the macro, even for the most zoomed-out view', async () => {
     const loader = await createOmeTiffTileLoader(realTiff({ associated: [shrunk(125, 50)] }), 'slide.tif');
-    // The whole slide drawn 125 px wide: read from the 640 x 256 level, never from the macro.
-    const tile = await loader.readRegion(0, 0, 2560, 1024, 125, 50);
-    expect(tile.width).toBe(125);
-    const coarsest = loader.meta.levelDims[loader.meta.levelDims.length - 1];
-    expect(coarsest).toEqual([640, 256]);
+    const read = vi.spyOn(GeoTIFFImage.prototype, 'readRasters');
+    try {
+      // The whole slide drawn 125 px wide: the macro's own size.
+      await loader.readRegion(0, 0, 2560, 1024, 125, 50).catch(() => undefined); // Node has no canvas to resample
+      const widths = read.mock.contexts.map((img) => (img as GeoTIFFImage).getWidth());
+      expect(widths.length).toBeGreaterThan(0);
+      expect(widths).not.toContain(125);
+      expect(widths).toEqual([640]);
+    } finally {
+      read.mockRestore();
+    }
   });
 });

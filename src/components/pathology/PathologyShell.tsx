@@ -45,6 +45,7 @@ import {
 import { labelBufferToRgba, resolveLabelColors } from '../../lib/pathology/overlay';
 import { roiAround } from '../../lib/pathology/sam-roi';
 import { sha256Streamed } from '../../lib/pathology/sha256';
+import { mppIgnoredText, mppSourceText, type MppSource } from '../../lib/pathology/mpp-source';
 import { buildModelRecord } from '../../lib/pathology/model-record';
 import { BUNDLED_SLIDE, bundledPathologyExample, isBundledSlide } from '../../lib/fs/bundled-examples';
 import { updateChecklist, withStepDone, type StepId } from '../../lib/ui/getting-started';
@@ -58,7 +59,7 @@ export interface SlideCalibration {
   x: number;
   y: number;
   /** Where the value came from: the slide file, a sidecar, or the user. */
-  source: 'file' | 'sidecar' | 'manual';
+  source: MppSource;
 }
 
 export interface ModelResult {
@@ -677,7 +678,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
               <div className="text-muted">
                 {meta.width.toLocaleString('en')} × {meta.height.toLocaleString('en')} px · {meta.levels}{' '}
                 level{meta.levels === 1 ? '' : 's'} ·{' '}
-                {mpp ? `${mpp.x.toFixed(3)} µm/px` : 'resolution unknown'}
+                {mpp ? `${mpp.x.toFixed(3)} µm/px ${mppSourceText(mpp.source)}` : 'resolution unknown'}
                 {meta.vendor ? ` · ${meta.vendor}` : ''}
               </div>
             </div>
@@ -770,17 +771,13 @@ function SlideInfo({
       </div>
     );
   }
-  const source = mpp
-    ? { file: 'from the slide file', sidecar: 'from the sidecar file', manual: 'entered manually' }[
-        mpp.source
-      ]
-    : null;
   return (
     <dl className="space-y-1 text-body-sm text-muted">
       <div>
         <dt className="inline text-subtle">Resolution: </dt>
-        <dd className="inline">{mpp ? `${mpp.x.toFixed(4)} µm/px (${source})` : 'unknown'}</dd>
+        <dd className="inline">{mpp ? `${mpp.x.toFixed(4)} µm/px (${mppSourceText(mpp.source)})` : 'unknown'}</dd>
       </div>
+      {meta.mppIgnored ? <div className="text-warning">{mppIgnoredText(meta.mppIgnored)}</div> : null}
       {meta.vendor ? (
         <div>
           <dt className="inline text-subtle">Format: </dt>

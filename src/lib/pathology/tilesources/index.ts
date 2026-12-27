@@ -5,7 +5,7 @@
 // MRXS (Slidedat.ini plus its folder) through mrxs.ts, Zeiss CZI through
 // czi.ts, PNG / JPEG through the browser's image decoder.
 
-import { detectPathologyFormat } from '../../../types';
+import { detectPathologyFormat, isPlausibleMpp } from '../../../types';
 import type { SlideFile, TileLoader } from '../../../types';
 import { createCziTileLoader, isCziFile } from './czi';
 import { SlideFormatError } from './errors';
@@ -35,7 +35,26 @@ export function sniffSlideContainer(bytes: Uint8Array): SlideContainer {
   return 'unknown';
 }
 
-export async function openSlide({
+/** Every reader's resolution goes through the same check (#262): a value
+ *  outside 0.05 to 20 µm/px is not a scan resolution, so it is not used and
+ *  the metadata says what the file gave. */
+export function withPlausibleMpp(loader: TileLoader): TileLoader {
+  const { mppX, mppY } = loader.meta;
+  if (mppX === null || mppY === null || (isPlausibleMpp(mppX) && isPlausibleMpp(mppY))) return loader;
+  loader.meta = { ...loader.meta, mppX: null, mppY: null, mppIgnored: { x: mppX, y: mppY, reason: 'out-of-range' } };
+  return loader;
+}
+
+export async function openSlide(args: {
+  bytes: Uint8Array;
+  filename: string;
+  /** The other files of a multi-file slide (MRXS). */
+  files?: SlideFile[];
+}): Promise<TileLoader> {
+  return withPlausibleMpp(await openAnySlide(args));
+}
+
+async function openAnySlide({
   bytes,
   filename,
   files = [],
