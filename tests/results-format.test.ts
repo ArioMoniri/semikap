@@ -24,6 +24,7 @@ import {
   VERDICT_HEADLINES,
   type Shown,
 } from '../src/lib/results/format';
+import { checkReloaded, expectedFiles, fingerprintProblem } from '../src/lib/results/reload';
 
 const BANNED = /\b(validated|approved|certified|pre-?registered|proves|guarantees|safe|clinically proven|ready for use|equivalent to a radiologist|the same|no difference)\b/i;
 
@@ -318,5 +319,45 @@ describe('every formatted string avoids the banned words', () => {
   it('in all of the above', () => {
     const all = [showProportion(prop(), 0.05), showAuc(auc(), 0.05)].flatMap((s) => Object.values(s).filter((v): v is string => typeof v === 'string'));
     for (const s of all) expect(s).not.toMatch(BANNED);
+  });
+});
+
+describe('loading a locked study’s files again (#258 S3)', () => {
+  const fp = {
+    schema: 'tamias.data-fingerprint.v1' as const,
+    files: [
+      { role: 'output' as const, productId: 'B', format: 'csv' as const, size: 90, bytesSha256: 'b'.repeat(64), contentSha256: 'c'.repeat(64) },
+      { role: 'cases' as const, productId: null, format: 'csv' as const, size: 100, bytesSha256: 'd'.repeat(64), contentSha256: 'e'.repeat(64) },
+      { role: 'reference' as const, productId: null, format: 'csv' as const, size: 80, bytesSha256: 'f'.repeat(64), contentSha256: '1'.repeat(64) },
+      { role: 'output' as const, productId: 'A', format: 'csv' as const, size: 95, bytesSha256: '2'.repeat(64), contentSha256: '3'.repeat(64) },
+    ],
+    slides: null,
+    slideBytes: 'none' as const,
+  };
+  const plan = { domain: 'radiology' as const, products: [{ id: 'A', name: 'Product A', version: '1' }, { id: 'B', name: 'Product B', version: '2' }] };
+
+  it('asks for the locked files in a fixed order, by the names the person knows', () => {
+    expect(expectedFiles(fp, plan).map((f) => f.label)).toEqual(['Case list', 'Reference', 'Outputs of Product A', 'Outputs of Product B']);
+    expect(expectedFiles(fp, { ...plan, domain: 'pathology' })[2]!.label).toBe('Scores of Product A');
+  });
+
+  it('accepts the same file, and the same content saved again; refuses another file and says which and why', () => {
+    const [cases] = expectedFiles(fp, plan);
+    expect(checkReloaded(cases!, { size: 100, bytesSha256: 'd'.repeat(64), contentSha256: 'e'.repeat(64) })).toEqual({ ok: true, note: null });
+    const again = checkReloaded(cases!, { size: 102, bytesSha256: '9'.repeat(64), contentSha256: 'e'.repeat(64) });
+    expect(again.ok).toBe(true);
+    expect(again.ok && again.note).toMatch(/^Saved again/);
+    const other = checkReloaded(cases!, { size: 101, bytesSha256: '9'.repeat(64), contentSha256: '8'.repeat(64) });
+    expect(other).toEqual({
+      ok: false,
+      message:
+        'Case list: refused. This is not the file the plan was locked with: its content hash is 888888888888… instead of eeeeeeeeeeee… (101 bytes instead of 100). Load the file the study was locked on; different data would be a new study.',
+    });
+  });
+
+  it('checks the joined files against the locked fingerprint as a whole', () => {
+    expect(fingerprintProblem(fp, fp)).toBeNull();
+    expect(fingerprintProblem(fp, { ...fp, files: fp.files.slice(1) })).toMatch(/do not match the locked data fingerprint/);
+    expect(fingerprintProblem(fp, null)).toMatch(/cannot be joined/);
   });
 });

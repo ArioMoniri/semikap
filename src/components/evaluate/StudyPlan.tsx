@@ -9,13 +9,13 @@
  *   `results.opened` the first time), "Amend the plan" (a new version with a
  *   written reason), and the study's audit chain.
  * - No result component renders before the results are opened
- *   (`resultsVisible`); the results themselves come from the results engine
- *   (#258 S2), which is not in this build: a placeholder stands in.
+ *   (`resultsVisible`); the results page (results/StudyResults.tsx, #258 S3)
+ *   computes them with the results engine (#258 S2).
  *
  * Every change goes through the profile's study store, so a reload keeps it.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Copy, Lock } from 'lucide-react';
+import { Lock } from 'lucide-react';
 import type { AuditRecord } from '../../lib/monitor/audit-log';
 import { importFingerprint, planProductsFromImport } from '../../lib/plan/from-import';
 import { dataSha256, type DataFingerprint } from '../../lib/plan/fingerprint';
@@ -26,6 +26,7 @@ import { BuildChangedError, headVersion, versionStatus, type Study, type StudyCo
 import { loadStudyChecks, saveStudyChecks, type StudyChecks } from '../../lib/state/study-checks';
 import { studyStore } from '../../lib/state/study-store';
 import { STATS_MODULE_VERSION } from '../../lib/stats/version';
+import type { EvalUnit } from '../../lib/study/eval-unit';
 import type { SameExamsReport, StudyFileHash } from '../../lib/study/import';
 import { count, formatLocalMinute } from '../../lib/ui/format';
 import { getProfile } from '../../lib/workspace/profiles';
@@ -34,14 +35,16 @@ import { ConfirmDialog } from '../ui/Dialog';
 import { Field } from '../ui/Input';
 import { InlineMessage } from '../ui/Panel';
 import { Table, Td, Th, THead, Tr } from '../ui/Table';
+import { HashLine } from './HashLine';
 import { PlanEditor } from './PlanEditor';
 import { StudyResults } from './results/StudyResults';
 import { StudyBlock } from './StudyBlock';
 
-/** The import the page holds now: file hashes and the same-exams report. */
+/** The import the page holds now: file hashes, the same-exams report, and the joined units (kept in memory only). */
 export interface LiveImport {
   files: StudyFileHash[];
   report: SameExamsReport;
+  units: EvalUnit[];
 }
 
 const KIND_WORDS: Record<string, string> = {
@@ -57,31 +60,6 @@ const KIND_WORDS: Record<string, string> = {
 
 function context(profileId: string): StudyContext {
   return { actor: getProfile(profileId)?.name ?? 'Local profile', appVersion: __APP_VERSION__, statsVersion: STATS_MODULE_VERSION };
-}
-
-function HashLine({ label, hash, testId }: { label: string; hash: string; testId: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <div className="flex flex-wrap items-center gap-2 text-body-sm">
-      <span className="text-muted">{label}</span>
-      <code data-testid={testId} className="select-all break-all font-mono text-caption text-fg">
-        {hash}
-      </code>
-      <Button
-        size="xs"
-        variant="ghost"
-        aria-label={`Copy ${label.toLowerCase()}`}
-        onClick={() =>
-          void navigator.clipboard
-            ?.writeText(hash)
-            .then(() => setCopied(true))
-            .catch(() => undefined)
-        }
-      >
-        <Copy /> {copied ? 'Copied' : 'Copy'}
-      </Button>
-    </div>
-  );
 }
 
 /** The data checks as saved: counts only. */
@@ -308,6 +286,7 @@ function Draft({ study, profileId, live, onStudy }: { study: Study; profileId: s
         productUnderTest: put,
         endpoints: { primary: move(p.endpoints.primary), secondary: p.endpoints.secondary.map(move) },
         thresholds: p.thresholds.filter((t) => ids.has(t.productId)),
+        vendorPairs: p.vendorPairs.filter((v) => ids.has(v.a) && ids.has(v.b)),
       };
       void persist(next);
       return next;
@@ -402,7 +381,7 @@ function Draft({ study, profileId, live, onStudy }: { study: Study; profileId: s
 }
 
 /** A locked study: versions, the results gate, amendments and the audit chain. */
-function Locked({ study, profileId, onStudy }: { study: Study; profileId: string; onStudy(s: Study): void }) {
+function Locked({ study, profileId, live, onStudy }: { study: Study; profileId: string; live: LiveImport | null; onStudy(s: Study): void }) {
   const [amending, setAmending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [buildChanged, setBuildChanged] = useState<string | null>(null);
@@ -478,7 +457,7 @@ function Locked({ study, profileId, onStudy }: { study: Study; profileId: string
       </StudyBlock>
       {shown && (
         <StudyBlock title="Results" description="Computed from the locked plan only. The version locked when results were first opened is shown first.">
-          <StudyResults view={resultsView(study)} />
+          <StudyResults study={study} view={resultsView(study)} profileId={profileId} ctx={context(profileId)} live={live} onStudy={onStudy} />
         </StudyBlock>
       )}
     </>
@@ -532,5 +511,5 @@ export function StudyPlan({
     );
   }
   if (study.versions.length === 0) return <Draft key={study.id} study={study} profileId={profileId} live={live} onStudy={onStudy} />;
-  return <Locked key={study.id} study={study} profileId={profileId} onStudy={onStudy} />;
+  return <Locked key={study.id} study={study} profileId={profileId} live={live} onStudy={onStudy} />;
 }

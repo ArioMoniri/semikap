@@ -1,0 +1,158 @@
+/**
+ * One locked version's results (#258 S3): the scope line, the verdict, every
+ * product's measures (the primary analysis first, the sensitivity analysis
+ * labelled), every vendor pair's tests, the matching tolerance and the
+ * hashes. It renders a {@link PageVersion} and nothing else; every number in
+ * it comes worded by lib/results/format.ts with its interval, n and unit.
+ *
+ * Every component here carries `data-result` (strict review T2).
+ */
+import type { PageAnalysis, PageMeasure, PagePair, PageProduct, PageVersion } from '../../../lib/results/page';
+import type { Verdict } from '../../../lib/results/format';
+import { InlineMessage } from '../../ui/Panel';
+import { HashLine } from '../HashLine';
+
+/** One number: its label and value, then its interval, the other interval and its n. */
+function MeasureRow({ m }: { m: PageMeasure }) {
+  return (
+    <div
+      className="grid gap-x-4 gap-y-0.5 border-b border-line py-1.5 last:border-b-0 md:grid-cols-[minmax(9rem,13rem)_minmax(0,1fr)]"
+      data-result="measure"
+      data-measure={m.id}
+      data-unit={m.shown.unit}
+    >
+      <div className="min-w-0">
+        <div className="text-body-sm text-muted">{m.label}</div>
+        <div className="break-words text-body font-medium tabular-nums text-fg" data-cell="value">
+          {m.shown.value}
+        </div>
+      </div>
+      <div className="min-w-0 space-y-0.5 text-body-sm tabular-nums">
+        <div className="break-words text-fg" data-cell="interval">
+          {m.shown.interval}
+        </div>
+        {m.shown.other && (
+          <div className="break-words text-muted" data-cell="other">
+            {m.shown.other}
+          </div>
+        )}
+        <div className="break-words text-subtle" data-cell="n">
+          {m.shown.n}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** One analysis (primary, or the labelled sensitivity analysis) of a product or a pair. */
+function AnalysisBlock({ a, extra }: { a: PageAnalysis; extra?: string }) {
+  return (
+    <div className="space-y-1" data-result="analysis" data-role={a.role} data-rule={a.failureRule}>
+      <h5 className={a.role === 'primary' ? 'text-body-sm font-medium text-fg' : 'text-body-sm font-medium text-muted'}>{a.title}</h5>
+      <p className="text-caption text-subtle">
+        {a.rule}
+        {extra ? ` ${extra}` : ''}
+      </p>
+      <div className="rounded-sm border border-line px-2">
+        {a.measures.length > 0 ? (
+          a.measures.map((m) => <MeasureRow key={m.id} m={m} />)
+        ) : (
+          <p className="py-1.5 text-body-sm text-muted">Nothing to compute: the plan gives no threshold and no AUC endpoint here.</p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ProductBlock({ p }: { p: PageProduct }) {
+  return (
+    <section className="space-y-2" data-result="product" data-product={p.id} aria-label={`Results of ${p.heading}`}>
+      <h4 className="text-body font-medium text-fg">{p.heading}</h4>
+      <p className="text-body-sm text-muted">
+        {p.threshold} {p.failures}
+      </p>
+      {p.analyses.map((a) => (
+        <AnalysisBlock key={a.failureRule} a={a} />
+      ))}
+    </section>
+  );
+}
+
+function PairBlock({ p }: { p: PagePair }) {
+  return (
+    <section className="space-y-2" data-result="pair" data-pair={p.id} aria-label={p.heading}>
+      <h4 className="text-body font-medium text-fg">{p.heading}</h4>
+      {p.analyses.map((a) => (
+        <AnalysisBlock key={a.failureRule} a={a} extra={a.units} />
+      ))}
+    </section>
+  );
+}
+
+function VerdictBox({ verdict, endpoint }: { verdict: Verdict; endpoint: string }) {
+  return (
+    <div className="space-y-0.5 rounded-sm border border-line-strong bg-raised p-2" data-result="verdict" data-verdict={verdict.kind}>
+      <p className="text-caption text-muted">{endpoint}</p>
+      <p className="text-body font-semibold text-fg" data-testid="verdict-headline">
+        {verdict.headline}
+      </p>
+      {verdict.detail && <p className="text-body-sm text-muted">{verdict.detail}</p>}
+    </div>
+  );
+}
+
+function Hashes({ page, digest }: { page: PageVersion; digest: string | null }) {
+  return (
+    <div className="space-y-1 border-t border-line pt-2" data-result="hashes">
+      {page.hashes.map((h) => (
+        <HashLine key={h.label} label={h.label} hash={h.value} testId={`v${page.version}-${h.label.toLowerCase().replace(/ /g, '-')}`} />
+      ))}
+      {digest && <HashLine label="Results digest" hash={digest} testId={`v${page.version}-results-digest`} />}
+      <p className="text-caption text-subtle">
+        The results digest is the SHA-256 of these numbers: the same plan and files give the same digest on any machine.
+      </p>
+    </div>
+  );
+}
+
+/** The results of one version, with its own red banner when it is an amendment made after results were seen. */
+export function VersionResults({ page, digest }: { page: PageVersion; digest: string | null }) {
+  return (
+    <section
+      className="space-y-3 rounded-sm border border-line bg-raised p-3"
+      data-result="version"
+      data-version={page.version}
+      data-primary={page.primary ? 'true' : 'false'}
+      aria-label={`Results of version ${page.version}`}
+    >
+      {page.banner && (
+        <div className="rounded-sm border border-danger bg-danger/10 p-2" data-result="version-banner">
+          <InlineMessage tone="danger" role="note">
+            {page.banner}
+          </InlineMessage>
+        </div>
+      )}
+      <h3 className="text-body font-medium text-fg">{page.label.startsWith('Version ') ? page.label : `Version ${page.version}: ${page.label}`}</h3>
+      <VerdictBox verdict={page.verdict} endpoint={page.endpoint} />
+      <p className="text-body-sm text-fg" data-result="scope" data-testid={`v${page.version}-scope`}>
+        {page.scope}
+      </p>
+      <p className="text-caption text-subtle">{page.intervalNote}</p>
+      {page.products.map((p) => (
+        <ProductBlock key={p.id} p={p} />
+      ))}
+      {page.pairs.map((p) => (
+        <PairBlock key={p.id} p={p} />
+      ))}
+      {(page.tolerance || page.notComputed.length > 0) && (
+        <div className="space-y-1 text-body-sm text-muted" data-result="matching">
+          {page.tolerance && <p data-testid={`v${page.version}-tolerance`}>Matching: {page.tolerance}</p>}
+          {page.notComputed.map((t) => (
+            <p key={t}>{t}</p>
+          ))}
+        </div>
+      )}
+      <Hashes page={page} digest={digest} />
+    </section>
+  );
+}

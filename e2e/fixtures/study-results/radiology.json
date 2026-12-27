@@ -1,0 +1,177 @@
+{
+  "verdict": {
+    "kind": "inconclusive",
+    "headline": "Inconclusive",
+    "detail": "Target: sensitivity at least 80.0%. The 95% interval is 60.0% to 100.0% (patient bootstrap): it crosses the target. About 67 more reference-positive exams would be needed for an interval of ±7.5 points, if the estimate stayed at 87.5% (normal approximation)."
+  },
+  "measures": {
+    "A:intention-to-diagnose:sensitivity": {
+      "label": "Sensitivity",
+      "value": "87.5%",
+      "interval": "95% CI 60.0% to 100.0% (patient bootstrap)",
+      "other": "95% CI 52.9% to 97.8% (Wilson, assumes independent exams)",
+      "n": "7 of 8 reference-positive exams"
+    },
+    "A:intention-to-diagnose:specificity": {
+      "label": "Specificity",
+      "value": "93.3%",
+      "interval": "95% CI 77.8% to 100.0% (patient bootstrap)",
+      "other": "95% CI 70.2% to 98.8% (Wilson, assumes independent exams)",
+      "n": "14 of 15 reference-negative exams"
+    },
+    "A:intention-to-diagnose:false-alarm-rate": {
+      "label": "False alarms per negative exam",
+      "value": "0.067 per negative exam",
+      "interval": "95% CI 0.000 to 0.222 (patient bootstrap)",
+      "other": "95% CI 0.012 to 0.298 (Wilson, assumes independent exams)",
+      "n": "1 of 15 reference-negative exams"
+    },
+    "A:intention-to-diagnose:false-alarms-per-100": {
+      "label": "False alarms per 100 exams",
+      "value": "4.3 per 100 exams",
+      "interval": "95% CI 0.0 to 13.6 per 100 exams (patient bootstrap)",
+      "other": "95% CI 0.8 to 21.0 per 100 exams (Wilson, assumes independent exams)",
+      "n": "1 of 23 exams"
+    },
+    "A:intention-to-diagnose:auc": {
+      "label": "AUC",
+      "value": "0.817",
+      "interval": "95% CI 0.563 to 1.000 (patient bootstrap)",
+      "other": "No DeLong interval: DeLong needs at least 10 reference-positive and 10 reference-negative exams; this has 8 and 15.",
+      "n": "8 reference-positive and 15 reference-negative exams"
+    },
+    "A:exclude:sensitivity": {
+      "label": "Sensitivity",
+      "value": "100.0%",
+      "interval": "95% CI 100.0% to 100.0% (patient bootstrap)",
+      "other": "95% CI 64.6% to 100.0% (Wilson, assumes independent exams)",
+      "n": "7 of 7 reference-positive exams"
+    },
+    "A:exclude:specificity": {
+      "label": "Specificity",
+      "value": "100.0%",
+      "interval": "95% CI 100.0% to 100.0% (patient bootstrap)",
+      "other": "95% CI 78.5% to 100.0% (Wilson, assumes independent exams)",
+      "n": "14 of 14 reference-negative exams"
+    },
+    "A:exclude:false-alarm-rate": {
+      "label": "False alarms per negative exam",
+      "value": "0.000 per negative exam",
+      "interval": "95% CI 0.000 to 0.000 (patient bootstrap)",
+      "other": "95% CI 0.000 to 0.215 (Wilson, assumes independent exams)",
+      "n": "0 of 14 reference-negative exams"
+    },
+    "A:exclude:false-alarms-per-100": {
+      "label": "False alarms per 100 exams",
+      "value": "0.0 per 100 exams",
+      "interval": "95% CI 0.0 to 0.0 per 100 exams (patient bootstrap)",
+      "other": "95% CI 0.0 to 15.5 per 100 exams (Wilson, assumes independent exams)",
+      "n": "0 of 21 exams"
+    },
+    "A:exclude:auc": {
+      "label": "AUC",
+      "value": "1.000",
+      "interval": "95% CI 1.000 to 1.000 (patient bootstrap)",
+      "other": "No DeLong interval: DeLong needs at least 10 reference-positive and 10 reference-negative exams; this has 7 and 14.",
+      "n": "7 reference-positive and 14 reference-negative exams"
+    },
+    "B:intention-to-diagnose:sensitivity": {
+      "label": "Sensitivity",
+      "value": "100.0%",
+      "interval": "95% CI 100.0% to 100.0% (patient bootstrap)",
+      "other": "95% CI 67.6% to 100.0% (Wilson, assumes independent exams)",
+      "n": "8 of 8 reference-positive exams"
+    },
+    "B:intention-to-diagnose:specificity": {
+      "label": "Specificity",
+      "value": "66.7%",
+      "interval": "95% CI 38.5% to 88.9% (patient bootstrap)",
+      "other": "95% CI 41.7% to 84.8% (Wilson, assumes independent exams)",
+      "n": "10 of 15 reference-negative exams"
+    },
+    "B:intention-to-diagnose:false-alarm-rate": {
+      "label": "False alarms per negative exam",
+      "value": "0.333 per negative exam",
+      "interval": "95% CI 0.111 to 0.615 (patient bootstrap)",
+      "other": "95% CI 0.152 to 0.583 (Wilson, assumes independent exams)",
+      "n": "5 of 15 reference-negative exams"
+    },
+    "B:intention-to-diagnose:false-alarms-per-100": {
+      "label": "False alarms per 100 exams",
+      "value": "21.7 per 100 exams",
+      "interval": "95% CI 8.0 to 40.0 per 100 exams (patient bootstrap)",
+      "other": "95% CI 9.7 to 41.9 per 100 exams (Wilson, assumes independent exams)",
+      "n": "5 of 23 exams"
+    },
+    "B:exclude:sensitivity": {
+      "label": "Sensitivity",
+      "value": "100.0%",
+      "interval": "95% CI 100.0% to 100.0% (patient bootstrap)",
+      "other": "95% CI 67.6% to 100.0% (Wilson, assumes independent exams)",
+      "n": "8 of 8 reference-positive exams"
+    },
+    "B:exclude:specificity": {
+      "label": "Specificity",
+      "value": "66.7%",
+      "interval": "95% CI 38.5% to 88.9% (patient bootstrap)",
+      "other": "95% CI 41.7% to 84.8% (Wilson, assumes independent exams)",
+      "n": "10 of 15 reference-negative exams"
+    },
+    "B:exclude:false-alarm-rate": {
+      "label": "False alarms per negative exam",
+      "value": "0.333 per negative exam",
+      "interval": "95% CI 0.111 to 0.615 (patient bootstrap)",
+      "other": "95% CI 0.152 to 0.583 (Wilson, assumes independent exams)",
+      "n": "5 of 15 reference-negative exams"
+    },
+    "B:exclude:false-alarms-per-100": {
+      "label": "False alarms per 100 exams",
+      "value": "21.7 per 100 exams",
+      "interval": "95% CI 8.0 to 40.0 per 100 exams (patient bootstrap)",
+      "other": "95% CI 9.7 to 41.9 per 100 exams (Wilson, assumes independent exams)",
+      "n": "5 of 23 exams"
+    },
+    "A-B:intention-to-diagnose:mcnemar-positives": {
+      "label": "Sensitivity, paired",
+      "value": "exact McNemar p = 1.000 (mid-p 0.500)",
+      "interval": "Difference Product A − Product B −12.5%, 95% CI −47.1% to +21.5% (Newcombe, paired)",
+      "other": null,
+      "n": "8 reference-positive exams: only Product A right on 0, only Product B right on 1"
+    },
+    "A-B:intention-to-diagnose:mcnemar-negatives": {
+      "label": "Specificity, paired",
+      "value": "exact McNemar p = 0.219 (mid-p 0.125)",
+      "interval": "Difference Product A − Product B +26.7%, 95% CI −5.3% to +53.2% (Newcombe, paired)",
+      "other": null,
+      "n": "15 reference-negative exams: only Product A right on 5, only Product B right on 1"
+    },
+    "A-B:intention-to-diagnose:delta-auc": {
+      "label": "AUC difference (Product A − Product B)",
+      "value": "−0.183 (0.817 − 1.000)",
+      "interval": "95% CI −0.438 to 0.000, p = 0.242 (patient bootstrap)",
+      "other": "Paired DeLong not tested: DeLong needs at least 10 reference-positive and 10 reference-negative exams; this has 8 and 15.",
+      "n": "8 reference-positive and 15 reference-negative exams"
+    },
+    "A-B:exclude:mcnemar-positives": {
+      "label": "Sensitivity, paired",
+      "value": "exact McNemar p = 1.000 (mid-p 1.000)",
+      "interval": "Difference Product A − Product B 0.0%, 95% CI −35.4% to +35.4% (Newcombe, paired)",
+      "other": "No discordant pairs: the two products made the same call on every reference-positive exam, so the test cannot show a difference.",
+      "n": "7 reference-positive exams: only Product A right on 0, only Product B right on 0"
+    },
+    "A-B:exclude:mcnemar-negatives": {
+      "label": "Specificity, paired",
+      "value": "exact McNemar p = 0.063 (mid-p 0.031)",
+      "interval": "Difference Product A − Product B +35.7%, 95% CI +6.8% to +61.2% (Newcombe, paired)",
+      "other": null,
+      "n": "14 reference-negative exams: only Product A right on 5, only Product B right on 0"
+    },
+    "A-B:exclude:delta-auc": {
+      "label": "AUC difference (Product A − Product B)",
+      "value": "0.000 (1.000 − 1.000)",
+      "interval": "95% CI 0.000 to 0.000, p = 1.000 (patient bootstrap)",
+      "other": "Paired DeLong not tested: DeLong needs at least 10 reference-positive and 10 reference-negative exams; this has 7 and 14.",
+      "n": "7 reference-positive and 14 reference-negative exams"
+    }
+  }
+}

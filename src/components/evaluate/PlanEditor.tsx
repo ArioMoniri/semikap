@@ -11,7 +11,7 @@
 import { useState } from 'react';
 import type { AnalysisPlan, EndpointMetric, ProductRef } from '../../lib/plan/plan';
 import { Button } from '../ui/Button';
-import { Field, Input, Select } from '../ui/Input';
+import { Checkbox, Field, Input, Select } from '../ui/Input';
 
 const METRICS: { value: EndpointMetric; label: string }[] = [
   { value: 'sensitivity', label: 'Sensitivity (exam level)' },
@@ -28,7 +28,41 @@ function withProductUnderTest(plan: AnalysisPlan, id: string): AnalysisPlan {
     ...plan,
     productUnderTest: id,
     endpoints: { primary: move(plan.endpoints.primary), secondary: plan.endpoints.secondary.map(move) },
+    // A pair is always the product under test with another product: choose it again.
+    vendorPairs: [],
   };
+}
+
+/** The scale a target is typed in: percent for sensitivity and specificity, as stored otherwise. */
+function targetScale(metric: EndpointMetric): { label: string; factor: number } {
+  if (metric === 'sensitivity' || metric === 'specificity') return { label: 'Target, % (optional)', factor: 100 };
+  if (metric === 'false-alarms-per-100') return { label: 'Target, false alarms per 100 exams at most (optional)', factor: 1 };
+  if (metric === 'auc') return { label: 'Target AUC (optional)', factor: 1 };
+  return { label: 'Target (optional)', factor: 1 };
+}
+
+/**
+ * The primary endpoint's target (medical review §2.6). With none, the results
+ * give no verdict. Sensitivity and specificity are typed in percent.
+ */
+function TargetInput({ plan, onChange }: { plan: AnalysisPlan; onChange(p: AnalysisPlan): void }) {
+  const e = plan.endpoints.primary;
+  const { label, factor } = targetScale(e.metric);
+  const [text, setText] = useState(e.target === null ? '' : String(Math.round(e.target * factor * 1e6) / 1e6));
+  return (
+    <Field label={label} help="Met when the whole interval is on the right side of it.">
+      <Input
+        inputMode="decimal"
+        value={text}
+        onChange={(ev) => {
+          setText(ev.target.value);
+          const v = ev.target.value.trim() === '' ? NaN : Number(ev.target.value.replace(',', '.'));
+          const target = Number.isFinite(v) ? v / factor : null;
+          onChange({ ...plan, endpoints: { ...plan.endpoints, primary: { ...e, target } } });
+        }}
+      />
+    </Field>
+  );
 }
 
 function ThresholdInput({ plan, product, onChange }: { plan: AnalysisPlan; product: ProductRef; onChange(p: AnalysisPlan): void }) {
@@ -126,7 +160,9 @@ export function PlanEditor({ plan, onChange, idPrefix = 'plan' }: { plan: Analys
         <Field label="Primary endpoint">
           <Select
             value={plan.endpoints.primary.metric}
-            onChange={(e) => set({ endpoints: { ...plan.endpoints, primary: { ...plan.endpoints.primary, metric: e.target.value as EndpointMetric } } })}
+            onChange={(e) =>
+              set({ endpoints: { ...plan.endpoints, primary: { ...plan.endpoints.primary, metric: e.target.value as EndpointMetric, target: null } } })
+            }
           >
             {METRICS.map((m) => (
               <option key={m.value} value={m.value}>
@@ -135,6 +171,7 @@ export function PlanEditor({ plan, onChange, idPrefix = 'plan' }: { plan: Analys
             ))}
           </Select>
         </Field>
+        <TargetInput key={plan.endpoints.primary.metric} plan={plan} onChange={onChange} />
         <Field label="Exams with no output">
           <Select
             value={plan.failureHandling.primary}
@@ -177,6 +214,52 @@ export function PlanEditor({ plan, onChange, idPrefix = 'plan' }: { plan: Analys
               <option value="unit">Exam</option>
             </Select>
           </Field>
+          <Field label="DeLong minimum per class" help="Fewest positive and fewest negative exams for a DeLong test.">
+            <Input
+              inputMode="numeric"
+              value={String(plan.delongMinPerClass)}
+              onChange={(e) => set({ delongMinPerClass: Number(e.target.value) })}
+            />
+          </Field>
+          {plan.products.length > 1 && (
+            <Field label="Paired comparison" help="Exact McNemar on positives and on negatives, and the paired AUC difference.">
+              <Select
+                value={plan.vendorPairs[0] ? plan.vendorPairs[0].b : ''}
+                onChange={(e) =>
+                  set({
+                    vendorPairs: e.target.value
+                      ? [{ a: plan.productUnderTest, b: e.target.value, tests: ['mcnemar-exact', 'delong-paired'] }]
+                      : [],
+                  })
+                }
+              >
+                <option value="">None</option>
+                {plan.products
+                  .filter((p) => p.id !== plan.productUnderTest)
+                  .map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {`${plan.products.find((q) => q.id === plan.productUnderTest)?.name ?? ''} with ${p.name}`}
+                    </option>
+                  ))}
+              </Select>
+            </Field>
+          )}
+          <div className="flex items-end pb-1.5">
+            <Checkbox
+              label="Also report the AUC"
+              checked={plan.endpoints.secondary.some((e) => e.metric === 'auc' && e.productId === plan.productUnderTest)}
+              onChange={(e) =>
+                set({
+                  endpoints: {
+                    ...plan.endpoints,
+                    secondary: e.target.checked
+                      ? [...plan.endpoints.secondary, { id: 'auc', metric: 'auc', productId: plan.productUnderTest, target: null }]
+                      : plan.endpoints.secondary.filter((x) => !(x.metric === 'auc' && x.productId === plan.productUnderTest)),
+                  },
+                })
+              }
+            />
+          </div>
           <Field label="Notes" className="md:col-span-4" help="Free text. Never patient identifiers.">
             <Input value={plan.notes} maxLength={500} onChange={(e) => set({ notes: e.target.value })} />
           </Field>
