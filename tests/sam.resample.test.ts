@@ -113,7 +113,7 @@ describe('SAM shrinks a large image like the SAM 2.1 reference (antialiased, #24
         })
       );
     }
-    expect(worst, 'largest difference from PyTorch').toBeLessThan(5e-5);
+    expect(worst, 'largest difference from PyTorch').toBeLessThan(1e-5);
     for (let c = 0; c < 3; c++) {
       let sum = 0;
       let sumAbs = 0;
