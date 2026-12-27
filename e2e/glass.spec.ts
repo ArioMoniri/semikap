@@ -24,15 +24,17 @@ interface Surface {
   alpha: number;
 }
 
-function surface(el: Locator): Promise<Surface> {
-  return el.evaluate((node) => {
-    const s = getComputedStyle(node);
+/** The surface of a bar (the element) or of a floating panel (its ::before layer, which carries the frost). */
+function surface(el: Locator, layer: '' | '::before' = ''): Promise<Surface> {
+  return el.evaluate((node, pseudo) => {
+    const s = getComputedStyle(node, pseudo || null);
     const backdrop = s.backdropFilter || s.getPropertyValue('-webkit-backdrop-filter') || 'none';
     const m = /rgba?\(([^)]+)\)/.exec(s.backgroundColor);
     const parts = m ? m[1]!.split(/[,\s/]+/).filter(Boolean) : [];
     return { backdrop, alpha: parts.length > 3 ? Number(parts[3]) : 1 };
-  });
+  }, layer);
 }
+const float = (el: Locator) => surface(el, '::before');
 
 const topBar = (page: Page) => page.locator('header').first();
 const rail = (page: Page) => page.getByRole('navigation', { name: 'Workspaces' });
@@ -44,22 +46,25 @@ async function openPalette(page: Page): Promise<Locator> {
   return palette(page);
 }
 
-test('the frame is glass, and solid when less transparency is asked for', async ({ page }) => {
+test('the frame is glass, and solid when less transparency or less motion is asked for', async ({ page }) => {
   await page.goto('/#/library/models');
   await expect(page.getByRole('main', { name: 'Library' })).toBeVisible();
-  const frame = [topBar(page), rail(page)];
-  for (const el of frame) {
+  const bars = [topBar(page), rail(page)];
+  // The bars: a translucent tint over the canvas, no backdrop filter.
+  for (const el of bars) {
     const s = await surface(el);
-    expect(s.backdrop).toContain('blur(');
+    expect(s.backdrop).toBe('none');
     expect(s.alpha).toBeLessThan(1);
   }
+  // A floating panel: frosted, by its ::before layer, not by itself (fixed popovers inside it stay unclipped).
   let panel = await openPalette(page);
-  expect((await surface(panel)).backdrop).toContain('blur(');
+  expect((await float(panel)).backdrop).toContain('blur(');
+  expect((await float(panel)).alpha).toBeLessThan(1);
+  expect((await surface(panel)).backdrop).toBe('none');
 
   await reducedTransparency(page, true);
-  for (const el of [...frame, panel]) {
-    expect(await surface(el)).toEqual({ backdrop: 'none', alpha: 1 });
-  }
+  for (const el of bars) expect(await surface(el)).toEqual({ backdrop: 'none', alpha: 1 });
+  expect(await float(panel)).toEqual({ backdrop: 'none', alpha: 1 });
   await page.keyboard.press('Escape');
   await expect(palette(page)).toBeHidden();
 
@@ -67,9 +72,8 @@ test('the frame is glass, and solid when less transparency is asked for', async 
   await reducedTransparency(page, false);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   panel = await openPalette(page);
-  for (const el of [...frame, panel]) {
-    expect(await surface(el)).toEqual({ backdrop: 'none', alpha: 1 });
-  }
+  for (const el of bars) expect(await surface(el)).toEqual({ backdrop: 'none', alpha: 1 });
+  expect(await float(panel)).toEqual({ backdrop: 'none', alpha: 1 });
 });
 
 /** The area's ancestors with a backdrop filter or a filter, and elements inside it or on top of it (by their box) with a backdrop filter. */
@@ -92,8 +96,11 @@ function filtersOver(area: Locator): Promise<string[]> {
       if (b.right <= r.left || b.left >= r.right || b.bottom <= r.top || b.top >= r.bottom) continue;
       const s = getComputedStyle(el);
       if (s.visibility === 'hidden' || s.display === 'none') continue;
-      const backdrop = s.backdropFilter || s.getPropertyValue('-webkit-backdrop-filter') || 'none';
-      if (backdrop !== 'none') out.push(`${target.contains(el) ? 'inside' : 'over'} ${describe(el)}: ${backdrop}`);
+      for (const pseudo of [null, '::before', '::after']) {
+        const p = getComputedStyle(el, pseudo);
+        const backdrop = p.backdropFilter || p.getPropertyValue('-webkit-backdrop-filter') || 'none';
+        if (backdrop !== 'none') out.push(`${target.contains(el) ? 'inside' : 'over'} ${describe(el)}${pseudo ?? ''}: ${backdrop}`);
+      }
     }
     return out;
   });
@@ -117,7 +124,7 @@ test('no glass in or over the radiology viewer, with the palette and a menu open
   await expect.poll(() => page.evaluate(() => document.documentElement.hasAttribute('data-viewer'))).toBe(true);
 
   const panel = await openPalette(page);
-  expect(await surface(panel)).toEqual({ backdrop: 'none', alpha: 1 });
+  expect(await float(panel)).toEqual({ backdrop: 'none', alpha: 1 });
   expect(await filtersOver(iframe)).toEqual([]);
   await page.keyboard.press('Escape');
 
@@ -131,7 +138,7 @@ test('no glass in or over the radiology viewer, with the palette and a menu open
   // Back on a page without a viewer, the floating surfaces are glass again.
   await page.getByRole('navigation', { name: 'Workspaces' }).getByRole('button', { name: 'Library' }).click();
   await expect.poll(() => page.evaluate(() => document.documentElement.hasAttribute('data-viewer'))).toBe(false);
-  expect((await surface(await openPalette(page))).backdrop).toContain('blur(');
+  expect((await float(await openPalette(page))).backdrop).toContain('blur(');
 });
 
 test('no glass in or over the slide viewer', async ({ page }) => {

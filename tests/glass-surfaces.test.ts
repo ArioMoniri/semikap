@@ -102,23 +102,44 @@ describe('glass surfaces keep text at WCAG AA over any backdrop', () => {
   }
 });
 
+describe('the bars (no backdrop filter: only the canvas is behind them)', () => {
+  for (const [name, t] of Object.entries({ dark, light })) {
+    const alpha = Number(t['glass-alpha']);
+    const canvas = rgb(t, 'bg-canvas');
+    const bar = rgb(t, 'glass-tint').map((v, i) => alpha * v + (1 - alpha) * canvas[i]!) as Rgb;
+    for (const fg of TEXT) {
+      it(`${name}: ${fg} on a bar ≥ 4.5:1`, () => {
+        expect(contrast(rgb(t, fg), bar)).toBeGreaterThanOrEqual(4.5);
+      });
+    }
+  }
+});
+
 describe('glass falls back to a solid surface', () => {
   const flat = css.replace(/\s+/g, ' ');
   it('when the backdrop cannot be blurred', () => {
     expect(flat).toMatch(
-      /@supports not \(\(backdrop-filter: blur\(1px\)\) or \(-webkit-backdrop-filter: blur\(1px\)\)\) \{ \.glass, \.glass-float \{ background-color: rgb\(var\(--glass-tint\)\); \}/
+      /@supports not \(\(backdrop-filter: blur\(1px\)\) or \(-webkit-backdrop-filter: blur\(1px\)\)\) \{ \.glass, \.glass-float::before \{ background-color: rgb\(var\(--glass-tint\)\); \}/
     );
   });
   it('when less transparency, more contrast or less motion is asked for, and in forced colours', () => {
     const m = /@media \(prefers-reduced-transparency: reduce\), \(prefers-contrast: more\), \(prefers-reduced-motion: reduce\), \(forced-colors: active\) \{(.*?)\} \}/.exec(flat);
     expect(m).not.toBeNull();
-    expect(m![1]).toContain('.glass, .glass-float, html[data-viewer] .glass-float');
+    expect(m![1]).toContain('.glass, .glass-float::before, html[data-viewer] .glass-float::before');
     expect(m![1]).toContain('background-color: rgb(var(--glass-tint));');
     expect(m![1]).toContain('backdrop-filter: none;');
     expect(m![1]).toContain('-webkit-backdrop-filter: none;');
   });
   it('for menus, popovers and dialogs while a viewer is on screen', () => {
-    expect(flat).toMatch(/html\[data-viewer\] \.glass-float \{ background-color: rgb\(var\(--glass-tint\)\); -webkit-backdrop-filter: none; backdrop-filter: none; \}/);
+    expect(flat).toMatch(
+      /html\[data-viewer\] \.glass-float::before \{ background-color: rgb\(var\(--glass-tint\)\); -webkit-backdrop-filter: none; backdrop-filter: none; \}/
+    );
+  });
+  it('the frost is on a layer under the content, so fixed popovers inside a menu or dialog are not clipped to it', () => {
+    const block = (sel: string) => new RegExp(`${sel.replace(/[.[\]:]/g, (c) => `\\${c}`)} \\{([^}]*)\\}`).exec(flat)?.[1] ?? '';
+    expect(block('.glass-float')).not.toContain('backdrop-filter');
+    expect(block('.glass')).not.toContain('backdrop-filter');
+    expect(block('.glass-float::before')).toContain('backdrop-filter: var(--glass-filter)');
   });
 });
 
