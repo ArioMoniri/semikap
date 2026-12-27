@@ -72,8 +72,11 @@ function describePreprocessing(p: NonNullable<RegistryEntry['preprocessing']>): 
           : n.type === 'minmax'
             ? `min-max ${n.min} to ${n.max}`
             : 'no normalisation';
-  const inf = p.inference.type === 'whole' ? 'whole volume' : `sliding window ${p.inference.patch.join('×')}, overlap ${p.inference.overlap}`;
-  return `${p.spacing.join(' × ')} mm, ${p.orientation}, ${norm}, ${inf}`;
+  const inf = p.inference;
+  // A box detector: each slice as shown, resized to the model's input.
+  if (inf.type === 'slice') return `each slice, ${norm}, resized (${inf.resize}) to ${inf.inputSize.join(' × ')} px`;
+  const how = inf.type === 'whole' ? 'whole volume' : `sliding window ${inf.patch.join('×')}, overlap ${inf.overlap}`;
+  return `${p.spacing.join(' × ')} mm, ${p.orientation}, ${norm}, ${how}`;
 }
 
 /** The check's details: ONNX structure and the browser runtimes. */

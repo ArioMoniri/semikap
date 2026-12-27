@@ -74,6 +74,12 @@ async function runOnce(
         const t = out[outputName]!;
         return { data: t.data as Float32Array, dims: t.dims };
       },
+      async runPatchOutputs(input, dims) {
+        const out = await session.run({ [inputName]: new ort.Tensor('float32', input, dims) });
+        const all: Record<string, { data: Float32Array; dims: readonly number[] }> = {};
+        for (const [name, t] of Object.entries(out)) all[name] = { data: t.data as Float32Array, dims: t.dims };
+        return all;
+      },
       onProgress: (done, total) => onProgress({ stage: 'inference', fraction: done / total }),
     });
     onProgress({ stage: 'done', fraction: 1 });
