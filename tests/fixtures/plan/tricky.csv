@@ -1,0 +1,7 @@
+caseId,patientId,score,label,note
+007,P1,0.10,1,"a, quoted"
+7,P1,1e-7,0,
+été,P2,123456789012345678901,1,plain
+😀x,P3,2.5E+3,0,ﬀ
+z,P4,-0,1,
+ｚ,P5,1,0,

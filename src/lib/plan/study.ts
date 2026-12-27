@@ -88,6 +88,9 @@ export class NotLockedError extends Error {
 
 const nowOf = (ctx: { now?: string }) => ctx.now ?? new Date().toISOString();
 
+/** A plain JSON copy; also unwraps a {@link strictPlan} view, which structuredClone cannot copy. */
+const plain = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
+
 async function withAudit(study: Study, kind: AuditKind, ctx: { actor: string; now?: string }, data: Record<string, unknown>): Promise<AuditRecord[]> {
   const event: AuditEvent = { kind, actor: ctx.actor, data: { studyId: study.id, ...data } };
   return [...study.audit, await appendAuditRecord(study.audit, event, { now: nowOf(ctx) })];
@@ -105,7 +108,7 @@ export async function createStudy(draft: AnalysisPlan, ctx: { actor: string; now
     id: ctx.id ?? randomId(),
     createdAt: nowOf(ctx),
     follows: ctx.follows ?? null,
-    draft: structuredClone(draft),
+    draft: plain(draft),
     versions: [],
     supersededBy: null,
     tombstone: null,
@@ -118,12 +121,12 @@ export async function createStudy(draft: AnalysisPlan, ctx: { actor: string; now
 export function updateDraft(study: Study, draft: AnalysisPlan): Study {
   if (study.versions.length > 0 || study.draft === null) throw new StudyStateError('The plan is locked. Change it with an amendment, which needs a reason.');
   if (study.tombstone) throw new StudyStateError('This study was set aside. Start a new study instead.');
-  return { ...study, draft: structuredClone(draft) };
+  return { ...study, draft: plain(draft) };
 }
 
 /** Plan as locked: the build versions and the data hash filled in. */
 function stamp(plan: AnalysisPlan, ctx: StudyContext, dataSha: string): AnalysisPlan {
-  return { ...structuredClone(plan), appVersion: ctx.appVersion, statsVersion: ctx.statsVersion, dataSha256: dataSha };
+  return { ...plain(plan), appVersion: ctx.appVersion, statsVersion: ctx.statsVersion, dataSha256: dataSha };
 }
 
 function refuseInvalid(plan: AnalysisPlan): void {
@@ -138,7 +141,7 @@ export function resultsOpened(study: Study): boolean {
 
 async function sealVersion(body: Omit<LockBody, 'schema' | 'planSha256'>, plan: AnalysisPlan, data: DataFingerprint): Promise<LockedVersion> {
   const full: LockBody = { schema: LOCK_SCHEMA, ...body, planSha256: await planSha256(plan) };
-  return { ...full, plan, data: structuredClone(data), lockSha256: await lockSha256(full) };
+  return { ...full, plan, data: plain(data), lockSha256: await lockSha256(full) };
 }
 
 /**
