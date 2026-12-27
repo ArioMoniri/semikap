@@ -1,32 +1,19 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="660" height="400" viewBox="0 0 660 400">
-  <!--
-    Background of the macOS installer window (the DMG). Original artwork, flat, in the
-    colours of TAMIAS's light theme: the paper (#F5F6F8), the navy of the app icon's tile
-    (#0B1D3A), the light theme's accent (#1F62D0) for the small overline, and a mid blue
-    from the accent family (#4C74B8). The arrow is one drawn curve over a dotted drag path,
-    the path the install guide's animation follows (scripts/make-install-animation.py).
-    660 x 400 pt, the window size in src-tauri/tauri.conf.json (bundle.macOS.dmg). Finder
-    draws the real app icon at appPosition (180, 180) and the Applications link at
-    applicationFolderPosition (480, 180) on top, so no icon is drawn here.
-    Finder counts its title bar (about 32 pt) in the window size: only the top 368 pt show.
-    The icons stand on the edge of the blue band (y 246). Their labels fall on the band,
-    whose mid blue keeps Finder's label text readable both ways: black in light mode
-    (4.5:1) and white in dark mode (4.7:1). The overline, the heading and the arrow sit on the paper.
-    Rebuild the PNGs and the TIFF with: node scripts/build-dmg-background.mjs
-  -->
-  <rect width="660" height="400" fill="#F5F6F8"/>
-  <rect y="246" width="660" height="154" fill="#4C74B8"/>
-  <rect y="246" width="660" height="2" fill="#3D62A3"/>
-  <!-- the drag path, dotted, under the arrow -->
-  <path id="guide" d="M256 198 C 300 210, 360 210, 404 198" fill="none" stroke="#B4C0D6" stroke-width="2" stroke-linecap="round" stroke-dasharray="0.5 7"/>
-  <!-- the arrow, one drawn curve from the app to Applications, and its head -->
-  <g fill="none" stroke="#0B1D3A" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-    <path id="arrow" d="M272 178 C 296 150, 358 144, 388 174"/>
-    <path id="arrow-head" d="M374.5 170.4 L 388 174 L 384.4 160.5"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="420" viewBox="0 0 720 420">
+  <rect width="720" height="420" fill="#FCFCFD"/>
+  <g stroke="#F0F2F5" stroke-width="1" fill="none"><path d="M24 0 V 420" /><path d="M48 0 V 420" /><path d="M72 0 V 420" /><path d="M96 0 V 420" /><path d="M120 0 V 420" /><path d="M144 0 V 420" /><path d="M168 0 V 420" /><path d="M192 0 V 420" /><path d="M216 0 V 420" /><path d="M240 0 V 420" /><path d="M264 0 V 420" /><path d="M288 0 V 420" /><path d="M312 0 V 420" /><path d="M336 0 V 420" /><path d="M360 0 V 420" /><path d="M384 0 V 420" /><path d="M408 0 V 420" /><path d="M432 0 V 420" /><path d="M456 0 V 420" /><path d="M480 0 V 420" /><path d="M504 0 V 420" /><path d="M528 0 V 420" /><path d="M552 0 V 420" /><path d="M576 0 V 420" /><path d="M600 0 V 420" /><path d="M624 0 V 420" /><path d="M648 0 V 420" /><path d="M672 0 V 420" /><path d="M696 0 V 420" /><path d="M0 24 H 720" /><path d="M0 48 H 720" /><path d="M0 72 H 720" /><path d="M0 96 H 720" /><path d="M0 120 H 720" /><path d="M0 144 H 720" /><path d="M0 168 H 720" /><path d="M0 192 H 720" /><path d="M0 216 H 720" /><path d="M0 240 H 720" /><path d="M0 264 H 720" /><path d="M0 288 H 720" /><path d="M0 312 H 720" /><path d="M0 336 H 720" /><path d="M0 360 H 720" /><path d="M0 384 H 720" /><path d="M0 408 H 720" /></g>
+  <g stroke="#9AA3B2" stroke-width="1.25" fill="none" stroke-linecap="square">
+    <path d="M20 34 V 20 H 34" /><path d="M700 34 V 20 H 686" /><path d="M20 354 V 368 H 34" /><path d="M700 354 V 368 H 686" />
   </g>
   <g font-family="Inter Variable, Inter, -apple-system, Helvetica Neue, Arial, sans-serif" text-anchor="middle">
-    <text x="330" y="42" font-size="11" font-weight="600" letter-spacing="1.6" fill="#1F62D0">INSTALL</text>
-    <text x="330" y="68" font-size="20" font-weight="600" fill="#0B1D3A">Drag TAMIAS to Applications</text>
-    <text x="330" y="334" font-size="12" font-weight="500" fill="#FFFFFF">Research use only. Not a medical device.</text>
+    <text x="360" y="62" font-size="11" font-weight="600" letter-spacing="1.4" fill="#5B6475">TAMIAS  ·  INSTALL</text>
+    <text x="360" y="92" font-size="22" font-weight="600" letter-spacing="-0.3" fill="#0B1D3A">Drag TAMIAS to Applications</text>
   </g>
+  <rect x="44" y="263" width="632" height="22" fill="#607797"/>
+  <g stroke="#9AA3B2" stroke-width="1" fill="none"><path d="M43.5 259 V 289"/><path d="M676.5 259 V 289"/></g>
+  <g stroke="#1F62D0" stroke-width="1.5" fill="none" stroke-linecap="butt">
+    <path d="M284 196 H 428"/><path d="M284 189 V 203"/><path d="M436 189 V 203"/>
+  </g>
+  <g fill="#1F62D0"><path d="M427 191 L 435 196 L 427 201"/></g>
+  <g stroke="#9AA3B2" stroke-width="1" fill="none" stroke-linecap="square"><path d="M454 148 V 138 H 464"/><path d="M586 148 V 138 H 576"/><path d="M454 244 V 254 H 464"/><path d="M586 244 V 254 H 576"/></g>
+  <text x="360" y="354" font-size="11" font-weight="500" fill="#5B6475" text-anchor="middle" font-family="Inter Variable, Inter, -apple-system, Helvetica Neue, Arial, sans-serif">Research use only. Not a medical device.</text>
 </svg>

@@ -49,16 +49,16 @@
       "dmg": {
         "background": "dmg/background.tiff",
         "windowSize": {
-          "width": 660,
-          "height": 400
+          "width": 720,
+          "height": 420
         },
         "appPosition": {
-          "x": 180,
-          "y": 180
+          "x": 200,
+          "y": 196
         },
         "applicationFolderPosition": {
-          "x": 480,
-          "y": 180
+          "x": 520,
+          "y": 196
         }
       }
     },

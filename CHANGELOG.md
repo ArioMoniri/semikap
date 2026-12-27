@@ -63,8 +63,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
-- The macOS installer window is redrawn: flat and light, a small INSTALL overline over "Drag TAMIAS to Applications", one curved arrow over a dotted drag path in the app icon's navy, and a mid-blue band under the icons so Finder's labels read in light and dark mode. `node scripts/build-dmg-background.mjs --preview` renders the window for the README.
-- An animated install guide: the icon is dragged into Applications, the folder bounces, "TAMIAS is installed" appears (`site/anim/install-mac.json`, made by `scripts/make-install-animation.py`; `scripts/render-install-gif.mjs` renders the README GIF). It shows a still frame when less motion is asked for.
+- The macOS installer window is redrawn and a little larger (720 × 420): flat and light, "Drag TAMIAS to Applications" centred above the icons, a line with an arrowhead from the app to a framed Applications folder, and one slate band under both icons so Finder's labels read in light and dark mode (4.58:1 for black and for white). The art and its renderer are in `src-tauri/dmg/` (`gen.mjs`); `node scripts/build-dmg-background.mjs --preview` renders the window for the README.
 - The top bar, the rail, the status bar, menus, popovers, the command palette, dialogs and sheets
   are frosted glass. Menus, popovers, the palette and dialogs are solid while a viewer is on screen,
   and every one of them is solid where the system asks for less transparency, more contrast or less
