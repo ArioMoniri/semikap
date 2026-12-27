@@ -361,12 +361,12 @@ export function StudyImportPage() {
     <div className="space-y-4">
       <Block
         title="Cases"
-        description="One row per exam: the exam id, the patient id, and coded fields such as site, scanner and care setting. Ids must already be pseudonymous."
+        description="A row per exam: exam id, patient id and coded fields such as site, scanner and care setting."
       >
         <FilePicker label="Case list (.csv, .tsv or .xlsx)" accept={TABLES} testId="study-cases" onFiles={(f) => void pick(f).then(setCasesFile)} />
         <FileState state={cases} />
       </Block>
-      <Block title="Reference" description="One row per exam: the exam id and the reference label (positive, negative, or empty when not known).">
+      <Block title="Reference" description="A row per exam: the exam id and the label (positive, negative, or empty when not known).">
         <div className="grid gap-3 md:grid-cols-2">
           <div className="space-y-1">
             <FilePicker label="Reference labels (.csv, .tsv or .xlsx)" accept={TABLES} testId="study-reference" onFiles={(f) => void pick(f).then(setRefFile)} />

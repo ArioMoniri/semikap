@@ -1402,7 +1402,7 @@ export function BenchmarkWorkspace({
         <Page
           active={page === 'study'}
           title="Product evaluation"
-          description="Load the case list, the reference labels and each product's outputs, and check they cover the same exams. Files are read on this device; ids are kept as pseudonyms."
+          description="Load cases, reference labels and each product's outputs, and check they cover the same exams. Read on this device."
         >
           <StudyImportPage />
         </Page>

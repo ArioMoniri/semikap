@@ -156,6 +156,7 @@ describe('the same-exams report', () => {
     const b = report.files.find((f) => f.role === 'output' && f.product === 'Product B')!;
     expect(b.notInCaseList).toEqual([26]);
     expect(report.blocking).toEqual([]);
+    expect(report.idWarnings).toEqual([]);
     // Every exam is a unit; a missing output is a null score, never a dropped exam.
     expect(units).toHaveLength(24);
     expect(units.filter((u) => u.scores['Product A'] === null)).toHaveLength(2);

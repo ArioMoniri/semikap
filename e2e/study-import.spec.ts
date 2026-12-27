@@ -39,6 +39,9 @@ test('imports a case list, a reference and two products and shows the same-exams
   // A box file shows no row count: a product's box count is an outcome.
   await expect(files.getByRole('row', { name: /Boxes of Product A — 0 0 0/ })).toBeVisible();
 
+  // Pseudonymous ids such as PT-001 raise no identifier warning.
+  await expect(page.getByTestId('identifier-scan')).toHaveCount(0);
+
   // Fingerprints: a bytes and a content SHA-256 per file.
   await report.getByText('File fingerprints (SHA-256)').click();
   await expect(report.getByRole('table', { name: 'File fingerprints' }).getByRole('row')).toHaveCount(6);

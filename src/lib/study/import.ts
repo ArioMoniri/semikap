@@ -60,7 +60,7 @@ export interface StudyFileHash {
 }
 
 /** Lower-case hex SHA-256 of bytes. */
-export async function sha256Bytes(bytes: Uint8Array): Promise<string> {
+async function sha256Bytes(bytes: Uint8Array): Promise<string> {
   const d = await crypto.subtle.digest('SHA-256', bytes as Uint8Array<ArrayBuffer>);
   return Array.from(new Uint8Array(d), (b) => b.toString(16).padStart(2, '0')).join('');
 }
@@ -125,7 +125,7 @@ export function tableContent(table: Table): { schema: 'tamias.table-content.v1';
 // ------------------------------------------------------------------ errors and scan
 
 /** A user-facing import problem; the message names no id and no file name. */
-export class StudyImportError extends Error {
+class StudyImportError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'StudyImportError';
@@ -218,7 +218,11 @@ function checkStratumValues(values: readonly string[]): { reason: RefusedReason;
 function scanIds(values: readonly string[], column: IdWarning['column']): IdWarning[] {
   const counts = new Map<PhiKind, number>();
   for (const v of new Set(values)) {
-    for (const w of scanIdentifierText([v], column)) counts.set(w.kind, (counts.get(w.kind) ?? 0) + 1);
+    for (const w of scanIdentifierText([v], column)) {
+      // "PT-001" is how a pseudonymous patient id is often written; the
+      // "labelled" rule ("patient 0012" in free text) would flag every one.
+      if (w.kind !== 'labelled') counts.set(w.kind, (counts.get(w.kind) ?? 0) + 1);
+    }
   }
   return [...counts].map(([kind, count]) => ({ column, kind, count }));
 }
@@ -262,7 +266,7 @@ function needColumn(table: Table, aliases: readonly string[], label: string, rol
 }
 
 /** Positive, negative or not known; undefined when the text is not a label. */
-export function parseLabel(cell: string | undefined): boolean | null | undefined {
+function parseLabel(cell: string | undefined): boolean | null | undefined {
   const t = (cell ?? '').trim().toLowerCase();
   if (['1', '1.0', 'true', 'yes', 'y', 'positive', 'pos', 'present', 'abnormal', 'detected'].includes(t)) return true;
   if (['0', '0.0', 'false', 'no', 'n', 'negative', 'neg', 'absent', 'normal', 'not detected'].includes(t)) return false;
