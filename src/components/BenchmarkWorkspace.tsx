@@ -70,6 +70,7 @@ import { ComparisonsList } from './evaluate/ComparisonsList';
 import { ComparisonPage, type ComparisonViews } from './evaluate/ComparisonPage';
 import { NewComparison } from './evaluate/NewComparison';
 import { ManyModelsPage } from './evaluate/ManyModelsPage';
+import { StudyImportPage } from './evaluate/StudyImportPage';
 import { count } from '../lib/ui/format';
 import { downloadText } from '../lib/ui/download';
 import { alignToLabelSchema, labelName, segmentNameMap, type LabelNames } from '../lib/benchmark/label-names';
@@ -1437,6 +1438,14 @@ export function BenchmarkWorkspace({
           <Block title="Results file">
             <BenchmarkResultsImportPanel />
           </Block>
+        </Page>
+
+        <Page
+          active={page === 'study'}
+          title="Product evaluation"
+          description="Load cases, reference labels and each product's outputs, and check they cover the same exams. Read on this device."
+        >
+          <StudyImportPage />
         </Page>
 
         <Page

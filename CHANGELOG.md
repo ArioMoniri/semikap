@@ -8,6 +8,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- Box detectors (RF-DETR, Deformable DETR, DETR) from local files, in Review and Pathology: boxes drawn locked in the viewer and saved as box JSON for Evaluate › Detection.
+- Instance segmentation (SOLO, Decoupled SOLO, SOLOv2) from local files, in Review and Pathology: one segment per instance in the viewer, outlines on slides.
+- Evaluate › Product evaluation: load a case list, reference labels and the exam-level outputs of
+  several products (CSV, TSV or .xlsx; optional box files with a declared frame). Each file gets a
+  bytes and a content SHA-256, identifier-like columns are refused, ids are kept as pseudonyms, and a
+  "same exams" check lists missing outputs, duplicate ids and ids not in the case list. No result is
+  shown yet (#258, D1).
 - Locked analysis plans, storage layer (#258): a plan schema that holds every parameter a result
   uses, a data fingerprint of per-file byte and content hashes (computed in a worker), a lock with
   an append-only version chain, amendments with a written reason, refusal of changes that need a

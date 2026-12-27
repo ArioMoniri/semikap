@@ -11,7 +11,7 @@
  * releases a kept session: src/workers/inference.worker.ts (SessionCache).
  */
 import * as Comlink from 'comlink';
-import type { InferenceApi, InferenceInputs, InferenceProgressEvent } from '../../workers/inference.worker';
+import type { BoxRunInputs, BoxRunOutput, InferenceApi, InferenceInputs, InferenceProgressEvent } from '../../workers/inference.worker';
 import { watchWorker } from '../diagnostics/crash-log';
 
 /** The one sentence when a result does not belong to the run that waits for it. */
@@ -131,6 +131,27 @@ export async function reviewRun(inputs: InferenceInputs, onProgress: (e: Inferen
   } finally {
     r.runs--;
     // Only the worker this run used, and only while it is still Review's.
+    if (r.runs === 0 && review === r) {
+      if (r.endWhenIdle) endWorker(r);
+      else r.idleTimer = setTimeout(() => endWorker(r), REVIEW_IDLE_MS);
+    }
+  }
+}
+
+/**
+ * A box detector's run in Review, on Review's worker: the same worker, idle
+ * period and end-of-worker failure as {@link reviewRun}. The voxels are handed
+ * to the worker (the caller read them for this run only).
+ */
+export async function reviewBoxRun(inputs: BoxRunInputs, onProgress: (e: InferenceProgressEvent) => void): Promise<BoxRunOutput> {
+  const r = reviewInference();
+  stopIdleTimer(r);
+  r.endWhenIdle = false;
+  r.runs++;
+  try {
+    return await Promise.race([r.api.runBoxes(Comlink.transfer(inputs, [inputs.voxels.buffer as ArrayBuffer]), Comlink.proxy(onProgress)), r.ended]);
+  } finally {
+    r.runs--;
     if (r.runs === 0 && review === r) {
       if (r.endWhenIdle) endWorker(r);
       else r.idleTimer = setTimeout(() => endWorker(r), REVIEW_IDLE_MS);

@@ -372,3 +372,198 @@ when the model is added.
 
 Code: `src/lib/inference/preprocess.ts` (`normalize`),
 `src/lib/inference/manifest.ts`; tests: `tests/normalize.test.ts`.
+
+## 14. Box detectors: RF-DETR, Deformable DETR, DETR
+
+A box detector finds objects and gives each a box, a class and a score. TAMIAS
+runs DETR-family detectors: RF-DETR (Roboflow, Apache-2.0), Deformable DETR and
+the original DETR. Add one like any model: its ONNX file and a manifest, chosen
+from local files in Library › Add a model. Nothing is downloaded.
+
+A model trained on everyday photos (the RF-DETR COCO checkpoints) does not find
+anything meaningful in a scan or a slide. Use a model trained for the task.
+
+### Radiology manifest
+
+```json
+{
+  "name": "Nodule boxes",
+  "version": "1.0.0",
+  "license": "Apache-2.0",
+  "modality": "CT",
+  "normalization": { "type": "window", "level": -600, "width": 1500 },
+  "inference": { "type": "slice", "inputSize": [384, 384], "resize": "stretch" },
+  "output": {
+    "type": "detection",
+    "decoder": "rf-detr",
+    "boxFormat": "cxcywh-normalized",
+    "labels": { "1": "nodule" },
+    "scoreThreshold": 0.3,
+    "topK": 300
+  }
+}
+```
+
+| Field | Rules |
+|---|---|
+| `normalization` | `window` or `minmax`: turns each image into grey 0 to 1 |
+| `inference.type` | `slice`: the model runs on each image of the series as the viewer shows it |
+| `inference.inputSize` | `[width, height]` of the model input in pixels. RF-DETR Nano 384, Small 512, Base 560 (or the size it was exported at) |
+| `inference.resize` | `stretch` (default, what RF-DETR does) or `letterbox` (one scale, centred, black around) |
+| `inference.mean`, `inference.std` | per channel, on the 0 to 1 scale; default ImageNet (0.485, 0.456, 0.406 / 0.229, 0.224, 0.225) |
+| `spacing`, `orientation` | not used: leave them out |
+| `output.decoder` | `rf-detr` or `deformable-detr`: a sigmoid per class, the best `topK` pairs of query and class. `detr`: softmax, the last class is "no object" and is dropped, the best class per query |
+| `output.boxFormat` | `cxcywh-normalized`: centre x, centre y, width, height, each 0 to 1 of the model input |
+| `output.labels` | class index → name. Boxes of classes not named here are left out |
+| `output.scoreThreshold` | boxes scoring this or less are left out (0 to 1) |
+| `output.topK` | most boxes per image, taken before the threshold |
+| `output.outputs` | optional `{"boxes": "...", "logits": "..."}` when the output names are not `dets`/`labels` (RF-DETR) or `pred_boxes`/`logits` (DETR) |
+
+The ONNX file must take `[1, 3, height, width]` float32 and give
+`[1, queries, 4]` boxes and `[1, queries, classes]` class scores. That is what
+`rfdetr`'s `model.export()` writes (outputs `dets` and `labels`, tested with
+rfdetr 1.14.1). There is no NMS: the queries already compete in the model.
+
+**What you see.** In Review › Run the button reads **Find boxes on this
+series**. Each image is windowed, resized and run in the inference worker. The
+boxes are drawn in the viewer as locked rectangles with their class and score;
+they cannot be moved. **Save boxes** writes them as the JSON Evaluate ›
+Detection reads.
+
+### Pathology manifest
+
+The same `output`, plus `mergeOverlap`. `patch` is the model's input size, at
+`mpp`. Patches that overlap (a `stride` smaller than `patch`) can see one
+object twice: two boxes of one class from neighbouring patches are one box
+when their overlap covers `mergeOverlap` (default 0.5) of the smaller one. The
+box kept is the one its patch saw whole, else the higher score. Inside one
+patch nothing is merged.
+
+```json
+"output": {
+  "type": "detection", "decoder": "rf-detr", "boxFormat": "cxcywh-normalized",
+  "labels": { "0": "mitosis" }, "scoreThreshold": 0.3, "topK": 100, "mergeOverlap": 0.5
+}
+```
+
+Without `decoder`, a pathology `detection` model is the point detector of
+docs/PATHOLOGY.md, unchanged.
+
+### Coordinates and the saved file
+
+Boxes are kept as continuous pixels on a named image, the origin at the
+top-left corner of the top-left pixel (as DICOM SR SCOORD), as `x0, y0, x1, y1`
+(decision 3 on #258):
+
+- radiology: pixels of the image (DICOM instance) of the series shown;
+- pathology: level-0 pixels of the slide, with its µm per pixel.
+
+The saved JSON is the box import's format: one row per box with `caseId`, `x`,
+`y`, `w`, `h`, `score` and `label`; radiology rows add the image index as `z`
+with `d` 1, pathology rows add `mpp`. It holds the case key you type
+(radiology) or a key from the slide's SHA-256 (pathology): no UID, file name
+or patient text.
+
+### Making an RF-DETR ONNX file
+
+```
+pip install --index-url https://download.pytorch.org/whl/cpu torch torchvision
+pip install "rfdetr[onnx]==1.14.1"
+python -c "from rfdetr import RFDETRNano; RFDETRNano(pretrain_weights='your-checkpoint.pth').export(output_dir='out')"
+```
+
+Code: `src/lib/boxes/` (decoder, preprocessing, coordinates, seam merge),
+`src/lib/inference/manifest.ts`, `src/lib/pathology/tile-inference.ts`; tests:
+`tests/boxes-detr.test.ts` (against rfdetr's own decoder, on the outputs of a
+real RF-DETR model on the example H&E and the chest CT) and
+`tests/boxes-run.test.ts`.
+
+## 15. Instance segmentation: SOLO, Decoupled SOLO, SOLOv2
+
+An instance segmenter finds each object and its outline. TAMIAS runs the SOLO
+family: SOLO, Decoupled SOLO and SOLOv2. Add one like any model: its ONNX file
+and a manifest, chosen from local files in Library › Add a model. Nothing is
+downloaded. As for box detectors, a COCO model finds nothing meaningful in a
+scan or a slide: use a model trained for the task.
+
+### The two ONNX layouts TAMIAS reads
+
+SOLO exports differ between toolkits (mmdetection, AdelaiDet, custom code).
+TAMIAS reads exactly two layouts; the manifest's `output.export` says which. A
+model whose outputs do not match is refused, with the outputs it has.
+
+**`raw-heads`**: the outputs of mmdetection 3.3.0's SOLO heads in test mode,
+the backbone, FPN and head in one graph, named per level `l` (0 to 4):
+
+| decoder | outputs |
+|---|---|
+| `solo` | `mask_preds_l` [1, S², h, w] mask probabilities; `cls_preds_l` [1, C, S, S] class probabilities, local maxima kept |
+| `decoupled-solo` | `mask_preds_x_l` [1, S, h, w], `mask_preds_y_l` [1, S, h, w]; `cls_preds_l` as `solo` |
+| `solov2` | `kernel_preds_l` [1, E, S, S] 1 × 1 dynamic kernels; `cls_preds_l` [1, C, S, S] logits; `mask_feats` [1, E, h, w] |
+
+`h`, `w` are a quarter of the input. `scripts/build_solo_reference.py --onnx`
+exports this layout from mmdetection 3.3.0 checkpoints (torch.onnx, opset 17);
+it is how the tested models were made.
+
+**`post-processed`**: the graph did the post-processing itself. Outputs
+`masks` [1, N, H, W] (mask probabilities at the model input size), `scores`
+[1, N] and `labels` [1, N]. TAMIAS cuts the padding off, resizes the masks to
+the image, thresholds them, and keeps scores above `scoreThreshold`.
+
+### Manifest
+
+```json
+{
+  "name": "Nuclei (SOLOv2)",
+  "version": "1.0.0",
+  "license": "Apache-2.0",
+  "modality": "Other",
+  "normalization": { "type": "minmax", "min": 0, "max": 255 },
+  "inference": { "type": "slice", "inputSize": [1344, 800], "resize": "fit" },
+  "output": {
+    "type": "instance-segmentation",
+    "decoder": "solov2",
+    "export": "raw-heads",
+    "labels": { "0": "nucleus" },
+    "scoreThreshold": 0.1,
+    "maskThreshold": 0.5,
+    "maxInstances": 100,
+    "nms": { "type": "matrix", "kernel": "gaussian", "sigma": 2, "preTopK": 500, "filterThreshold": 0.05 }
+  }
+}
+```
+
+| Field | Rules (defaults are mmdetection's SOLO test settings) |
+|---|---|
+| `inference.resize` | `fit` (default for these models): the shape kept, the image at the top left, padded right and below with 0 after normalisation, as mmdetection does. `stretch` and `letterbox` as for box detectors |
+| `inference.inputSize` | a multiple of 32 on each side for `raw-heads` (the masks are a quarter of it) |
+| `output.decoder` | `solo`, `decoupled-solo` or `solov2` |
+| `output.export` | `raw-heads` or `post-processed` |
+| `output.scoreThreshold` | default 0.1: grid cells and classes at or below it are not candidates |
+| `output.maskThreshold` | default 0.5 |
+| `output.maxInstances` | default 100 per image |
+| `output.nms` | `{"type": "matrix", ...}` (Matrix NMS, the default; `kernel` gaussian or linear, `sigma` 2, `preTopK` 500, `filterThreshold` 0.05) or `{"type": "mask", "iou": 0.5}` (the original SOLO NMS) |
+| `output.grids`, `output.strides` | per level, default `[40, 36, 24, 16, 12]` and `[8, 8, 16, 32, 32]` |
+
+Pathology manifests take the same `output` plus `mergeOverlap` (default 0.5):
+`patch` is the model input; an instance found by two overlapping patches is
+merged by its box, keeping the one its patch saw whole.
+
+**What you see.** Review › Run reads **Find instances on this series**. Each
+instance becomes one segment of a segmentation of the series ("nucleus 1",
+"nucleus 2", ...), so Compare, Dice and the Export step treat it like any
+segmentation. Where two instances overlap, the higher score is shown. **Save
+boxes** writes their boxes for Evaluate › Detection. In Pathology the
+instances are drawn as outlines; the Result JSON lists each with its level-0
+box and its mask (cropped to the box, COCO run lengths, at the model µm/px).
+
+Masks are kept in the format of decision 3 on #258: the mask cropped to its
+box as COCO run lengths, and the box, in pixels of the named image
+(`src/lib/boxes/coords.ts`).
+
+Code: `src/lib/instances/` (decoder, Matrix NMS, manifest, slice run); tests:
+`tests/solo.test.ts` (against mmdetection's post-processing on the outputs of
+the three real models on the H&E example: same instances, order and scores,
+masks IoU ≥ 0.99 on the 2560 × 1024 image), `tests/solo-run.test.ts`, and
+`tests/solo-model.test.ts` (the exported models in ONNX Runtime, with
+`E2E_SOLO=<folder of the ONNX files>`).

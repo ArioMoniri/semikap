@@ -1,0 +1,25 @@
+exam_id,patient_id,site,scanner,care_setting,sex,age_band
+EX-01000,PT-001,site-a,SOMATOM Force,ED,M,40-49
+EX-01007,PT-002,site-b,Revolution CT,inpatient,F,50-59
+EX-01014,PT-003,site-a,SOMATOM Force,outpatient,M,60-69
+EX-01021,PT-003,site-b,Revolution CT,ED,M,70-79
+EX-01028,PT-004,site-a,SOMATOM Force,inpatient,F,40-49
+EX-01035,PT-005,site-b,Revolution CT,outpatient,M,50-59
+EX-01042,PT-006,site-a,SOMATOM Force,ED,M,60-69
+EX-01049,PT-006,site-b,Revolution CT,inpatient,F,70-79
+EX-01056,PT-007,site-a,SOMATOM Force,outpatient,M,40-49
+EX-01063,PT-008,site-b,Revolution CT,ED,M,50-59
+EX-01070,PT-009,site-a,SOMATOM Force,inpatient,F,60-69
+EX-01077,PT-009,site-b,Revolution CT,outpatient,M,70-79
+EX-01084,PT-010,site-a,SOMATOM Force,ED,M,40-49
+EX-01091,PT-011,site-b,Revolution CT,inpatient,F,50-59
+EX-01098,PT-012,site-a,SOMATOM Force,outpatient,M,60-69
+EX-01105,PT-012,site-b,Revolution CT,ED,M,70-79
+EX-01112,PT-013,site-a,SOMATOM Force,inpatient,F,40-49
+EX-01119,PT-014,site-b,Revolution CT,outpatient,M,50-59
+EX-01126,PT-015,site-a,SOMATOM Force,ED,M,60-69
+EX-01133,PT-015,site-b,Revolution CT,inpatient,F,70-79
+EX-01140,PT-016,site-a,SOMATOM Force,outpatient,M,40-49
+EX-01147,PT-017,site-b,Revolution CT,ED,M,50-59
+EX-01154,PT-018,site-a,SOMATOM Force,inpatient,F,60-69
+EX-01161,PT-018,site-b,Revolution CT,outpatient,M,70-79
