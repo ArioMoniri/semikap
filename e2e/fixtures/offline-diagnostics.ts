@@ -72,7 +72,7 @@ interface AssetFailure {
   docAgeMs: number;
   /** Date.now() of the failure. */
   at: number;
-  doc: { readyState: string; visibility: string; unloading: boolean; servedByWorker: boolean | null; navType: string | null };
+  doc: { readyState: string; visibility: string; unloading: boolean; servedByWorker: boolean | null; navType: string | null; build: string };
   online: boolean;
   /** The document's controller: none, or its state and whether it is the registration's active worker. */
   controller: string;
@@ -111,7 +111,7 @@ function frameRecorder(marks: { failure: string; event: string }): void {
   const event = (what: string) => {
     if (inViewer()) console.debug(`${marks.event}${JSON.stringify({ at: Date.now(), what })}`);
   };
-  const caller = () => (new Error().stack ?? '').split('\n').slice(2, 6).map((l) => l.trim().replace(/\?[^\s)]*/g, '')).join(' < ');
+  const caller = () => (new Error().stack ?? '').split('\n').slice(2, 8).map((l) => l.trim().replace(/\?[^\s)]*/g, '')).join(' < ');
   const stop = window.stop;
   window.stop = function (this: Window) {
     event(`window.stop() from ${caller()}`);
@@ -124,8 +124,11 @@ function frameRecorder(marks: { failure: string; event: string }): void {
   } as typeof Document.prototype.open;
   const nav = (window as { navigation?: EventTarget }).navigation;
   nav?.addEventListener('navigate', (e) => {
-    const n = e as Event & { destination?: { url: string }; navigationType?: string; userInitiated?: boolean };
-    event(`navigation starts (${n.navigationType ?? '?'}) to ${n.destination ? new URL(n.destination.url).pathname : '?'}`);
+    const n = e as Event & { destination?: { url: string; sameDocument?: boolean }; navigationType?: string };
+    // The viewer's own router (history.replaceState) is a same-document navigation: no new document, no load stopped.
+    const kind = `${n.navigationType ?? '?'}${n.destination?.sameDocument ? ', same document' : ', new document'}`;
+    // Said while the navigation starts, so a script that started it (the shell restarting the viewer) is in the stack.
+    event(`navigation starts (${kind}) to ${n.destination ? new URL(n.destination.url).pathname : '?'} from ${caller()}`);
   });
   const workerState = (w: ServiceWorker | null | undefined) => (w ? w.state : 'none');
   addEventListener(
@@ -139,6 +142,7 @@ function frameRecorder(marks: { failure: string; event: string }): void {
       const base = {
         path: new URL(url).pathname,
         tag: el.tagName,
+        // The frame's first document keeps the window of the initial about:blank: this counts from there.
         docAgeMs: Math.round(performance.now()),
         at: Date.now(),
         doc: {
@@ -147,6 +151,8 @@ function frameRecorder(marks: { failure: string; event: string }): void {
           unloading,
           servedByWorker: nav ? nav.workerStart > 0 : null,
           navType: nav ? nav.type : null,
+          // Which build the document runs: its app bundle's content hash (another build means an old worker or cache answered).
+          build: (Array.from(document.scripts).find((x) => /\/app\.bundle\.\w+\.js$/.test(x.src))?.src.match(/app\.bundle\.(\w+)\.js$/) ?? [])[1] ?? 'none',
         },
         online: navigator.onLine,
       };
@@ -227,8 +233,8 @@ export async function watchViewerRequests(context: BrowserContext) {
     try {
       const f = JSON.parse(text.slice(MARK.length)) as AssetFailure;
       failures.push(
-        `[${step}] ${since(f.at)} ${f.tag} ${f.path}: document ${f.docAgeMs} ms old (${f.doc.readyState}, ${f.doc.visibility}${f.doc.unloading ? ', unloading' : ''}, ` +
-          `${f.doc.servedByWorker === null ? 'no navigation entry' : f.doc.servedByWorker ? 'served by the worker' : 'NOT served by the worker'}, ${f.doc.navType ?? '?'}), ` +
+        `[${step}] ${since(f.at)} ${f.tag} ${f.path}: window ${f.docAgeMs} ms old (${f.doc.readyState}, ${f.doc.visibility}${f.doc.unloading ? ', unloading' : ''}, ` +
+          `${f.doc.servedByWorker === null ? 'no navigation entry' : f.doc.servedByWorker ? 'served by the worker' : 'NOT served by the worker'}, ${f.doc.navType ?? '?'}, app bundle ${f.doc.build}), ` +
           `${f.online ? 'online' : 'offline'}; controller: ${f.controller}; registration: ${f.registration}; request: ${f.timing}; caches: ${f.caches}`,
       );
     } catch {
