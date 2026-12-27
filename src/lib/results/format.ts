@@ -45,7 +45,7 @@ const MINUS = '\u2212';
 const plural = (u: ResultUnit) => `${u}s`;
 
 /** "95%" for alpha 0.05. */
-export function ciLevel(alpha: number): string {
+function ciLevel(alpha: number): string {
   const v = (1 - alpha) * 100;
   return `${Number.isInteger(Math.round(v * 10) / 10) ? Math.round(v) : (Math.round(v * 10) / 10).toFixed(1)}%`;
 }

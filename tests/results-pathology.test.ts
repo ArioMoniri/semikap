@@ -104,7 +104,7 @@ describe('aggregation (plan field; S2 follow-up 2)', () => {
     expect(prop(a.sensitivity)).toEqual({ x: 2, n: 2, ...w(0.342380227506653, 1), unit: 'patient' });
     expect(prop(a.specificity)).toEqual({ x: 3, n: 3, ...w(0.43850296824495444, 1), unit: 'patient' });
     expect(prop(a.falseAlarmsPer100)).toMatchObject({ x: 0, n: 5 });
-    expect(a.falseAlarmsPer100!.wilson.high).toBeCloseTo(43.448246478317487, 7);
+    expect(a.falseAlarmsPer100!.wilson.high).toBeCloseTo(43.44824647831749, 7);
     expect(a.falseAlarmsPer100!.label).toBe('False alarms per 100 patients');
     expect(a.sensitivity!.denominatorLabel).toBe('reference-positive patients');
     // B has no output for SL-0006, so P-03 has no output: a miss under intention-to-diagnose.

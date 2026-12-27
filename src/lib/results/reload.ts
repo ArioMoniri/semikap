@@ -45,7 +45,7 @@ export interface ExpectedFile {
   contentSha256: string;
 }
 
-export const fileKey = (role: FileRole, productId: string | null) => (productId ? `${role}:${productId}` : role);
+const fileKey = (role: FileRole, productId: string | null) => (productId ? `${role}:${productId}` : role);
 
 function labelOf(role: FileRole, product: string | null, domain: AnalysisPlan['domain']): string {
   switch (role) {

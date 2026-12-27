@@ -141,6 +141,29 @@ test('radiology: import to rendered results, equal to the engine; an amendment a
   const kinds = await page.getByRole('table', { name: 'Audit chain' }).locator('tr[data-kind]').evaluateAll((rows) => rows.map((r) => r.getAttribute('data-kind')));
   expect(kinds).toEqual(['plan.created', 'plan.locked', 'results.opened', 'plan.amended', 'results.opened']);
 
+  // Text fits at 1024 and 1440 px, in both themes: nothing in the results is wider than its box.
+  for (const width of [1024, 1440]) {
+    for (const theme of ['dark', 'light'] as const) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.evaluate((t) => document.documentElement.classList.toggle('light', t === 'light'), theme);
+      const wide = await page.locator('[data-testid="study-results"]').evaluate((root) =>
+        [root, ...Array.from(root.querySelectorAll('[data-result], [data-cell]'))].filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.getAttribute('data-result') ?? el.getAttribute('data-cell')),
+      );
+      expect(wide, `${width} px, ${theme}`).toEqual([]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${width} px, ${theme}: page`).toBe(true);
+      if (process.env.SHOTS) {
+        await page.getByTestId('study-results').scrollIntoViewIfNeeded();
+        await page.screenshot({ path: `${process.env.SHOTS}/results-${width}-${theme}.png`, fullPage: true });
+        await page.locator('[data-result="pair"]').first().scrollIntoViewIfNeeded();
+        await page.screenshot({ path: `${process.env.SHOTS}/pair-${width}-${theme}.png` });
+        await page.locator('[data-result="version"][data-version="2"]').scrollIntoViewIfNeeded();
+        await page.screenshot({ path: `${process.env.SHOTS}/amended-${width}-${theme}.png` });
+      }
+    }
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.evaluate(() => document.documentElement.classList.remove('light'));
+
   // After a reload the study is kept, the rows are not: the page asks for the same files.
   await page.reload();
   await expect(page.getByTestId('results-reload')).toBeVisible();
@@ -150,6 +173,7 @@ test('radiology: import to rendered results, equal to the engine; an amendment a
   expect(changed).not.toBe(readFileSync(`${D1}/product-a.csv`, 'utf8'));
   await page.getByLabel('Load again: Outputs of Product A').setInputFiles({ name: 'product-a.csv', mimeType: 'text/csv', buffer: Buffer.from(changed) });
   await expect(page.getByRole('alert').filter({ hasText: 'Outputs of Product A: refused.' })).toContainText('This is not the file the plan was locked with');
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/reload-refused-1440-dark.png`, fullPage: true });
   await page.getByLabel('Load again: Case list').setInputFiles(file(D1, 'cases.csv'));
   await page.getByLabel('Load again: Reference').setInputFiles(file(D1, 'reference.tsv', 'text/tab-separated-values'));
   await page.getByLabel('Load again: Outputs of Product B').setInputFiles(file(D1, 'product-b.xlsx', XLSX));
@@ -195,4 +219,5 @@ test('pathology: a locked slide study (aggregated to patients) shows the engineâ
   await expectPinned(v1, PATHOLOGY);
   await expect(v1.getByTestId('v1-scope')).toContainText('9 slides combined into 6 patients by the highest slide score; 5 with a usable reference');
   for (const m of await v1.locator('[data-result="measure"]').all()) await expect(m).toHaveAttribute('data-unit', 'patient');
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/pathology-1440-dark.png`, fullPage: true });
 });

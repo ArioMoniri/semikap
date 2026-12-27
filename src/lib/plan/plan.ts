@@ -518,7 +518,7 @@ export function validatePlan(plan: unknown, opts: { locked?: boolean } = {}): st
 }
 
 /** The DeLong minimum per class unless the plan says otherwise (strict review T7). */
-export const DEFAULT_DELONG_MIN_PER_CLASS = 10;
+const DEFAULT_DELONG_MIN_PER_CLASS = 10;
 
 /** Failure handling unless the plan says otherwise: intention-to-diagnose, with exclusion as a sensitivity analysis. */
 const DEFAULT_FAILURE_HANDLING: FailureHandling = { primary: 'intention-to-diagnose', sensitivityAnalysis: 'exclude', missingReference: 'exclude' };

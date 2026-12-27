@@ -49,10 +49,7 @@ function AnalysisBlock({ a, extra }: { a: PageAnalysis; extra?: string }) {
   return (
     <div className="space-y-1" data-result="analysis" data-role={a.role} data-rule={a.failureRule}>
       <h5 className={a.role === 'primary' ? 'text-body-sm font-medium text-fg' : 'text-body-sm font-medium text-muted'}>{a.title}</h5>
-      <p className="text-caption text-subtle">
-        {a.rule}
-        {extra ? ` ${extra}` : ''}
-      </p>
+      {(a.rule || extra) && <p className="text-caption text-subtle">{[a.rule, extra].filter(Boolean).join(' ')}</p>}
       <div className="rounded-sm border border-line px-2">
         {a.measures.length > 0 ? (
           a.measures.map((m) => <MeasureRow key={m.id} m={m} />)

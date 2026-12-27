@@ -24,7 +24,7 @@ export interface PageAnalysis {
   failureRule: FailureRule;
   /** "Primary analysis: intention-to-diagnose", "Sensitivity analysis: exams with no output left out". */
   title: string;
-  /** The engine's sentence saying what the rule does. */
+  /** What the rule does, in a sentence; empty when the title says it all. */
   rule: string;
   measures: PageMeasure[];
 }
@@ -80,13 +80,19 @@ const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 const RULE_WORDS = { max: 'highest slide score', mean: 'mean slide score', 'any-positive': 'any positive slide' } as const;
 
+/** The engine's rule label without the heading the title already says ("Primary analysis, intention-to-diagnose: "). */
+function ruleSentence(label: string): string {
+  const i = label.indexOf(': ');
+  return i < 0 ? '' : capital(label.slice(i + 2));
+}
+
 function analysisTitle(role: AnalysisRole, rule: FailureRule, unit: ResultUnit): string {
   const what = rule === 'intention-to-diagnose' ? 'intention-to-diagnose' : `${plural(unit)} with no output left out`;
   return `${role === 'primary' ? 'Primary analysis' : 'Sensitivity analysis'}: ${what}`;
 }
 
 /** The scope line every result carries (medical review §2): population, units, patients, sites, plan version and lock. */
-export function scopeLine(r: StudyResults, plan: AnalysisPlan, v: { version: number; of: number; lockedAt: string }): string {
+function scopeLine(r: StudyResults, plan: AnalysisPlan, v: { version: number; of: number; lockedAt: string }): string {
   const u = r.unitLevel;
   const n = r.units;
   const combined = r.aggregation
@@ -136,7 +142,7 @@ export function pageVersion(
       role: a.role,
       failureRule: a.failureRule,
       title: analysisTitle(a.role, a.failureRule, u),
-      rule: a.label,
+      rule: ruleSentence(a.label),
       measures: productMeasures(a, p.productId, r.alpha),
     })),
   }));
@@ -156,7 +162,7 @@ export function pageVersion(
           role: a.role,
           failureRule: a.failureRule,
           title: analysisTitle(a.role, a.failureRule, u),
-          rule: a.label,
+          rule: ruleSentence(a.label),
           units: `${count(a.units, u)} in the comparison.`,
           measures,
         };
