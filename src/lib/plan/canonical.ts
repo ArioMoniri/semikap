@@ -32,8 +32,8 @@ export function canonical(v: unknown): string {
   return JSON.stringify(v) ?? 'null';
 }
 
-/** Compare two strings by Unicode code point (not by UTF-16 code unit). */
-function byCodePoint(a: string, b: string): number {
+/** Compare two strings by Unicode code point (not by UTF-16 code unit), as Python's `sorted()` does. */
+export function byCodePoint(a: string, b: string): number {
   const x = [...a];
   const y = [...b];
   const n = Math.min(x.length, y.length);

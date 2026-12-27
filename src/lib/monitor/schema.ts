@@ -316,6 +316,16 @@ function identifierHint(key: string): string | undefined {
   return IDENTIFIER_HINTS[normKey(key)];
 }
 
+/**
+ * Whether a field or column name would carry a direct identifier, an exact
+ * age or report text, by the same list Monitor records are checked against.
+ * The study import (#258) refuses such columns with it, so one rule set
+ * covers every import.
+ */
+export function looksLikeIdentifierName(name: string): boolean {
+  return identifierHint(name) !== undefined;
+}
+
 function describe(v: unknown): string {
   if (typeof v === 'string') return JSON.stringify(v);
   if (typeof v === 'number' && !Number.isFinite(v)) return String(v);
