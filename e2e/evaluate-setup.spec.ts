@@ -550,7 +550,7 @@ test('without a dataset in Library, step 2 offers the example set and says where
 
   // The example set, end to end: its one case, with example results for it.
   await setup(page).getByRole('button', { name: 'Add the example set' }).click();
-  await expect(setup(page).getByRole('combobox', { name: 'Dataset' }).locator('option:checked')).toContainText('Example: synthetic CT');
+  await expect(setup(page).getByRole('combobox', { name: 'Dataset' }).locator('option:checked')).toContainText('Example: chest CT');
   const coverage = setup(page).getByRole('region', { name: 'Cases each model covers' });
   await expect(coverage).toContainText('No stored results cover this example case yet.');
   await coverage.getByRole('button', { name: 'Use example results for it' }).click();
@@ -567,7 +567,7 @@ test('without a dataset in Library, step 2 offers the example set and says where
   await expect(page).toHaveURL(/#\/evaluate\/cmp-[a-z0-9]+\/summary$/);
   const result = page.getByRole('region', { name: 'nnUNet-3d vs UNet-baseline', exact: true });
   await result.getByRole('button', { name: 'About this comparison' }).click();
-  await expect(result).toContainText(/Example: synthetic CT, version [0-9a-f]{6}/);
+  await expect(result).toContainText(/Example: chest CT, version [0-9a-f]{6}/);
 });
 
 test('a DICOM folder dataset matches results named by series UID, and says so when they are not', async ({ page }) => {

@@ -3,8 +3,8 @@
  * profile's datasets, one row each (Name · Cases · Reference · Source ·
  * Added), with the selected one in Details; Esc closes Details. One primary
  * action, "Add a folder of cases"; Import a manifest and Download a template
- * wait in the overflow menu. Empty, it offers the example set: the bundled
- * synthetic CT as a one-case dataset, nothing downloaded.
+ * wait in the overflow menu. Empty, it offers the example set: the real
+ * chest CT that ships with the app as a one-case dataset, nothing downloaded.
  */
 
 import { useEffect, useId, useState, type KeyboardEvent } from 'react';
@@ -92,7 +92,7 @@ export function DatasetsPage() {
   return (
     <div className="flex min-h-0 min-w-0 flex-1" onKeyDown={onKey}>
       <div className={cn('min-h-0 min-w-0 flex-1 overflow-y-auto bg-canvas', NARROW_CONTENT)}>
-        <div role="region" aria-labelledby={titleId} className="mx-auto max-w-[1200px] px-6 py-5">
+        <div role="region" aria-labelledby={titleId} className="max-w-page px-6 py-5">
           <PageHeader
             titleId={titleId}
             title="Datasets"
@@ -118,7 +118,7 @@ export function DatasetsPage() {
             }
           />
           {empty ? (
-            <div className="rounded-sm border border-line bg-panel">
+            <div className="border-t border-line">
               <EmptyState
                 title={unreadable ? 'An older saved dataset could not be read. It was left as it is.' : 'No datasets yet'}
                 actions={

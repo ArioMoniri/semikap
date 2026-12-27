@@ -17,6 +17,8 @@ export interface ThresholdMetrics {
   fp: number;
   fn: number;
   tn: number;
+  /** Cases with no finite score: left out of every count above, not called negative. */
+  noOutput: number;
   accuracy: number;
   sensitivity: number; // recall / TPR
   specificity: number; // TNR
@@ -56,7 +58,13 @@ export function thresholdMetrics(
   let fp = 0;
   let fn = 0;
   let tn = 0;
+  let noOutput = 0;
   for (let i = 0; i < labels.length; i++) {
+    // A missing (non-finite) score is no output, not a negative call.
+    if (!Number.isFinite(scores[i])) {
+      noOutput++;
+      continue;
+    }
     const positive = scores[i]! >= threshold;
     const actual = labels[i]! === 1;
     if (positive && actual) tp++;
@@ -65,7 +73,7 @@ export function thresholdMetrics(
     else tn++;
   }
   const total = tp + fp + fn + tn;
-  const accuracy = (tp + tn) / total;
+  const accuracy = total === 0 ? NaN : (tp + tn) / total;
   const sensitivity = tp + fn === 0 ? NaN : tp / (tp + fn);
   const specificity = tn + fp === 0 ? NaN : tn / (tn + fp);
   const ppv = tp + fp === 0 ? NaN : tp / (tp + fp);
@@ -74,16 +82,20 @@ export function thresholdMetrics(
     Number.isNaN(ppv) || Number.isNaN(sensitivity) || ppv + sensitivity === 0
       ? NaN
       : (2 * ppv * sensitivity) / (ppv + sensitivity);
-  return { threshold, tp, fp, fn, tn, accuracy, sensitivity, specificity, ppv, npv, f1 };
+  return { threshold, tp, fp, fn, tn, noOutput, accuracy, sensitivity, specificity, ppv, npv, f1 };
 }
 
 /**
  * Area under the ROC curve via the rank-sum (Mann–Whitney U) statistic, which
  * handles tied scores correctly by averaging ranks. Returns NaN when one class
- * is absent (AUROC undefined).
+ * is absent (AUROC undefined). Cases without a finite score are left out.
  */
-export function auroc(labels: readonly number[], scores: readonly number[]): number {
-  checkPair(labels, scores);
+export function auroc(allLabels: readonly number[], allScores: readonly number[]): number {
+  checkPair(allLabels, allScores);
+  // Cases without a finite score have no output: leave them out (NaN would sort unpredictably).
+  const keep = allScores.map((s, i) => (Number.isFinite(s) ? i : -1)).filter((i) => i >= 0);
+  const labels = keep.length === allScores.length ? allLabels : keep.map((i) => allLabels[i]!);
+  const scores = keep.length === allScores.length ? allScores : keep.map((i) => allScores[i]!);
   const n = labels.length;
   const idx = Array.from({ length: n }, (_, i) => i).sort((a, b) => scores[a]! - scores[b]!);
   // Assign fractional (average) ranks 1..n to handle ties.

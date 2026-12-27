@@ -56,7 +56,7 @@ function Chip({ pressed, onClick, children }: { pressed: boolean; onClick(): voi
       aria-pressed={pressed}
       onClick={onClick}
       className={cn(
-        'inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-body-sm transition-colors motion-reduce:transition-none',
+        'inline-flex h-7 items-center gap-1.5 rounded-sm border px-2.5 text-body-sm transition-colors motion-reduce:transition-none',
         pressed
           ? 'border-accent bg-accent-soft text-fg forced-colors:border-[Highlight]'
           : 'border-line-control text-muted hover:border-muted hover:text-fg'
@@ -121,7 +121,7 @@ function ModelsPage({ nav, onGo }: { nav: NavState; onGo(to: NavTarget): void })
   return (
     <>
       <div className={cn('min-h-0 min-w-0 flex-1 overflow-y-auto bg-canvas', NARROW_CONTENT)}>
-        <div role="region" aria-labelledby={titleId} className="mx-auto max-w-[1200px] px-6 py-5">
+        <div role="region" aria-labelledby={titleId} className="max-w-page px-6 py-5">
           <PageHeader
             titleId={titleId}
             title="Models"
@@ -135,7 +135,7 @@ function ModelsPage({ nav, onGo }: { nav: NavState; onGo(to: NavTarget): void })
             }
           />
           {empty ? (
-            <div className="rounded-sm border border-line bg-panel">
+            <div className="border-t border-line">
               <EmptyState
                 title="No models yet"
                 actions={
@@ -186,7 +186,7 @@ function ModelsPage({ nav, onGo }: { nav: NavState; onGo(to: NavTarget): void })
                   </p>
                 ) : (
                   // A kind with no models yet (`#/library/models?kind=foundation` from Home): how to get one.
-                  <div className="rounded-sm border border-line bg-panel">
+                  <div className="border-t border-line">
                     <EmptyState
                       title={`No ${kinds.map((k) => KIND_PLURALS[k]).join(' or ')} yet`}
                       actions={

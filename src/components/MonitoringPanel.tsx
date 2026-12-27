@@ -1049,7 +1049,7 @@ export function MonitoringPanel({
               </div>
             )}
 
-            <Section title="Agreement" description="How often the AI result matches the reader, with 95% confidence intervals." testId="monitoring-summary">
+            <Section title="Measures" description="Each with its 95% confidence interval." testId="monitoring-summary">
               <div className="overflow-x-auto">
                 <table className="w-full border-collapse text-left text-caption">
                   <tbody>

@@ -102,6 +102,12 @@ export default {
       },
       borderColor: { DEFAULT: token('border') },
       spacing: { 4.5: '18px', 13: '52px' },
+      /*
+       * Page widths. Every full-width page (Home, Evaluate, Monitor, Library,
+       * Settings) starts at the same left edge, next to its navigation, and
+       * stops at one of these widths; none is centred in the window.
+       */
+      maxWidth: { page: '1200px', 'page-narrow': '880px' },
       boxShadow: { overlay: 'var(--shadow-overlay)' },
       keyframes: {
         indeterminate: {

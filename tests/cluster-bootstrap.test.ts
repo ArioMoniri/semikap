@@ -25,7 +25,8 @@ describe('pairedClusterBootstrap', () => {
     expect(r.pValue).toBeCloseTo(0.016, 14);
   });
   it('reduces to the case-level bootstrap when every case is its own patient', () => {
-    const ids = D.map((_, i) => `c${i}`);
+    // Zero-padded so the sorted patient order is the row order the case bootstrap uses.
+    const ids = D.map((_, i) => `c${String(i).padStart(2, '0')}`);
     const a = pairedClusterBootstrap(D, ids, 0.05, { samples: 800, seed: 3 });
     const b = bootstrapDiffCI(D, 0.05, { samples: 800, seed: 3 });
     expect(a.ciLow).toBe(b.ciLow);

@@ -335,24 +335,25 @@ export function durationText(seconds: number): string {
 // The example image check
 // ---------------------------------------------------------------------------
 
-const TOY_NAMES = ['central', 'left', 'upper'].flatMap((p) => Array.from({ length: 8 }, (_, i) => `${p}_0${i}.png`));
+const TOY_NAMES = ['lung', 'bone', 'colon'].flatMap((p) => Array.from({ length: 8 }, (_, i) => `${p}_0${i}.png`));
 
 /** What the example says about its sets (at most 120 characters). */
-export const TOY_IMAGES_NOTE = 'Toy example: 8 and 16 toy images, each repeated to reach the 20-image minimum. Not real images or models.';
+export const TOY_IMAGES_NOTE = 'Toy example: 8 and 16 real image patches, each repeated to reach the 20-image minimum. The encoder is made up.';
 
 /**
- * The example's two sets: the 8 central-square toy images 3 times (24) against
- * the 16 off-centre ones twice (32), to reach the 20-image minimum. Only the
- * exact bundled toy set is accepted, so real images are never repeated.
+ * The example's two sets: the 8 CT lung patches of the toy demo 3 times (24)
+ * against its 8 CT bone and 8 H&E colon patches twice (32), to reach the
+ * 20-image minimum. Only the exact bundled toy set is accepted, so a
+ * person's own images are never repeated.
  */
 export function toyExampleSets(images: readonly File[]): { reference: File[]; current: File[] } {
   const names = images.map((f) => f.name).sort();
   if (names.length !== TOY_NAMES.length || names.some((n, i) => n !== [...TOY_NAMES].sort()[i])) {
-    throw new Error('The example runs only on the bundled toy images.');
+    throw new Error('The example runs only on the bundled toy demo images.');
   }
   const copies = (prefixes: string[], n: number) =>
     images
       .filter((f) => prefixes.some((p) => f.name.startsWith(p)))
       .flatMap((f) => Array.from({ length: n }, (_, c) => new File([f], `${c}_${f.name}`, { type: f.type })));
-  return { reference: copies(['central_'], 3), current: copies(['left_', 'upper_'], 2) };
+  return { reference: copies(['lung_'], 3), current: copies(['bone_', 'colon_'], 2) };
 }

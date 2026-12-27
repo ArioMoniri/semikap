@@ -78,6 +78,8 @@ export interface ChartFrameProps {
   onDownload?: (format: 'png' | 'svg' | 'csv') => void | Promise<void>;
   /** Start on the table. Default: the chart. */
   defaultView?: 'chart' | 'table';
+  /** Told when the person switches between the chart and the table (to read what only the table needs). */
+  onViewChange?: (view: 'chart' | 'table') => void;
   className?: string;
   /** The chart: a HeatGrid, SliceStrip or DotStrip, or any SVG chart. */
   children: ReactNode;
@@ -100,6 +102,7 @@ export function ChartFrame({
   actions,
   level = 3,
   defaultView = 'chart',
+  onViewChange,
   onDownload,
   className,
   children,
@@ -144,8 +147,8 @@ export function ChartFrame({
 
   const toggle: MenuItem =
     view === 'chart'
-      ? { label: 'Show as table', icon: <Table2 aria-hidden />, onSelect: () => (setPage(0), setView('table')) }
-      : { label: 'Show as chart', icon: <LineChart aria-hidden />, onSelect: () => setView('chart') };
+      ? { label: 'Show as table', icon: <Table2 aria-hidden />, onSelect: () => (setPage(0), setView('table'), onViewChange?.('table')) }
+      : { label: 'Show as chart', icon: <LineChart aria-hidden />, onSelect: () => (setView('chart'), onViewChange?.('chart')) };
   const items: MenuItem[] = onDownload
     ? [
         toggle,

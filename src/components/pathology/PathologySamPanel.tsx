@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import * as Comlink from 'comlink';
 import {
+  Boxes,
   Check,
   Crop,
   Download,
   Hand,
   MousePointerClick,
-  Sparkles,
   Square,
   Trash2,
   Type as TypeIcon,
@@ -395,7 +395,7 @@ export function PathologySamPanel({
         <div className="space-y-2.5">
           <div className="flex items-center justify-between gap-2 rounded border border-line bg-raised px-2 py-1">
             <div className="flex min-w-0 items-center gap-1.5" data-testid="pathology-sam-model">
-              <Sparkles className="h-3 w-3 shrink-0 text-accent" />
+              <Boxes aria-hidden className="h-3 w-3 shrink-0 text-muted" />
               <span className="truncate text-caption">{sam.modelName ?? 'SAM'}</span>
               {sam.embedding ? (
                 <span className="text-caption text-success">
@@ -546,7 +546,7 @@ export function PathologySamPanel({
                       disabled={sam.prompts.length === 0}
                       className="flex-1 gap-1.5"
                     >
-                      <Sparkles className="h-3.5 w-3.5" /> Generate mask
+                      Generate mask
                     </Button>
                     {sam.prompts.length > 0 ? (
                       <Button size="sm" variant="outline" onClick={clearPrompts}>
@@ -684,11 +684,7 @@ function BusyView({
       role="status"
     >
       <div className="text-caption font-medium text-accent">{busy.label}</div>
-      {pct >= 0 ? (
-        <Progress value={pct} />
-      ) : (
-        <div className="h-2 w-full animate-pulse rounded-full bg-accent-fill" />
-      )}
+      <Progress value={pct >= 0 ? pct : undefined} />
       {busy.stage === 'fetching' ? (
         <div className="text-caption tabular-nums text-accent">
           {(busy.bytesLoaded / (1024 * 1024)).toFixed(1)} MB

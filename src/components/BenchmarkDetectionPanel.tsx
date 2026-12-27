@@ -51,11 +51,19 @@ export function BenchmarkDetectionPanel() {
       return;
     }
     const caseIds = [...new Set([...preds, ...refs].map((b) => b.caseId))];
-    setResult(detectionMetrics(preds, refs, caseIds, nextIou));
+    try {
+      setResult(detectionMetrics(preds, refs, caseIds, nextIou));
+    } catch (e) {
+      setResult(null);
+      setError(`Could not score: ${(e as Error).message}`);
+      return;
+    }
     setOperatingPoint(null);
   }
 
   const missed = result ? (operatingPoint === null ? result.missed : missedLesionsAt(result, operatingPoint)) : [];
+  /** With no reference lesion, sensitivity has no denominator: say so instead of 0. */
+  const noRefs = result !== null && result.tp + result.fn === 0;
   const missed3d = missed.some((m) => m.z !== undefined || m.d !== undefined);
 
   function onIou(v: number) {
@@ -120,13 +128,13 @@ export function BenchmarkDetectionPanel() {
       {result && (
         <>
           <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-body-sm text-muted sm:grid-cols-3">
-            <span>Lesion sensitivity <b className="font-semibold tabular-nums text-fg">{fmt(result.lesionSensitivity)}</b></span>
+            <span>Lesion sensitivity <b className="font-semibold tabular-nums text-fg">{noRefs ? 'not estimable (no reference boxes)' : fmt(result.lesionSensitivity)}</b></span>
             <span>False positives per image <b className="font-semibold tabular-nums text-fg">{fmt(result.fpPerImage, 2)}</b></span>
             <span>mAP <span className="tabular-nums text-fg">{fmt(result.meanAp)}</span></span>
             <span>Localisation error <span className="tabular-nums text-fg">{fmt(result.localizationErrorMean, 2)}</span></span>
             <span>TP / FP / FN <span className="tabular-nums text-fg">{result.tp} / {result.fp} / {result.fn}</span></span>
             <span title="Mean lesion sensitivity at 1/8, 1/4, 1/2, 1, 2, 4 and 8 false positives per image">
-              FROC score (CPM) <span className="tabular-nums text-fg">{fmt(frocSummary(result.froc).cpm)}</span>
+              FROC score (CPM) <span className="tabular-nums text-fg">{noRefs ? 'not estimable' : fmt(frocSummary(result.froc).cpm)}</span>
             </span>
           </div>
           {preds.every((b) => b.score === undefined) && (

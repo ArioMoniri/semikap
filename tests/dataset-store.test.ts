@@ -4,6 +4,7 @@ import { computeDatasetLockV2 } from '../src/lib/datasets/lock';
 import {
   addDicomDataset,
   addExampleDataset,
+  EXAMPLE_DATASET_CASE,
   currentVersion,
   datasetCsv,
   datasetFacts,
@@ -223,12 +224,20 @@ describe('dataset store', () => {
     expect(await listDatasets('p2', d)).toHaveLength(1);
   });
 
-  it('the example set is the bundled synthetic CT: one case, no reference, not from a patient', async () => {
+  it('the example set is the real chest CT that ships with the app: one case, no reference, de-identified', async () => {
     const d = deps();
     const e = await addExampleDataset('p1', d);
     expect(e.source).toBe('example');
+    expect(e.name).toBe('Example: chest CT');
+    expect(e.name).not.toMatch(/synthetic|made up|phantom/i);
     expect(datasetFacts(e)).toMatchObject({ cases: 1, withReference: 0, modalities: { CT: 1 } });
-    expect(currentVersion(e).manifest.cases[0]).toMatchObject({ dims: [112, 112, 56], deidentification: { status: 'de-identified' } });
+    // The grid of examples/real/chest_ct.nii.gz (e2e/fixtures/example-ct.ts).
+    expect(currentVersion(e).manifest.cases[0]).toMatchObject({
+      dims: [256, 196, 41],
+      bodyPart: 'CHEST',
+      deidentification: { status: 'de-identified' },
+    });
+    expect(EXAMPLE_DATASET_CASE).toBe('example:chest-ct');
     // Adding it twice keeps one.
     await addExampleDataset('p1', d);
     expect(await listDatasets('p1', d)).toHaveLength(1);

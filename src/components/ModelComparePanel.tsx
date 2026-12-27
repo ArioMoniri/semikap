@@ -27,6 +27,7 @@ import {
   type CompareMetric,
 } from '../lib/eval/compare-records';
 import type { Adjustment, Leaderboard, PairComparison } from '../lib/stats/paired-t';
+import { fewClustersNote } from '../lib/stats/paired-tests';
 import { parseClsResultsFile, type ClsResultRow } from '../lib/stats/results-import';
 import { exampleResultsFile } from '../lib/benchmark/example-results';
 import {
@@ -128,6 +129,9 @@ function ComparisonItem({ c, lb, margin }: { c: PairComparison; lb: Leaderboard;
           Patient-level bootstrap ({c.clusterBootstrap.clusters} patients, not used for the decision): {ci} [
           {fmt(c.clusterBootstrap.ciLow, 4)}, {fmt(c.clusterBootstrap.ciHigh, 4)}], p {formatP(c.clusterBootstrap.pValue)}
         </div>
+      )}
+      {c.clusterBootstrap && fewClustersNote(c.clusterBootstrap.clusters) && (
+        <div className="text-warning">{fewClustersNote(c.clusterBootstrap.clusters)}</div>
       )}
       {margin > 0 && c.tost && (
         <div className={`tabular-nums ${MUTED}`}>
@@ -590,6 +594,9 @@ export function DecisionSection({ records, alpha }: { records: BenchmarkRecord[]
               , p{' '}
               {formatP(result.cmp.bootstrapP)} (paired t p {formatP(result.cmp.t.pTwoSided)})
             </div>
+            {result.grouped && fewClustersNote(result.cmp.clusters) && (
+              <div className="text-warning">{fewClustersNote(result.cmp.clusters)}</div>
+            )}
             <div className="font-semibold">
               {result.cmp.ciHigh < 0
                 ? 'Model A has the lower decision loss.'

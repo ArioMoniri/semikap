@@ -239,8 +239,10 @@ same name appears in the result and the HTML report. Two sets are compared only 
 model (same weights hash, or same name and version when there is no hash) and have the same width.
 
 To try the check without your own encoder, **Use the example encoder and images** loads the toy
-encoder from `examples/foundation/` and compares the 8 central-square images (repeated 3 times) with
-the 16 off-centre ones (repeated twice), all bundled with the app, so it runs offline. Repetition
+encoder from `examples/foundation/` and compares the toy demo's 8 CT lung patches (repeated 3 times)
+with its 8 CT bone and 8 H&E colon patches (repeated twice). The patches are crops of the real chest
+CT and H&E slide that ship with the app (`examples/foundation/SOURCES.json`); the encoder is made up.
+All are bundled with the app, so it runs offline. Repetition
 only reaches the 20-image minimum and applies to the bundled toy images only (`toyExampleSets`),
 never to your images. The example result is shown only: it writes no audit record, is not checked
 against stop rules, cannot be saved as a set, and ends when you change the encoder or a set. Before a run
@@ -462,7 +464,7 @@ who decided, which is the name of the open profile. A decision can be changed la
 decision is kept, and the latest one is the event's status. TAMIAS does not stop the model
 itself: it records what the people responsible decided.
 
-The reason goes into the audit log, which cannot be edited, so the form says "Don't type patient
+The reason goes into the audit log, where changes to it can be detected, so the form says "Don't type patient
 names or IDs." and runs the identifier scan on the reason before it is logged (`decisionEvent` in
 `stop-rules.ts`, `scanIdentifierText` in `src/lib/benchmark/network-log.ts`): record and NHS-style
 numbers (943 476 5919), dates (2024-03-11, 03/04/1980, 12.05.2023, 3 Apr 1980, April 3, 1980),
