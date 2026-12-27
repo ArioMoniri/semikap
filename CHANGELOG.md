@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- A slice map under the viewer: on which slices each label is drawn, its gaps and the slice on screen.
+  Click a slice, or press Enter on it, to go there; "Show as table" lists first, last, count, gaps and
+  origin per label. Closed until you open it, remembered per profile (#129).
+
 ## [0.21.1] — The brush paints into your own segmentation; no pause when a study opens
 
 A small release with two fixes from the 0.21.0 Known limits. With only a tool's preview on the

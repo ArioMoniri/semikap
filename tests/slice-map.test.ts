@@ -99,6 +99,10 @@ describe('slice map table and summary', () => {
     ]);
   });
 
+  it('leaves the origin empty until it has been read', () => {
+    expect(sliceMapTable([{ ...LESION, origin: null }]).rows[0]!.at(-1)).toBeNull();
+  });
+
   it('sums up the labels in one line', () => {
     expect(sliceMapSummary([LESION, VESSEL], 154)).toBe('Where each label is drawn on 154 slices: 2 labels, 1 gap.');
     expect(sliceMapSummary([VESSEL], 154)).toBe('Where each label is drawn on 154 slices: 1 label, no gaps.');

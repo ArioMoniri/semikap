@@ -24,7 +24,8 @@ export interface SliceMapLabel {
   name: string;
   /** Null when the label has no voxel. */
   profile: LabelSliceProfile | null;
-  origin: OriginWord;
+  /** Who made it; null while not read yet (the table shows a dash). */
+  origin: OriginWord | null;
 }
 
 const GAP_NOTE = 'gap';
@@ -54,13 +55,17 @@ export function sliceMapRows(labels: readonly SliceMapLabel[], axis: VoxelAxis):
   });
 }
 
-/** "42–44", or "20" for a gap of one slice. */
-function runText([from, to]: [number, number]): string {
-  return from === to ? String(sliceNumber(from)) : `${sliceNumber(from)}–${sliceNumber(to)}`;
+/** "42–44", or "20" for a gap of one slice; a range is written low to high whichever way the viewer counts. */
+function runText([from, to]: [number, number], number: (index: number) => number): string {
+  const [a, b] = [number(from), number(to)].sort((x, y) => x - y);
+  return a === b ? String(a) : `${a}–${b}`;
 }
 
-/** What "Show as table" lists: one row per label. */
-export function sliceMapTable(labels: readonly SliceMapLabel[]): ChartTable {
+/**
+ * What "Show as table" lists: one row per label. `number` is the slice
+ * number a person reads for an index (default: one more, as a stack counts).
+ */
+export function sliceMapTable(labels: readonly SliceMapLabel[], number: (index: number) => number = sliceNumber): ChartTable {
   const named = new Set(labels.map((l) => l.segmentationId)).size > 1;
   return {
     columns: [
@@ -76,10 +81,10 @@ export function sliceMapTable(labels: readonly SliceMapLabel[]): ChartTable {
       const gaps = p?.gaps ?? [];
       return [
         rowLabel(l, named),
-        p ? sliceNumber(p.first) : null,
-        p ? sliceNumber(p.last) : null,
+        p ? number(p.first) : null,
+        p ? number(p.last) : null,
         p?.count ?? 0,
-        gaps.length ? `${gaps.length} (${gaps.map(runText).join(', ')})` : '0',
+        gaps.length ? `${gaps.length} (${gaps.map((g) => runText(g, number)).join(', ')})` : '0',
         l.origin,
       ];
     }),

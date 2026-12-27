@@ -12,6 +12,7 @@ import { SHIPPED_EXAMPLE } from '../lib/fs/shipped-example';
 import { ViewerStart, testStartBounds } from '../lib/ohif/viewer-start';
 import { recordCrash } from '../lib/diagnostics/crash-log';
 import { watchViewerPanels } from '../lib/ohif/viewer-panels';
+import { SliceMap } from './review/SliceMap';
 
 /** How long the viewer may take to start offline before the shell checks why. */
 const OFFLINE_START_CHECK_MS = 6_000;
@@ -416,6 +417,8 @@ export function OhifViewer({ onFilesDropped, onOpenExample, onMoreExamples, exam
           </div>
         )}
       </div>
+      {/* Under the image: on which slices each label is drawn (#129). */}
+      <SliceMap />
     </section>
   );
 }
