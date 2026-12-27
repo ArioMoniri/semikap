@@ -127,6 +127,25 @@ export interface MatchingPlan {
   duplicates: 'false-alarm' | 'ignore';
   /** Slide resolution used for µm tolerances; required when unit is `um`, else null. */
   mpp: { x: number; y: number; source: 'file' | 'sidecar' | 'manual' } | null;
+  /**
+   * Reference labels that mark an area to ignore ("ignore", "uncertain"): a
+   * product finding that meets the rule with one counts as neither a true
+   * nor a false positive, and the area is never a miss (sprint-patho-eval §4.2).
+   */
+  ignoreLabels: string[];
+  /**
+   * `whole-image`: every finding is scored. `annotated-rois`: only findings
+   * whose centre lies in one of the image's annotated regions (partial
+   * annotation); the regions are part of the study's data.
+   */
+  region: 'whole-image' | 'annotated-rois';
+  /**
+   * When product findings make a unit (exam or slide) positive: at least
+   * `minFindings` findings at the operating point, on at least `minImages`
+   * different images (2 for "seen on CC and MLO"). Null when the unit result
+   * does not come from the findings.
+   */
+  unitFromFindings: { minFindings: number; minImages: number } | null;
 }
 
 /**
@@ -318,6 +337,12 @@ export const PLAN_SCHEMA_TABLE: Readonly<Record<keyof AnalysisPlan, Field>> = {
           t: 'nullable',
           of: obj({ x: inner({ t: 'number', above: 0 }), y: inner({ t: 'number', above: 0 }), source: inner(en('file', 'sidecar', 'manual')) }),
         }),
+        ignoreLabels: inner({ t: 'array', of: str() }),
+        region: inner(en('whole-image', 'annotated-rois')),
+        unitFromFindings: inner({
+          t: 'nullable',
+          of: obj({ minFindings: inner({ t: 'number', int: true, min: 1 }), minImages: inner({ t: 'number', int: true, min: 1 }) }),
+        }),
       }),
     },
     'amendment',
@@ -484,6 +509,9 @@ export function validatePlan(plan: unknown, opts: { locked?: boolean } = {}): st
     if (m.unit === 'ratio' && m.threshold > 1) out.push('matching.threshold: an IoU threshold is at most 1');
     if (m.unit === 'um' && !m.mpp) out.push('matching.mpp is required for a tolerance in µm');
     if (m.unit !== 'um' && m.mpp) out.push('matching.mpp is only used for a tolerance in µm; set it to null');
+    if (m.criterion === 'centre-in-box' && m.threshold !== 0) out.push('matching.threshold: centre-in-box has no tolerance; set it to 0');
+    if (dupes(m.ignoreLabels).length) out.push('matching.ignoreLabels lists a label twice');
+    if (m.unitFromFindings && m.unitFromFindings.minFindings < m.unitFromFindings.minImages) out.push('matching.unitFromFindings: minFindings must be at least minImages');
   }
   if (p.domain === 'pathology' && p.unitLevel !== 'slide') out.push('unitLevel must be slide for pathology');
   if (p.domain === 'radiology' && p.unitLevel !== 'exam') out.push('unitLevel must be exam for radiology');
