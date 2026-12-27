@@ -197,15 +197,14 @@ describe('9. box ranking: unscored boxes and ties', () => {
 describe('10. cluster bootstrap with few patients', () => {
   it('flags fewer than the minimum and says so', () => {
     const r = pairedClusterBootstrap([1, 1, 1, -1], ['a', 'a', 'a', 'b'], 0.05, { seed: 1 });
-    expect(r.fewClusters).toBe(true);
+    expect(r.clusters).toBe(2);
     expect(fewClustersNote(r.clusters)).toMatch(/Only 2 patients/);
     expect(MIN_RELIABLE_CLUSTERS).toBe(10);
     const ok = pairedClusterBootstrap(
       Array.from({ length: 10 }, (_, i) => i / 10),
       Array.from({ length: 10 }, (_, i) => `p${i}`),
     );
-    expect(ok.fewClusters).toBe(false);
-    expect(fewClustersNote(10)).toBeNull();
+    expect(fewClustersNote(ok.clusters)).toBeNull();
   });
 });
 

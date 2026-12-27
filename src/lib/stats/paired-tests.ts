@@ -289,14 +289,15 @@ export interface ClusterBootstrapResult extends BootstrapResult {
   n: number;
   /** Number of patients (clusters). */
   clusters: number;
-  /** True below {@link MIN_RELIABLE_CLUSTERS} patients: the interval is unreliable. */
-  fewClusters: boolean;
 }
 
 /** Below this many patients a patient-cluster bootstrap interval is flagged as unreliable. */
 export const MIN_RELIABLE_CLUSTERS = 10;
 
-/** The warning to show next to a patient-cluster bootstrap, or null when there are enough patients. */
+/**
+ * The warning to show next to a patient-cluster bootstrap, or null when there
+ * are enough patients (the bootstrap itself still runs from 2 patients).
+ */
 export function fewClustersNote(clusters: number): string | null {
   return clusters < MIN_RELIABLE_CLUSTERS
     ? `Only ${clusters} patients: a patient-level bootstrap needs at least ${MIN_RELIABLE_CLUSTERS} to be reliable, so read this interval with care.`
@@ -365,6 +366,5 @@ export function pairedClusterBootstrap(
     alpha,
     n: d.length,
     clusters: k,
-    fewClusters: k < MIN_RELIABLE_CLUSTERS,
   };
 }
