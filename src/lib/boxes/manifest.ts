@@ -12,7 +12,7 @@
 import type { DetectionOutputSpec } from '../../types';
 import type { DetrActivation } from './detr';
 
-export const DETR_DECODERS = ['rf-detr', 'deformable-detr', 'detr'] as const;
+const DETR_DECODERS = ['rf-detr', 'deformable-detr', 'detr'] as const;
 
 /** sigmoid for RF-DETR and Deformable DETR, softmax with a "no object" class for DETR. */
 export function activationOf(decoder: DetectionOutputSpec['decoder']): DetrActivation {

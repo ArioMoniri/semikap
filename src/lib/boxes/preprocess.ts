@@ -79,7 +79,7 @@ export function imageToInput(
 }
 
 /** Bilinear resize, half-pixel centres, no antialiasing (torch's interpolate, align_corners=False). */
-export function resizeBilinear(src: Float32Array, sw: number, sh: number, dw: number, dh: number): Float32Array {
+function resizeBilinear(src: Float32Array, sw: number, sh: number, dw: number, dh: number): Float32Array {
   if (sw === dw && sh === dh) return src;
   const out = new Float32Array(dw * dh);
   const fx = sw / dw;

@@ -29,7 +29,7 @@ export interface SliceRunArgs {
 }
 
 /** The 0..1 grey image of slice `k`. */
-export function sliceGrey(voxels: ArrayLike<number>, dims: [number, number, number], k: number, norm: ModelManifest['normalization']): Float32Array {
+function sliceGrey(voxels: ArrayLike<number>, dims: [number, number, number], k: number, norm: ModelManifest['normalization']): Float32Array {
   const [w, h] = dims;
   let lo: number;
   let range: number;

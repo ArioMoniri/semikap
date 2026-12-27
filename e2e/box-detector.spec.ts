@@ -1,6 +1,6 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { expect, test, type Frame, type Page } from '@playwright/test';
-import { captureSaves, ohifFrame, openShippedExample, savedFile, waitForViewer, addModelInReview, type DropFile } from './fixtures/ohif';
+import { addModelInReview, addModelSheet, captureSaves, ohifFrame, openShippedExample, savedFile, waitForViewer, type DropFile } from './fixtures/ohif';
 import { EXAMPLE_CT } from './fixtures/example-ct';
 
 /**
@@ -61,12 +61,26 @@ async function drawnBoxes(frame: Frame) {
   });
 }
 
-async function openChestCtWithModel(page: Page, files: DropFile[]): Promise<Frame> {
+async function openChestCtWithModel(page: Page, files: DropFile[], modelPath?: string): Promise<Frame> {
   await captureSaves(page);
   await page.goto('/#/radiology');
   await waitForViewer(page);
   await openShippedExample(page);
-  await addModelInReview(page, files);
+  await page.getByRole('tab', { name: 'Run' }).click();
+  if (!modelPath) {
+    await addModelInReview(page, files);
+    return ohifFrame(page);
+  }
+  // A model of 100 MB is chosen from disk rather than dropped (a drop copies it through the page as text).
+  await page.getByTestId('radiology-run-picker').getByTestId('run-add-model').click();
+  const sheet = addModelSheet(page);
+  const manifestPath = test.info().outputPath(files[0]!.name);
+  writeFileSync(manifestPath, Buffer.from(files[0]!.base64, 'base64'));
+  await sheet.getByTestId('model-files').setInputFiles([modelPath, manifestPath]);
+  const save = sheet.getByTestId('add-model-save');
+  await expect(save).toHaveText(/^(Add to Library|Add anyway)$/, { timeout: 120_000 });
+  await save.click();
+  await expect(sheet).toBeHidden({ timeout: 60_000 });
   return ohifFrame(page);
 }
 
@@ -81,9 +95,18 @@ test.describe('box detector in Review', () => {
       manifest('Box check', { labels: { 1: 'check' }, scoreThreshold: 0.5, topK: 10 }, [64, 64]),
     ]);
     const run = page.getByTestId('box-run');
+    // Long tasks on the page during the run (the viewer's frame runs in it too).
+    await page.evaluate(() => {
+      const w = window as any;
+      w.__boxLongTasks = [];
+      new PerformanceObserver((l) => l.getEntries().forEach((e) => w.__boxLongTasks.push(Math.round(e.duration)))).observe({ type: 'longtask' });
+    });
     await run.getByRole('button', { name: 'Find boxes on this series' }).click();
     const [w, h, n] = EXAMPLE_CT.dims;
-    await expect(run.getByRole('status')).toContainText(`${n} boxes on ${n} images of ${n}`, { timeout: 120_000 });
+    await expect(run.getByTestId('box-result')).toContainText(`${n} boxes on ${n} images of ${n}`, { timeout: 120_000 });
+    const long = (await page.evaluate(() => (window as any).__boxLongTasks)) as number[];
+    console.log(`long tasks during the box run (ms): ${JSON.stringify(long)}`);
+    expect(long.filter((d) => d > 100)).toEqual([]);
 
     const boxes = await drawnBoxes(frame);
     expect(boxes).toHaveLength(n);
@@ -112,7 +135,7 @@ test.describe('box detector in Review', () => {
 
     // Run again: the boxes of the first run are replaced, not doubled.
     await run.getByRole('button', { name: 'Find boxes on this series' }).click();
-    await expect(run.getByRole('status')).toContainText(`${n} boxes`, { timeout: 120_000 });
+    await expect(run.getByTestId('box-result')).toContainText(`${n} boxes`, { timeout: 120_000 });
     await expect.poll(async () => (await drawnBoxes(frame)).length).toBe(n);
     // Patient data stays on the device: nothing left this origin.
     const origin = new URL(page.url()).origin;
@@ -121,14 +144,16 @@ test.describe('box detector in Review', () => {
 
   test('a real RF-DETR model runs on every image of the chest CT', async ({ page }) => {
     test.skip(!process.env.E2E_RFDETR, 'set E2E_RFDETR to the path of an RF-DETR Nano ONNX export to run');
-    const frame = await openChestCtWithModel(page, [
-      file(process.env.E2E_RFDETR!, 'rfdetr-nano.onnx'),
-      manifest('RF-DETR Nano', { labels: Object.fromEntries(Array.from({ length: 91 }, (_, i) => [i, `class ${i}`])), scoreThreshold: 0.3, topK: 300 }, [384, 384]),
-    ]);
+    test.setTimeout(900_000);
+    const frame = await openChestCtWithModel(
+      page,
+      [manifest('RF-DETR Nano', { labels: Object.fromEntries(Array.from({ length: 91 }, (_, i) => [i, `class ${i}`])), scoreThreshold: 0.3, topK: 300 }, [384, 384])],
+      process.env.E2E_RFDETR
+    );
     const run = page.getByTestId('box-run');
     await run.getByRole('button', { name: 'Find boxes on this series' }).click();
-    await expect(run.getByRole('status')).toContainText(/(boxes|box) on \d+ images? of 41|No boxes on 41 images/, { timeout: 600_000 });
-    const text = (await run.getByRole('status').textContent()) ?? '';
+    await expect(run.getByTestId('box-result')).toContainText(/(boxes|box) on \d+ images? of 41|No boxes on 41 images/, { timeout: 600_000 });
+    const text = (await run.getByTestId('box-result').textContent()) ?? '';
     const found = Number(/^(\d+) box/.exec(text)?.[1] ?? 0);
     const drawn = await drawnBoxes(frame);
     expect(drawn).toHaveLength(found);

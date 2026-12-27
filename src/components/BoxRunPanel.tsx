@@ -118,12 +118,14 @@ export function BoxRunPanel({ model }: { model: ModelRecord }) {
       )}
       {found && (
         <>
+          <div data-testid="box-result">
           <InlineMessage tone="success" role="status">
             {found.findings.length === 0
               ? `No boxes on ${count(found.images, 'image')}.`
               : `${count(found.findings.length, 'box', 'boxes')} on ${count(withBoxes, 'image')} of ${found.images}`}{' '}
             · on {found.provider} in {found.seconds.toFixed(1)} s
           </InlineMessage>
+          </div>
           {found.drawn > 0 && <p className="text-caption text-muted">{DRAWN_NOTE}</p>}
           <div className="flex items-end gap-2">
             <Field label="Case ID in the file" help="Your study's case key, not a patient ID." className="min-w-0 flex-1">

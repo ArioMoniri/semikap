@@ -37,7 +37,7 @@ function intersection(a: Rect, b: Rect): number {
 const area = (r: Rect) => Math.max(0, r.x1 - r.x0) * Math.max(0, r.y1 - r.y0);
 
 /** Intersection over the smaller of the two areas (0 when either is empty). */
-export function overlapOfSmaller(a: Rect, b: Rect): number {
+function overlapOfSmaller(a: Rect, b: Rect): number {
   const small = Math.min(area(a), area(b));
   return small > 0 ? intersection(a, b) / small : 0;
 }

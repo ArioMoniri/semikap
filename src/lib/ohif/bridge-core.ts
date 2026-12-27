@@ -592,7 +592,7 @@ const FLAT_PLANE: ImagePlane = {
 };
 
 /** Tool whose annotations the model boxes are drawn as (the viewer's rectangle). */
-export const MODEL_BOX_TOOL = 'RectangleROI';
+const MODEL_BOX_TOOL = 'RectangleROI';
 
 /**
  * Locked rectangle annotations for model boxes, one per box, on the image
