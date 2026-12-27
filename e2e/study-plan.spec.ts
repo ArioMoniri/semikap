@@ -43,8 +43,9 @@ async function lock(page: Page) {
   const dialog = page.getByRole('alertdialog', { name: 'Lock the analysis plan?' });
   await expect(dialog).toBeVisible();
   // The confirm button arms itself after a moment (ui/modal.ts).
-  await page.waitForTimeout(500);
-  await dialog.getByRole('button', { name: 'Lock plan' }).click();
+  const confirm = dialog.getByRole('button', { name: 'Lock plan' });
+  await expect(confirm).not.toHaveAttribute('aria-disabled', 'true');
+  await confirm.click();
   await expect(page.getByTestId('plan-versions')).toBeVisible();
 }
 
@@ -125,8 +126,8 @@ test('a reload keeps the study: the draft and its data checks, and it can be loc
   await page.getByRole('button', { name: 'Start the analysis plan' }).click();
   await fillPlan(page);
   const sha = await page.getByTestId('data-sha').innerText();
-  // The draft is saved shortly after typing stops.
-  await page.waitForTimeout(800);
+  // The draft and its data checks are in the store.
+  await expect(page.getByTestId('draft-status')).toHaveAttribute('data-state', 'saved');
 
   await page.reload();
   const plan = page.getByTestId('study-plan');
@@ -141,4 +142,22 @@ test('a reload keeps the study: the draft and its data checks, and it can be loc
   await expect(page.getByTestId('plan-versions').locator('li')).toHaveCount(1);
   await expect(page.getByRole('button', { name: 'Open results' })).toBeVisible();
   await expectNoResults(page);
+});
+
+test('a reload straight after typing keeps the last edit (a scratch copy is kept at once, then saved)', async ({ page }) => {
+  await importStudy(page);
+  await page.getByRole('button', { name: 'Start the analysis plan' }).click();
+  await fillPlan(page);
+  // The last edit, then a reload at once: no wait for the 300 ms save timer.
+  await page.getByTestId('study-plan').getByLabel('Sites').fill('site-a, site-b');
+  await page.reload();
+  const plan = page.getByTestId('study-plan');
+  await expect(plan.getByLabel('Title')).toHaveValue('Head CT triage, local check');
+  await expect(plan.getByLabel('Sites')).toHaveValue('site-a, site-b');
+  // The restored edit is written to the store, and its scratch copy is then dropped.
+  await expect(page.getByTestId('draft-status')).toHaveAttribute('data-state', 'saved');
+  const scratch = () => page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('tamias.plan-draft-scratch')));
+  await expect.poll(scratch).toEqual([]);
+  await page.reload();
+  await expect(page.getByTestId('study-plan').getByLabel('Sites')).toHaveValue('site-a, site-b');
 });
