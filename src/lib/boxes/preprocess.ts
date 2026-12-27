@@ -5,6 +5,9 @@
  *   stretch    each side resized to the input (RF-DETR's own resize)
  *   letterbox  one scale for both sides, the image centred, the rest 0
  *              (black) before normalisation
+ *   fit        one scale for both sides, the image at the top left, the
+ *              rest 0 after normalisation (mmdetection's keep-ratio resize
+ *              and pad, as SOLO models are trained)
  *
  * The resize is bilinear with half-pixel centres and no antialiasing, as
  * torchvision's resize(antialias=False) that RF-DETR's predict() and export
@@ -14,7 +17,7 @@
 export const IMAGENET_MEAN: readonly [number, number, number] = [0.485, 0.456, 0.406];
 export const IMAGENET_STD: readonly [number, number, number] = [0.229, 0.224, 0.225];
 
-export type ResizeMode = 'stretch' | 'letterbox';
+export type ResizeMode = 'stretch' | 'letterbox' | 'fit';
 
 /** How image pixels sit in the model input: input = image × scale + pad. */
 export interface InputTransform {
@@ -26,6 +29,8 @@ export interface InputTransform {
   scaleY: number;
   padX: number;
   padY: number;
+  /** The padding is 0 after normalisation (fit), not black before it. */
+  padNormalised?: boolean;
 }
 
 export function inputTransform(
@@ -36,6 +41,7 @@ export function inputTransform(
   const base = { imageWidth: image.width, imageHeight: image.height, inputWidth: input.width, inputHeight: input.height };
   if (mode === 'stretch') return { ...base, scaleX: input.width / image.width, scaleY: input.height / image.height, padX: 0, padY: 0 };
   const s = Math.min(input.width / image.width, input.height / image.height);
+  if (mode === 'fit') return { ...base, scaleX: s, scaleY: s, padX: 0, padY: 0, padNormalised: true };
   return { ...base, scaleX: s, scaleY: s, padX: (input.width - image.width * s) / 2, padY: (input.height - image.height * s) / 2 };
 }
 
@@ -69,7 +75,7 @@ export function imageToInput(
     const m = mean[c]!;
     const s = std[c]!;
     const plane = c * W * H;
-    out.fill((0 - m) / s, plane, plane + W * H);
+    out.fill(t.padNormalised ? 0 : (0 - m) / s, plane, plane + W * H);
     for (let y = 0; y < dh; y++) {
       const row = plane + (y + oy) * W + ox;
       for (let x = 0; x < dw; x++) out[row + x] = (resized[y * dw + x]! - m) / s;

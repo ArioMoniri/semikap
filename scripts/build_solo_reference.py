@@ -179,6 +179,41 @@ def varints(runs):
     return base64.b64encode(bytes(out)).decode()
 
 
+def post_processed(head, masks, cls, meta):
+    """The post-processed layout (masks at the model input, scores, labels) as a graph with
+    the post-processing in it would give it for SOLO: mmdet's own steps up to the input-size
+    masks, stored as 8-bit probabilities, and the instances made from those by mmdet's
+    remaining steps (cut the padding off, resize to the image, threshold)."""
+    import mmdet.models.dense_heads.solo_head as sh
+
+    grabbed = {}
+    real = sh.F.interpolate
+
+    def spy(x, *a, **k):
+        y = real(x, *a, **k)
+        if "first" not in grabbed and x.dim() == 4 and k.get("size") == tuple(s * 4 for s in masks[0].shape[-2:]):
+            grabbed["first"] = y
+        return y
+
+    sh.F.interpolate = spy
+    try:
+        res = head.predict_by_feat(masks, [c.clone() for c in cls], [meta])[0]
+    finally:
+        sh.F.interpolate = real
+    big = grabbed["first"][0].numpy()  # [N, H, W] at the input size
+    q = np.round(np.clip(big, 0, 1) * 255).astype(np.uint8)
+    (OUT / "solo.post.masks.u8").write_bytes(q.tobytes())
+    deq = torch.from_numpy(q.astype(np.float32) / 255)[None]
+    h, w = meta["img_shape"]
+    final = real(deq[:, :, :h, :w], size=meta["ori_shape"], mode="bilinear").squeeze(0) > TEST_CFG["mask_thr"]
+    inst = []
+    for m, s, lab in zip(final.numpy(), res.scores.numpy(), res.labels.numpy()):
+        ys, xs = np.nonzero(m)
+        x0, y0, x1, y1 = int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1
+        inst.append({"label": int(lab), "score": float(s), "area": int(m.sum()), "bbox": [x0, y0, x1, y1], "rle": varints(rle(m[y0:y1, x0:x1]))})
+    return {"masks": {"file": "solo.post.masks.u8", "dims": [1, *q.shape]}, "scores": [float(s) for s in res.scores], "labels": [int(v) for v in res.labels], "instances": inst}
+
+
 def main(src: str, weights: str, onnx_dir: str | None):
     mm = load_mmdet(src)
     OUT.mkdir(parents=True, exist_ok=True)
@@ -291,6 +326,8 @@ def main(src: str, weights: str, onnx_dir: str | None):
             inst.append({"label": int(lab), "score": float(s), "area": int(m.sum()), "bbox": [x0, y0, x1, y1],
                          "rle": varints(rle(m[y0:y1, x0:x1]))})
         ref["variants"][variant] = {"weights": file, "outputs": files, "instances": inst}
+        if variant == "solo":
+            ref["postProcessed"] = post_processed(head, tensors[:L], tensors[L:], meta)
         print(variant, "instances:", len(inst), [(i["label"], round(i["score"], 3)) for i in inst[:5]])
     (OUT / "solo-reference.json").write_text(json.dumps(ref, separators=(",", ":")) + "\n")
 
