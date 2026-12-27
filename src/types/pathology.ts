@@ -5,7 +5,7 @@
 // (MPP). All coordinates in this module are in level-0 pixels unless the
 // type name says otherwise.
 
-import type { Bytes } from './index';
+import type { Bytes, DetectionOutputSpec, InstanceSegmentationOutputSpec } from './index';
 
 /** Microns per pixel. The single most important pathology calibration
  *  number: AI models are trained at a specific MPP (commonly 0.25 µm/px
@@ -154,7 +154,7 @@ export interface TileLoader {
  *    as points/boxes; not exported as a mask.
  *  - `heatmap`: continuous 0..1 score per patch (e.g. tumor probability).
  *    Stitched into a coarse heatmap. */
-export type PathologyOutputKind = 'segmentation' | 'classification' | 'detection' | 'heatmap';
+export type PathologyOutputKind = 'segmentation' | 'classification' | 'detection' | 'heatmap' | 'instance-segmentation';
 
 export type PathologyNormalization =
   | { type: 'none' }
@@ -229,7 +229,19 @@ export interface PathologyManifest {
         type: 'detection';
         labels: Record<number, string>;
         colors?: Record<number, string>;
-      };
+      }
+    /** A DETR-family box detector (RF-DETR) run on each patch; `patch` is
+     *  the model's input size. A box found twice where patches overlap is
+     *  merged (`mergeOverlap`). See src/lib/boxes/detr.ts. */
+    | (DetectionOutputSpec & {
+        /** Two boxes of one class from neighbouring patches are one box when
+         *  their overlap covers this share of the smaller (default 0.5). */
+        mergeOverlap: number;
+      })
+    /** A SOLO-family instance segmenter run on each patch; `patch` is the
+     *  model's input size. An instance found twice where patches overlap is
+     *  merged by its box (`mergeOverlap`). See src/lib/instances/solo.ts. */
+    | (InstanceSegmentationOutputSpec & { mergeOverlap: number });
 
   /** Optional preferred ONNX execution provider. */
   preferredEP?: 'auto' | 'webgpu' | 'webnn' | 'wasm';
@@ -289,9 +301,12 @@ export interface PathologyRunOutput {
   buffer: Uint8Array;
   /** Buffer value drawn transparent on the overlay: the manifest's
    *  background label for segmentation (default 0), 255 for detection
-   *  (no detection), null when every value is a class. */
+   *  (no detection), null when every value is a class. A box detector's
+   *  buffer holds the box outlines, painted with the class index. */
   transparentLabel: number | null;
-  /** For classification / detection: structured per-patch results. */
+  /** For classification / detection: structured per-patch results. For
+   *  a box detector: one row per box, its level-0 rectangle, merged across
+   *  patches. */
   patches?: Array<{
     /** Top-left of the patch at level 0. */
     x: number;
@@ -303,6 +318,11 @@ export interface PathologyRunOutput {
     label: number;
     score: number;
   }>;
+  /** For an instance segmenter: each instance, its level-0 box and its
+   *  mask at the model's µm/px, cropped to the box and run-length coded
+   *  (column-major, starting with a run of 0, as COCO RLE). The box, label
+   *  and score are also in `patches`. */
+  instances?: Array<{ x0: number; y0: number; x1: number; y1: number; label: number; score: number; mask: { width: number; height: number; counts: number[] } }>;
   /** Slide calibration the run used (µm/px at level 0), added by the UI
    *  so exports record it even if the calibration changes later. */
   calibration?: { x: number; y: number; source: 'file' | 'sidecar' | 'manual' };

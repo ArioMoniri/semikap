@@ -443,6 +443,30 @@ function SheetBody({ req }: { req: AddModelRequest }) {
             </div>
           </div>
 
+          {!foundation && (
+            <CollapsibleSection title="What models can be added" className="-mx-4 border-t" data-testid="model-kinds">
+              <ul className="list-disc space-y-1 pl-4 text-body-sm text-muted">
+                <li>
+                  <span className="text-fg">Segmentation.</span> One label per voxel, shown as a segmentation in the viewer.
+                </li>
+                <li>
+                  <span className="text-fg">Box detection</span> (RF-DETR, Deformable DETR, DETR). Runs on each image or slide patch and draws
+                  boxes with a class and a score. The manifest says <span className="font-mono">"type": "detection"</span> and its{' '}
+                  <span className="font-mono">"decoder"</span>. Boxes can be saved for Evaluate, Detection.
+                </li>
+                <li>
+                  <span className="text-fg">Instance segmentation</span> (SOLO, Decoupled SOLO, SOLOv2). Finds each object and its outline,
+                  one segment per object. The manifest says <span className="font-mono">"type": "instance-segmentation"</span>, its{' '}
+                  <span className="font-mono">"decoder"</span> and which of the two ONNX layouts it has (<span className="font-mono">"export"</span>).
+                </li>
+                <li>
+                  <span className="text-fg">Pathology patch models.</span> The manifest gives the µm per pixel the model was trained at.
+                </li>
+              </ul>
+              <p className="mt-1 text-caption text-subtle">Models trained on everyday photos (COCO) do not find findings in scans. Use a model trained for the task.</p>
+            </CollapsibleSection>
+          )}
+
           {held.length > 0 && (
             <div className="space-y-1">
               <div className="flex items-center justify-between gap-2">

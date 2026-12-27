@@ -84,10 +84,10 @@ export function summarizePathologyRun(
     };
   }
 
-  if (out.kind === 'classification' || out.kind === 'detection') {
+  if (out.kind === 'classification' || out.kind === 'detection' || out.kind === 'instance-segmentation') {
     const patches = out.patches ?? [];
-    const noun = out.kind === 'classification' ? 'patch' : 'detection';
-    const plural = out.kind === 'classification' ? 'patches' : 'detections';
+    const noun = out.kind === 'classification' ? 'patch' : out.kind === 'detection' ? 'detection' : 'instance';
+    const plural = out.kind === 'classification' ? 'patches' : `${noun}s`;
     const rows = [...tally(patches.map((p) => p.label))].sort(byCount).map(([i, n]) => ({
       label: labelOf(names, i),
       value: count(n, noun, plural),
@@ -95,7 +95,7 @@ export function summarizePathologyRun(
     }));
     return {
       kind: out.kind,
-      headline: out.kind === 'classification' ? `${count(patches.length, 'patch', 'patches')} classified` : count(patches.length, 'detection'),
+      headline: out.kind === 'classification' ? `${count(patches.length, 'patch', 'patches')} classified` : count(patches.length, noun),
       rows,
       duration,
     };

@@ -124,10 +124,12 @@ export function buildResultSidecar(i: SidecarInputs) {
       provider: i.result.provider,
       attempted: i.result.attempted,
       durationMs: Math.round(i.result.durationMs),
-      ...(i.result.kind !== 'heatmap' && i.result.kind !== 'detection'
+      ...(i.result.kind !== 'heatmap' && i.result.kind !== 'detection' && i.result.kind !== 'instance-segmentation'
         ? { labelCounts: counts }
         : {}),
       ...(i.result.patches ? { patches: i.result.patches } : {}),
+      // Instance masks: at the result's µm/px, cropped to their box, COCO run lengths.
+      ...(i.result.instances ? { instances: i.result.instances } : {}),
     },
     files: i.files,
     ...(i.measurement ? { measurement: i.measurement } : {}),

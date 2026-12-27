@@ -4,7 +4,8 @@ import { Button } from '../ui/Button';
 import { saveBytes } from '../../lib/fs/filesystem';
 import { markWorkSaved, PATHOLOGY_WORK } from '../../lib/state/unsaved-work';
 import { asBytes } from '../../types';
-import type { PickedSlide, SlideMetadata } from '../../types';
+import type { PathologyManifest, PickedSlide, SlideMetadata } from '../../types';
+import { slideBoxRecords } from '../../lib/boxes/coords';
 import type { SamPrompt } from '../../lib/sam/types';
 import {
   BRUSH_PALETTE,
@@ -46,6 +47,11 @@ interface Props {
   /** SHA-256 of the slide file, computed in the background on open. */
   slideHash: Promise<string> | null;
   viewer(): OsdViewer | null;
+}
+
+/** The manifest's name for a class index. */
+function labelName(output: PathologyManifest['output'], label: number): string {
+  return output.type === 'heatmap' ? output.label : (output.labels[label] ?? String(label));
 }
 
 const jsonBytes = (v: unknown) => asBytes(new TextEncoder().encode(JSON.stringify(v, null, 2)));
@@ -237,6 +243,30 @@ export function PathologyExportPanel({
   }, [viewer, slide, stemOf]);
 
   const isHeatmap = result?.output.kind === 'heatmap';
+  const boxModel =
+    !!result &&
+    ((result.model.manifest.output.type === 'detection' && 'decoder' in result.model.manifest.output) ||
+      result.model.manifest.output.type === 'instance-segmentation');
+
+  /** A box detector's boxes as the JSON the box import reads: level-0 pixels, the slide's µm/px, a case key from the slide's SHA-256. */
+  const saveBoxes = useCallback(async () => {
+    if (!result || !boxModel) return;
+    const level0Mpp = result.output.calibration?.x ?? mpp?.x;
+    if (!level0Mpp) return;
+    const hash = slideHash ? await slideHash : '';
+    const caseId = hash ? `slide-${hash.slice(0, 12)}` : 'slide-1';
+    const rows = slideBoxRecords(
+      caseId,
+      (result.output.patches ?? []).map((p) => ({
+        shape: { kind: 'box2d' as const, x0: p.x, y0: p.y, x1: p.x + p.width, y1: p.y + p.height },
+        label: labelName(result.model.manifest.output, p.label),
+        score: p.score,
+      })),
+      level0Mpp
+    );
+    const name = `${result.model.manifest.name.replace(/[^A-Za-z0-9._-]+/g, '-')}-boxes.json`;
+    await saveBytes(jsonBytes(rows), name, 'Boxes JSON', '.json');
+  }, [result, boxModel, mpp, slideHash]);
 
   return (
     <div className="space-y-2.5 text-body-sm">
@@ -251,6 +281,11 @@ export function PathologyExportPanel({
         <ExportButton icon={<FileJson />} disabled={!result} onClick={saveResultJson}>
           Result JSON (provenance and settings)
         </ExportButton>
+        {boxModel ? (
+          <ExportButton icon={<FileJson />} disabled={!result.output.patches?.length} onClick={saveBoxes}>
+            Boxes JSON (for Evaluate, Detection)
+          </ExportButton>
+        ) : null}
       </Group>
 
       <Group title="Annotations">

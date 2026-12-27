@@ -6,6 +6,7 @@
 import type { VolumeMetadata } from '../../types';
 import {
   affineRasToLps,
+  cross,
   geometryFromImagePlanes,
   geometryToAffine,
   type Affine,
@@ -568,4 +569,76 @@ export function resampleLabelsToGeometry(
 
 function multiply(a: Affine, b: Affine): Affine {
   return a.map((row) => [0, 1, 2, 3].map((c) => row.reduce((s, v, k) => s + v * b[k]![c]!, 0)));
+}
+
+/** What a box drawn on an image needs: its image, its corners (pixels, top-left corner origin, xyxy) and its text. */
+export interface DrawnBox {
+  slice: number;
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  label: string;
+}
+
+const FLAT_PLANE: ImagePlane = {
+  imagePositionPatient: [0, 0, 0],
+  rowCosines: [1, 0, 0],
+  columnCosines: [0, 1, 0],
+  rowPixelSpacing: 1,
+  columnPixelSpacing: 1,
+  rows: 0,
+  columns: 0,
+};
+
+/** Tool whose annotations the model boxes are drawn as (the viewer's rectangle). */
+const MODEL_BOX_TOOL = 'RectangleROI';
+
+/**
+ * Locked rectangle annotations for model boxes, one per box, on the image
+ * each names (`imageIds[slice]`, placed by that image's own plane). World
+ * points are LPS mm: a pixel's centre is at its index, so the box corner at
+ * continuous pixel (x, y) is at index (x - 0.5, y - 0.5). `uid(n)` names the nth.
+ */
+export function boxAnnotations(
+  boxes: readonly DrawnBox[],
+  imageIds: readonly string[],
+  planeOf: (imageId: string) => (ImagePlane & { frameOfReferenceUID?: string }) | undefined,
+  uid: (n: number) => string
+): Record<string, unknown>[] {
+  return boxes.flatMap((b, n) => {
+    const imageId = imageIds[b.slice];
+    if (!imageId) return [];
+    // An image with no patient geometry (DX, CR) is drawn the way the viewer shows one: origin 0, 1 mm pixels, axes x and y.
+    const got = planeOf(imageId);
+    const p = got?.imagePositionPatient && got.rowCosines && got.columnCosines ? got : { ...FLAT_PLANE, ...(got?.frameOfReferenceUID ? { frameOfReferenceUID: got.frameOfReferenceUID } : {}) };
+    const at = (x: number, y: number): Vec3 => {
+      const c = (x - 0.5) * p.columnPixelSpacing;
+      const r = (y - 0.5) * p.rowPixelSpacing;
+      return [0, 1, 2].map((a) => p.imagePositionPatient[a]! + c * p.rowCosines[a]! + r * p.columnCosines[a]!) as Vec3;
+    };
+    const normal = cross(p.rowCosines, p.columnCosines);
+    const points = [at(b.x0, b.y0), at(b.x1, b.y0), at(b.x0, b.y1), at(b.x1, b.y1)];
+    return [
+      {
+        annotationUID: uid(n),
+        highlighted: false,
+        invalidated: true,
+        isLocked: true,
+        isVisible: true,
+        metadata: {
+          toolName: MODEL_BOX_TOOL,
+          referencedImageId: imageId,
+          ...(p.frameOfReferenceUID ? { FrameOfReferenceUID: p.frameOfReferenceUID } : {}),
+          viewPlaneNormal: normal,
+          viewUp: p.columnCosines.map((v) => -v),
+        },
+        data: {
+          label: b.label,
+          handles: { points, activeHandleIndex: null, textBox: { hasMoved: false } },
+          cachedStats: {},
+        },
+      },
+    ];
+  });
 }
