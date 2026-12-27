@@ -171,8 +171,7 @@ test('evaluate: the example comparison from real images, a case opened in Review
   test.setTimeout(300_000);
   const page = await newPage(browser);
   // Two test models of the kit, run on the chest CT that comes with the app.
-  await page.goto('/#/home');
-  await page.getByTestId('home-example-compare').click();
+  await page.goto('/#/evaluate/new/review?example=chest-ct');
   await expect(page).toHaveURL(/#\/evaluate\/new\/review$/, { timeout: 60_000 });
   await setup(page).getByRole('button', { name: /^Run comparison/ }).click();
   await expect(page).toHaveURL(/#\/evaluate\/cmp-[a-z0-9]+\/summary$/, { timeout: 180_000 });

@@ -7,7 +7,7 @@
  * Pure, so ranking and coverage are unit-tested (tests/commands.test.ts).
  */
 
-import { recentWorkspace, type RecentFile } from '../state/recent-files';
+import { isNeutralSlideEntry, recentWorkspace, type RecentFile } from '../state/recent-files';
 // The words only: this file is also loaded outside Vite, so nothing it imports may import an image or a model.
 import { SHIPPED_EXAMPLE_TEXT } from '../fs/shipped-example-text';
 import { formatLocalDateTime, relativeTime } from './format';
@@ -710,16 +710,27 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
   {
     id: 'task:compare-examples',
     title: 'Compare the two example models',
-    description: 'Two test models run on the chest CT that comes with the app; works offline',
-    keywords: ['example pair', 'example models', 'try', 'demo', 'offline', 'example comparison', 'chest ct'],
-    action: { kind: 'go', to: { view: 'evaluate', panel: 'new', sub: 'review?example=chest-ct' } },
+    description: 'Two example models scored on 24 cases, enough for a verdict. The scores are made up; works offline',
+    keywords: [
+      'example pair',
+      'example models',
+      'try',
+      'demo',
+      'offline',
+      'example comparison',
+      'made-up',
+      'example results',
+      'example scores',
+      'demo table',
+    ],
+    action: { kind: 'go', to: { view: 'evaluate', panel: 'new', sub: 'review?example=segmentation' } },
   },
   {
-    id: 'task:compare-made-up',
-    title: 'Compare two models on made-up scores',
-    description: 'A table of made-up scores for 24 cases, with no images; enough cases for a verdict',
-    keywords: ['made-up', 'example results', 'example scores', 'demo table'],
-    action: { kind: 'go', to: { view: 'evaluate', panel: 'new', sub: 'review?example=segmentation' } },
+    id: 'task:compare-example-ct',
+    title: 'Run two test models on the chest CT',
+    description: 'Two test models run on the chest CT that comes with the app. One case: it shows the steps, too few for a verdict',
+    keywords: ['chest ct', 'run on images', 'test models', 'masks'],
+    action: { kind: 'go', to: { view: 'evaluate', panel: 'new', sub: 'review?example=chest-ct' } },
   },
   {
     id: 'task:compare-on-dataset',
@@ -1152,8 +1163,8 @@ export function recentEntries(files: readonly RecentFile[], opts: RecentOptions 
 /** A recent file that is not opened at once, and why. */
 export interface ChooseAgain {
   name: string;
-  /** A file of one's own, or a model downloaded from the catalogue. */
-  from: 'file' | 'catalogue';
+  /** A file of one's own, a slide of one's own listed by format and size (#262), or a model downloaded from the catalogue. */
+  from: 'file' | 'slide' | 'catalogue';
 }
 
 /** Catalogue models are recorded as "<name> (catalogue)" from "huggingface.co · <repo>" (AddModelSheet). */
@@ -1163,12 +1174,18 @@ function chooseAgainOf(f: RecentFile): ChooseAgain {
   if (f.kind === 'model' && f.name.endsWith(CATALOGUE_SUFFIX)) {
     return { name: f.name.slice(0, -CATALOGUE_SUFFIX.length), from: 'catalogue' };
   }
-  return { name: f.name, from: 'file' };
+  return { name: f.name, from: isNeutralSlideEntry(f) ? 'slide' : 'file' };
 }
 
 /** Why a recent file opens its picker instead of the file (#152). The desktop app is not a browser. */
 export function chooseAgainText(c: ChooseAgain, opts: { desktop: boolean }): string {
   if (c.from === 'catalogue') return `${c.name} is no longer on this device. Download it again from Library › Add a model.`;
+  // "this JPEG slide (2,560 × 1,024 px)": the slide's file name is not kept (#262).
+  if (c.from === 'slide') {
+    return opts.desktop
+      ? `Choose this ${c.name} again to open it.`
+      : `The browser no longer has access to this ${c.name}. Choose it again to open it.`;
+  }
   return opts.desktop
     ? `Choose ${c.name} again to open it.`
     : `The browser no longer has access to ${c.name}. Choose it again to open it.`;

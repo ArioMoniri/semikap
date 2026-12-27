@@ -10,6 +10,7 @@ import { panelNav, takeReopen, watchReopen } from '../../lib/ui/commands';
 import type { PanelId } from '../../lib/ui/workspace';
 import { useAppStore } from '../../lib/state/store';
 import { PathologySlidePicker } from './PathologySlidePicker';
+import { useSlideChooser } from './useSlideChooser';
 import { PathologyModelSection } from '../library/PathologyModelSection';
 import { useLibraryStore } from '../../lib/state/libraryStore';
 import { useBenchmarkStore } from '../../lib/state/benchmarkStore';
@@ -45,6 +46,8 @@ import {
 import { labelBufferToRgba, resolveLabelColors } from '../../lib/pathology/overlay';
 import { roiAround } from '../../lib/pathology/sam-roi';
 import { sha256Streamed } from '../../lib/pathology/sha256';
+import { mppIgnoredText, mppSourceText, type MppSource } from '../../lib/pathology/mpp-source';
+import { slideRecentFile } from '../../lib/pathology/neutral-name';
 import { buildModelRecord } from '../../lib/pathology/model-record';
 import { BUNDLED_SLIDE, bundledPathologyExample, isBundledSlide } from '../../lib/fs/bundled-examples';
 import { updateChecklist, withStepDone, type StepId } from '../../lib/ui/getting-started';
@@ -58,7 +61,7 @@ export interface SlideCalibration {
   x: number;
   y: number;
   /** Where the value came from: the slide file, a sidecar, or the user. */
-  source: 'file' | 'sidecar' | 'manual';
+  source: MppSource;
 }
 
 export interface ModelResult {
@@ -194,15 +197,8 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
       useAppStore
         .getState()
         .setSamPathology({ roi: null, embedding: null, preview: null, prompts: [] });
-      useAppStore.getState().addRecentFile({
-        id: `${Date.now()}-slide-${s.name.slice(-12)}`,
-        kind: 'image',
-        name: s.name,
-        path: s.hint || s.name,
-        bytes: s.bytes.byteLength,
-        loadedAt: new Date().toISOString(),
-        workspace: 'pathology',
-      });
+      // By its format and size: the file name and path stay on screen while the slide is open (#262).
+      useAppStore.getState().addRecentFile(slideRecentFile(s, v.meta, { example: isBundledSlide(s) }));
       return true;
     },
     [dragMode, brushLabel, brushRadius]
@@ -446,6 +442,9 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
     const el = lastFocus.current;
     if (el?.isConnected && el.getClientRects().length > 0) el.focus({ preventScroll: true });
   }, [replaceAsk]);
+  const onSlidePicked = useCallback((s: PickedSlide) => void handleSlide(s), [handleSlide]);
+  const onSlidePickError = useCallback((message: string) => setError(slideProblem(null, message)), []);
+  const { pick: chooseSlide } = useSlideChooser({ onPicked: onSlidePicked, onError: onSlidePickError });
   const requestExample = useCallback(() => {
     const name = unsavedWorkOn();
     if (name === null) void openExample();
@@ -529,8 +528,8 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
             {source === 'local' && (
               <Section title="Slide">
                 <PathologySlidePicker
-                  onPicked={(s) => void handleSlide(s)}
-                  onError={(message) => setError(slideProblem(null, message))}
+                  onPicked={onSlidePicked}
+                  onError={onSlidePickError}
                   current={slide}
                 />
                 {problem}
@@ -564,6 +563,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
                 mpp={mpp}
                 model={model}
                 onManualMpp={handleManualMpp}
+                slideHash={slideHash}
                 getVisibleRegion={() => viewer()?.getVisibleRegion() ?? null}
                 getDisplayRange={() => viewer()?.display?.current() ?? null}
                 onResult={handleResult}
@@ -634,13 +634,13 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
         {/* Readouts sit bottom left, clear of the tool bar (top) and the navigator (bottom right). */}
         <div className="pointer-events-none absolute bottom-2 left-2 z-20 flex max-w-[60%] flex-col items-start gap-1">
           {samMissed > 0 && samPlacing && (
-            <div role="status" className="rounded-sm border border-line bg-danger px-2.5 py-1.5 text-caption text-danger backdrop-blur">
+            <div role="status" className="rounded-sm border border-line bg-viewer px-2.5 py-1.5 text-caption text-danger">
               That click was outside the slide.
             </div>
           )}
           {measurement && (
             <div
-              className="rounded-sm border border-line bg-viewer px-2.5 py-1.5 text-caption text-warning backdrop-blur"
+              className="rounded-sm border border-line bg-viewer px-2.5 py-1.5 text-caption text-warning"
               role="status"
               aria-label="Distance measurement"
             >
@@ -649,7 +649,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
           )}
           {probe && meta && (
             <div
-              className="flex items-center gap-2 rounded-sm border border-line bg-viewer px-2.5 py-1.5 text-caption text-muted backdrop-blur"
+              className="flex items-center gap-2 rounded-sm border border-line bg-viewer px-2.5 py-1.5 text-caption text-muted"
               role="status"
               aria-label="Cursor position"
             >
@@ -667,7 +667,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
           )}
           {meta && (
             <div
-              className="max-w-full rounded-sm border border-line bg-viewer px-2.5 py-1.5 text-caption text-muted backdrop-blur"
+              className="max-w-full rounded-sm border border-line bg-viewer px-2.5 py-1.5 text-caption text-muted"
               role="status"
               aria-label="Slide metadata"
             >
@@ -677,7 +677,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
               <div className="text-muted">
                 {meta.width.toLocaleString('en')} × {meta.height.toLocaleString('en')} px · {meta.levels}{' '}
                 level{meta.levels === 1 ? '' : 's'} ·{' '}
-                {mpp ? `${mpp.x.toFixed(3)} µm/px` : 'resolution unknown'}
+                {mpp ? `${mpp.x.toFixed(3)} µm/px (${mppSourceText(mpp.source)})` : 'resolution unknown'}
                 {meta.vendor ? ` · ${meta.vendor}` : ''}
               </div>
             </div>
@@ -695,8 +695,10 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
                   <Button
                     variant="primary"
                     onClick={() => {
+                      // The file picker itself, as Radiology's "Choose files"; the panel shows Local beside it (#270).
                       setSource('local');
                       onStep('open');
+                      void chooseSlide();
                     }}
                   >
                     Choose a slide
@@ -771,17 +773,13 @@ function SlideInfo({
       </div>
     );
   }
-  const source = mpp
-    ? { file: 'from the slide file', sidecar: 'from the sidecar file', manual: 'entered manually' }[
-        mpp.source
-      ]
-    : null;
   return (
     <dl className="space-y-1 text-body-sm text-muted">
       <div>
         <dt className="inline text-subtle">Resolution: </dt>
-        <dd className="inline">{mpp ? `${mpp.x.toFixed(4)} µm/px (${source})` : 'unknown'}</dd>
+        <dd className="inline">{mpp ? `${mpp.x.toFixed(4)} µm/px (${mppSourceText(mpp.source)})` : 'unknown'}</dd>
       </div>
+      {meta.mppIgnored ? <div className="text-warning">{mppIgnoredText(meta.mppIgnored)}</div> : null}
       {meta.vendor ? (
         <div>
           <dt className="inline text-subtle">Format: </dt>

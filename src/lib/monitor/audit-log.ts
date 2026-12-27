@@ -39,7 +39,23 @@ export type AuditKind =
   /** Embedding drift was run: encoder, set sizes and test results (no set names). */
   | 'embedding-drift.run'
   /** Something was exported (file name and what it was). */
-  | 'export';
+  | 'export'
+  // Locked-plan studies (#258, decision 1): each study keeps its own chain,
+  // and the profile keeps an index chain of its studies (src/lib/plan/study.ts).
+  /** A study was started, with its draft plan. */
+  | 'plan.created'
+  /** Version 1 of a study's plan was locked with its data fingerprint. */
+  | 'plan.locked'
+  /** Results of a locked version were computed for the first time. */
+  | 'results.opened'
+  /** A new locked version was added, with its reason. */
+  | 'plan.amended'
+  /** A new study that follows this one was started. */
+  | 'study.superseded'
+  /** A person decided a review-queue item. */
+  | 'review.decided'
+  /** A study was set aside. It is kept and listed, never deleted. */
+  | 'study.tombstoned';
 
 /** What a caller appends. */
 export interface AuditEvent {

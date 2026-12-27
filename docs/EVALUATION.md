@@ -136,13 +136,15 @@ and label files (`caseId, label` and optional `score`) are read by one importer
   and open with "Load example" in Import and in Paired model comparison. Their reference
   values are listed under Verification.
   These scores are made up, and the app says so where it offers them.
-- **Example comparison from real images.** Home's "Try the example comparison" and step 1
-  of New comparison open a comparison set up to run two test models of the example kit
+- **Example comparison from real images.** Step 1 of New comparison and the palette's
+  "Run two test models on the chest CT" open a comparison set up to run two test models of the example kit
   (the threshold demo and the vessel band-pass graph, `examples/offline/*_chest.json`) on
   the chest CT that comes with the app (`examples/real/chest_ct.nii.gz`), both models
   chosen; Run comparison gives the answer. The reference is the voxels at or over 200 HU,
   made by the app from the CT, not drawn by a person. One case is too few for a verdict;
-  it shows the steps end to end.
+  it shows the steps end to end. Home's "Try the example comparison" and the palette's
+  "Compare the two example models" open the 24-case example scores instead, which give a
+  verdict.
 - **Opening a case.** On a comparison run on images in this session, "Open in Review" on
   a case opens its image with each model's mask as its own segmentation, named by the
   model, in two colours, and "Back to comparison" beside the study name returns to the
@@ -870,7 +872,46 @@ is easier than agreeing with one other reader, and a model above the range is no
 necessarily better than a reader. A fair reader-versus-model comparison scores each
 reader against a consensus of the others (leave-one-out) as well.
 
-## Product evaluation: study import
+## 5. Locked analysis plans (#258, in progress)
+
+This is the storage and hashing layer for locked-plan product evaluation. There is no screen
+for it yet; the plan editor and the results gate come next. Code: `src/lib/plan/` and
+`src/lib/state/study-store.ts`.
+
+**The plan** (`tamias.plan.v1`, `plan.ts`) holds every parameter a result uses: endpoints
+(one primary), each product's threshold, failure handling (intention-to-diagnose by default,
+with exclusion as a sensitivity analysis), the one pre-specified subgroup with its margin and
+fixed verdict rule, case-mix strata, vendor pairs, the box-matching rule and tolerance (mm, µm
+with the locked mpp, or px), bootstrap resamples and seed, alpha, the app and stats versions,
+and the data hash. A field that does not apply is `null`; a key the schema does not know is
+refused. Results code gets the plan only through the gate (`lockedAnalysis`), which throws
+when code reads a parameter the plan does not have.
+
+**The data fingerprint** (`fingerprint.ts`) lists each input file with two SHA-256 hashes: of
+its raw bytes (check with `sha256sum`), and of its content in a documented canonical form
+(byte-order mark dropped, any line end, rows and columns in any order, NFC text, numbers such
+as `0.10` and `1e-1` equal, `007` kept as text). File names are not part of it. For
+pathology the slide manifest, labels and outputs are fingerprinted, not slide pixels; the
+manifest's `slideSha256` column is locked and compared with a slide when it opens.
+`tests/fixtures/plan/fingerprint_reference.py` reproduces the hashes with the Python
+standard library.
+
+**Lock, amendments and new studies** follow decision 1 on #258. Locking writes version 1.
+An amendment is version k + 1 with a written reason (20 characters or more), and its lock
+hash includes the hash of version k, so changing an earlier version breaks every later one.
+Nothing is unlocked or deleted; a study can only be set aside, and it stays listed. A change
+to the data, a product or product version, the population or site set, the intended use or
+the primary endpoint is refused as an amendment: it needs a new study that follows this one.
+When results were first opened decides which version is primary; a later amendment is shown
+as "made after results were seen" and gives no verdict.
+
+**Audit.** Each study has its own `tamias.audit.v1` chain (plan created, locked, results
+opened, amended, review decision, followed by a new study, set aside), and the profile has an
+index chain of its studies. `verify` recomputes every hash. Changes to the stored studies can
+be detected, not prevented: someone who can write the browser's storage can rebuild every
+hash, so record the head hashes outside TAMIAS and pass them back as anchors.
+
+## 6. Product evaluation: study import
 
 Evaluate › Product evaluation (#258) reads the files of a locked-plan product evaluation. This part
 covers the import only; the plan, its lock and the results come later, and until a plan is locked the

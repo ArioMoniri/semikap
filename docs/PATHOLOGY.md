@@ -60,8 +60,8 @@ slide is several files; use **Open folder** or drop the folder (see
 |---|---|---|
 | OME-TIFF (`.ome.tif`) | geotiff.js; levels from the IFD chain or SubIFDs; little- or big-endian | OME-XML `PhysicalSizeX/Y` (converted from mm or nm when given) |
 | Pyramidal TIFF (`.tif`) | as OME-TIFF | `XResolution`/`YResolution` with `ResolutionUnit` cm or inch |
-| Aperio SVS (`.svs`) | TIFF path; the label and macro images are skipped; JPEG or JPEG 2000 tiles | `MPP = …` in `ImageDescription` |
-| Hamamatsu NDPI (`.ndpi`) | TIFF path, files under 4 GB; YCbCr converted to RGB | resolution tags |
+| Aperio SVS (`.svs`) | TIFF path; the label and macro images are skipped by their tags (description, `NewSubfileType`), and any image that is not a whole-number downsample of the base is never a zoom level; JPEG or JPEG 2000 tiles | `MPP = …` in `ImageDescription` |
+| Hamamatsu NDPI (`.ndpi`) | TIFF path, files under 4 GB; YCbCr converted to RGB; the macro and map pages (`SourceLens` -1, -2) are skipped | resolution tags |
 | Leica SCN (`.scn`) | TIFF path; the XML description picks the pyramid of the first brightfield image; the macro (overview) image is skipped | `<pixels>` sizes against the image's physical size in the XML |
 | 3DHISTECH MRXS (`.mrxs` and its folder) | `Slidedat.ini`, `Index.dat` and `Data*.dat`; JPEG, PNG and BMP camera images placed by the stored camera positions | `MICROMETER_PER_PIXEL_X/Y` in `Slidedat.ini` |
 | Zeiss CZI (`.czi`) | subblock directory; uncompressed, JPEG and Zstandard subblocks; pyramid subblocks as zoom levels | `Scaling` in the XML metadata |
@@ -164,6 +164,14 @@ entry. When the file has none, the **Run** step asks for it (typical
 values: 0.25 µm/px at 40×, 0.5 at 20×, 1.0 at 10×) and the run buttons stay
 disabled until it is entered. The example kit supplies it with a sidecar
 JSON (`{"mpp": 4.0}`).
+
+A value in the file is not used when it is only a default of the program
+that saved the image (72 or 96 dpi), when the TIFF gives no absolute unit
+(`ResolutionUnit` missing or 1), or when it lies outside 0.05 to 20 µm/px.
+The **Run** step then says what the file gave and asks for the value. The
+**Run** step always shows the value in use and where it came from, and a
+value entered there replaces the file's or the sidecar's. The ruler, areas
+and the model run all use the value entered.
 
 ## Models
 
@@ -292,8 +300,14 @@ See [SAM.md](SAM.md) for the manifest format and compatible exports.
 Each export downloads a file (or asks where to save it in browsers with the
 File System Access API). File names are
 `<slide>__<model>__<UTC time>__<part>` with only letters, digits, `.`, `_`
-and `-`. Every JSON file carries `"researchUseOnly": true` and the statement
-"Research use only. Not for diagnostic use."
+and `-`. `<slide>` is `slide-` and the first 12 hex digits of the slide's
+SHA-256, never its file name, which is often an accession number; the
+example keeps its own name. The result and mask JSON, the audit log and
+Recent files use the same neutral name (Recent files lists the format and
+size, with no path); the file name is shown only while the slide is open.
+Every JSON file carries `"researchUseOnly": true` and the statement
+"Research use only. Not for diagnostic use. Generated on this device by
+TAMIAS; nothing was sent anywhere."
 
 | Button | Files |
 |---|---|

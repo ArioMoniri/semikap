@@ -57,6 +57,17 @@
   --ramp-ink-4: 5 6 21;
   --ramp-ink-5: 5 6 21;
   --shadow-overlay: 0 8px 24px rgba(0, 0, 0, 0.45);
+  /*
+   * Glass (the app's frame only: .glass and .glass-float below). The tint is
+   * the panel colour at --glass-alpha over a backdrop that the filter first
+   * blurs and then pins to a narrow range: brightness() last, so on the dark
+   * theme nothing behind the glass is brighter than 25 % grey. Text tokens on
+   * the result stay at 4.5:1 whatever is behind (tests/design-tokens.test.ts).
+   */
+  --glass-tint: var(--bg-panel);
+  --glass-alpha: 0.7;
+  --glass-filter: blur(20px) saturate(1.6) brightness(0.25);
+  --glass-edge: inset 0 1px 0 rgba(255, 255, 255, 0.06);
   color-scheme: dark;
 }
 
@@ -101,6 +112,11 @@ html.light {
   --ramp-ink-4: 255 255 255;
   --ramp-ink-5: 255 255 255;
   --shadow-overlay: 0 8px 24px rgba(20, 22, 31, 0.12);
+  /* Light glass is milky: contrast() then brightness() keep the backdrop above 85 % grey. */
+  --glass-tint: var(--bg-panel);
+  --glass-alpha: 0.7;
+  --glass-filter: blur(20px) saturate(1.4) contrast(0.1) brightness(1.9);
+  --glass-edge: inset 0 1px 0 rgba(255, 255, 255, 0.8);
   color-scheme: light;
 }
 
@@ -201,6 +217,75 @@ body {
   * {
     scrollbar-width: thin;
     scrollbar-color: rgb(var(--border-strong)) transparent;
+  }
+}
+
+/*
+ * Glass surfaces: frosted, not refracting (the frosted layer of the glisse
+ * library's Liquid Glass, github.com/0kzh/glisse, MIT; its SVG refraction
+ * runs only in Chromium and is not used here). Only the app's frame takes
+ * them. Never the viewer or anything inside it.
+ *
+ * .glass-float: menus, popovers, the command palette, dialogs and sheets.
+ * The frost is drawn by a ::before layer under the content, not by the
+ * element itself: an element with a backdrop filter becomes the containing
+ * block of every position: fixed element inside it, and a dialog or popover
+ * opened from inside a menu would be clipped to the menu. While a viewer is
+ * on screen (html[data-viewer]) they are solid, so no glass is ever drawn
+ * over the image.
+ *
+ * .glass: the top bar, the rail and the status bar. Nothing scrolls under
+ * them (the shell is exactly the window), so they take the tint and the edge
+ * but no backdrop filter, which would blur a flat colour and only cost.
+ */
+@layer components {
+  .glass {
+    background-color: rgb(var(--glass-tint) / var(--glass-alpha));
+    box-shadow: var(--glass-edge);
+  }
+  .glass-float {
+    /* Utilities (absolute, fixed) win over this; the layer needs a positioned box. */
+    position: relative;
+    isolation: isolate;
+    background-color: transparent;
+    box-shadow: var(--shadow-overlay);
+  }
+  .glass-float::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    pointer-events: none;
+    background-color: rgb(var(--glass-tint) / var(--glass-alpha));
+    -webkit-backdrop-filter: var(--glass-filter);
+    backdrop-filter: var(--glass-filter);
+    box-shadow: var(--glass-edge);
+  }
+  html[data-viewer] .glass-float::before {
+    background-color: rgb(var(--glass-tint));
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+/* Solid where the browser cannot blur the backdrop, and wherever less transparency, more contrast or less motion is asked for. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .glass,
+  .glass-float::before {
+    background-color: rgb(var(--glass-tint));
+  }
+}
+@media (prefers-reduced-transparency: reduce),
+  (prefers-contrast: more),
+  (prefers-reduced-motion: reduce),
+  (forced-colors: active) {
+  .glass,
+  .glass-float::before,
+  html[data-viewer] .glass-float::before {
+    background-color: rgb(var(--glass-tint));
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
 }
 

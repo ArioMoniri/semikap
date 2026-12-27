@@ -11,6 +11,7 @@ import {
   waitForViewer,
 } from './fixtures/ohif';
 import { answerQuestions } from './fixtures/ask';
+import { watchDownloads } from './fixtures/download-diagnostics';
 
 /**
  * Reload with work on a CT (issue #152, review of PR #213). The browser asks
@@ -196,6 +197,8 @@ async function loadedSegEdit(frame: Frame, what: 'announce' | 'paint' | 'unpaint
 test('measurements are asked about until downloaded (JSON or CSV), and again after a label is changed', async ({
   page,
 }) => {
+  // A download that never comes fails within a minute and says what the page did (#274).
+  const downloads = await watchDownloads(page);
   const leave = await answerLeave(page);
   await page.goto('/#/radiology');
   await waitForViewer(page);
@@ -228,9 +231,9 @@ test('measurements are asked about until downloaded (JSON or CSV), and again aft
   // Downloaded as JSON: not asked.
   await row.click();
   const section = details.getByTestId('measurements');
-  const json = page.waitForEvent('download');
+  const json = page.waitForEvent('download', { timeout: 60_000 });
   await section.getByRole('button', { name: 'Download (JSON)' }).click();
-  await json;
+  await json.catch((e) => downloads.explain(e, 'Download (JSON)'));
   expect(await wouldAsk(page)).toBe(false);
 
   // A label typed afterwards: asked again.
@@ -244,9 +247,9 @@ test('measurements are asked about until downloaded (JSON or CSV), and again aft
   expect(await wouldAsk(page)).toBe(true);
 
   // Downloaded for spreadsheets (CSV): not asked.
-  const csv = page.waitForEvent('download');
+  const csv = page.waitForEvent('download', { timeout: 60_000 });
   await section.getByRole('button', { name: 'More measurement actions' }).click();
   await page.getByRole('menuitem', { name: 'Download for spreadsheets (CSV)' }).click();
-  await csv;
+  await csv.catch((e) => downloads.explain(e, 'Download for spreadsheets (CSV)'));
   await expectAsked(page, leave, false);
 });

@@ -335,7 +335,7 @@ test('local files: pyramidal OME-TIFF, uncalibrated JPEG and the visible-region 
   await pickFileVia(page, 'Open slide', { name: 'fixture.ome.tif', buffer: Buffer.from(tiff) });
   const meta = page.getByRole('status', { name: 'Slide metadata' });
   await expect(meta).toContainText('fixture.ome.tif');
-  await expect(meta).toContainText('2,048 × 1,536 px · 3 levels · 0.250 µm/px · OME');
+  await expect(meta).toContainText('2,048 × 1,536 px · 3 levels · 0.250 µm/px (from the slide file) · OME');
   // Slide info is in Details (the top bar toggle).
   await page.getByRole('button', { name: 'Show details' }).click();
   await expect(page.getByText('L2: 512 × 384 px')).toBeVisible();
