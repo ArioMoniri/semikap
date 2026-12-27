@@ -22,7 +22,7 @@
 // centre (ZONE below).
 //
 // Text is set in Inter from node_modules, so the output does not depend on system fonts. Uses the
-// Playwright Chromium installed for the e2e tests. The TIFF is made with macOS
+// Playwright browser installed for the e2e tests. The TIFF is made with macOS
 // `tiffutil -cathidpicheck` when available, otherwise with ImageMagick (72 and 144 dpi pages, the
 // same layout tiffutil writes). The previews' folder is a plain stand-in drawn here, not Apple's
 // icon; the desktop build check uploads a real Finder capture (dmg-window-screenshot) to compare.
