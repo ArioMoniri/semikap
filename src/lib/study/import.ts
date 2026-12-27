@@ -34,10 +34,16 @@
 
 import { pseudonym } from '../benchmark/export-privacy';
 import { scanIdentifierText, type PhiKind } from '../benchmark/network-log';
-import type { Finding, ImageRef } from '../geometry/types';
+import { isCoco, readCoco } from '../geometry/coco';
+import type { BoxFrame } from '../geometry/frame';
+import { isGeoJson, readGeoJson } from '../geometry/geojson';
+import { GeometryImportError, summarizeIssues } from '../geometry/issues';
+import type { GeometryImport } from '../geometry/reader';
+import { readTamiasBoxes } from '../geometry/tamias';
+import type { Finding, FindingFormat } from '../geometry/types';
 import { looksLikeIdentifierName } from '../monitor/schema';
 import { byCodePoint, canonicalV2 } from '../plan/canonical';
-import { normalizeHeader, parseDelimited, readTableFile, type Table } from '../stats/table-import';
+import { normalizeHeader, readTableFile, type Table } from '../stats/table-import';
 import type { EvalUnit } from './eval-unit';
 
 // ------------------------------------------------------------------ hashing
@@ -333,7 +339,11 @@ export interface ParsedOutput extends ParsedFile {
 export interface ParsedBoxes extends ParsedFile {
   product: string;
   version: string;
-  frame: BoxFrame;
+  format: FindingFormat;
+  /** The frame a TAMIAS file declared; COCO and GeoJSON are pixels by definition. */
+  frame?: BoxFrame;
+  /** Decision 3's problems, one line per kind: errors (rows refused) and warnings (rows kept). */
+  geometry: GeometryProblem[];
   /** Exam key → findings, with the file row of each. */
   findings: Map<string, { finding: Finding; row: number }[]>;
 }
@@ -537,38 +547,25 @@ export async function parseOutput(name: string, bytes: Uint8Array, salt: string,
 
 // ------------------------------------------------------------------ boxes
 
-/**
- * The coordinate frame a box file declares (#258, decision 3). Required:
- * a file without it is refused. `px` is image pixels with the origin at the
- * top-left corner of the top-left pixel; `normalized` is fractions of the
- * image's width and height, and needs the image size.
- */
-export interface BoxFrame {
-  units: 'px' | 'normalized';
-  order: 'xyxy' | 'xywh';
-}
-
-const FRAME_HELP =
-  'Declare the frame. In a CSV, make the first line "# frame units=px order=xywh" (units px or normalized, order xyxy or xywh). In a JSON file, add "frame": {"units": "px", "order": "xywh"}.';
-
-function parseFrame(units: unknown, order: unknown, role: string): BoxFrame {
-  if ((units !== 'px' && units !== 'normalized') || (order !== 'xyxy' && order !== 'xywh')) {
-    throw new StudyImportError(`${role}: no coordinate frame declared. ${FRAME_HELP}`);
-  }
-  return { units, order };
-}
-
-/** One box row before it is checked: raw cells by field name. */
-type BoxRow = Record<string, unknown>;
+/** The coordinate frame a TAMIAS box file declares (#258, decision 3): see geometry/frame.ts. */
+export type { BoxFrame } from '../geometry/frame';
 
 /**
- * Read a box file in the TAMIAS v2 form: a declared frame, then one box per
- * row with the exam id, the image (`sop_instance_uid`, or `image` with
- * `image_width` and `image_height`), the corners (`x0,y0,x1,y1`) or
- * `x,y,w,h` as the frame says, and an optional `score` and `label`. CSV, TSV
- * or JSON (`{frame, boxes: [...]}`). Boxes become shared {@link Finding}s in
- * image pixels, corners order. Image ids are kept as pseudonyms only.
- * Fuller validation (COCO, GeoJSON, all of decision 3's errors) is slice G1.
+ * Read a box file into shared {@link Finding}s in the canonical frame of
+ * #258 decision 3, through the geometry importers and their validator
+ * (slice G1):
+ * - TAMIAS v2 CSV, TSV or JSON: a declared frame (required: a file without
+ *   it is refused with the line to add), then one box per row with the exam
+ *   id and the image; see geometry/tamias.ts;
+ * - COCO JSON (`images`, `annotations`, `categories`): the exam comes from
+ *   each image's `exam_id`, or its file name without the extension; the
+ *   file name itself is never kept; see geometry/coco.ts;
+ * - GeoJSON (`FeatureCollection`): with `exam_id`, `image`,
+ *   `image_width` and `image_height` next to "features"; see
+ *   geometry/geojson.ts.
+ * Rows the validator refuses are counted as not read, with decision 3's
+ * message for each (file, row, field and fix). Image ids are kept as
+ * pseudonyms only.
  */
 export async function parseBoxes(
   name: string,
@@ -579,127 +576,60 @@ export async function parseBoxes(
 ): Promise<ParsedBoxes> {
   const named = role === 'reference-boxes' ? { product: 'reference', version: '' } : productName(p);
   const label = role === 'reference-boxes' ? 'Reference boxes' : `Boxes of ${named.product}`;
-  const isJson = /\.json$/i.test(name) || /^\s*[{[]/.test(new TextDecoder().decode(bytes.subarray(0, 64)));
-  let frame: BoxFrame;
-  let rows: { row: number; r: BoxRow }[];
+  const text = new TextDecoder('utf-8').decode(bytes).replace(/^\uFEFF/, '');
+  const isJson = /\.(geo)?json$/i.test(name) || /^\s*[{[]/.test(text.slice(0, 64));
+  const options = {
+    file: label,
+    pseudonymise: (kind: 'case' | 'image', raw: string) => pseudonym(salt, kind, raw),
+    product: named.product,
+    version: named.version,
+    fileSha256: await sha256Bytes(bytes),
+    reference: role === 'reference-boxes',
+  };
+  let read: GeometryImport;
   let content: unknown;
+  let frame: BoxFrame | undefined;
   let header: string[] = [];
-  let format: 'tamias-json' | 'tamias-csv';
-  if (isJson) {
-    format = 'tamias-json';
+  try {
     let raw: unknown;
-    try {
-      raw = JSON.parse(new TextDecoder('utf-8').decode(bytes).replace(/^\uFEFF/, ''));
-    } catch {
-      throw new StudyImportError(`${label}: the file is not valid JSON.`);
+    if (isJson) {
+      try {
+        raw = JSON.parse(text);
+      } catch {
+        throw new StudyImportError(`${label}: the file is not valid JSON.`);
+      }
     }
-    if (Array.isArray(raw)) throw new StudyImportError(`${label}: no coordinate frame declared. ${FRAME_HELP}`);
-    const o = (raw ?? {}) as { frame?: { units?: unknown; order?: unknown }; boxes?: unknown };
-    frame = parseFrame(o.frame?.units, o.frame?.order, label);
-    if (!Array.isArray(o.boxes)) throw new StudyImportError(`${label}: expected "boxes": [ … ] next to "frame".`);
-    rows = o.boxes.map((r, i) => ({ row: i + 1, r: (r && typeof r === 'object' ? r : {}) as BoxRow }));
-    const sorted = rows.map((x) => ({ r: x.r, s: canonicalV2(x.r) })).sort((a, b) => byCodePoint(a.s, b.s));
-    content = { schema: 'tamias.boxes-content.v1', frame, rows: sorted.map((x) => x.r) };
-  } else {
-    format = 'tamias-csv';
-    const text = new TextDecoder('utf-8').decode(bytes).replace(/^\uFEFF/, '');
-    const lines = text.split(/\r\n|\r|\n/);
-    const first = lines.findIndex((l) => l.trim() !== '');
-    const m = /^\s*#\s*frame\b(.*)$/i.exec(lines[first] ?? '');
-    if (!m) throw new StudyImportError(`${label}: no coordinate frame declared. ${FRAME_HELP}`);
-    const attrs = Object.fromEntries([...m[1]!.matchAll(/(\w+)\s*=\s*([\w]+)/g)].map((x) => [x[1]!.toLowerCase(), x[2]!.toLowerCase()]));
-    frame = parseFrame(attrs['units'], attrs['order'], label);
-    let table: Table;
-    try {
-      table = parseDelimited(lines.slice(first + 1).join('\n'));
-    } catch (e) {
-      throw new StudyImportError(`${label}: ${(e as Error).message}`);
+    if (isJson && isCoco(raw)) {
+      read = await readCoco(raw, options);
+      content = { schema: 'tamias.json-content.v1', format: 'coco', json: raw };
+    } else if (isJson && isGeoJson(raw)) {
+      read = await readGeoJson(raw, { ...options, fileName: name });
+      content = { schema: 'tamias.json-content.v1', format: 'geojson', json: raw };
+    } else {
+      const t = await readTamiasBoxes(text, isJson, { ...options, examFields: EXAM_ALIASES });
+      read = t;
+      frame = t.frame;
+      if (t.content.kind === 'csv') {
+        header = t.content.table.header;
+        content = { schema: 'tamias.boxes-content.v1', frame, rows: tableContent(t.content.table).rows };
+      } else {
+        const sorted = t.content.boxes.map((r) => ({ r, s: canonicalV2(r) })).sort((a, b) => byCodePoint(a.s, b.s));
+        content = { schema: 'tamias.boxes-content.v1', frame, rows: sorted.map((x) => x.r) };
+      }
     }
-    if (table.rows.length === 0) throw new StudyImportError(`${label}: the file has a header row but no data rows.`);
-    header = table.header;
-    const keys = table.header.map(normalizeHeader);
-    rows = table.rows.map((cells, i) => ({
-      row: table.rowNumbers[i]! + first + 1,
-      r: Object.fromEntries(keys.map((k, j) => [k, contentCell(cells[j], table.decimalComma)])),
-    }));
-    content = { schema: 'tamias.boxes-content.v1', frame, rows: tableContent(table).rows };
+  } catch (e) {
+    if (e instanceof GeometryImportError) throw new StudyImportError(e.message);
+    throw e;
   }
   const hash = await fileHash(role, bytes, content, role === 'output-boxes' ? named.product : undefined);
-  const get = (r: BoxRow, ...names: string[]): unknown => {
-    for (const n of names) {
-      const k = Object.keys(r).find((x) => normalizeHeader(x) === normalizeHeader(n));
-      if (k !== undefined && r[k] !== null && r[k] !== undefined && r[k] !== '') return r[k];
-    }
-    return undefined;
-  };
-  const num = (v: unknown): number | undefined => (typeof v === 'number' ? v : typeof v === 'string' && NUMBER.test(v.trim()) ? Number(v) : undefined);
-  const byId = new Map<string, { row: number; r: BoxRow }[]>();
-  const issues: RowIssues = { duplicates: { exams: 0, rows: [] }, blankIds: [], unreadable: [] };
-  for (const x of rows) {
-    const id = get(x.r, ...EXAM_ALIASES);
-    const s = id === undefined ? '' : String(id).trim().normalize('NFC');
-    if (s === '') issues.blankIds.push(x.row);
-    else byId.set(s, [...(byId.get(s) ?? []), x]);
-  }
   const findings = new Map<string, { finding: Finding; row: number }[]>();
-  for (const [id, list] of byId) {
-    const key = await pseudonym(salt, 'case', id);
-    for (const { row, r } of list) {
-      const a = [num(get(r, 'x0', 'x')), num(get(r, 'y0', 'y')), num(get(r, 'x1', 'w', 'width')), num(get(r, 'y1', 'h', 'height'))];
-      const sop = get(r, 'sop_instance_uid', 'sopInstanceUid');
-      const img = get(r, 'image', 'image_id', 'imageId');
-      const dims = [num(get(r, 'image_width')), num(get(r, 'image_height'))];
-      const scoreRaw = get(r, 'score', 'confidence');
-      const score = scoreRaw === undefined ? undefined : num(scoreRaw);
-      if (a.some((v) => v === undefined || !Number.isFinite(v)) || (scoreRaw !== undefined && (score === undefined || !Number.isFinite(score)))) {
-        issues.unreadable.push(row);
-        continue;
-      }
-      let [x0, y0, x1, y1] = a as number[];
-      if (frame.order === 'xywh') [x1, y1] = [x0! + x1!, y0! + y1!];
-      const haveDims = dims.every((d) => d !== undefined && Number.isFinite(d) && d > 0);
-      if (frame.units === 'normalized') {
-        if (!haveDims) {
-          issues.unreadable.push(row);
-          continue;
-        }
-        [x0, x1] = [x0! * dims[0]!, x1! * dims[0]!];
-        [y0, y1] = [y0! * dims[1]!, y1! * dims[1]!];
-      }
-      if (!(x1! > x0!) || !(y1! > y0!)) {
-        issues.unreadable.push(row);
-        continue;
-      }
-      let image: ImageRef;
-      if (sop !== undefined) {
-        const frameNo = num(get(r, 'frame'));
-        image = { kind: 'dicom-instance', sopInstanceUid: await pseudonym(salt, 'image', String(sop).trim()), ...(frameNo !== undefined ? { frame: frameNo } : {}) };
-      } else if (img !== undefined && haveDims) {
-        image = { kind: 'image-file', imageKey: await pseudonym(salt, 'image', String(img).trim()), dims: [dims[0]!, dims[1]!] };
-      } else {
-        issues.unreadable.push(row);
-        continue;
-      }
-      const lab = get(r, 'label', 'class');
-      const finding: Finding = {
-        id: `${hash.bytesSha256.slice(0, 16)}:${row}`,
-        image,
-        shape: { kind: 'box2d', x0: x0!, y0: y0!, x1: x1!, y1: y1! },
-        ...(lab !== undefined ? { label: String(lab) } : {}),
-        ...(score !== undefined ? { score } : {}),
-        product: named.product,
-        version: named.version,
-        source: { format, fileSha256: hash.bytesSha256, index: row - 1 },
-      };
-      findings.set(key, [...(findings.get(key) ?? []), { finding, row }]);
-    }
-  }
-  issues.unreadable.sort((a, b) => a - b);
+  for (const f of read.findings) findings.set(f.caseKey, [...(findings.get(f.caseKey) ?? []), { finding: f.finding, row: f.row }]);
+  const issues: RowIssues = { duplicates: { exams: 0, rows: [] }, blankIds: read.blankIds, unreadable: read.refusedRows };
   // The SOP instance UID is read, and kept only as a pseudonym; other identifier-like columns are not read.
   const refused = header.flatMap((h, i) =>
     identifierName(h) && normalizeHeader(h) !== 'sopinstanceuid' ? [{ column: i + 1, header: h, reason: 'identifier-name' as const }] : [],
   );
-  return { hash, rows: rows.length, issues, refused, ...named, frame, findings };
+  return { hash, rows: read.rows, issues, refused, ...named, format: read.format, ...(frame ? { frame } : {}), findings, geometry: summarizeIssues(read.issues).map(({ severity, text }) => ({ severity, text })) };
 }
 
 // ------------------------------------------------------------------ join
@@ -728,6 +658,14 @@ export interface FileJoin {
   /** Rows whose exam is not in the case list: not used. */
   notInCaseList: number[];
   refused: RefusedColumn[];
+  /** Box files: decision 3's problems, one line per kind. */
+  geometry?: GeometryProblem[];
+}
+
+/** One line of a box file's problems (geometry/issues.ts summarizeIssues). */
+export interface GeometryProblem {
+  severity: 'error' | 'warning';
+  text: string;
 }
 
 /**
@@ -750,6 +688,8 @@ export interface SameExamsReport {
   noPatientColumn: boolean;
   /** Problems that must be fixed before a plan can be locked. */
   blocking: string[];
+  /** Problems counted but not blocking (a box clipped to the image, a reference drawn twice). */
+  warnings: string[];
 }
 
 export interface JoinedStudy {
@@ -772,6 +712,7 @@ function fileJoin(f: ParsedFile, notInCaseList: number[], product?: string): Fil
     unreadable: f.issues.unreadable,
     notInCaseList,
     refused: f.refused,
+    ...('geometry' in f ? { geometry: (f as ParsedBoxes).geometry } : {}),
   };
 }
 
@@ -840,11 +781,14 @@ export function joinStudy(input: StudyInput): JoinedStudy {
     ]),
   ];
   const blocking: string[] = [];
+  const warnings: string[] = [];
   for (const f of files) {
     const who = f.product ? `${roleTitle(f.role)} of ${f.product}` : roleTitle(f.role);
     if (f.duplicates.exams > 0) blocking.push(`${who}: ${f.duplicates.exams} exam ids appear on more than one row (rows ${listRows(f.duplicates.rows)}).`);
     if (f.blankIds.length > 0) blocking.push(`${who}: ${f.blankIds.length} rows have no exam id (rows ${listRows(f.blankIds)}).`);
-    if (f.unreadable.length > 0) blocking.push(`${who}: ${f.unreadable.length} rows could not be read (rows ${listRows(f.unreadable)}).`);
+    if (f.geometry) {
+      for (const g of f.geometry) (g.severity === 'error' ? blocking : warnings).push(g.text);
+    } else if (f.unreadable.length > 0) blocking.push(`${who}: ${f.unreadable.length} rows could not be read (rows ${listRows(f.unreadable)}).`);
   }
   if (products.length === 0) blocking.push('Add the outputs of at least one product.');
   return {
@@ -864,6 +808,7 @@ export function joinStudy(input: StudyInput): JoinedStudy {
       }, []),
       noPatientColumn: cases.noPatientColumn,
       blocking,
+      warnings,
     },
     units,
   };

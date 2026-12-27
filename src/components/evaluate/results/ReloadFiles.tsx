@@ -14,7 +14,7 @@ import { FilePicker } from '../../ui/FilePicker';
 import { InlineMessage } from '../../ui/Panel';
 
 const TABLES = '.csv,.tsv,.txt,.xlsx';
-const BOXES = '.csv,.tsv,.txt,.json';
+const BOXES = '.csv,.tsv,.txt,.json,.geojson';
 
 export function ReloadFiles({ version, profileId, onRows }: { version: LockedVersion; profileId: string; onRows(rows: LoadedRows): void }) {
   const plan = version.plan;
