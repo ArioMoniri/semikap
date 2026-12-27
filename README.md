@@ -59,7 +59,8 @@ The app comes with real, public, de-identified example images, so you need nothi
    appears in the viewer, and the Export step shows its volume in mL.
 2. **Pathology slide.** On Home, click **Tissue slide**, then **Run on whole slide**. The
    tissue is painted green.
-3. **Your own files.** Drop DICOM, NIfTI, NRRD or a slide file on **Open files**.
+3. **Your own files.** Drop DICOM, NIfTI, NRRD or a slide file on **Open files**. DICOM
+   whole-slide images are not supported yet; convert them to OME-TIFF first.
 
 The example models only mark bright areas. They are for trying the app, not clinical models.
 

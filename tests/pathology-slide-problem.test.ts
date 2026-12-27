@@ -9,7 +9,7 @@ import { middleEllipsis, slideProblem } from '../src/components/pathology/slide-
 const UNSUPPORTED = (name: string) =>
   `${name} is not a supported slide. TAMIAS opens OME-TIFF, pyramidal TIFF, ` +
   `Aperio SVS, Hamamatsu NDPI, Leica SCN, 3DHISTECH MRXS, Zeiss CZI, JPEG 2000, PNG and ` +
-  `JPEG. DICOM whole-slide images are not opened in this view. Other vendor formats need ` +
+  `JPEG. DICOM whole-slide images are not supported yet. Other vendor formats need ` +
   `converting to OME-TIFF first, for example with bioformats2raw and raw2ometiff.`;
 
 const count = (text: string, part: string) => text.split(part).length - 1;

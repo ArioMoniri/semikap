@@ -24,6 +24,8 @@ export function shellShortcuts(isMac: boolean): Shortcut[] {
     { keys: [alt, 'Shift', '0'], what: 'Settings' },
     { keys: ['Up', 'Down'], what: 'Move between workspace buttons in the rail' },
     { keys: ['Left', 'Right'], what: 'Move between tabs and slide tools; resize a panel when its divider has focus' },
+    { keys: ['[', ']'], what: 'Pathology, slide focused: turn the slide 90° left or right' },
+    { keys: ['M'], what: 'Pathology, slide focused: mirror the slide left to right' },
     { keys: ['Esc'], what: 'Close a dialog, sheet or the command palette' },
   ];
 }
