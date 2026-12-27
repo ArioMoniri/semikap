@@ -76,7 +76,7 @@ test.describe('example comparison from real images (#155)', () => {
       if (!(await palette.isVisible())) await page.keyboard.press('Control+K');
       await expect(field).toBeFocused({ timeout: 1000 });
     }).toPass();
-    await field.fill('Run two test models on the example CT');
+    await field.fill('Run two test models on the chest CT');
     await page.keyboard.press('Enter');
     await runExample(page);
     const result = page.url();

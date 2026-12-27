@@ -15,6 +15,15 @@ const setup = (page: Page) => page.getByRole('region', { name: 'New comparison',
 const study = (page: Page) => page.getByRole('status', { name: 'Study' });
 const palette = (page: Page) => page.getByRole('dialog', { name: 'Command palette' });
 
+/** File pickers through an <input type=file>, so Playwright sees the chooser (as e2e/pathology.spec.ts does). */
+async function plainFilePickers(page: Page) {
+  await page.addInitScript(() => {
+    const w = window as unknown as Record<string, unknown>;
+    delete w.showOpenFilePicker;
+    delete w.showDirectoryPicker;
+  });
+}
+
 /** The 24 px hit-size floor (WCAG 2.5.8) for a stand-alone control. */
 async function expectHitHeight(l: Locator, name: string) {
   const h = await l.evaluate((el) => el.getBoundingClientRect().height);
@@ -132,6 +141,7 @@ test.describe('Radiology top bar at 1024 px (#270 finding 2)', () => {
 
 test('Pathology: "Choose a slide" opens the file picker, and the chosen slide opens (#270 finding 4)', async ({ page }) => {
   test.setTimeout(180_000);
+  await plainFilePickers(page);
   await page.goto('/#/review/pathology/open');
   const empty = page.getByRole('main', { name: 'Pathology' });
   const chooser = page.waitForEvent('filechooser', { timeout: 10_000 });
@@ -239,12 +249,15 @@ for (const width of [1024, 1440, 1920]) {
 }
 
 test('icon-only Close and Dismiss buttons have tooltips (#270 finding 10)', async ({ page }) => {
+  await plainFilePickers(page);
   await page.goto('/#/home');
   const field = await openPalette(page);
   await field.fill('Show keyboard shortcuts');
   await page.keyboard.press('Enter');
   const dialog = page.getByRole('dialog', { name: /shortcuts/i });
   await expect(dialog.getByRole('button', { name: 'Close' })).toHaveAttribute('title', 'Close');
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await expect(dialog).toBeHidden();
 
   // A slide that cannot be read: the message under Open has a Dismiss with its tooltip.
   await page.goto('/#/review/pathology/open');
@@ -293,6 +306,9 @@ test('"Forget records", "Choose model files" and "List collections" are drawn as
     });
   await page.goto('/#/monitor/overview');
   await page.getByTestId('monitoring-panel').getByRole('button', { name: 'Use the sample records' }).click();
+  await expect(page.getByTestId('monitoring-panel')).toContainText('200 exams');
+  // The records line, with Forget records, is on Agreement.
+  await page.getByRole('navigation', { name: 'Monitor' }).getByRole('button', { name: /^Agreement/ }).click();
   const forget = page.getByRole('button', { name: 'Forget records' });
   await expect(forget).toBeVisible();
   const f = await look(forget);

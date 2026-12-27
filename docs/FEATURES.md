@@ -88,7 +88,7 @@ Summary gives the verdict in one sentence, the headline measures with their inte
 the cases where the models disagree most; Cases, Statistics, Subgroups and Report hold the
 detail. "Compare the two example models" (palette, and "Try the example comparison" on Home)
 runs one on made-up example results for 24 cases, enough for a verdict. "Run two test models
-on the example CT" runs the kit's two test models on the chest CT that comes with the app.
+on the chest CT" runs the kit's two test models on the chest CT that comes with the app.
 
 Each model is scored against a reference (Dice, IoU, HD95, ASSD, volume difference; AUC,
 Brier and calibration for classifiers; FROC for detection), and the models are compared on

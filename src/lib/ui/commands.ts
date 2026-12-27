@@ -725,9 +725,9 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
   },
   {
     id: 'task:compare-example-ct',
-    title: 'Run two test models on the example CT',
+    title: 'Run two test models on the chest CT',
     description: 'Two test models run on the chest CT that comes with the app. One case: it shows the steps, too few for a verdict',
-    keywords: ['chest ct', 'example ct', 'run on images', 'example images', 'test models', 'masks'],
+    keywords: ['chest ct', 'run on images', 'test models', 'masks'],
     action: { kind: 'go', to: { view: 'evaluate', panel: 'new', sub: 'review?example=chest-ct' } },
   },
   {

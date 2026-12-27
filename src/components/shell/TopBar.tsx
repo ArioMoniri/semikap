@@ -158,7 +158,9 @@ function StudySource() {
     document.addEventListener('pointerdown', away);
     return () => document.removeEventListener('pointerdown', away);
   }, [shown]);
-  const toggle = () => setShown((v) => (v === 'open' ? 'closed' : 'open'));
+  // A click or tap opens it (hover may have shown it already); Enter or Space puts away what focus showed.
+  const onClickToggle = () => setShown((v) => (v === 'open' ? 'closed' : 'open'));
+  const onKeyToggle = () => setShown((v) => (v === 'closed' ? 'open' : 'closed'));
   if ((volume?.displaySetInstanceUID ?? null) !== openNow) return null;
   const series = volume ? [volume.name, studyDetails(volume.meta)].filter(Boolean).join(' · ') : '';
   return (
@@ -178,12 +180,12 @@ function StudySource() {
           title={patient}
           tabIndex={0}
           data-study-patient=""
-          onClick={toggle}
+          onClick={onClickToggle}
           onBlur={() => setShown('auto')}
           onKeyDown={(e) => {
             if (e.key === 'Enter' || e.key === ' ') {
               e.preventDefault();
-              toggle();
+              onKeyToggle();
             } else if (e.key === 'Escape' && shown !== 'closed') {
               e.stopPropagation();
               setShown('closed');
@@ -191,8 +193,9 @@ function StudySource() {
           }}
           className={cn(
             'group relative flex shrink-[10] cursor-default items-baseline overflow-visible whitespace-nowrap rounded-sm text-body-sm text-muted outline-none focus-visible:ring-1 focus-visible:ring-accent',
-            // A converted file has no patient ID to keep whole: the note gives way before the file name.
-            converted && 'min-w-0'
+            // A converted file has no patient ID to keep whole: the note gives way before the file name,
+            // down to a few words that stay on screen to tap or click (#270).
+            converted && 'min-w-24'
           )}
         >
           <span data-patient-id="" className={converted ? 'min-w-0 truncate' : 'shrink-0'}>
