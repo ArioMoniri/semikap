@@ -10,10 +10,19 @@ import {
   Eraser,
   Undo2,
   Trash2,
+  RotateCcwSquare,
+  RotateCwSquare,
+  FlipHorizontal2,
 } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { cn } from '../../lib/ui/cn';
 import { BRUSH_PALETTE, type DragMode, type OsdViewer } from '../../lib/pathology/osd-viewer';
+import {
+  ORIENTATION_KEYS,
+  UPRIGHT,
+  orientationText,
+  type Orientation,
+} from '../../lib/pathology/view-transform';
 
 interface Props {
   viewer(): OsdViewer | null;
@@ -23,6 +32,8 @@ interface Props {
   onBrushLabel(label: number): void;
   brushRadius: number;
   onBrushRadius(r: number): void;
+  /** How the slide is shown now (turned, mirrored). */
+  orientation?: Orientation;
 }
 
 interface Tool {
@@ -32,6 +43,10 @@ interface Tool {
   title?: string;
   /** A drag mode: the button shows whether it is the active tool. */
   mode?: DragMode;
+  /** A toggle that is not a drag mode, such as Mirror. */
+  pressed?: boolean;
+  /** aria-keyshortcuts, for the keys the slide takes when focused. */
+  keys?: string;
   onClick?(): void;
 }
 
@@ -39,7 +54,8 @@ const ICON = 'h-3.5 w-3.5 stroke-[1.5]';
 
 /**
  * The slide's tools as a small floating bar over the viewer (UX spec §7.3):
- * pan, measure, brush and eraser, then zoom, fit, 1:1 and reset. Settings for
+ * pan, measure, brush and eraser; zoom, fit and 1:1; turn left, turn right
+ * and mirror (with [, ] and M on the focused slide); then reset, last. Settings for
  * the active tool (the brush label and radius, the ruler hint) open in a
  * popover under the bar. One Tab stop (WAI-ARIA toolbar): Left and Right move
  * between tools, Home and End jump, Enter or Space uses the tool. RGB slides
@@ -54,6 +70,7 @@ export function PathologyTools({
   onBrushLabel,
   brushRadius,
   onBrushRadius,
+  orientation = UPRIGHT,
 }: Props) {
   const bar = useRef<HTMLDivElement>(null);
   const [focus, setFocus] = useState(0);
@@ -75,15 +92,46 @@ export function PathologyTools({
         icon: <span className="text-caption font-medium tabular-nums">1:1</span>,
         onClick: () => viewer()?.oneToOne(),
       },
+    ],
+    [
+      {
+        id: 'turn-left',
+        label: 'Turn left',
+        title: `Turn the slide 90° anticlockwise (${ORIENTATION_KEYS.turnLeft})`,
+        keys: ORIENTATION_KEYS.turnLeft,
+        icon: <RotateCcwSquare className={ICON} />,
+        onClick: () => viewer()?.turn(-1),
+      },
+      {
+        id: 'turn-right',
+        label: 'Turn right',
+        title: `Turn the slide 90° clockwise (${ORIENTATION_KEYS.turnRight})`,
+        keys: ORIENTATION_KEYS.turnRight,
+        icon: <RotateCwSquare className={ICON} />,
+        onClick: () => viewer()?.turn(1),
+      },
+      {
+        id: 'mirror',
+        label: 'Mirror',
+        title: 'Mirror the slide left to right (M)',
+        keys: 'M',
+        pressed: orientation.mirrored,
+        icon: <FlipHorizontal2 className={ICON} />,
+        onClick: () => viewer()?.mirror(),
+      },
+    ],
+    // Reset last: back to the start, upright and fitted.
+    [
       {
         id: 'reset',
         label: 'Reset',
-        title: 'Fit the slide and clear the measurement. Overlays stay.',
+        title: 'Fit the slide, turn it upright and clear the measurement. Overlays stay.',
         icon: <RotateCcw className={ICON} />,
         onClick: () => viewer()?.reset(),
       },
     ],
   ];
+  const turned = orientation.rotation !== 0 || orientation.mirrored;
   const tools = groups.flat();
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -118,7 +166,7 @@ export function PathologyTools({
             {g > 0 && <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-line" />}
             {group.map((t) => {
               const i = index++;
-              const active = t.mode !== undefined && dragMode === t.mode;
+              const active = t.mode !== undefined ? dragMode === t.mode : t.pressed === true;
               return (
                 <button
                   key={t.id}
@@ -126,7 +174,8 @@ export function PathologyTools({
                   data-tool={t.id}
                   aria-label={t.label}
                   title={t.title ?? t.label}
-                  aria-pressed={t.mode !== undefined ? active : undefined}
+                  aria-pressed={t.mode !== undefined || t.pressed !== undefined ? active : undefined}
+                  aria-keyshortcuts={t.keys}
                   tabIndex={i === focus ? 0 : -1}
                   onFocus={() => setFocus(i)}
                   onClick={() => (t.mode !== undefined ? onDragMode(t.mode) : t.onClick?.())}
@@ -144,6 +193,15 @@ export function PathologyTools({
           </div>
         ))}
       </div>
+      {turned ? (
+        <p
+          role="status"
+          aria-label="Slide orientation"
+          className="pointer-events-auto rounded-sm border border-line bg-panel px-2 py-1 text-caption text-muted shadow-overlay"
+        >
+          {orientationText(orientation)}
+        </p>
+      ) : null}
       {dragMode === 'distance' ? (
         <p className="pointer-events-auto rounded-sm border border-line bg-panel px-2 py-1 text-caption text-muted shadow-overlay">
           Drag across the slide to measure. The line stays until the next measurement or Reset.

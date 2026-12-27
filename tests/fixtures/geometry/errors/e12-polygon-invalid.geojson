@@ -1,0 +1,6 @@
+{"type": "FeatureCollection", "features": [
+ {"type": "Feature", "id": "ok", "geometry": {"type": "Polygon", "coordinates": [[[688, 496], [560, 528], [144, 688], [144, 752], [400, 720], [656, 624], [688, 496]]]}, "properties": {"classification": {"name": "Tissue"}}},
+ {"type": "Feature", "id": "bow-tie", "geometry": {"type": "Polygon", "coordinates": [[[1000, 300], [1200, 500], [1200, 300], [1000, 500], [1000, 300]]]}, "properties": {"classification": {"name": "Tissue"}}},
+ {"type": "Feature", "id": "two-corners", "geometry": {"type": "Polygon", "coordinates": [[[1500, 300], [1600, 400], [1500, 300]]]}, "properties": {"classification": {"name": "Tissue"}}},
+ {"type": "Feature", "id": "unclosed", "geometry": {"type": "Polygon", "coordinates": [[[1800, 300], [2000, 300], [2000, 500], [1850, 520]]]}, "properties": {"classification": {"name": "Tissue"}}}
+]}

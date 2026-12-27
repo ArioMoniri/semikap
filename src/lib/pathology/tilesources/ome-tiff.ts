@@ -11,7 +11,10 @@
 //      height strictly decrease, keep the base image's aspect ratio, and
 //      are a whole-number downsample of it (#262). Leica SCN files say in
 //      their XML which directories form the main image's pyramid
-//      (leica-scn.ts); that list is used instead.
+//      (leica-scn.ts); that list is used instead. An NDPI z-stack holds one
+//      pyramid per focal plane, told apart by ZOffsetFromSlideCenter (tag
+//      65424): only the plane at offset 0, the scan's own focus, is used
+//      (the first in the file when none is at 0).
 //   3. Read MPP from, in order: the Leica SCN XML, OME-XML PhysicalSizeX/Y,
 //      the Aperio "MPP = " token, TIFF XResolution/YResolution with
 //      ResolutionUnit. A value that is only a default (72 or 96 dpi), has
@@ -28,13 +31,18 @@
 // 33003 tiles hold YCbCr and come out of that decoder as RGB.
 // Slides with more than 8 bits per sample are mapped to 0..255 through one
 // display window per slide (`display`), never per tile.
+// Channels and focal planes (#284): the OME-XML's Channel list and SizeZ, and
+// the NDPI planes above, reach the metadata when there is more than one. The
+// first plane (Z 0, C 0, T 0) is IFD 0, the one shown.
 
 import { fromArrayBuffer, GeoTIFFImage, type Pool } from 'geotiff';
 import { isPlausibleMpp } from '../../../types/pathology';
 import type {
   DisplayRange,
   MppIgnored,
+  SlideChannels,
   SlideDisplayWindow,
+  SlideFocalPlanes,
   SlideMetadata,
   TileBitmap,
   TileLoader,
@@ -49,6 +57,7 @@ import {
   type TiffDecodePool,
   type TiffDecoderParameters,
 } from './tiff-decode-pool';
+import { descendantsNamed, parseXml } from './xml';
 
 interface LevelInfo {
   image: GeoTIFFImage;
@@ -165,6 +174,7 @@ export async function createOmeTiffTileLoader(
   }
 
   const scn = await readScnLayout(images[0]!, filename);
+  const ndpiPlanes = scn ? null : await keepOneNdpiPlane(images, associated);
   const toLevel = (image: GeoTIFFImage): LevelInfo => {
     const fd = image.getFileDirectory();
     const photometric = Number(fd.getValue('PhotometricInterpretation') ?? 2);
@@ -217,6 +227,9 @@ export async function createOmeTiffTileLoader(
   const mpp = read && 'mpp' in read ? read.mpp : null;
   const mppIgnored = read && 'ignored' in read ? read.ignored : undefined;
   const vendor = scn ? 'Leica' : parseVendor(desc, filename);
+  const ome = scn ? null : omeStack(await loadString(images[0]!.getFileDirectory(), 'ImageDescription'), base.samples);
+  const channels = ome?.channels;
+  const focalPlanes = ndpiPlanes ?? ome?.focalPlanes;
 
   const meta: SlideMetadata = {
     width: base.width,
@@ -229,6 +242,8 @@ export async function createOmeTiffTileLoader(
     sourceName: filename,
     ...(mppIgnored ? { mppIgnored } : {}),
     ...(vendor ? { vendor } : {}),
+    ...(channels ? { channels } : {}),
+    ...(focalPlanes ? { focalPlanes } : {}),
   };
 
   return {
@@ -302,6 +317,60 @@ async function isAssociatedImage(image: GeoTIFFImage, aperio: boolean): Promise<
   if (subfile & 4) return true;
   const lens = Number(firstOf(await fd.loadValue(NDPI_SOURCE_LENS)));
   return Number.isFinite(lens) && lens <= 0;
+}
+
+/** NDPI ZOffsetFromSlideCenter: the focus depth of a page, in nm. */
+const NDPI_Z_OFFSET = 65424;
+
+/**
+ * NDPI z-stack: the pages of every plane but one are set aside as
+ * `associated`, so the pyramid is that of one plane. The plane kept is the one
+ * at Z offset 0 (the scan's focus), or the first page's. Null unless the file
+ * has more than one plane.
+ */
+async function keepOneNdpiPlane(
+  images: GeoTIFFImage[],
+  associated: Set<GeoTIFFImage>
+): Promise<SlideFocalPlanes | null> {
+  const zOf = new Map<GeoTIFFImage, number>();
+  for (const image of images) {
+    if (associated.has(image)) continue;
+    const z = Number(firstOf(await image.getFileDirectory().loadValue(NDPI_Z_OFFSET)));
+    if (Number.isFinite(z)) zOf.set(image, z);
+  }
+  const depths = [...new Set(zOf.values())].sort((a, b) => a - b);
+  if (depths.length < 2) return null;
+  const kept = depths.includes(0) ? 0 : (zOf.get(images[0]!) ?? depths[0]!);
+  for (const [image, z] of zOf) if (z !== kept) associated.add(image);
+  return { count: depths.length, shown: depths.indexOf(kept) };
+}
+
+/**
+ * Channels and focal planes from OME-XML. Channels count only when they are
+ * stored as planes of their own (more samples than IFD 0 holds): an RGB image
+ * described as three channels is one colour image, all of it shown.
+ */
+function omeStack(
+  desc: string | undefined,
+  samples: number
+): { channels?: SlideChannels; focalPlanes?: SlideFocalPlanes } | null {
+  if (!desc || !/<(\w+:)?OME[\s>]/.test(desc)) return null;
+  let pixels;
+  try {
+    pixels = descendantsNamed(parseXml(desc), 'Pixels')[0];
+  } catch {
+    return null;
+  }
+  if (!pixels) return null;
+  const list = pixels.children.filter((c) => c.name === 'Channel');
+  const stored = list.reduce((n, c) => n + (Number(c.attrs.SamplesPerPixel) || 1), 0);
+  const sizeZ = Number(pixels.attrs.SizeZ);
+  return {
+    ...(list.length > 1 && stored > samples
+      ? { channels: { names: list.map((c, i) => c.attrs.Name?.trim() || `Channel ${i + 1}`), shown: [0] } }
+      : {}),
+    ...(Number.isInteger(sizeZ) && sizeZ > 1 ? { focalPlanes: { count: sizeZ, shown: 0 } } : {}),
+  };
 }
 
 /** Leica SCN layout from the first directory's XML, or null for other TIFFs. */

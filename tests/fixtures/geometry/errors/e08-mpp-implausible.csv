@@ -1,0 +1,3 @@
+# frame units=px order=xywh
+slide_id,x,y,w,h,label
+SL-COLON,1200,400,256,192,Tumor

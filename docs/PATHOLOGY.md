@@ -14,8 +14,13 @@ said under the button that was used, once, with the file name once; the longer
 explanation is behind **Supported formats** or **What to try**. Links: `#/review/pathology/open`, `…/run`, `…/segment`,
 `…/export`; the old `#/pathology` still works.
 
-DICOM whole-slide images are not opened here; they belong to the DICOM
-viewer. This view uses OpenSeadragon for everything else.
+DICOM whole-slide images are not supported yet, here or in Radiology. A DICOM
+file chosen here is refused with a message that says so (a DICOM whole-slide
+image from IDC also carries a TIFF header, and is recognised as DICOM first).
+Radiology's viewer shows nothing for one: no microscopy viewer is set up in
+it. Convert the slide to OME-TIFF first, for example in QuPath (File > Export
+> OME-TIFF) or with bioformats2raw and raw2ometiff. This view uses
+OpenSeadragon for every format it opens.
 
 ## What works
 
@@ -95,14 +100,20 @@ E2E_WSI_DIR=/path/to/slides npx playwright test e2e/pathology.spec.ts -g "real s
 
 It opens the OpenSlide test slides it knows by name (including
 `CMU-1-JP2K-33005.svs` and `Leica-1.scn`), every `.czi` file in the folder,
-and every `.mrxs` file whose data folder sits next to it.
+and every `.mrxs` file whose data folder sits next to it. Two more are checked
+by name when present: the 3-channel fluorescence MRXS `3-channel_jpg80.mrxs`
+with its folder (Zenodo record 10966338, CC BY 4.0), which must list its three
+filters, and the IDC DICOM instance
+`c7b53ed9-3dd3-4e10-886e-9784ded4f017.dcm` the example slide is cut from
+(CPTAC-COAD, CC BY 4.0), which must be refused as DICOM. None of these files
+is committed.
 
 | Format | Opens | Not supported (the error says so) |
 |---|---|---|
 | JPEG 2000 in TIFF / SVS | Aperio 33003 (YCbCr) and 33005 (RGB), and TIFF compression 34712; 8- to 16-bit, 1, 3 or 4 components | subsampled components, signed samples, more than 16 bits |
 | Stand-alone JPEG 2000 | `.jp2`, `.j2k`, `.j2c`; sYCC converted to RGB | images over 64 megapixels (decoded whole: convert with `vips tiffsave … --tile --pyramid`) |
 | Leica SCN | the first brightfield image of the collection, its pyramid and pixel size | fluorescence images, and any further tissue regions of the slide (only one is shown) |
-| 3DHISTECH MRXS | JPEG, PNG and BMP camera images, all zoom levels, camera positions, slides with empty areas | JPEG XR or other image formats, a slide whose `Data*.dat` files are missing; label and macro images are not shown |
+| 3DHISTECH MRXS | JPEG, PNG and BMP camera images, all zoom levels, camera positions, slides with empty areas | JPEG XR or other image formats, a slide whose `Data*.dat` files are missing; label and macro images are not shown; the filters of a fluorescence slide are not shown one by one ([Channels and focal planes](#channels-and-focal-planes)) |
 | Zeiss CZI | uncompressed, JPEG and Zstandard subblocks; Gray8, Gray16, Bgr24, Bgr48, Bgra32; all scenes and mosaic tiles; pyramid subblocks | JPEG XR (the usual Zeiss scanner setting), LZW, floating-point and complex pixels, CZI split over several files; without a pyramid, slides over 256 megapixels |
 
 JPEG 2000 is decoded by OpenJPEG compiled to WebAssembly
@@ -149,7 +160,8 @@ data.
 #### Zeiss CZI
 
 The first channel, focal plane and time point are shown, with every scene
-and mosaic tile of it composited on one canvas. Files saved by ZEN with an
+and mosaic tile of it composited on one canvas; with more than one channel or
+focal plane the slide details say so. Files saved by ZEN with an
 image pyramid open fast at any zoom; files without one are shown from full
 resolution, which is slow for large scans. Most Zeiss slide scanners store
 JPEG XR, which no decoder in the app reads. Those files are refused with a
@@ -161,6 +173,24 @@ bioformats2raw scan.czi out.zarr && raw2ometiff out.zarr out.ome.tif
 
 or open them in QuPath and use File > Export > OME-TIFF, or export
 OME-TIFF from ZEN.
+
+### Channels and focal planes
+
+One image of the file is shown. When the file holds more channels or focal
+planes than that, the slide metadata over the viewer and **Details** say which
+one is shown, for example "Channel 1 of 3 (DAPI) shown" or "Focal plane 1 of 5
+shown". Choosing another channel or plane is not possible yet.
+
+| Format | Read from the file | Shown |
+|---|---|---|
+| 3DHISTECH MRXS | the filters of the "Slide filter level" (`FILTER_NAME`) | the filters stored in the zoom-level images; a 3DHISTECH fluorescence slide usually stores its three filters in the colour channels of one image, shown together as stored |
+| Zeiss CZI | the C and Z indices of the subblocks; channel names from the XML metadata | the first channel and the first focal plane (lowest C and Z index) |
+| OME-TIFF | the OME-XML `Channel` list (channels stored as planes of their own) and `SizeZ` | the first plane of the file (C 0, Z 0) |
+| Hamamatsu NDPI | the Z offset of each page (`ZOffsetFromSlideCenter`, tag 65424) | the plane at offset 0, the scanner's focus; the first in the file when none is at 0 |
+
+A model is not run on such a slide unless its manifest names the channel
+(`inputChannel`) or focal plane (`inputFocalPlane`) it takes, and that is the
+one shown. The reason is said under **Run on whole slide**.
 
 ### More than 8 bits per sample
 
@@ -234,6 +264,8 @@ leaves the previous model loaded.
 | `output.color`, `output.label` | heatmap only | colour (`#rrggbb`) and name of a score of 1.0 |
 | `preferredEP` | no | `auto`, `webgpu`, `webnn` or `wasm` |
 | `sha256` | no | if present, the ONNX file must match it |
+| `inputChannel` | no | for slides with several channels: the channel the model takes, by name as the slide gives it (`"DAPI"` matches `DAPI 02`), or `"all"` for channels stored together in one colour image (3DHISTECH fluorescence). See [Channels and focal planes](#channels-and-focal-planes) |
+| `inputFocalPlane` | no | for z-stacks: the focal plane the model takes (`1` is the first), or `"any"` |
 
 ### Expected model outputs
 
@@ -315,8 +347,17 @@ See [SAM.md](SAM.md) for the manifest format and compatible exports.
   layer covers the whole slide at up to 4096 px on its long edge, so on a
   100 000 px slide one brush pixel is about 25 slide pixels.
 - **Zoom in**, **Zoom out**, **Fit**, **1:1** (one slide pixel per screen
-  pixel) and **Reset** (fit and clear the measurement; overlays and
-  painting stay).
+  pixel) and **Reset** (fit, turn upright and clear the measurement;
+  overlays and painting stay).
+- **Turn left**, **Turn right** and **Mirror**: turn the slide 90° at a time
+  and mirror it left to right. With the slide focused, `[` and `]` turn it
+  and `M` mirrors it. The state is shown under the tools (for example
+  "Turned 90°, mirrored"). The model mask, SAM, the brush, the ruler and the
+  cursor readout are all drawn through one view transform, so they stay on
+  the same tissue, and the readout and the ruler give the same slide pixels
+  and lengths in every orientation. Turning and mirroring change the view
+  only, never a result or an export's coordinates. OpenSeadragon's own `R`,
+  `F`, `J` and `K` keys stay off.
 
 ## Export
 
@@ -398,9 +439,11 @@ planned on".
 - NDPI files over 4 GB, CZI files with JPEG XR compression and the other
   cases in [Support by format](#support-by-format) must be converted to
   OME-TIFF first.
-- Only the first image series and the first Z-plane are shown; there is no
-  focal-stack or channel selection. For CZI that means the first channel;
-  for Leica SCN the first brightfield image.
+- Only the first image series and one channel and focal plane are shown;
+  there is no focal-stack or channel selection (see
+  [Channels and focal planes](#channels-and-focal-planes)). For Leica SCN that
+  means the first brightfield image.
+- DICOM whole-slide images are not supported yet.
 - There is no stain normalisation.
 - Segmentation overlap is last-write-wins (no soft blending).
 - The model overlay and the SAM overlay each hold one result; a new run
@@ -411,5 +454,8 @@ planned on".
 No upload and no server. Slides, models and results stay on the device.
 The only network requests are the ones you start: SAM checkpoints from
 Hugging Face. The example kit comes with the app. The
-local audit log records slide names, model SHA-256, provider and timing,
-never image data.
+local audit log records each run's slide by its neutral name (`slide-` and
+the first 12 hex digits of its SHA-256; the example keeps its own name) and
+its SHA-256, with the model's name and SHA-256, the region, the resolution,
+the provider and the timing. It never records the slide's file name or any
+image data.

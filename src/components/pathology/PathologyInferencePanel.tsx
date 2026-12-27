@@ -21,6 +21,7 @@ import { summarizePathologyRun, type PathologySummary } from '../../lib/ui/patho
 import { appendAudit } from '../../lib/fs/audit';
 import { isBundledSlide } from '../../lib/fs/bundled-examples';
 import { pathologyRunAudit } from '../../lib/pathology/neutral-name';
+import { slideStackRefusal } from '../../lib/pathology/slide-stack';
 import { watchWorker } from '../../lib/diagnostics/crash-log';
 import { offlineExplanation } from '../../lib/offline/assets';
 import { InlineMessage } from '../ui/Panel';
@@ -64,18 +65,24 @@ export const PathologyInferencePanel = forwardRef<PathologyInferenceHandle, Prop
   // A summary is of the slide it was made on.
   useEffect(() => setSummary(null), [slide]);
 
-  const ready = !!slide && !!model && !!meta && !!mpp && !active;
+  // Several channels or focal planes: only a model that names the one it takes (#284).
+  const refusal = meta && model ? slideStackRefusal(meta, model.manifest) : null;
+  const ready = !!slide && !!model && !!meta && !!mpp && !refusal && !active;
   const reason = !slide
     ? 'Open a slide first.'
     : !model
       ? 'Load a model first.'
       : !meta || !mpp
         ? 'Set the scan resolution first.'
-        : undefined;
+        : (refusal ?? undefined);
 
   const run = useCallback(
     async (roi: PathologyROI) => {
       if (!slide || !model || !mpp || pathologyRun().active) return;
+      if (refusal) {
+        setPathologyRun({ error: refusal });
+        return;
+      }
       // Recorded with the result: the calibration may change later.
       const calibration = { ...mpp };
       const displayRange = getDisplayRange();
@@ -148,7 +155,7 @@ export const PathologyInferencePanel = forwardRef<PathologyInferenceHandle, Prop
         worker.terminate();
       }
     },
-    [slide, model, mpp, onResult, getDisplayRange, slideHash]
+    [slide, model, mpp, refusal, onResult, getDisplayRange, slideHash]
   );
 
   const runFull = useCallback(() => {

@@ -150,7 +150,7 @@ test.describe('Save everything for a demo', () => {
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
     // Said only when the offline part fails (#255): see fixtures/offline-diagnostics.ts.
-    const viewerRequests = watchViewerRequests(context);
+    const viewerRequests = await watchViewerRequests(context);
     const gaps: Record<string, string[] | string> = {};
     const noteGaps = async (when: string) => {
       gaps[when] = await routeCacheGaps(page).catch((e) => `could not be read (${(e as Error).message.split('\n')[0]})`);
@@ -160,7 +160,16 @@ test.describe('Save everything for a demo', () => {
         await run();
       } catch (e) {
         const err = e as Error;
-        err.message += `\noffline diagnostics: ${JSON.stringify({ missingFromRouteCache: gaps, viewerRequests: viewerRequests.notes() }, null, 1)}`;
+        err.message += `\noffline diagnostics: ${JSON.stringify(
+          {
+            missingFromRouteCache: gaps,
+            viewerRequests: viewerRequests.notes(),
+            assetFailures: viewerRequests.assetFailures(),
+            timeline: viewerRequests.timeline(),
+          },
+          null,
+          1,
+        )}`;
         throw err;
       }
     };

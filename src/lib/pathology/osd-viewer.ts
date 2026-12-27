@@ -13,6 +13,18 @@ import { osdMaxLevel, osdTileRegion, tileWanted, type SlideView, type TileRegion
 import { createTileQueue, type TileQueue } from './tile-queue';
 import { isAbortError } from './tilesources/tiff-decode-pool';
 import { parseHex } from './overlay';
+import {
+  ORIENTATION_KEYS,
+  UPRIGHT,
+  applyAffine,
+  invertAffine,
+  mirror,
+  osdRotation,
+  turn,
+  viewTransform,
+  type Affine,
+  type Orientation,
+} from './view-transform';
 
 export type DragMode = 'pan' | 'distance' | 'brush' | 'eraser';
 
@@ -90,8 +102,17 @@ export interface OsdViewer {
   fit(): void;
   zoomBy(factor: number): void;
   oneToOne(): void;
-  /** Return to the home view and clear the measurement. Overlays stay. */
+  /** Return to the home view, upright and unmirrored, and clear the
+   *  measurement. Overlays stay. */
   reset(): void;
+  /** A quarter turn on screen: 1 clockwise, -1 anticlockwise. */
+  turn(step: 1 | -1): void;
+  /** Mirror the view left to right. */
+  mirror(): void;
+  orientation(): Orientation;
+  onOrientation(listener: (o: Orientation) => void): () => void;
+  /** Level-0 pixel → viewer-element CSS pixel, for the view on screen now. */
+  viewTransform(): Affine;
   /** The current view (slide + overlays) as PNG. */
   screenshot(): Promise<Blob | null>;
   setOverlay(layer: OverlayLayer, overlay: MaskOverlay | null): void;
@@ -111,7 +132,8 @@ export interface OsdViewer {
     targetW: number,
     targetH: number
   ): Promise<{ rgba: Uint8ClampedArray; width: number; height: number }>;
-  /** Viewer-element CSS pixel → level-0 pixel; null outside the slide. */
+  /** Viewer-element CSS pixel → level-0 pixel (the exact inverse of
+   *  viewTransform); null outside the slide. */
   canvasToLevel0(canvasX: number, canvasY: number): { x: number; y: number } | null;
   /** Level-0 pixel → viewer-element CSS pixel. */
   level0ToCanvas(slideX: number, slideY: number): { x: number; y: number } | null;
@@ -183,6 +205,7 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
   viewer.addHandler('animation', reviewTiles);
   viewer.addHandler('animation-finish', reviewTiles);
   viewer.addHandler('resize', reviewTiles);
+  viewer.addHandler('rotate', reviewTiles);
   const parkedTimer = setInterval(reviewTiles, 10_000);
   let tileGeneration = 0;
 
@@ -193,11 +216,26 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
   // still pan, zoom and fit.
   viewer.addHandler('canvas-key', (e) => {
     const key = e.originalEvent as KeyboardEvent | undefined;
-    if (key && VIEWER_KEYS_OFF.has(key.keyCode)) e.preventDefaultAction = true;
+    if (!key) return;
+    if (VIEWER_KEYS_OFF.has(key.keyCode)) {
+      e.preventDefaultAction = true;
+      return;
+    }
+    if (key.ctrlKey || key.metaKey || key.altKey) return;
+    const k = key.key.toLowerCase();
+    if (k === ORIENTATION_KEYS.turnRight || k === ORIENTATION_KEYS.turnLeft || k === ORIENTATION_KEYS.mirror) {
+      e.preventDefaultAction = true;
+      key.preventDefault();
+      if (key.repeat) return;
+      if (k === ORIENTATION_KEYS.mirror) setOrientation(mirror(orientation));
+      else setOrientation(turn(orientation, k === ORIENTATION_KEYS.turnRight ? 1 : -1));
+    }
   });
 
   const measureListeners = new Set<(m: DistanceMeasurement | null) => void>();
   const probeListeners = new Set<(p: ProbeReading | null) => void>();
+  const orientationListeners = new Set<(o: Orientation) => void>();
+  let orientation: Orientation = UPRIGHT;
 
   let dragMode: DragMode = 'pan';
   /** In-progress measurement start, while the button is held. */
@@ -241,12 +279,50 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
   // OSD can flush a queued draw after destroy(); repaint must then no-op.
   let destroyed = false;
 
-  const toImage = (p: OpenSeadragon.Point): [number, number] => {
-    const img = viewer.viewport.viewportToImageCoordinates(viewer.viewport.pointFromPixel(p));
-    return [img.x, img.y];
+  /**
+   * The one view transform: level-0 pixel → viewer-element CSS pixel, for the
+   * view as drawn now. Zoom and pan come from OpenSeadragon unturned; the
+   * quarter turn and the mirror are ours, composed as OpenSeadragon draws
+   * them (turn about the viewport centre, then mirror the canvas about its
+   * centre). Every layer draws through it, and the pointer maps back through
+   * its exact inverse, so a mirrored view reads the right slide pixel.
+   */
+  const currentTransform = (): Affine => {
+    const vp = viewer.viewport;
+    const at = (x: number, y: number) =>
+      vp.pixelFromPointNoRotate(vp.imageToViewportCoordinates(new OpenSeadragon.Point(x, y)), true);
+    const origin = at(0, 0);
+    const span = Math.max(1, meta.width);
+    const scale = (at(span, 0).x - origin.x) / span;
+    const pivot = vp.pixelFromPointNoRotate(vp.getCenter(true), true);
+    return viewTransform(
+      {
+        scale,
+        originX: origin.x,
+        originY: origin.y,
+        pivotX: pivot.x,
+        pivotY: pivot.y,
+        mirrorX: vp.getContainerSize().x / 2,
+      },
+      orientation
+    );
   };
-  const toElement = (x: number, y: number): OpenSeadragon.Point =>
-    viewer.viewport.imageToViewerElementCoordinates(new OpenSeadragon.Point(x, y));
+  const toImage = (p: OpenSeadragon.Point): [number, number] =>
+    applyAffine(invertAffine(currentTransform()), p.x, p.y);
+  const toElement = (x: number, y: number): { x: number; y: number } => {
+    const [ex, ey] = applyAffine(currentTransform(), x, y);
+    return { x: ex, y: ey };
+  };
+
+  function setOrientation(o: Orientation): void {
+    orientation = o;
+    // OpenSeadragon draws the tiles; it turns first, then mirrors.
+    viewer.viewport.setFlip(o.mirrored);
+    viewer.viewport.setRotation(osdRotation(o), true);
+    viewer.forceRedraw();
+    repaint();
+    orientationListeners.forEach((fn) => fn(o));
+  }
 
   const repaint = () => {
     if (destroyed) return;
@@ -266,18 +342,30 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     if (!ctx) return;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, bw, bh);
-    ctx.setTransform(bw / w, 0, 0, bh / h, 0, 0);
+    const sx = bw / w;
+    const sy = bh / h;
+    ctx.setTransform(sx, 0, 0, sy, 0, 0);
+    // Rasters are drawn in level-0 pixels through the view transform (one
+    // setTransform per layer); vectors are mapped point by point through
+    // the same transform and stroked in screen pixels, so lines and labels
+    // keep their size and read upright.
+    const m = currentTransform();
+    const toDevice = (): void =>
+      ctx.setTransform(sx * m.a, sy * m.b, sx * m.c, sy * m.d, sx * m.e, sy * m.f);
     for (const layer of ['model', 'sam'] as const) {
       const entry = overlays[layer];
-      if (entry) drawImageOverSlide(ctx, entry.canvas, entry.overlay.level0, entry.overlay.opacity);
+      if (entry) drawImageOverSlide(ctx, toDevice, entry.canvas, entry.overlay.level0, entry.overlay.opacity);
     }
-    drawBrush(ctx);
+    drawBrush(ctx, toDevice);
+    ctx.setTransform(sx, 0, 0, sy, 0, 0);
     if (measureLine) drawMeasurement(ctx, measureLine[0], measureLine[1]);
   };
 
   viewer.addHandler('animation', repaint);
   viewer.addHandler('update-viewport', repaint);
   viewer.addHandler('open', repaint);
+  viewer.addHandler('rotate', repaint);
+  viewer.addHandler('flip', repaint);
   window.addEventListener('resize', repaint);
 
   // The app keeps Pathology mounted under a `hidden` wrapper while another
@@ -424,9 +512,26 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
       viewer.viewport.zoomTo(viewer.viewport.imageToViewportZoom(1), undefined, true);
     },
     reset() {
+      if (orientation.rotation !== 0 || orientation.mirrored) setOrientation(UPRIGHT);
       viewer.viewport.goHome(false);
       clearMeasurement();
       repaint();
+    },
+    turn(step) {
+      setOrientation(turn(orientation, step));
+    },
+    mirror() {
+      setOrientation(mirror(orientation));
+    },
+    orientation() {
+      return orientation;
+    },
+    onOrientation(fn) {
+      orientationListeners.add(fn);
+      return () => orientationListeners.delete(fn);
+    },
+    viewTransform() {
+      return currentTransform();
     },
     async screenshot() {
       const drawer = (viewer as unknown as { drawer?: { canvas?: HTMLCanvasElement } }).drawer;
@@ -490,11 +595,27 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
       };
     },
     getVisibleRegion() {
-      const b = viewer.viewport.viewportToImageRectangle(viewer.viewport.getBounds(true));
-      const x0 = Math.max(0, Math.floor(b.x));
-      const y0 = Math.max(0, Math.floor(b.y));
-      const x1 = Math.min(meta.width, Math.ceil(b.x + b.width));
-      const y1 = Math.min(meta.height, Math.ceil(b.y + b.height));
+      // The viewer's four corners mapped back to level 0: right when the
+      // view is turned or mirrored too.
+      const size = viewer.viewport.getContainerSize();
+      const inv = invertAffine(currentTransform());
+      const corners = [
+        applyAffine(inv, 0, 0),
+        applyAffine(inv, size.x, 0),
+        applyAffine(inv, 0, size.y),
+        applyAffine(inv, size.x, size.y),
+      ];
+      let [minX, minY, maxX, maxY] = [Infinity, Infinity, -Infinity, -Infinity];
+      for (const [cx, cy] of corners) {
+        minX = Math.min(minX, cx);
+        minY = Math.min(minY, cy);
+        maxX = Math.max(maxX, cx);
+        maxY = Math.max(maxY, cy);
+      }
+      const x0 = Math.max(0, Math.floor(minX));
+      const y0 = Math.max(0, Math.floor(minY));
+      const x1 = Math.min(meta.width, Math.ceil(maxX));
+      const y1 = Math.min(meta.height, Math.ceil(maxY));
       if (x1 <= x0 || y1 <= y0) return null;
       return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
     },
@@ -515,6 +636,7 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
       destroyed = true;
       clearInterval(parkedTimer);
       tileQueue.clear();
+      orientationListeners.clear();
       hiddenWatch.disconnect();
       window.removeEventListener('resize', repaint);
       viewer.element.removeEventListener('contextmenu', suppressContextMenu);
@@ -530,21 +652,20 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
 
   // ── helpers (closure scope) ─────────────────────────────────────────
 
+  /** A raster over a level-0 rectangle, through the view transform. */
   function drawImageOverSlide(
     ctx: CanvasRenderingContext2D,
+    toDevice: () => void,
     image: HTMLCanvasElement,
     r: LevelRect,
     opacity: number
   ): void {
-    const tl = toElement(r.x, r.y);
-    const br = toElement(r.x + r.width, r.y + r.height);
-    const w = br.x - tl.x;
-    const h = br.y - tl.y;
-    if (w <= 0 || h <= 0) return;
+    if (r.width <= 0 || r.height <= 0) return;
     ctx.save();
+    toDevice();
     ctx.globalAlpha = opacity;
     ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(image, tl.x, tl.y, w, h);
+    ctx.drawImage(image, r.x, r.y, r.width, r.height);
     ctx.restore();
   }
 
@@ -572,7 +693,7 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     while (brushUndoStack.length > BRUSH_UNDO_LIMIT) brushUndoStack.shift();
   }
 
-  function drawBrush(ctx: CanvasRenderingContext2D): void {
+  function drawBrush(ctx: CanvasRenderingContext2D, toDevice: () => void): void {
     if (!brushCanvas) {
       const rgba = new Uint8ClampedArray(brushW * brushH * 4);
       const palette = new Map(BRUSH_PALETTE.map((c) => [c.label, parseHex(c.hex)]));
@@ -591,6 +712,7 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     if (brushCanvas === 'empty') return;
     drawImageOverSlide(
       ctx,
+      toDevice,
       brushCanvas,
       { x: 0, y: 0, width: meta.width, height: meta.height },
       0.7
@@ -690,7 +812,8 @@ function currentViews(viewer: OpenSeadragon.Viewer): SlideView[] {
   const dpr = Math.max(1, window.devicePixelRatio || 1);
   const views: SlideView[] = [];
   for (const current of [true, false]) {
-    const r = vp.viewportToImageRectangle(vp.getBounds(current));
+    // Axis-aligned in the slide, whatever the view's rotation (#297).
+    const r = vp.viewportToImageRectangle(vp.getBounds(current)).getBoundingBox();
     const imageZoom = vp.viewportToImageZoom(vp.getZoom(current));
     if (!(imageZoom > 0)) continue;
     views.push({ x: r.x, y: r.y, width: r.width, height: r.height, level0PerPx: 1 / (imageZoom * dpr) });
