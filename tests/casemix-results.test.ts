@@ -364,7 +364,7 @@ describe('the plan declares the standardisation in advance', () => {
         tissue: 'Breast, invasive carcinoma, core biopsy',
         method: 'global',
         guideline: { id: 'ikwg-ki67', year: 2021 },
-        scale: { kind: 'continuous', measure: 'percent-positive-cells', min: 0, max: 100, cutoffs: [{ value: 5, equalGoes: 'lower' }, { value: 30, equalGoes: 'upper' }] },
+        scale: { kind: 'continuous', measure: 'percent-positive-cells', min: 0, max: 100, cutoffs: [{ value: 5, equalGoes: 'lower' }, { value: 30, equalGoes: 'upper' }], differences: { kind: 'absolute', logOffset: null } },
         primaryCutoff: 1,
         region: { source: 'whole-slide', label: null, annotationSha256: null },
       },

@@ -11,6 +11,8 @@ import type { AnalysisPlan } from '../plan/plan';
 import { count, formatLocalMinute } from '../ui/format';
 import type { AnalysisRole, FailureRule, ProductAnalysis, ResultUnit, StudyResults } from './engine';
 import { detectionMeasures } from './format-detection';
+import { scoredPage, type PageScoredProduct } from './format-scored';
+import { sideAt } from './scored';
 import { showAuc, showDeltaAuc, showMcNemar, showProportion, toleranceText, verdictFor, type Shown, type Verdict } from './format';
 import {
   caseMixCaution,
@@ -89,6 +91,12 @@ export interface PageVersion {
   pairs: PagePair[];
   /** Finding-level detection metrics on slides (#258 H1), per product with findings; empty without a detection plan. */
   detection: PageProduct[];
+  /**
+   * A scored endpoint on a continuous scale (#288 E2), per product: agreement
+   * at the primary cut-off (primary), then the other cut-offs and the
+   * continuous scale (secondary). Empty for a yes/no plan.
+   */
+  scored: PageScoredProduct[];
   /** The plan's matching rule in words; null when the plan matches no findings. */
   tolerance: string | null;
   /** The plan's pre-specified subgroup; null when the plan declares none (no other subgroup gets a verdict). */
@@ -138,10 +146,14 @@ function scopeLine(r: StudyResults, plan: AnalysisPlan, v: { version: number; of
     ? `${count(r.aggregation.slides, 'slide')} combined into ${count(n.total, u)} by the ${RULE_WORDS[r.aggregation.rule]}; `
     : `${count(n.total, u)}; `;
   const left = n.noReference > 0 ? `; ${n.noReference} left out with no usable reference` : '';
+  const primaryCut = r.scored?.products[0]?.cutoffs[0];
+  const split = primaryCut
+    ? `${n.positive} ${sideAt(primaryCut.upper)} and ${n.negative} ${sideAt(primaryCut.lower)} by the reference`
+    : `${n.positive} reference-positive, ${n.negative} reference-negative`;
   return (
     `${plan.population.description.trim()}, at ${plan.population.sites.join(', ')}. ` +
     `${combined}${n.withReference} with a usable reference, from ${count(n.clusters, 'patient')} ` +
-    `(${n.positive} reference-positive, ${n.negative} reference-negative)${left}. ` +
+    `(${split})${left}. ` +
     `Plan version ${v.version} of ${v.of}, locked ${formatLocalMinute(v.lockedAt)}, lock hash ${r.lockSha256.slice(0, 16)}.`
   );
 }
@@ -261,6 +273,9 @@ export function pageVersion(
     };
   }
 
+  const cut = r.scored?.products[0]?.cutoffs[0];
+  const atCut = cut ? ` at the ${cut.text} cut-off` : '';
+
   let caseMix: PageCaseMix | null = null;
   const cm = r.caseMix;
   if (cm && plan.caseMix) {
@@ -304,12 +319,13 @@ export function pageVersion(
     label: status.label,
     banner: status.banner,
     scope: scopeLine(r, plan, { version: status.version, of, lockedAt: status.lockedAt }),
-    endpoint: `Primary endpoint: ${metricWords(plan.endpoints.primary.metric, u)} of ${name(plan.endpoints.primary.productId)}, ${analysisTitle('primary', plan.failureHandling.primary, u).replace(/^Primary analysis: /, '')}.`,
+    endpoint: `Primary endpoint: ${metricWords(plan.endpoints.primary.metric, u)}${atCut} of ${name(plan.endpoints.primary.productId)}, ${analysisTitle('primary', plan.failureHandling.primary, u).replace(/^Primary analysis: /, '')}.`,
     verdict,
     intervalNote: r.intervalNote,
     products,
     pairs,
     detection,
+    scored: scoredPage(r),
     subgroup,
     caseMix,
     tolerance: plan.matching ? toleranceText(plan.matching) : null,

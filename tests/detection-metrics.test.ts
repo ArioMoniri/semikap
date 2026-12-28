@@ -22,7 +22,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { limitsOfAgreement, linCcc, linCccInterval } from '../src/lib/agreement/count-agreement';
+import { limitsOfAgreement, linCcc, linCccInterval } from '../src/lib/agreement/continuous';
 import type { Finding } from '../src/lib/geometry/types';
 import { maskAreaMm2 } from '../src/lib/pathology/mpp-source';
 import { camelyon16Froc } from '../src/lib/plan/detection-presets';
@@ -269,7 +269,7 @@ describe('count agreement (sprint-patho-eval §4.5)', () => {
     const r = REFS.analyses['intention-to-diagnose'].counts;
     for (const scale of ['linear', 'log'] as const) {
       const ref = r[scale];
-      const ba = limitsOfAgreement(r.reference, r.product, 0.05, scale);
+      const ba = limitsOfAgreement(r.reference, r.product, 0.05, scale === 'log' ? { scale: 'log', offset: 0.5 } : { scale: 'linear' });
       expect(ba.n).toBe(ref.n);
       expect(ba.bias).toBeCloseTo(ref.bias, 13);
       expect(ba.sd).toBeCloseTo(ref.sd, 13);
@@ -291,12 +291,12 @@ describe('count agreement (sprint-patho-eval §4.5)', () => {
     expect(c.high).toBeCloseTo(r.ccc.zHigh, 8);
   });
   it('n < 3: no interval for the limits or the CCC; n < 2: no limits', () => {
-    const two = limitsOfAgreement([1, 4], [2, 4], 0.05, 'linear');
+    const two = limitsOfAgreement([1, 4], [2, 4], 0.05, { scale: 'linear' });
     expect(two.bias).toBe(0.5);
     expect(two.loaLowCi).toBeNull();
     expect(two.biasCi).not.toBeNull();
     expect(linCccInterval([1, 4], [2, 4], 0.05).low).toBeNaN();
-    const one = limitsOfAgreement([1], [2], 0.05, 'linear');
+    const one = limitsOfAgreement([1], [2], 0.05, { scale: 'linear' });
     expect(one.bias).toBe(1);
     expect(one.sd).toBeNaN();
     expect(one.biasCi).toBeNull();
@@ -507,7 +507,7 @@ describe('count agreement in the engine (§4.5)', () => {
       ref.reference.map((x, i) => (x / area[i]!) * 2),
       ref.product.map((x, i) => (x / area[i]!) * 2),
       0.05,
-      'linear'
+      { scale: 'linear' }
     );
     expect(c.bias.estimate).toBeCloseTo(ba.bias, 13);
   });
@@ -730,8 +730,24 @@ describe('deterministic for a given plan seed', () => {
 
 describe('web and desktop parity', () => {
   it('the detection code has no platform branch (no Tauri, window or navigator)', () => {
-    for (const f of ['src/lib/results/detection.ts', 'src/lib/stats/froc.ts', 'src/lib/stats/poisson.ts', 'src/lib/agreement/count-agreement.ts', 'src/lib/pathology/mpp-source.ts']) {
+    for (const f of ['src/lib/results/detection.ts', 'src/lib/stats/froc.ts', 'src/lib/stats/poisson.ts', 'src/lib/agreement/continuous.ts', 'src/lib/pathology/mpp-source.ts']) {
       expect(readFileSync(join(__dirname, '..', f), 'utf8'), f).not.toMatch(/@tauri-apps|__TAURI|isTauri|isDesktop|\bwindow\.|\bnavigator\.|\bdocument\./);
     }
   });
+});
+
+describe('count agreement through the continuous-agreement engine (#288 E2)', () => {
+  // SHA-256 of the canonical results JSON, computed before H1's count agreement moved onto
+  // src/lib/agreement/continuous.ts (base e1f394f): every H1 number is unchanged, to the byte.
+  const PINNED_H1: [string, AnalysisPlan, string][] = [
+    ['linear counts, patients', plan(), '32f46958fa9c9384004aa6381c431e013a8e9cbd49cc26348113d48b21a158ff'],
+    ['log counts, patients', plan({ detection: { ...DETECTION, counts: { scale: 'log', normalise: 'count' } } }), '2678761bbca0cbbf040b31ace2e9e4cd74ed975419387ebaae3a1374dc0e5f5a'],
+    ['counts per area, patients', plan({ detection: { ...DETECTION, counts: { scale: 'linear', normalise: 'per-area' } } }), '9d123ce78b15431651c5e24408d5146eec102e5fb576c93d2b83e1f29edc58eb'],
+    ['linear counts, single slides', plan({ bootstrap: { resamples: REFS.resamples, seed: REFS.seed, cluster: 'unit' } }), '17b28f324fa48ad53b48b3a3d964461addedbec21891174eb370224681d9558e'],
+  ];
+  for (const [name, p, digest] of PINNED_H1) {
+    it(`H1 results are unchanged to the byte: ${name}`, async () => {
+      expect(await resultsDigest(await results(UNITS, p))).toBe(digest);
+    });
+  }
 });

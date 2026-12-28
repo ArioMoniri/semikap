@@ -366,6 +366,7 @@ const scoringSpec = obj({
         min: inner({ t: 'number' }),
         max: inner({ t: 'number' }),
         ...scaleCommon(obj({ value: inner({ t: 'number' }), equalGoes: inner(en('upper', 'lower')) })),
+        differences: inner(obj({ kind: inner(en('absolute', 'log')), logOffset: inner({ t: 'nullable', of: { t: 'number', min: 0 } }) })),
       },
       ordinal: {
         kind: inner(en('ordinal')),
@@ -686,10 +687,17 @@ export function validatePlan(plan: unknown, opts: { locked?: boolean } = {}): st
     if (p.thresholds.length > 0) out.push('thresholds: a scored endpoint uses its cut-offs; set no thresholds');
     if (p.matching) out.push('matching: a scored endpoint has no box matching; set it to null');
     if (endpoints.some((e) => FINDING_LEVEL.has(e.metric))) out.push('endpoints: finding-level endpoints do not apply to a scored endpoint');
-    if (p.aggregation?.rule === 'any-positive') out.push('aggregation: any-positive needs a threshold; use max or mean');
-    if (p.aggregation?.rule === 'mean' && sc.scale.kind === 'ordinal') out.push('aggregation: ordinal levels have no mean; use max');
-    // S5 standardises a yes/no measure at the product's threshold; a scored endpoint has none.
+    // What the results engine computes for a scored endpoint in this version (#288 E2): a continuous
+    // scale, per slide, sensitivity and specificity at the primary cut-off. A plan asking for more could
+    // be locked and then never give its results, so it is refused here, before the lock. S5 standardises
+    // a yes/no measure at the product's threshold, which a scored endpoint has none of.
+    if (sc.scale.kind === 'ordinal') out.push('scoring.scale: results on an ordinal scale (weighted kappa) come in a later version; use a continuous scale for now');
+    if (p.aggregation) out.push('aggregation: combining slides into cases or patients is for yes/no endpoints at a threshold; set it to null for a scored endpoint');
+    if (p.vendorPairs.length > 0) out.push('vendorPairs: paired tests are for yes/no endpoints at a threshold; leave them out for a scored endpoint');
+    if (p.subgroup) out.push('subgroup: the pre-specified subgroup comparison is for yes/no endpoints at a threshold; set it to null for a scored endpoint');
     if (p.caseMix) out.push('caseMix: the site case-mix standardisation is for yes/no endpoints at a threshold; set it to null for a scored endpoint');
+    const notAtCutoff = [...new Set(endpoints.map((e) => e.metric).filter((m) => m !== 'sensitivity' && m !== 'specificity' && !FINDING_LEVEL.has(m)))];
+    for (const m of notAtCutoff) out.push(`endpoints: ${m} is for yes/no endpoints at a threshold; use sensitivity or specificity for a scored endpoint`);
   }
   // A scored endpoint's cut-offs are its operating points: no product threshold is needed.
   if (!sc) for (const e of endpoints) if (e.metric !== 'auc' && e.metric !== 'finding-sensitivity' && e.metric !== 'false-findings-per-unit') scored.add(e.productId);

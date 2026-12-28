@@ -41,15 +41,15 @@
  *
  * Pure: no DOM, no storage, no network, no platform branch.
  */
-import { limitsOfAgreement, linCcc, linCccInterval } from '../agreement/count-agreement';
+import { continuousAgreement } from '../agreement/continuous';
 import { matchCase, matchRule, type CaseOutcome, type MatchRule } from '../geometry/match';
 import type { Finding } from '../geometry/types';
 import { maskAreaMm2 } from '../pathology/mpp-source';
 import { byCodePoint } from '../plan/canonical';
 import type { AnalysisPlan, DetectionPlan, ProductRef, ThresholdRule } from '../plan/plan';
-import { clusterRatioBootstrap, clusterRowsBootstrap, type ClusterBootstrapStat } from '../stats/cluster-bootstrap';
+import { clusterRatioBootstrap, clusterRowsBootstrap } from '../stats/cluster-bootstrap';
+import { bootInterval } from './boot-interval';
 import { frocEnvelope, readFroc, type FrocEnvelopePoint, type FrocEvent } from '../stats/froc';
-import { normalQuantile } from '../stats/normal';
 import { garwoodInterval } from '../stats/poisson';
 import type { EvalUnit } from '../study/eval-unit';
 import type { AnalysisRole, BootstrapInterval, FailureRule } from './engine';
@@ -64,7 +64,7 @@ export class DetectionInputError extends Error {
 
 /** An interval with the method that made it. Null bounds are never shown as 0. */
 export interface MethodInterval {
-  method: 'student-t' | 'bland-altman-1999' | 'fisher-z-lin' | 'garwood-exact-poisson';
+  method: 'student-t' | 'bland-altman-1999' | 'fisher-z-lin' | 'garwood-exact-poisson' | 'f-mcgraw-wong';
   low: number | null;
   high: number | null;
   /** What the method assumes, when it matters for reading it. */
@@ -218,28 +218,6 @@ interface Ctx {
 }
 
 const finite = (x: number): number | null => (Number.isFinite(x) ? x : null);
-
-function bootInterval(s: ClusterBootstrapStat, resampled: 'patient' | 'unit', scale = 1): BootstrapInterval {
-  return {
-    method: 'cluster-bootstrap',
-    resampled,
-    low: s.estimable ? finite(s.low * scale) : null,
-    high: s.estimable ? finite(s.high * scale) : null,
-    B: s.B,
-    seed: s.seed,
-    prng: s.prng,
-    alpha: s.alpha,
-    clusters: s.clusters,
-    units: s.units,
-    validDraws: s.validDraws,
-    degenerateDraws: s.degenerateDraws,
-    pValue: s.pValue,
-    pBelow: s.pBelow,
-    estimable: s.estimable,
-    reason: s.reason,
-    warnings: [...s.warnings],
-  };
-}
 
 /** The key a product is listed under in a record: its plan id or its name (as the engine's scores). */
 function keyOf(p: ProductRef, records: readonly (Record<string, unknown> | undefined)[]): string | null {
@@ -398,41 +376,25 @@ function froc(c: Ctx, rows: readonly Row[], scored: boolean): FrocResult {
   };
 }
 
-/** Bias and SD of product − reference differences, without the quantiles (for the bootstrap draws). */
-function biasSd(ref: readonly number[], prod: readonly number[], scale: 'linear' | 'log'): { bias: number; sd: number } {
-  const n = ref.length;
-  const d = ref.map((r, i) => (scale === 'linear' ? prod[i]! - r : Math.log(prod[i]! + 0.5) - Math.log(r + 0.5)));
-  let s = 0;
-  for (const v of d) s += v;
-  const bias = s / n;
-  let q = 0;
-  for (const v of d) q += (v - bias) * (v - bias);
-  return { bias, sd: n < 2 ? NaN : Math.sqrt(q / (n - 1)) };
-}
-
 function counts(c: Ctx, rows: readonly Row[]): CountAgreement {
   const k = c.d.counts!;
   const perArea = k.normalise === 'per-area';
   const val = (r: Row, x: number) => (perArea ? (x / r.area) * c.d.areaMm2 : x);
-  const refOf = (rs: readonly Row[]) => rs.map((r) => val(r, r.refs));
-  const prodOf = (rs: readonly Row[]) => rs.map((r) => val(r, r.count));
-  const ref = refOf(rows);
-  const prod = prodOf(rows);
-  const ba = limitsOfAgreement(ref, prod, c.alpha, k.scale);
-  const z = normalQuantile(1 - c.alpha / 2);
-  const opts = { clusterOf: c.clusterOf, unitKey: (r: Row) => r.id, B: c.B, seed: c.seed, alpha: c.alpha };
-  const bootOf = (stat: (b: { bias: number; sd: number }) => number) =>
-    bootInterval(
-      clusterRowsBootstrap(rows, (draw) => stat(biasSd(refOf(draw), prodOf(draw), k.scale)), opts),
-      c.resampled
-    );
+  // The shared continuous-agreement engine (#288 E2), with H1's log offset of 0.5 count.
+  const a = continuousAgreement(rows, {
+    ref: (r) => val(r, r.refs),
+    prod: (r) => val(r, r.count),
+    differences: k.scale === 'log' ? { scale: 'log', offset: 0.5 } : { scale: 'linear' },
+    alpha: c.alpha,
+    bootstrap: { clusterOf: c.clusterOf, unitKey: (r) => r.id, B: c.B, seed: c.seed },
+    icc: false,
+  });
+  const ba = a.limits;
+  const z = ba.z;
   const ci = (method: MethodInterval['method'], v: [number, number] | null, note: string | null = null): MethodInterval | null =>
     v ? { method, low: finite(v[0]), high: finite(v[1]), note } : null;
-  const cc = linCccInterval(ref, prod, c.alpha);
-  const cccBoot = bootInterval(
-    clusterRowsBootstrap(rows, (draw) => linCcc(refOf(draw), prodOf(draw)), opts),
-    c.resampled
-  );
+  const cc = a.ccc;
+  const cccBoot = bootInterval(a.boot.ccc, c.resampled);
   const n = rows.length;
   const cccReason =
     n < 3
@@ -454,18 +416,18 @@ function counts(c: Ctx, rows: readonly Row[]): CountAgreement {
     differenceUnit: k.scale === 'linear' ? unit : 'log of (count + 0.5)',
     n,
     clusters: new Set(rows.map(c.clusterOf)).size,
-    bias: { estimate: finite(ba.bias), interval: ci('student-t', ba.biasCi), bootstrap: bootOf((b) => b.bias) },
+    bias: { estimate: finite(ba.bias), interval: ci('student-t', ba.biasCi), bootstrap: bootInterval(a.boot.bias, c.resampled) },
     sd: finite(ba.sd),
     z,
     loaLow: {
       estimate: finite(ba.loaLow),
       interval: ci('bland-altman-1999', ba.loaLowCi, 'Approximate: SE ≈ SD·√(1/n + z²/(2(n − 1))), with t on n − 1 degrees of freedom.'),
-      bootstrap: bootOf((b) => b.bias - z * b.sd),
+      bootstrap: bootInterval(a.boot.loaLow, c.resampled),
     },
     loaHigh: {
       estimate: finite(ba.loaHigh),
       interval: ci('bland-altman-1999', ba.loaHighCi, 'Approximate: SE ≈ SD·√(1/n + z²/(2(n − 1))), with t on n − 1 degrees of freedom.'),
-      bootstrap: bootOf((b) => b.bias + z * b.sd),
+      bootstrap: bootInterval(a.boot.loaHigh, c.resampled),
     },
     ratio: k.scale === 'log' && Number.isFinite(ba.sd) ? { bias: Math.exp(ba.bias), loaLow: Math.exp(ba.loaLow), loaHigh: Math.exp(ba.loaHigh) } : null,
     ccc: {

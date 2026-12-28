@@ -29,6 +29,18 @@ export interface ContinuousCutoff {
   equalGoes: 'upper' | 'lower';
 }
 
+/**
+ * How the Bland–Altman analysis (#288 E2) compares a product's score with
+ * the reference's. `absolute`: product − reference, in the scale's unit.
+ * `log`: log(product + logOffset) − log(reference + logOffset), read back as
+ * a ratio, for scores that span orders of magnitude. Every scale here can
+ * read 0, so the log needs an offset above 0; `absolute` has none (null).
+ */
+export interface ScoreDifferences {
+  kind: 'absolute' | 'log';
+  logOffset: number | null;
+}
+
 export interface ContinuousScale {
   kind: 'continuous';
   measure: ContinuousMeasure;
@@ -37,6 +49,8 @@ export interface ContinuousScale {
   max: number;
   /** In ascending order, each once. */
   cutoffs: ContinuousCutoff[];
+  /** How the secondary Bland–Altman analysis takes differences. */
+  differences: ScoreDifferences;
 }
 
 export interface OrdinalScale {
@@ -86,11 +100,12 @@ export interface ScoringPlan {
 }
 
 /**
- * Why a scored plan's results are not computed: its statistics (agreement
- * at the cut-offs, weighted kappa) come in later slices of #288.
+ * Why an ordinal plan's results are not computed: its statistics (the
+ * confusion table, weighted kappa) come in a later slice of #288 (E3). A
+ * continuous scale is computed (E2, `results/scored.ts`).
  */
-export const SCORED_NOT_COMPUTED =
-  'This plan has a scored endpoint (continuous or ordinal). TAMIAS does not compute its statistics yet; the plan and its data stay locked.';
+export const ORDINAL_NOT_COMPUTED =
+  'This plan has an ordinal scored endpoint. TAMIAS does not compute its statistics yet; the plan and its data stay locked.';
 
 // ---------------------------------------------------------------------------
 // The closed lists
@@ -274,6 +289,9 @@ export function validateScoring(s: ScoringPlan): string[] {
       }
     });
     if (sc.cutoffs.some((c, i) => i > 0 && !(c.value > sc.cutoffs[i - 1]!.value))) out.push('scoring.scale.cutoffs must be in ascending order, each once');
+    const d = sc.differences;
+    if (d.kind === 'log' && !(d.logOffset !== null && d.logOffset > 0)) out.push('scoring.scale.differences: a log scale needs a logOffset above 0, because a score can be 0');
+    if (d.kind === 'absolute' && d.logOffset !== null) out.push('scoring.scale.differences: absolute differences have no logOffset; set it to null');
   } else {
     const keys = sc.levels.map(levelKey);
     if (keys.some((k) => k === '')) out.push('scoring.scale.levels: a level must not be empty');
@@ -347,6 +365,29 @@ export function readScoreCell(text: string, scale: ScoreScale, parseNumber: (t: 
   return { ok: true, value: n };
 }
 
+/**
+ * What one score is in, for the results page: the value's unit (`%`, or
+ * empty for a score with no unit) and the words for a difference of two
+ * scores ("percentage points", "H-score points").
+ */
+export function scoreUnit(measure: ContinuousMeasure): { value: '%' | ''; name: string; difference: string } {
+  const names: Record<ContinuousMeasure, string> = {
+    'percent-positive-cells': 'percent of positive tumour cells',
+    'h-score': 'H-score',
+    tps: 'TPS',
+    cps: 'CPS',
+  };
+  const unit = MEASURES[measure].unit;
+  return { value: unit, name: names[measure], difference: unit === '%' ? 'percentage points' : `${names[measure]} points` };
+}
+
+/** The Bland–Altman differences of a continuous scale in words. */
+function differencesWords(sc: ContinuousScale): string {
+  const d = sc.differences;
+  if (d.kind === 'absolute') return `Product − reference, in ${scoreUnit(sc.measure).difference}`;
+  return `log(score + ${d.logOffset ?? ''}), product − reference, read back as a ratio`;
+}
+
 /** The scale in words, for a refusal: "The scale is …" or "The levels are …". */
 export function scaleRefusalWords(scale: ScoreScale): string {
   if (scale.kind === 'ordinal') return `The levels are ${scale.levels.join(', ')}.`;
@@ -402,6 +443,7 @@ export function scoringWords(s: ScoringPlan): { label: string; text: string }[] 
     { label: 'Guideline', text: s.guideline ? GUIDELINES[s.guideline.id].words(s.guideline.year) : 'None named' },
     { label: 'Scale', text: capital(scale) },
     { label: 'Cut-offs', text: cutoffWords(s) },
+    ...(sc.kind === 'continuous' ? [{ label: 'Bland–Altman differences', text: differencesWords(sc) }] : []),
     {
       label: 'Scoring region',
       text: s.region.source === 'whole-slide' ? 'Whole slide' : `Annotated region “${s.region.label ?? ''}”, annotation file SHA-256 ${s.region.annotationSha256 ?? ''}`,
