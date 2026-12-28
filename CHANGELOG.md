@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- Review › Segment: a test stand-in for SAM (`examples/sam-stub/`, built by `scripts/build_sam_stub_onnx.py`) that draws the prompts, so the live preview, Keep, Discard, the overwrite rule, keys 1 to 9 and Undo/Redo are checked on the real chest CT with no download. Propagate is offered once a mask is kept, instead of as disabled buttons, so the step stays within the control budget; the preview shows a busy mark while it is worked out, and the SAM decoder is made at Start, so the first preview does not wait for it (#127).
 - Evaluate › Product evaluation: the results page of a locked study (#258, S3). Per version, in the
   order of the primacy rule: a verdict from a fixed vocabulary against the plan's target, a scope line,
   sensitivity, specificity and false alarms per negative exam and per 100 exams with both intervals, n

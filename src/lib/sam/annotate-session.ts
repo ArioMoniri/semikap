@@ -39,8 +39,8 @@ export type SessionBridge = Pick<
   | 'getViewPlane'
 >;
 
-/** What the session uses of the SAM worker. */
-export type SessionWorkerApi = Pick<SamApi, 'encode' | 'decode'>;
+/** What the session uses of the SAM worker (prepareDecoder when it has it). */
+export type SessionWorkerApi = Pick<SamApi, 'encode' | 'decode'> & Partial<Pick<SamApi, 'prepareDecoder'>>;
 
 export interface SessionDeps {
   bridge: SessionBridge;
@@ -470,6 +470,14 @@ export class SamAnnotateSession {
       }
       setSam({ embedding: { axis: plane.orientation, voxelAxis: plane.axis, index: slice.index, bytes: res.embedding }, busy: null });
       this.deps.audit(`SAM encode: ${plane.orientation} slice in ${res.encodeMs.toFixed(0)}ms`);
+      // The decoder is made while the first prompt is placed, so the first preview does not wait for it.
+      // A failure here is left to that decode, which says why.
+      if (s.decoderBytes) {
+        this.deps
+          .api()
+          .prepareDecoder?.({ manifest: s.manifest, decoderBytes: s.decoderBytes, ...(s.decoderExternalData ? { decoderExternalData: s.decoderExternalData } : {}) })
+          ?.catch(() => undefined);
+      }
     } catch (e) {
       const err = e as Error;
       this.deps.pushError(`SAM encode failed: ${err.message}`, err.stack ? { stack: err.stack } : undefined);
