@@ -84,9 +84,9 @@ describe('prompts are counted live and can be cleared from the viewer (F-09, F-2
 });
 
 describe('Propagate is offered after Keep too, not only while a preview is pending (F-12)', () => {
-  it('can be shown disabled with the reason', () => {
+  it('without a mask to carry, it says why and offers no button (#127 item 8: at most one disabled control)', () => {
     const html = renderToStaticMarkup(<PropagateControls onPropagate={() => {}} disabledReason="Keep a mask first" />);
-    expect((html.match(/disabled=""/g) ?? []).length).toBe(3);
+    expect(buttons(html)).toEqual([]);
     expect(text(html)).toContain('Keep a mask first');
   });
 });
@@ -133,22 +133,35 @@ const buttons = (html: string) =>
 const byText = (html: string, t: string) => buttons(html).filter((b) => b.text.includes(t));
 
 describe('Keep and Propagate wait while the preview is worked out (M1, M2)', () => {
-  it('both are offered on a preview that matches the prompts', () => {
+  it('on a preview that matches the prompts, Keep is offered; Propagate comes once it is kept (#127 item 8)', () => {
     const html = ready();
     expect(byText(html, 'Keep')[0]!.disabled).toBe(false);
-    for (const t of ['±5 slices', '±15 slices', 'Whole volume']) expect(byText(html, t)[0]!.disabled).toBe(false);
+    for (const t of ['±5 slices', '±15 slices', 'Whole volume']) expect(byText(html, t)).toEqual([]);
+    expect(text(html)).toContain('Keep the preview first, then carry it to the neighbouring slices.');
   });
 
-  it('while the preview is updated, Keep and every Propagate button are disabled, with the reason', () => {
+  it('while the preview is updated, Keep is disabled and Propagate is not offered, with the reason', () => {
     const html = ready({ updating: true });
     expect(byText(html, 'Keep')[0]!.disabled).toBe(true);
-    for (const t of ['±5 slices', '±15 slices', 'Whole volume']) expect(byText(html, t)[0]!.disabled).toBe(true);
+    for (const t of ['±5 slices', '±15 slices', 'Whole volume']) expect(byText(html, t)).toEqual([]);
     expect(text(html)).toContain('Wait for the preview to match the prompts.');
+    expect(buttons(html).filter((b) => b.disabled)).toHaveLength(1);
   });
 
   it('after a Keep, with no preview, Propagate carries the kept mask', () => {
     const html = ready({ hasPreview: false, canPropagate: true, kept: true, prompts: [] });
     for (const t of ['±5 slices', '±15 slices', 'Whole volume']) expect(byText(html, t)[0]!.disabled).toBe(false);
+  });
+
+  it('started, with nothing kept yet: no disabled Propagate buttons, only the reason', () => {
+    const html = ready({ hasPreview: false, canPropagate: false, prompts: [] });
+    expect(buttons(html).filter((b) => b.disabled)).toEqual([]);
+    expect(text(html)).toContain('Keep a mask first');
+  });
+
+  it('marks the preview as busy while it is worked out', () => {
+    expect(ready({ updating: true })).toMatch(/data-busy="true"/);
+    expect(ready()).not.toMatch(/data-busy="true"/);
   });
 });
 
