@@ -20,7 +20,8 @@ import { aggregateSlides, joinSlideStudy, type SlideStudy } from '../src/lib/pat
 import { SlideImportError, type PickedTable } from '../src/lib/pathology/eval/table';
 import { checkSlideSha256, dataSha256 } from '../src/lib/plan/fingerprint';
 import { draftPlan, validatePlan, type AnalysisPlan, type SlideIdPlan } from '../src/lib/plan/plan';
-import { lockStudy, createStudy, type StudyContext } from '../src/lib/plan/study';
+import { lockStudy, createStudy, lockedAnalysis, type Study, type StudyContext } from '../src/lib/plan/study';
+import { buildReviewQueue } from '../src/lib/study/review-queue';
 import { memoryKV } from '../src/lib/state/profile-data';
 import { createStudyStore } from '../src/lib/state/study-store';
 import { clusterRatioBootstrap } from '../src/lib/stats/cluster-bootstrap';
@@ -366,9 +367,9 @@ describe('a slide opened in the viewer is checked against locked studies', () =>
   it('the right file matches; another file under a listed slide id is a mismatch, with a plain message', async () => {
     const studies = await lockedStudies();
     const jpg = sha('examples/pathology/colon_he_cptac_coad.jpg');
-    expect(await checkOpenedSlide(studies, { name: 'SL-0009.jpg', sha256: jpg }, SALT)).toEqual({ result: 'match', studies: 1 });
+    expect(await checkOpenedSlide(studies, { name: 'SL-0009.jpg', sha256: jpg }, SALT)).toEqual({ result: 'match', studies: 1, colourProfile: 'not-applied' });
     const wrong = await checkOpenedSlide(studies, { name: 'C:\\slides\\SL-0009.jpg', sha256: sha('examples/foundation/images/colon_00.png') }, SALT);
-    expect(wrong).toEqual({ result: 'mismatch', studies: 1 });
+    expect(wrong).toEqual({ result: 'mismatch', studies: 1, colourProfile: null });
     expect(openedSlideText(wrong)).toBe(
       'This file is not the slide the locked study was planned on: its SHA-256 differs from the one in the study’s slide list. Check that you opened the right file.',
     );
@@ -379,6 +380,16 @@ describe('a slide opened in the viewer is checked against locked studies', () =>
     // A study set aside is not checked.
     expect(await checkOpenedSlide([{ ...studies[0]!, tombstone: { at: ctx.now!, reason: 'x' } }], { name: 'SL-0009.jpg', sha256: 'ab'.repeat(32) }, SALT)).toBeNull();
     expect(slideIdOfFileName('/a/b/SL-0001.svs')).toBe('SL-0001');
+  });
+
+  it("gives the plan's colour profile setting for the slide view to use, unless the matching plans disagree (#286)", async () => {
+    const s = await study();
+    const jpg = sha('examples/pathology/colon_he_cptac_coad.jpg');
+    const applied = await lockStudy(await createStudy({ ...plan(), slideDisplay: { colourProfile: 'applied' } }, ctx), s.fingerprint!, ctx);
+    const notApplied = await lockStudy(await createStudy(plan(), ctx), s.fingerprint!, ctx);
+    const opened = { name: 'SL-0009.jpg', sha256: jpg };
+    expect((await checkOpenedSlide([applied], opened, SALT))?.colourProfile).toBe('applied');
+    expect(await checkOpenedSlide([applied, notApplied], opened, SALT)).toEqual({ result: 'match', studies: 2, colourProfile: null });
   });
 });
 
@@ -394,6 +405,28 @@ describe('the plan holds the slide id rules and the aggregation rule', () => {
     const { changeClassOfPath } = await import('../src/lib/plan/plan');
     expect(changeClassOfPath(['slideIds'])).toBe('amendment');
     expect(changeClassOfPath(['aggregation'])).toBe('amendment');
+  });
+});
+
+describe('the slide display field (#286)', () => {
+  it("pathology says whether the slide's colour profile is applied; radiology has none; changing it is an amendment", async () => {
+    const p = plan();
+    expect(p.slideDisplay).toEqual({ colourProfile: 'not-applied' });
+    expect(validatePlan({ ...p, slideDisplay: { colourProfile: 'applied' } })).toEqual([]);
+    expect(validatePlan({ ...p, slideDisplay: null })).toContain(
+      "slideDisplay is required for pathology: say whether the slide's colour profile is applied"
+    );
+    expect(validatePlan({ ...p, slideDisplay: { colourProfile: 'on' } as never })).toContain(
+      'slideDisplay.colourProfile must be one of applied, not-applied'
+    );
+    expect(validatePlan({ ...p, slideDisplay: { colourProfile: 'on' } as never })).toHaveLength(1);
+    const r = draftPlan({ ...p, domain: 'radiology' });
+    expect(r.slideDisplay).toBeNull();
+    expect(validatePlan({ ...r, thresholds: p.thresholds, slideDisplay: { colourProfile: 'applied' } })).toContain(
+      'slideDisplay is for pathology; set it to null'
+    );
+    const { changeClassOfPath } = await import('../src/lib/plan/plan');
+    expect(changeClassOfPath(['slideDisplay'])).toBe('amendment');
   });
 });
 
@@ -413,8 +446,20 @@ describe('the e2e fixture', () => {
       },
       p,
     );
-    const at = { ...ctx, actor: 'e2e' };
-    const locked = await lockStudy(await createStudy(p, { ...at, id: 'study_e2e_pathology_d2' }), s.fingerprint!, at);
+    // e2e/study-review.spec.ts opens the review queue's control on the colon slide (SL-0009, the one real
+    // full-size slide), and the queue picks its control from the concordant slides by the lock hash. So the
+    // fixture takes the first lock time, minute by minute from 10:00, whose lock hash picks that slide.
+    // Any change to the plan's fields moves the hash: regenerating finds the time again.
+    const colon = sha('examples/pathology/colon_he_cptac_coad.jpg');
+    let locked: Study | null = null;
+    for (let minute = 0; minute < 120 && !locked; minute++) {
+      const at = { ...ctx, actor: 'e2e', now: new Date(Date.parse(ctx.now!) + minute * 60_000).toISOString() };
+      const l = await lockStudy(await createStudy(p, { ...at, id: 'study_e2e_pathology_d2' }), s.fingerprint!, at);
+      const q = await buildReviewQueue(lockedAnalysis(l, { appVersion: ctx.appVersion, statsVersion: ctx.statsVersion }), s.units);
+      const key = l.versions[0]!.data.slides!.find((x) => x.sha256 === colon)!.slideKey;
+      if (q.items.filter((i) => i.kind === 'control').map((i) => i.unitId).join() === key) locked = l;
+    }
+    expect(locked, 'a lock time whose control is the colon slide').not.toBeNull();
     const json = `${JSON.stringify({ salt: E2E_SALT, study: locked }, null, 2)}\n`;
     if (process.env.UPDATE_E2E_FIXTURE === '1') writeFileSync(E2E_STUDY, json);
     expect(readFileSync(E2E_STUDY, 'utf8')).toBe(json);

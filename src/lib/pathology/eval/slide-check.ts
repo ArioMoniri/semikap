@@ -23,6 +23,12 @@ export interface OpenedSlideCheck {
   result: 'match' | 'mismatch';
   /** How many locked studies the result applies to. */
   studies: number;
+  /**
+   * The colour profile setting of the matching studies' plans (#286), which
+   * the slide view then uses and locks. Null on a mismatch, or when the
+   * matching studies do not agree.
+   */
+  colourProfile: 'applied' | 'not-applied' | null;
 }
 
 /** The file name without its folder and extension. */
@@ -41,16 +47,21 @@ export async function checkOpenedSlide(studies: readonly Study[], slide: { name:
   const sha = slide.sha256.toLowerCase();
   let mismatch = 0;
   let match = 0;
+  const settings = new Set<'applied' | 'not-applied'>();
   for (const s of studies) {
     if (s.tombstone) continue;
     const head = s.versions[s.versions.length - 1];
     if (!head?.data.slides) continue;
     const byKey = key ? checkSlideSha256(head.data, key, sha) : 'not-in-manifest';
     if (byKey === 'mismatch') mismatch++;
-    else if (byKey === 'match' || head.data.slides.some((x) => x.sha256 === sha)) match++;
+    else if (byKey === 'match' || head.data.slides.some((x) => x.sha256 === sha)) {
+      match++;
+      if (head.plan.slideDisplay) settings.add(head.plan.slideDisplay.colourProfile);
+    }
   }
-  if (mismatch > 0) return { result: 'mismatch', studies: mismatch };
-  if (match > 0) return { result: 'match', studies: match };
+  if (mismatch > 0) return { result: 'mismatch', studies: mismatch, colourProfile: null };
+  const colourProfile = settings.size === 1 ? [...settings][0]! : null;
+  if (match > 0) return { result: 'match', studies: match, colourProfile };
   return null;
 }
 

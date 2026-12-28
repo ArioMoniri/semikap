@@ -166,6 +166,7 @@ describe('plan schema', () => {
       unitLevel: 'slide',
       aggregation: { to: 'patient', rule: 'max' },
       slideIds: { patientIdScope: 'global', slidesWithoutPatient: 'refuse' },
+      slideDisplay: { colourProfile: 'applied' },
       matching: { ...plan().matching!, unit: 'um', threshold: 7.5, mpp: { x: 0.252, y: 0.252, source: 'file' } },
     };
     expect(validatePlan(p)).toEqual([]);
@@ -529,6 +530,17 @@ describe('results gate', () => {
 // ---------------------------------------------------------------------------
 
 describe('per-study audit chain', () => {
+  it('a review decision records how the slide was shown, so the view can be set up again (#286)', async () => {
+    let s = await locked();
+    const display = { colourProfile: 'applied' as const, brightness: 0.1, contrast: 1.2, gamma: 0.9 };
+    s = await recordReviewDecision(s, { itemId: 'u_3f2a', version: 1, decision: 'agree', display }, at(2));
+    s = await recordReviewDecision(s, { itemId: 'u_3f2b', version: 1, decision: 'agree' }, at(3));
+    const decided = s.audit.filter((r) => r.kind === 'review.decided');
+    expect(decided[0]!.data.display).toEqual(display);
+    expect(decided[1]!.data.display).toBeNull();
+    expect((await verifyStudy(s)).ok).toBe(true);
+  });
+
   it('records lock, results.opened, amendment and review.decision in one verifiable chain', async () => {
     let s = await locked();
     s = (await openResults(s, at(2))).study;

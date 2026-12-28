@@ -739,11 +739,13 @@ describe('web and desktop parity', () => {
 describe('count agreement through the continuous-agreement engine (#288 E2)', () => {
   // SHA-256 of the canonical results JSON, computed before H1's count agreement moved onto
   // src/lib/agreement/continuous.ts (base e1f394f): every H1 number is unchanged, to the byte.
+  // Re-pinned once when #310 added slideDisplay.colourProfile to pathology plans: a field-by-field
+  // diff of the four results showed only planSha256 and lockSha256 changed, every number the same.
   const PINNED_H1: [string, AnalysisPlan, string][] = [
-    ['linear counts, patients', plan(), '32f46958fa9c9384004aa6381c431e013a8e9cbd49cc26348113d48b21a158ff'],
-    ['log counts, patients', plan({ detection: { ...DETECTION, counts: { scale: 'log', normalise: 'count' } } }), '2678761bbca0cbbf040b31ace2e9e4cd74ed975419387ebaae3a1374dc0e5f5a'],
-    ['counts per area, patients', plan({ detection: { ...DETECTION, counts: { scale: 'linear', normalise: 'per-area' } } }), '9d123ce78b15431651c5e24408d5146eec102e5fb576c93d2b83e1f29edc58eb'],
-    ['linear counts, single slides', plan({ bootstrap: { resamples: REFS.resamples, seed: REFS.seed, cluster: 'unit' } }), '17b28f324fa48ad53b48b3a3d964461addedbec21891174eb370224681d9558e'],
+    ['linear counts, patients', plan(), 'f24c3b1d65f8583bce97f9b3674bc19df8da35f220e8a478ba119d4428bc0e1e'],
+    ['log counts, patients', plan({ detection: { ...DETECTION, counts: { scale: 'log', normalise: 'count' } } }), '6f5a80be5baa77fdd4b59d1f1aabfc3a5d29d756e8c931f7686ebea59e2e0973'],
+    ['counts per area, patients', plan({ detection: { ...DETECTION, counts: { scale: 'linear', normalise: 'per-area' } } }), '460850d164e0770201aeebd1b3db367fdb3c082b8d086aaa255039146d521c76'],
+    ['linear counts, single slides', plan({ bootstrap: { resamples: REFS.resamples, seed: REFS.seed, cluster: 'unit' } }), '8c1c0c5045e6db2bdcbe0410a8ecc37422eb1aba0c1b644f2fc4a94dd46bf055'],
   ];
   for (const [name, p, digest] of PINNED_H1) {
     it(`H1 results are unchanged to the byte: ${name}`, async () => {

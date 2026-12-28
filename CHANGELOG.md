@@ -8,6 +8,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- Pathology: "Apply the slide's colour profile" shows a slide through the ICC profile its scanner
+  embedded (converted to sRGB with LittleCMS), and brightness, contrast and gamma sliders work on any
+  slide, with a Reset button. All of it is for display only: models and data exports use the stored
+  pixels. The Current view PNG's caption states the settings, a locked study plan sets the colour
+  profile switch, and a review decision records the settings in use (#286).
 - Evaluate › Product evaluation: site case-mix standardisation (#258, S5). The plan names the site
   column, the case-mix column (or a cross of two), the standard case mix (all sites pooled, or one named
   site), sensitivity or specificity, and optionally two sites to compare, shown in words before the

@@ -30,6 +30,7 @@ import { canonicalV2 } from './canonical';
 import { dataSha256 as hashData, type DataFingerprint } from './fingerprint';
 import { classifyChange, lockSha256, LOCK_SCHEMA, MIN_REASON_LENGTH, NewStudyRequiredError, planSha256, type LockBody, type VersionClass } from './lock';
 import { validatePlan, type AnalysisPlan } from './plan';
+import type { DisplayRecord } from '../pathology/display';
 
 export const STUDY_SCHEMA = 'tamias.study.v1' as const;
 
@@ -278,10 +279,15 @@ export async function startFollowingStudy(prev: Study, draft: AnalysisPlan, ctx:
   return { next, prev: { ...marked, audit: await withAudit(marked, 'study.superseded', ctx, { by: next.id, head: headVersion(prev)?.lockSha256 ?? null }) } };
 }
 
-/** Record a review-queue decision. `itemId` is a pseudonymous unit or finding key. */
+/**
+ * Record a review-queue decision. `itemId` is a pseudonymous unit or finding
+ * key. `display` is how the slide was shown when the decision was made (its
+ * colour profile, brightness, contrast and gamma, #286), so the reviewer's
+ * view can be set up again; null when there was no slide view.
+ */
 export async function recordReviewDecision(
   study: Study,
-  item: { itemId: string; version: number; decision: string; category?: string | null },
+  item: { itemId: string; version: number; decision: string; category?: string | null; display?: DisplayRecord | null },
   ctx: { actor: string; now?: string },
 ): Promise<Study> {
   const v = study.versions.find((x) => x.version === item.version);
@@ -293,6 +299,7 @@ export async function recordReviewDecision(
       itemId: item.itemId,
       decision: item.decision,
       category: item.category ?? null,
+      display: item.display ? { ...item.display } : null,
     }),
   };
 }

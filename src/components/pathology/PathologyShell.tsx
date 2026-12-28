@@ -63,6 +63,8 @@ import { detectPathologyFormat } from '../../types';
 import type { DisplayRange, PathologyRunOutput, PickedSlide, SlideMetadata } from '../../types';
 import { EmptyState } from '../ui/EmptyState';
 import { DisplayWindowControls } from './DisplayWindowControls';
+import { SlideDisplayControls } from './SlideDisplayControls';
+import { DEFAULT_DISPLAY, displayCaption, type SlideDisplaySettings } from '../../lib/pathology/display';
 import { useNotices } from '../../lib/ui/notice-store';
 
 export interface SlideCalibration {
@@ -146,6 +148,8 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
   const [display, setDisplay] = useState<{ auto: DisplayRange; current: DisplayRange } | null>(
     null
   );
+  /** How the slide is shown (#286): display only, reset for each slide. */
+  const [slideView, setSlideView] = useState<SlideDisplaySettings>({ ...DEFAULT_DISPLAY });
   const hashAbort = useRef<AbortController | null>(null);
   useEffect(() => () => hashAbort.current?.abort(), []);
 
@@ -232,6 +236,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
       setSlide(s);
       setMeta({ ...v.meta });
       setDisplay(v.display ? { auto: v.display.auto, current: v.display.current() } : null);
+      setSlideView({ ...DEFAULT_DISPLAY });
       // Slide checksum for export provenance, hashed in the background.
       hashAbort.current?.abort();
       const ctrl = new AbortController();
@@ -279,6 +284,17 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
     },
     [dragMode, brushLabel, brushRadius]
   );
+
+  // A slide of a locked study is shown with the plan's colour profile setting (#286).
+  const planProfile = lockedCheck?.result === 'match' ? lockedCheck.colourProfile : null;
+  useEffect(() => {
+    if (planProfile) setSlideView((d) => ({ ...d, colourProfile: planProfile === 'applied' }));
+  }, [planProfile]);
+  useEffect(() => {
+    viewer()?.setDisplay(slideView);
+  }, [viewer, slideView, slide]);
+  const hasProfile = !!meta?.colourProfile;
+  const caption = displayCaption(hasProfile, slideView);
 
   const handleDisplayRange = useCallback(
     (range: DisplayRange) => {
@@ -641,6 +657,16 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
                 <DisplayWindowControls auto={display.auto} current={display.current} onApply={handleDisplayRange} />
               </Section>
             ) : null}
+            {meta ? (
+              <Section title="Display">
+                <SlideDisplayControls
+                  settings={slideView}
+                  hasProfile={hasProfile}
+                  planLocked={!!planProfile}
+                  onChange={setSlideView}
+                />
+              </Section>
+            ) : null}
           </div>
 
           <div {...tabPanelProps('path', 'run', step === 'run')}>
@@ -690,6 +716,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
                 samMask={samMask}
                 slideHash={slideHash}
                 viewer={viewer}
+                figureCaption={caption}
               />
             </Section>
           </div>
@@ -835,7 +862,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
       {inspectorOpen && (
         <InspectorFrame>
           <CollapsibleSection title="Slide" defaultOpen>
-            <SlideInfo meta={meta} mpp={mpp} example={isBundledSlide(slide)} />
+            <SlideInfo meta={meta} mpp={mpp} example={isBundledSlide(slide)} display={slideView} />
           </CollapsibleSection>
           {model && (
             <CollapsibleSection title="Model" defaultOpen>
@@ -859,11 +886,13 @@ function SlideInfo({
   meta,
   mpp,
   example,
+  display,
 }: {
   meta: SlideMetadata | null;
   mpp: SlideCalibration | null;
   /** The open slide is the example: say where it is from and its licence. */
   example: boolean;
+  display: SlideDisplaySettings;
 }) {
   if (!meta) {
     return (
@@ -883,6 +912,15 @@ function SlideInfo({
         <div>
           <dt className="inline text-subtle">Format: </dt>
           <dd className="inline">{meta.vendor}</dd>
+        </div>
+      ) : null}
+      {meta.colourProfile ? (
+        <div data-testid="slide-colour-profile">
+          <dt className="inline text-subtle">Colour profile: </dt>
+          <dd className="inline">
+            present{meta.colourProfile.description ? ` (${meta.colourProfile.description})` : ''},{' '}
+            {display.colourProfile ? 'applied' : 'not applied'}
+          </dd>
         </div>
       ) : null}
       {slideStackNotes(meta).length > 0 ? (
