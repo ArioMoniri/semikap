@@ -60,6 +60,13 @@ async function noFilePickerApi(page: Page): Promise<void> {
   });
 }
 
+/** E2E_CPU_THROTTLE=4 slows the page's CPU fourfold (Chrome DevTools throttling), as a slow runner would. */
+async function throttleCpu(page: Page): Promise<number> {
+  const rate = Number(process.env.E2E_CPU_THROTTLE ?? 1);
+  if (rate > 1) await (await page.context().newCDPSession(page)).send('Emulation.setCPUThrottlingRate', { rate });
+  return rate;
+}
+
 async function openExample(page: Page): Promise<void> {
   await page.goto('/#/review/pathology/open');
   await expect(viewer(page)).toBeVisible();
@@ -145,9 +152,14 @@ async function settledMarkers(
 ): Promise<Pt[]> {
   let last = '';
   let now: Pt[] = [];
+  // The view is final only when the viewer says so: pixels that stay the same
+  // between two reads can be one frame from the middle of a zoom, held on
+  // screen while frames come late.
+  await expect(viewer(page)).toHaveAttribute('data-view', 'settled', { timeout: 30_000 });
   await expect
     .poll(
       async () => {
+        await expect(viewer(page)).toHaveAttribute('data-view', 'settled', { timeout: 30_000 });
         now = await markers(page, rgb);
         const key = JSON.stringify(now.map((p) => p.map((v) => v.toFixed(2))));
         const same =
@@ -222,6 +234,7 @@ test('overlays stay on their slide pixels at three zoom levels, turned and mirro
   });
   await noFilePickerApi(page);
   await openExample(page);
+  await throttleCpu(page);
 
   // No viewer rebuild while overlays come and go: the same OpenSeadragon canvas throughout.
   await page.evaluate(() => {
@@ -358,6 +371,53 @@ test('overlays stay on their slide pixels at three zoom levels, turned and mirro
   expect(errors).toEqual([]);
 });
 
+/** Hold back each animation frame by `window.__lateFrames` ms (0: off), as a runner whose graphics process is behind does. */
+const LATE_FRAMES = `(() => {
+  const raf = window.requestAnimationFrame.bind(window);
+  window.__lateFrames = 0;
+  window.requestAnimationFrame = (cb) => raf((t) => {
+    if (!window.__lateFrames) return cb(t);
+    setTimeout(() => raf(cb), window.__lateFrames);
+  });
+})();
+//# sourceURL=e2e-late-frames.js`;
+
+test('frames that come late: markers are read once the view has settled, and the overlay is drawn for it', async ({ page }) => {
+  // CI (#334) read a marker 42 px from its point after a zoom: two reads of the
+  // canvas 400 ms apart saw the same frame from the middle of the zoom, and the
+  // readout came after the zoom had finished. Here every frame comes 600 ms late.
+  test.setTimeout(240_000);
+  await page.addInitScript({ content: LATE_FRAMES });
+  await noFilePickerApi(page);
+  await openExample(page);
+  await throttleCpu(page);
+  await openOverlay(page, 'Add product', { name: 'cells.geojson', buffer: readFileSync(PRODUCT_1.file) });
+  await expect(legend(page)).not.toContainText('reading');
+  const p1 = pointsOf(PRODUCT_1.file);
+  for (let run = 0; run < 3; run++) {
+    await page.getByRole('button', { name: 'Fit', exact: true }).click();
+    await page.getByRole('button', { name: 'Zoom out' }).click();
+    await page.getByRole('button', { name: 'Zoom out' }).click();
+    await page.mouse.move(5, 5);
+    await settledMarkers(page, PRODUCT_1.rgb, { atLeast: 4 });
+    await page.evaluate(() => ((window as unknown as { __lateFrames: number }).__lateFrames = 600));
+    await page.getByRole('button', { name: 'Zoom in' }).click();
+    await page.getByRole('button', { name: 'Zoom in' }).click();
+    await page.mouse.move(5, 5);
+    const found = await settledMarkers(page, PRODUCT_1.rgb, { atLeast: 2 });
+    // Settled means drawn for the view now: a fresh repaint moves nothing.
+    await page.evaluate(() => window.dispatchEvent(new Event('resize')));
+    await page.waitForTimeout(1500);
+    const again = await markers(page, PRODUCT_1.rgb);
+    for (const p of found) expect(nearest(again, p).d, `run ${run}: a marker moved on a fresh repaint`).toBeLessThanOrEqual(1);
+    const a = found[0]!;
+    const b = found[found.length - 1]!;
+    const scale = screenScale(a, b, await readout(page, a), await readout(page, b));
+    expect(await checkReadouts(page, found, p1, scale, `late frames, run ${run}`)).toBeGreaterThanOrEqual(1);
+    await page.evaluate(() => ((window as unknown as { __lateFrames: number }).__lateFrames = 0));
+  }
+});
+
 test('non-square pixels: a µm file lands x by 4 µm/px and y by 8 µm/px', async ({ page }) => {
   await noFilePickerApi(page);
   await page.goto('/#/review/pathology/open');
@@ -487,9 +547,7 @@ test('20 000 polygons and 50 000 points: read off the main thread, drawn without
   await page.addInitScript({ content: LONG_TASK_OBSERVER });
   await noFilePickerApi(page);
   await openExample(page);
-  // E2E_CPU_THROTTLE=4 slows the page's CPU fourfold (Chrome DevTools throttling), as a slow runner would.
-  const throttle = Number(process.env.E2E_CPU_THROTTLE ?? 1);
-  if (throttle > 1) await (await page.context().newCDPSession(page)).send('Emulation.setCPUThrottlingRate', { rate: throttle });
+  const throttle = await throttleCpu(page);
 
   // 20 000 hexagons (10 px across) and 50 000 points over the section, from a fixed seed,
   // written to disk so the browser reads the file as a person's file would be read.
