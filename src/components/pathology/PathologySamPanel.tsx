@@ -19,7 +19,7 @@ import { Progress } from '../ui/Progress';
 import type { SamManifest, SamMaskResult, SamPrompt, SamSliceEmbedding } from '../../lib/sam/types';
 import type { SamApi } from '../../workers/sam.worker';
 import { ExternalLink } from '../ExternalLink';
-import { SamModelChooser } from '../SamModelChooser';
+import { SamModelChooser, type LocalSamModel } from '../SamModelChooser';
 import {
   PRESET_SAM_MODELS,
   buildCustomSamManifest,
@@ -27,7 +27,6 @@ import {
   type SamLoadProgress,
   type SamModelBytes,
 } from '../../lib/sam/loader';
-import { pickFile } from '../../lib/fs/filesystem';
 import { appendAudit } from '../../lib/fs/audit';
 import { labelBufferToRgba } from '../../lib/pathology/overlay';
 import { promptsToEncodedFrame } from '../../lib/pathology/sam-roi';
@@ -194,26 +193,15 @@ export function PathologySamPanel({
     void loadManifest(manifest, name.trim());
   }, [customForm, loadManifest]);
 
-  const handlePickLocal = useCallback(async () => {
-    try {
-      const manifestFile = await pickFile({ 'application/json': ['.json'] });
-      if (!manifestFile) return;
-      const parsed = JSON.parse(
-        new TextDecoder().decode(manifestFile.bytes)
-      ) as Partial<SamManifest>;
-      if (parsed.kind !== 'sam')
-        throw new Error('This is not a SAM manifest (expected "kind": "sam").');
-      const manifest = parsed as SamManifest;
-      const enc = await pickFile({ 'application/octet-stream': ['.onnx'] });
-      if (!enc) return;
-      const dec = await pickFile({ 'application/octet-stream': ['.onnx'] });
-      if (!dec) return;
+  /** A model chosen from disk ("Choose model files"): the manifest, the encoder and the decoder, in one dialog. */
+  const handleLocalModel = useCallback(
+    ({ manifest, encoderBytes, decoderBytes }: LocalSamModel) => {
       setSam({
         modelLoaded: true,
         modelName: manifest.name ?? 'SAM (local)',
         manifest,
-        encoderBytes: enc.bytes,
-        decoderBytes: dec.bytes,
+        encoderBytes,
+        decoderBytes,
         encoderExternalData: null,
         decoderExternalData: null,
         embedding: null,
@@ -222,10 +210,9 @@ export function PathologySamPanel({
         roi: null,
         busy: null,
       });
-    } catch (e) {
-      pushError(`SAM load failed: ${(e as Error).message}`);
-    }
-  }, [setSam, pushError]);
+    },
+    [setSam]
+  );
 
   const handleEncode = useCallback(async () => {
     const v = viewer();
@@ -371,7 +358,7 @@ export function PathologySamPanel({
             intro="Segment Anything for interactive outlining. Download a checkpoint once; it is cached in the browser and runs on this device."
             onDownload={handlePreset}
             onCustomUrl={() => setCustomForm({ name: 'My SAM', encoderUrl: '', decoderUrl: '' })}
-            onChooseFiles={handlePickLocal}
+            onModelFiles={handleLocalModel}
           />
           <p className="text-caption text-muted">
             Compatible exports and the manifest format:{' '}

@@ -2,7 +2,7 @@ import { expect, test, type Frame, type Page } from '@playwright/test';
 import { build } from 'vite';
 import { EXAMPLE_CT } from './fixtures/example-ct';
 import { openChestCt, waitForViewer } from './fixtures/ohif';
-import { loadSamStub, standInFilePicker } from './fixtures/sam-stub';
+import { loadSamStub } from './fixtures/sam-stub';
 
 /**
  * Click segmentation you can see (#127), on the real chest CT that ships with
@@ -239,7 +239,6 @@ async function keep(page: Page): Promise<void> {
 
 test.describe('Segment with SAM: live preview and Keep, with the stand-in model (#127)', () => {
   test.beforeEach(async ({ page }) => {
-    await standInFilePicker(page);
     await installLongTasks(page);
   });
 
