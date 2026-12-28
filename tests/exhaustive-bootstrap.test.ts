@@ -1024,7 +1024,7 @@ const HER2_UNITS: EvalUnit[] = readFileSync(join(__dirname, 'fixtures', 'ordinal
     return { unitId: slide!, clusterId: patient!, level: 'slide' as const, strata: {}, reference: { positive: null, score: v(ref) }, scores: { A: v(prod) } };
   });
 
-async function ordinalEngine(B: number, seed: number, cluster: 'patient' | 'unit') {
+async function ordinalEngine(B: number, seed: number, cluster: 'patient' | 'unit', prevalences?: DeclaredPrevalence[]) {
   const p = draftPlan({
     title: 'HER2 in breast biopsies, local check',
     domain: 'pathology',
@@ -1048,6 +1048,7 @@ async function ordinalEngine(B: number, seed: number, cluster: 'patient' | 'unit
     },
     bootstrap: { resamples: B, seed, cluster },
     alpha: ALPHA,
+    ...(prevalences ? { prevalences } : {}),
   };
   const data = buildDataFingerprint([file('cases', 'a'), file('reference', 'b'), file('output', 'c', 'A')]);
   const a = lockedAnalysis(await lockStudy(await createStudy(plan, { ...ctx, id: 'study_e3' }), data, ctx), ctx);
@@ -1095,6 +1096,43 @@ describe('ordinal scored endpoints (E3) against the exhaustive reference', () =>
         expectBoot((onBoth(s) ? exactBoth : exactAll)[i]!, b);
       });
     });
+  }
+});
+
+describe('PPV and NPV at the cut-offs of an ordinal scored endpoint (E10 on E3) against the exhaustive reference', () => {
+  for (const cluster of ['patient', 'unit'] as const) {
+    it(`at HER2 1+ and 3+, both failure rules, resampling by ${cluster}`, async () => {
+      const units =
+        cluster === 'patient'
+          ? HER2_UNITS.filter((u) => ['P01', 'P03', 'P05', 'P06', 'P10', 'P12'].includes(u.clusterId))
+          : HER2_UNITS.filter((u) => ['H01', 'H02', 'H04', 'H07', 'H09', 'H14', 'H17'].includes(u.unitId));
+      const got = (await ordinalEngine(20_000, 288, cluster, E10_PREVALENCES))(units);
+      const one = await ordinalEngine(1, 1, cluster, E10_PREVALENCES);
+      const key = cluster === 'patient' ? (u: EvalUnit) => u.clusterId : (u: EvalUnit) => u.unitId;
+      const withRef = units.filter((u) => u.reference.score !== null);
+      const both = withRef.filter((u) => u.scores['A'] !== null);
+      const stats = [0, 1].flatMap((cut) =>
+        (['intention-to-diagnose', 'exclude'] as const).flatMap((rule) =>
+          PREDICTIVE_STATS.map(([label, read]) => ({
+            name: `${label} at cut-off ${cut}, ${rule}`,
+            rule,
+            read: (r: StudyResults) => read(r.scored!.products[0]!.cutoffs.find((c) => c.index === cut)!.analyses.find((a) => a.failureRule === rule)!.predictive!),
+          })),
+        ),
+      );
+      const all = (draw: EvalUnit[]) => {
+        const r = one(draw);
+        return stats.map((s) => num(s.read(r).estimate));
+      };
+      const exactAll = plugIn(withRef, key, all);
+      const exactBoth = plugIn(both, key, all);
+      stats.forEach((s, i) => {
+        const b = s.read(got).boot;
+        expect(b.resampled, s.name).toBe(cluster);
+        expect(b.clusters, s.name).toBe(groups(s.rule === 'exclude' ? both : withRef, key).length);
+        expectBoot((s.rule === 'exclude' ? exactBoth : exactAll)[i]!, b);
+      });
+    }, 60_000);
   }
 });
 

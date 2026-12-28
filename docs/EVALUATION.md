@@ -1383,7 +1383,8 @@ plan settings".
 
 For every analysis with sensitivity and specificity at an operating point (each product with a
 threshold under each failure rule; on a scored plan each cut-off under each failure rule, the upper side
-counted as positive), `src/lib/results/predictive.ts` computes (`predictive` on the product analysis or
+counted as positive, on a continuous scale and on an ordinal one alike, where a cut-off is a level and
+that level or higher is positive, for example HER2 1+ or higher against 0), `src/lib/results/predictive.ts` computes (`predictive` on the product analysis or
 the cut-off analysis):
 
 - **In the study**: PPV = TP / (TP + FP) and NPV = TN / (TN + FN), with the Wilson interval and the
@@ -1543,10 +1544,11 @@ Reference values are hardcoded in the unit tests:
   the logit and adjusted logit intervals of Mercaldo, Lau & Zhou (2007) from bdpv's `BDtest` (two-sided),
   checked in the script against the paper's formulas by hand to 1e-12, and the study's own PPV and NPV
   with Wilson from `prop.test(correct = FALSE)`. The tables: the results engine's fixture (Product A at
-  0.5 and Product B at 0.4) and the Ki-67 table at 5% and 30%, both failure rules, and hand-made tables
+  0.5 and Product B at 0.4), the Ki-67 table at 5% and 30% and the HER2 table of
+  `tests/fixtures/ordinal-agreement` at 1+ and 3+ (an ordinal scale), both failure rules, and hand-made tables
   with a count of 0, at prevalences 0.5%, 8% and 25% (one at 90%). DTComPair would not install (its
   dependency gee needs gfortran) and is not needed: bdpv implements the paper. The bootstrap intervals of
-  the study's PPV and NPV and of every declared value, yes/no and scored, by patient and by unit, are
+  the study's PPV and NPV and of every declared value, yes/no, continuous and ordinal, by patient and by unit, are
   checked against the exhaustive reference in `tests/exhaustive-bootstrap.test.ts`, and the results
   worker gives the page's digest (`tests/results-worker.test.ts`).
 

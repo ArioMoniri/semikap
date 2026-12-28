@@ -284,6 +284,80 @@ describe('the results engine: scored plan (Ki-67 at 5% and 30%)', () => {
   });
 });
 
+// ---------------------------------------------------------------------------
+// The HER2 table (scored, ordinal, #288 E3)
+// ---------------------------------------------------------------------------
+
+const HER2_LEVELS = ['0', '1+', '2+', '3+'];
+const HER2: EvalUnit[] = readFileSync(join(__dirname, 'fixtures', 'ordinal-agreement', 'her2.csv'), 'utf8')
+  .trim()
+  .split('\n')
+  .slice(1)
+  .map((l) => {
+    const [slide, patient, r, prod] = l.split(',');
+    const rank = (t: string | undefined) => (t === undefined || t === '' ? null : HER2_LEVELS.indexOf(t));
+    return { unitId: slide!, clusterId: patient!, level: 'slide' as const, strata: {}, reference: { positive: null, score: rank(r) }, scores: { A: rank(prod) } };
+  });
+
+function ordinalPlan(prevalences?: DeclaredPrevalence[]): AnalysisPlan {
+  const p = scoredPlan(prevalences);
+  return {
+    ...p,
+    title: 'HER2 in breast biopsies, local check',
+    scoring: {
+      ...p.scoring!,
+      marker: 'her2',
+      antibody: { clone: '4B5' },
+      guideline: { id: 'asco-cap-her2', year: 2018 },
+      scale: { kind: 'ordinal', levels: HER2_LEVELS, cutoffs: ['1+', '3+'], weights: 'quadratic' },
+      primaryCutoff: 0,
+    },
+  };
+}
+
+async function ordinalResultsOf(prevalences?: DeclaredPrevalence[]): Promise<StudyResults> {
+  const data = buildDataFingerprint([file('cases', 'a'), file('reference', 'b'), file('output', 'c', 'A')]);
+  const s = await lockStudy(await createStudy(ordinalPlan(prevalences), { ...ctx, id: 'study_e10h' }), data, ctx);
+  return computeStudyResults(s, HER2, ctx);
+}
+
+describe('the results engine: scored plan on an ordinal scale (HER2 at 1+ and 3+)', () => {
+  // An ordinal cut-off is a level ("1+ or higher" against "0"), so it has a 2 × 2 table, a sensitivity and a
+  // specificity like a continuous one: PPV and NPV at the declared prevalences apply to it the same way.
+  it('at each cut-off, both failure rules, against R; that level or higher is positive', async () => {
+    const r = await ordinalResultsOf(PREVALENCES);
+    expect(r.scored!.kind).toBe('ordinal');
+    expect(validatePlan(ordinalPlan(PREVALENCES))).toEqual([]);
+    const cuts = ['1+', '3+'];
+    for (const c of r.scored!.products[0]!.cutoffs) {
+      for (const a of c.analyses) {
+        expect(a.predictive!.table).toEqual({ tp: a.table.upperUpper, fn: a.table.upperLower, fp: a.table.lowerUpper, tn: a.table.lowerLower });
+        expectTable(a.predictive!, ref(`her2 ${cuts[c.index]} ${a.failureRule}`));
+      }
+    }
+    const at1 = r.scored!.products[0]!.cutoffs[0]!.analyses[0]!.predictive!;
+    expect(at1.positiveIs).toBe(`at ${r.scored!.products[0]!.cutoffs[0]!.upper} by the reference`);
+    const page = predictivePage(at1, 'A:cutoff-0:intention-to-diagnose', r.alpha, ` at the ${r.scored!.products[0]!.cutoffs[0]!.text} cut-off`);
+    expect(page.heading).toBe(`Predictive values at the ${r.scored!.products[0]!.cutoffs[0]!.text} cut-off`);
+    expect(page.declared).toHaveLength(2 * PREVALENCES.length);
+  });
+
+  it('without prevalences: no key, the same numbers, the ordinal block included', async () => {
+    const without = await ordinalResultsOf();
+    const withP = await ordinalResultsOf(PREVALENCES);
+    for (const c of without.scored!.products[0]!.cutoffs) for (const a of c.analyses) expect('predictive' in a).toBe(false);
+    const strip = (r: StudyResults) =>
+      JSON.stringify({
+        ...r,
+        lockSha256: '',
+        planSha256: '',
+        scored: { ...r.scored!, products: r.scored!.products.map((p) => ({ ...p, cutoffs: p.cutoffs.map((c) => ({ ...c, analyses: c.analyses.map(({ predictive: _p, ...a }) => a) })) })) },
+      });
+    expect(strip(withP)).toBe(strip(without));
+    expect(withP.scored!.products[0]!.ordinal).toEqual(without.scored!.products[0]!.ordinal);
+  });
+});
+
 describe('the plan field', () => {
   it('is optional: a plan that leaves it out hashes as before, and validates', async () => {
     expect(OPTIONAL_PLAN_FIELDS).toContain('prevalences');

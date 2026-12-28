@@ -20,7 +20,9 @@
 # 0.5 and Product B at 0.4, both failure rules: under intention-to-diagnose an exam with no output
 # is a miss when the reference is positive and a false alarm when it is negative), the Ki-67 table of
 # tests/fixtures/continuous-agreement/ki67.csv at 5% (5 or less is below) and 30% (30 or more is
-# above), both failure rules, and hand-made tables with a count of 0.
+# above), both failure rules, the HER2 table of tests/fixtures/ordinal-agreement/her2.csv (#288 E3,
+# an ordinal scale 0, 1+, 2+, 3+) at 1+ and at 3+ (that level or higher is above), both failure
+# rules, and hand-made tables with a count of 0.
 suppressPackageStartupMessages({
   library(bdpv)
   library(jsonlite)
@@ -109,6 +111,27 @@ ki67_table <- function(cut, equal_goes, rule) {
   table_refs(sprintf("ki67 %s %s", cut, rule), tp, fn, fp, tn)
 }
 
+# The HER2 table: grades on the ordinal scale 0 < 1+ < 2+ < 3+; a cut-off is a level, and that level
+# or higher is the upper side.
+her2 <- read.csv("tests/fixtures/ordinal-agreement/her2.csv", na.strings = "", colClasses = "character")
+her2_levels <- c("0", "1+", "2+", "3+")
+her2_table <- function(cut, rule) {
+  k <- match(cut, her2_levels)
+  tp <- fn <- fp <- tn <- 0
+  for (i in seq_len(nrow(her2))) {
+    r <- her2$reference[i]
+    if (is.na(r)) next
+    a <- match(r, her2_levels) >= k
+    s <- her2$product[i]
+    if (is.na(s)) {
+      if (rule == "exclude") next
+      b <- !a
+    } else b <- match(s, her2_levels) >= k
+    if (a && b) tp <- tp + 1 else if (a) fn <- fn + 1 else if (b) fp <- fp + 1 else tn <- tn + 1
+  }
+  table_refs(sprintf("her2 %s %s", cut, rule), tp, fn, fp, tn)
+}
+
 tables <- list(
   engine_table("Product A", 0.5, "intention-to-diagnose"),
   engine_table("Product A", 0.5, "exclude"),
@@ -118,6 +141,10 @@ tables <- list(
   ki67_table(5, "lower", "exclude"),
   ki67_table(30, "upper", "intention-to-diagnose"),
   ki67_table(30, "upper", "exclude"),
+  her2_table("1+", "intention-to-diagnose"),
+  her2_table("1+", "exclude"),
+  her2_table("3+", "intention-to-diagnose"),
+  her2_table("3+", "exclude"),
   table_refs("hand 45 5 10 140", 45, 5, 10, 140),
   table_refs("hand 45 5 10 140 at 90%", 45, 5, 10, 140, conf = 0.90),
   table_refs("hand no false positive", 7, 1, 0, 14),
