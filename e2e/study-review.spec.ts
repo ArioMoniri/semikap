@@ -149,7 +149,7 @@ test('radiology: the queue holds every miss and false alarm of the locked result
       weight: getComputedStyle(b).fontWeight,
       fill: getComputedStyle(b).backgroundColor,
     });
-    const bs = [...list.querySelectorAll('button[data-item]')];
+    const bs = Array.from(list.querySelectorAll('button[data-item]'));
     const cur = bs.find((b) => b.getAttribute('aria-current') === 'true')!;
     const hovered = bs[2]!;
     return { cur: of(cur), hovered: of(hovered), next: of(bs[1]!), barRatio: ratio(parse(of(cur).bar), bg), focusInList: list.contains(document.activeElement) };
