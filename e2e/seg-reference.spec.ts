@@ -13,6 +13,7 @@ import {
   type DropFile,
 } from './fixtures/ohif';
 import { answerQuestions } from './fixtures/ask';
+import { watchViewerRequests } from './fixtures/offline-diagnostics';
 
 /**
  * Issue #174: a DICOM-SEG as the reference in Evaluate (Score cases), on the
@@ -313,6 +314,12 @@ for (const ct of CTS) {
       console.log(`${ct.name}: ${labelled.size} labelled voxels; mirrored Dice computed here ${dice(labelled, mirror).toFixed(6)}`);
 
       // 1) NIfTI study: run the model, save its DICOM-SEG and the converted series.
+      // A viewer part that fails to load (#255: on CI, chunks 6489 and 2169 in the fresh page) says what
+      // the page and the viewer documents did then, and how the worker answered.
+      const viewer = await watchViewerRequests(page.context());
+      const why = () =>
+        JSON.stringify({ assetFailures: viewer.assetFailures(), viewerRequests: viewer.notes(), timeline: viewer.timeline() }, null, 1);
+      viewer.start('NIfTI study');
       await page.goto('/#/radiology');
       await waitForViewer(page);
       await dropFiles(page.getByTestId('image-dropzone'), [{ name: ct.name, base64: readFileSync(ct.path).toString('base64') }]);
@@ -338,11 +345,12 @@ for (const ct of CTS) {
       const noUids = await externalSeg(file, labelled, fields, false);
       expect(await scoreWithSegReference(page, 'no_uid_seg.dcm', noUids, UNCHECKED)).toBe('1.000');
       await page.screenshot({ path: test.info().outputPath('nifti-study-scored.png') });
-      expect(errors).toEqual([]);
+      expect(errors, why()).toEqual([]);
 
       // 2) The same CT as a DICOM series, in a fresh page: run the model again.
       const context = page.context();
       await page.close();
+      viewer.at('fresh page');
       const fresh = await context.newPage();
       fresh.on('pageerror', (e) => errors.push(e.message));
       fresh.on('dialog', (d) => void d.accept());
@@ -365,7 +373,7 @@ for (const ct of CTS) {
       expect(await scoreWithSegReference(fresh, 'own_seg.dcm', seg)).toBe('1.000');
       expect(await scoreWithSegReference(fresh, 'mirrored_seg.dcm', outsideMirror)).toBe(mirrorDice);
       await fresh.screenshot({ path: test.info().outputPath('dicom-study-scored.png') });
-      expect(errors).toEqual([]);
+      expect(errors, why()).toEqual([]);
     });
   });
 }
