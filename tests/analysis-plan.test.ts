@@ -9,7 +9,7 @@ import { canonicalV2 } from '../src/lib/plan/canonical';
 import { buildDataFingerprint, type DataFingerprint, type FileFingerprint } from '../src/lib/plan/fingerprint';
 import { classifyChange, MIN_REASON_LENGTH, NewStudyRequiredError, planSha256 } from '../src/lib/plan/lock';
 import { STATS_MODULE_VERSION } from '../src/lib/stats/version';
-import { draftPlan, planFieldPaths, validatePlan, PLAN_SCHEMA_TABLE, type AnalysisPlan } from '../src/lib/plan/plan';
+import { draftPlan, OPTIONAL_PLAN_FIELDS, planFieldPaths, validatePlan, PLAN_SCHEMA_TABLE, type AnalysisPlan } from '../src/lib/plan/plan';
 import {
   amendStudy,
   BuildChangedError,
@@ -203,8 +203,11 @@ describe('T3: the plan holds every parameter, and the hash covers them', () => {
 
   it('every top-level schema field is in a full plan, so every field enters the hash', () => {
     const p = plan();
-    for (const k of Object.keys(PLAN_SCHEMA_TABLE)) expect(k in p, k).toBe(true);
-    expect(Object.keys(p).sort()).toEqual(Object.keys(PLAN_SCHEMA_TABLE).sort());
+    // `scoring` (#288 E1) is the one field a yes/no plan leaves out, so yes/no plans hash as before.
+    expect(OPTIONAL_PLAN_FIELDS).toEqual(['scoring']);
+    const required = Object.keys(PLAN_SCHEMA_TABLE).filter((k) => !OPTIONAL_PLAN_FIELDS.includes(k as keyof AnalysisPlan));
+    for (const k of required) expect(k in p, k).toBe(true);
+    expect(Object.keys(p).sort()).toEqual(required.sort());
   });
 
   it('a results function that reads a parameter the plan lacks throws, through the gate', async () => {

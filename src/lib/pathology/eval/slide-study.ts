@@ -28,12 +28,14 @@ import { byCodePoint } from '../../plan/canonical';
 import { maxOf } from '../../stats/extent';
 import type { EvalUnit, EvalReference } from '../../study/eval-unit';
 import type { ParsedExclusions, ParsedSlideManifest, SlideRecord } from './slide-manifest';
-import type { ParsedSlideReference, ParsedSlideScores } from './slide-scores';
+import { sameScale } from '../../plan/scoring';
+import type { ParsedSlideReference, ParsedSlideScoreReference, ParsedSlideScores } from './slide-scores';
 import { rowList, studyFileHash, type StudyFileHash } from './table';
 
 export interface SlideStudyInput {
   manifest: ParsedSlideManifest;
-  reference: ParsedSlideReference;
+  /** A yes/no reference, or (scored plan) a reference read on the plan's scale. */
+  reference: ParsedSlideReference | ParsedSlideScoreReference;
   /** One score file per product. */
   outputs: ParsedSlideScores[];
   exclusions?: ParsedExclusions | null;
@@ -62,7 +64,12 @@ export interface SlideDataCheck {
   slidesWithSha256: number;
   /** Slides with no patient id, each its own cluster. */
   slidesWithoutPatient: number;
-  reference: { positive: number; negative: number; missing: number; rowsNotInSlideList: number[]; duplicateRows: number[][] };
+  /**
+   * Reference counts. A scored reference has no positive or negative before
+   * the cut-offs are applied: `scored` counts the slides with a reference
+   * score (absent for a yes/no reference), and `positive` and `negative` are 0.
+   */
+  reference: { positive: number; negative: number; missing: number; scored?: number; rowsNotInSlideList: number[]; duplicateRows: number[][] };
   products: ProductCheck[];
   /** Patients and their slides left out by the exclusion list; null without one. */
   excluded: { patients: number; slides: number } | null;
@@ -117,7 +124,7 @@ const groupRows = <T>(items: readonly T[], key: (x: T) => string | null, row: (x
  * slide id rules; the manifest, reference and scores must have been read
  * with the same profile salt.
  */
-export function joinSlideStudy(input: SlideStudyInput, plan: Pick<AnalysisPlan, 'products' | 'slideIds'>): SlideStudy {
+export function joinSlideStudy(input: SlideStudyInput, plan: Pick<AnalysisPlan, 'products' | 'slideIds' | 'scoring'>): SlideStudy {
   if (!plan.slideIds) throw new Error('A pathology plan needs its slide id rules (slideIds).');
   const problems: string[] = [];
   const notes: string[] = [];
@@ -183,18 +190,35 @@ export function joinSlideStudy(input: SlideStudyInput, plan: Pick<AnalysisPlan, 
       .map(([, v]) => v.row)
       .sort((a, b) => a - b);
 
-  // Reference.
+  // Reference. A scored plan needs every file read on its scale.
   const ref = input.reference;
+  const scale = plan.scoring?.scale ?? null;
+  const onScale = (fileScale: ParsedSlideScores['scale'] | undefined) => (scale ? !!fileScale && sameScale(fileScale, scale) : fileScale === undefined);
+  const OTHER_SCALE = 'it was read on another scale than the plan’s. Read it again with the plan’s scale.';
+  const refScale = 'scale' in ref ? ref.scale : undefined;
+  if (!onScale(refScale)) problems.push(`Reference file: ${OTHER_SCALE}`);
   if (ref.duplicates.length > 0) problems.push(`Reference file: ${ref.duplicates.map((d) => rowList(d.rows)).join('; ')} give one slide twice.`);
   const refDup = new Set(ref.duplicates.map((d) => d.slideKey));
-  const reference = { positive: 0, negative: 0, missing: 0, rowsNotInSlideList: notIn(ref.values), duplicateRows: ref.duplicates.map((d) => d.rows) };
-  const refOf = (k: string): boolean | null => (refDup.has(k) ? null : (ref.values.get(k)?.value ?? null));
+  const reference: SlideDataCheck['reference'] = {
+    positive: 0,
+    negative: 0,
+    missing: 0,
+    ...(refScale ? { scored: 0 } : {}),
+    rowsNotInSlideList: notIn(ref.values),
+    duplicateRows: ref.duplicates.map((d) => d.rows),
+  };
+  const refOf = (k: string): boolean | number | null => (refDup.has(k) ? null : (ref.values.get(k)?.value ?? null));
   for (const s of kept) {
     const v = refOf(s.slideKey);
     if (v === true) reference.positive++;
     else if (v === false) reference.negative++;
+    else if (typeof v === 'number') reference.scored!++;
     else reference.missing++;
   }
+  const referenceOf = (k: string): EvalReference => {
+    const v = refOf(k);
+    return refScale ? { positive: null, score: typeof v === 'number' ? v : null } : { positive: typeof v === 'boolean' ? v : null };
+  };
 
   // Products.
   const productIds = new Set(plan.products.map((p) => p.id));
@@ -203,6 +227,7 @@ export function joinSlideStudy(input: SlideStudyInput, plan: Pick<AnalysisPlan, 
   for (const o of input.outputs) {
     if (!productIds.has(o.productId)) problems.push(`Score file for ${JSON.stringify(o.productId)}: the plan has no such product.`);
     if (seen.has(o.productId)) problems.push(`Two score files are for ${JSON.stringify(o.productId)}. Give one file per product.`);
+    if (!onScale(o.scale)) problems.push(`Score file for ${JSON.stringify(o.productId)}: ${OTHER_SCALE}`);
     seen.add(o.productId);
     if (o.duplicates.length > 0) problems.push(`Score file for ${JSON.stringify(o.productId)}: ${o.duplicates.map((d) => rowList(d.rows)).join('; ')} give one slide twice.`);
     const dup = new Set(o.duplicates.map((d) => d.slideKey));
@@ -225,7 +250,7 @@ export function joinSlideStudy(input: SlideStudyInput, plan: Pick<AnalysisPlan, 
       const dup = o.duplicates.some((d) => d.slideKey === s.slideKey);
       scores[o.productId] = dup ? null : (o.values.get(s.slideKey)?.value ?? null);
     }
-    return { unitId: s.slideKey, clusterId: s.clusterKey, level: 'slide', strata: strataOf(s), reference: { positive: refOf(s.slideKey) }, scores };
+    return { unitId: s.slideKey, clusterId: s.clusterKey, level: 'slide', strata: strataOf(s), reference: referenceOf(s.slideKey), scores };
   });
 
   const fileFps = [input.manifest.file, ref.file, ...input.outputs.map((o) => o.file), ...(input.exclusions ? [input.exclusions.file] : [])];

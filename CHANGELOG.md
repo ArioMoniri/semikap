@@ -9,6 +9,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Added
 
 - Review › Segment: propagation you can trust (#130). Each way goes on its own and stops where nothing is found or the outline changes size more than 3 times (a Stop rule option), and the panel says where and why for each way ("Towards slice 41: stopped at slice 25: nothing found."). Slices that already hold the label are left as drawn and prompt the slices after them. The slices written are marked "to check" on the slice map; each leaves the list once it has been shown for a second, and the panel offers Accept all and Remove from this slice on. Cancel keeps what is done and says how many slices were kept. Axial, coronal and sagittal; an oblique view is refused.
+- Evaluate › Product evaluation: scored endpoints in the locked plan and the slide import (#288, E1).
+  A plan can score slides on a continuous scale (percent of positive cells, H-score, TPS, CPS) or an
+  ordinal one (HER2 0 to 3+, Grade Group 1 to 5, lymph-node categories), with its cut-offs, the
+  locked scoring region, the antibody clone, platform, tissue, global or hot-spot scoring, and the
+  guideline with its year from a closed list (HER2: ASCO/CAP 2018 and the 2023 update with HER2-low
+  and ultralow; ER/PR: ASCO/CAP 2020 with ER low positive; Ki-67: IKWG 2021; Gleason: ISUP 2014 or
+  2019, GUPS 2019; lymph nodes: AJCC 8th edition). The plan form shows them in words before the lock;
+  changing one after it is an amendment. The slide import reads the reference and the scores on the
+  plan's scale and refuses a value off it, by row. Yes/no plans are unchanged and hash as before. The
+  statistics on scored endpoints come later.
 - Evaluate › Product evaluation: the one pre-specified subgroup comparison (#258, S4). The plan names a
   case-list column, its two groups, sensitivity or specificity, a margin and the fewest per group, with
   the fixed rule shown in words before the lock; changing it is an amendment. The results give each

@@ -38,6 +38,7 @@ import { InlineMessage } from '../ui/Panel';
 import { Table, Td, Th, THead, Tr } from '../ui/Table';
 import { HashLine } from './HashLine';
 import { PlanEditor } from './PlanEditor';
+import { ScoringSummary } from './ScoringSummary';
 import { StudyResults } from './results/StudyResults';
 import { StudyBlock } from './StudyBlock';
 
@@ -486,6 +487,7 @@ function Locked({ study, profileId, live, onStudy }: { study: Study; profileId: 
         testId="study-plan"
       >
         <Versions study={study} />
+        {head.plan.scoring && <ScoringSummary scoring={head.plan.scoring} />}
         <HashLine label="Lock hash" hash={head.lockSha256} testId="lock-sha" />
         {auditHead && <HashLine label="Audit head" hash={auditHead.hash} testId="audit-head" />}
         <p className="text-body-sm text-muted">Record these hashes outside TAMIAS, for example in the protocol. A later change to this study can then be detected.</p>
