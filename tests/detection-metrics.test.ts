@@ -22,7 +22,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { limitsOfAgreement, linCcc, linCccInterval } from '../src/lib/agreement/count-agreement';
+import { limitsOfAgreement, linCcc, linCccInterval } from '../src/lib/agreement/continuous';
 import type { Finding } from '../src/lib/geometry/types';
 import { maskAreaMm2 } from '../src/lib/pathology/mpp-source';
 import { camelyon16Froc } from '../src/lib/plan/detection-presets';
@@ -269,7 +269,7 @@ describe('count agreement (sprint-patho-eval §4.5)', () => {
     const r = REFS.analyses['intention-to-diagnose'].counts;
     for (const scale of ['linear', 'log'] as const) {
       const ref = r[scale];
-      const ba = limitsOfAgreement(r.reference, r.product, 0.05, scale);
+      const ba = limitsOfAgreement(r.reference, r.product, 0.05, scale === 'log' ? { scale: 'log', offset: 0.5 } : { scale: 'linear' });
       expect(ba.n).toBe(ref.n);
       expect(ba.bias).toBeCloseTo(ref.bias, 13);
       expect(ba.sd).toBeCloseTo(ref.sd, 13);
@@ -291,12 +291,12 @@ describe('count agreement (sprint-patho-eval §4.5)', () => {
     expect(c.high).toBeCloseTo(r.ccc.zHigh, 8);
   });
   it('n < 3: no interval for the limits or the CCC; n < 2: no limits', () => {
-    const two = limitsOfAgreement([1, 4], [2, 4], 0.05, 'linear');
+    const two = limitsOfAgreement([1, 4], [2, 4], 0.05, { scale: 'linear' });
     expect(two.bias).toBe(0.5);
     expect(two.loaLowCi).toBeNull();
     expect(two.biasCi).not.toBeNull();
     expect(linCccInterval([1, 4], [2, 4], 0.05).low).toBeNaN();
-    const one = limitsOfAgreement([1], [2], 0.05, 'linear');
+    const one = limitsOfAgreement([1], [2], 0.05, { scale: 'linear' });
     expect(one.bias).toBe(1);
     expect(one.sd).toBeNaN();
     expect(one.biasCi).toBeNull();
@@ -507,7 +507,7 @@ describe('count agreement in the engine (§4.5)', () => {
       ref.reference.map((x, i) => (x / area[i]!) * 2),
       ref.product.map((x, i) => (x / area[i]!) * 2),
       0.05,
-      'linear'
+      { scale: 'linear' }
     );
     expect(c.bias.estimate).toBeCloseTo(ba.bias, 13);
   });
@@ -730,7 +730,7 @@ describe('deterministic for a given plan seed', () => {
 
 describe('web and desktop parity', () => {
   it('the detection code has no platform branch (no Tauri, window or navigator)', () => {
-    for (const f of ['src/lib/results/detection.ts', 'src/lib/stats/froc.ts', 'src/lib/stats/poisson.ts', 'src/lib/agreement/count-agreement.ts', 'src/lib/pathology/mpp-source.ts']) {
+    for (const f of ['src/lib/results/detection.ts', 'src/lib/stats/froc.ts', 'src/lib/stats/poisson.ts', 'src/lib/agreement/continuous.ts', 'src/lib/pathology/mpp-source.ts']) {
       expect(readFileSync(join(__dirname, '..', f), 'utf8'), f).not.toMatch(/@tauri-apps|__TAURI|isTauri|isDesktop|\bwindow\.|\bnavigator\.|\bdocument\./);
     }
   });
