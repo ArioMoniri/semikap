@@ -63,7 +63,7 @@ type Computed = { page: PageVersion; digest: string };
 const spaced = (n: number) => Math.round(n).toLocaleString('en').replace(/,/g, '\u00a0');
 
 /** While the engine runs: how far the current bootstrap is, and Cancel. */
-function Computing({ progress, inPage, onCancel }: { progress: ResultsProgress | null; inPage: boolean; onCancel(): void }) {
+function Computing({ progress, onCancel }: { progress: ResultsProgress | null; onCancel(): void }) {
   return (
     <div className="space-y-1" data-result="progress" data-testid="results-progress">
       <div className="flex flex-wrap items-center gap-3">
@@ -75,11 +75,6 @@ function Computing({ progress, inPage, onCancel }: { progress: ResultsProgress |
           Cancel
         </Button>
       </div>
-      {inPage && (
-        <p className="text-body-sm text-muted" data-testid="results-in-page">
-          This browser could not start a background worker, so the results are computed in the page, which may stop responding until they are done.
-        </p>
-      )}
       {progress ? (
         <>
           <progress className="h-1 w-full max-w-[320px] accent-accent" aria-label="Bootstrap progress" max={progress.total} value={progress.done} />
@@ -203,7 +198,12 @@ export function StudyResults({
         </div>
       )}
       {error && <InlineMessage tone="danger">{error}</InlineMessage>}
-      {rows && !computed && !error && !buildChanged && !cancelled && <Computing progress={progress} inPage={inPage} onCancel={() => cancelRun.current()} />}
+      {rows && !computed && !error && !buildChanged && !cancelled && <Computing progress={progress} onCancel={() => cancelRun.current()} />}
+      {inPage && (
+        <p className="text-body-sm text-muted" data-testid="results-in-page">
+          This browser could not start a background worker, so the results are computed in the page, which may pause while they are.
+        </p>
+      )}
       {cancelled && (
         <div className="flex flex-wrap items-center gap-3" data-testid="results-cancelled">
           <p className="text-body-sm text-muted" role="status">
