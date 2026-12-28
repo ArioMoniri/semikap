@@ -65,6 +65,12 @@ type Tensor = Ort.Tensor;
  * same weights for every member, so a logit-mean ensemble's blended scores are
  * the mean of each member's own blended scores, which is how nnUNetv2_predict
  * combines folds.
+ *
+ * The margin option (#135, {@link SliceMargins}): the argmax also keeps the runner-up score
+ * of each voxel and adds the gap between the two (divided by the voxel's weight, so on the
+ * model's own scale) to a running sum per slice and label, as each slab is finished. No
+ * volume of margins is kept: Z × C sums and counts. It runs in a loop of its own, so the
+ * step without the option is the same code as before it, and its mask the same bytes.
  */
 
 export type BlendMode = 'gaussian' | 'constant';

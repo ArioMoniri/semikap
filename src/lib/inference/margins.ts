@@ -183,3 +183,14 @@ export function leastSureLine(l: LeastSure, number: (index: number) => number): 
   const where = a === b ? `Least sure around slice ${a}` : `Least sure around slices ${Math.min(a, b)} to ${Math.max(a, b)}`;
   return `${where}: lowest mean margin between the top two class scores ${marginText(l.slice.mean)}, on slice ${number(l.slice.index)}. It ranks slices of this model only.`;
 }
+
+/**
+ * Why a model can give no margin, known before it runs, or null: one that runs on the whole
+ * volume at once, or names fewer than two classes. (A model whose output turns out to have
+ * one channel says so after the run.)
+ */
+export function marginUnavailable(manifest: { inference: { type: string }; output: { labels: Readonly<Record<number, string>> } }): string | null {
+  if (manifest.inference.type !== 'sliding_window') return WHOLE_VOLUME_REASON;
+  if (Object.keys(manifest.output.labels).length < 2) return ONE_CHANNEL_REASON;
+  return null;
+}

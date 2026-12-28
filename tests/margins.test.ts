@@ -10,7 +10,9 @@ import {
   leastSure,
   leastSureLine,
   MARGIN_DESCRIPTION,
+  marginUnavailable,
   ONE_CHANNEL_REASON,
+  WHOLE_VOLUME_REASON,
   runMargins,
   sliceScoresOn,
   sliceScoresOfInput,
@@ -29,6 +31,15 @@ function twoClass(per: Array<[number, number]>): SliceMargins {
   });
   return { numClasses: 2, slices: per.length, sum, count };
 }
+
+describe('marginUnavailable: known before the run', () => {
+  it('a whole-volume model, or one that names one class: not available; a sliding window of two classes: available', () => {
+    const labels = { 0: 'background', 1: 'lesion' };
+    expect(marginUnavailable({ inference: { type: 'whole' }, output: { labels } })).toBe(WHOLE_VOLUME_REASON);
+    expect(marginUnavailable({ inference: { type: 'sliding_window' }, output: { labels: { 1: 'lesion' } } })).toBe(ONE_CHANNEL_REASON);
+    expect(marginUnavailable({ inference: { type: 'sliding_window' }, output: { labels } })).toBeNull();
+  });
+});
 
 describe('runMargins', () => {
   it('a model with one output channel: not available', () => {

@@ -14,7 +14,7 @@
  */
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { parseManifest } from '../src/lib/inference/manifest';
 import { modelInput } from '../src/lib/inference/orientation';
 import { preparePreprocessing } from '../src/lib/inference/preprocess';
@@ -26,6 +26,9 @@ const ONNX = 'examples/threshold_seg.onnx';
 const MANIFEST = 'examples/offline/threshold_demo_chest.json';
 /** SHA-256 of the model-grid mask, taken on the base branch before #135. */
 const MASK_SHA256_BEFORE = '117eb1074dcb15b603c54c3d68f0c27aa565a95d845f374259e2c92c30336d91';
+
+// Seconds alone; the margin is for a loaded machine.
+vi.setConfig({ testTimeout: 120_000 });
 
 const sha256 = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
 
