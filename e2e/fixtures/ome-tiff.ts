@@ -65,6 +65,9 @@ export interface OmeTiffOptions {
   sampleFormat?: number[];
   /** NDPI ZOffsetFromSlideCenter (tag 65424, nm) of the pyramid levels. */
   zOffset?: number;
+
+  /** An ICC profile for level 0, written as InterColorProfile (34675). */
+  iccProfile?: Uint8Array;
 }
 
 export interface AssociatedImage {
@@ -256,6 +259,7 @@ export function buildPyramidalOmeTiff(opts: OmeTiffOptions): Uint8Array {
       if (opts.resolution.unit !== null) e.push({ tag: 296, type: SHORT, values: [opts.resolution.unit] });
     }
     if (k === 0 && description) e.push({ tag: 270, type: ASCII, values: description });
+    if (k === 0 && opts.iccProfile) e.push({ tag: 34675, type: UNDEFINED, values: opts.iccProfile });
     if (a?.description !== undefined) {
       e.push({ tag: 270, type: ASCII, values: new TextEncoder().encode(`${a.description}\0`) });
     }

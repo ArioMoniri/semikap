@@ -91,6 +91,8 @@ export interface SlideMetadata {
   mppIgnored?: MppIgnored;
   /** Vendor / scanner string, if the format exposes one. Display-only. */
   vendor?: string;
+  /** The colour profile embedded in the file (TIFF tag 34675), if any (#286). */
+  colourProfile?: ColourProfileInfo;
   /** Original file name, for the audit log. */
   sourceName: string;
   /** Present only when the file holds more than one channel (#284). */
@@ -117,6 +119,22 @@ export interface SlideFocalPlanes {
   /** 0-based index of the plane shown: in Z order for CZI and OME-TIFF, in
    *  order of focus depth for NDPI. */
   shown: number;
+}
+
+/** An embedded ICC profile, from its header and description tag. */
+export interface ColourProfileInfo {
+  /** Size of the profile in bytes. */
+  bytes: number;
+  /** ICC version, for example "2.4" or "4.3". */
+  version: string;
+  /** Profile class: "scnr" (input device), "mntr" (display), … */
+  profileClass: string;
+  /** Data colour space: "RGB", "GRAY", "CMYK", … */
+  colourSpace: string;
+  /** The rendering intent the header names; the slide view converts with it. */
+  intent: 'perceptual' | 'relative colorimetric' | 'saturation' | 'absolute colorimetric';
+  /** The profile's own description, as text (at most 120 characters). */
+  description: string | null;
 }
 
 /** A single image tile served by a `TileLoader`. RGBA pixels are flat
@@ -162,7 +180,13 @@ export interface TileLoader {
     level0H: number,
     targetW: number,
     targetH: number,
-    read?: { signal?: AbortSignal }
+    read?: {
+      signal?: AbortSignal;
+      /** Display only (#286): convert through the slide's colour profile,
+       *  when it has one. Readers without profiles ignore it. Never set for
+       *  model input or exports. */
+      colourProfile?: boolean;
+    }
   ): Promise<TileBitmap>;
   /** Release any GPU/CPU resources. Called when the slide is replaced
    *  or pathology mode is exited. */

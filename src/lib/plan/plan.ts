@@ -253,6 +253,17 @@ export interface SlideIdPlan {
   slidesWithoutPatient: 'refuse' | 'own-cluster';
 }
 
+/**
+ * How slides are shown to readers during the study (pathology, #286): with
+ * the slide's embedded colour profile applied or not. Display only: model
+ * input and every export are the stored pixels either way. Slides opened from
+ * a locked study use this setting, and the viewer's switch is locked to it.
+ * Null for radiology.
+ */
+export interface SlideDisplayPlan {
+  colourProfile: 'applied' | 'not-applied';
+}
+
 export interface BootstrapPlan {
   /** Number of resamples, B. */
   resamples: number;
@@ -285,6 +296,7 @@ export interface AnalysisPlan {
   detection: DetectionPlan | null;
   aggregation: AggregationPlan | null;
   slideIds: SlideIdPlan | null;
+  slideDisplay: SlideDisplayPlan | null;
   bootstrap: BootstrapPlan;
   /**
    * Fewest reference-positive and fewest reference-negative units for a
@@ -510,6 +522,7 @@ export const PLAN_SCHEMA_TABLE: Readonly<Record<keyof AnalysisPlan, Field>> = {
     { t: 'nullable', of: obj({ patientIdScope: inner(en('global', 'per-site')), slidesWithoutPatient: inner(en('refuse', 'own-cluster')) }) },
     'amendment',
   ),
+  slideDisplay: f({ t: 'nullable', of: obj({ colourProfile: inner(en('applied', 'not-applied')) }) }, 'amendment'),
   bootstrap: f(
     obj({
       resamples: inner({ t: 'number', int: true, min: 1, max: 1_000_000 }),
@@ -753,6 +766,8 @@ export function validatePlan(plan: unknown, opts: { locked?: boolean } = {}): st
   if (p.domain === 'radiology' && p.aggregation) out.push('aggregation is for pathology; set it to null');
   if (p.domain === 'radiology' && p.slideIds) out.push('slideIds is for pathology; set it to null');
   if (p.domain === 'pathology' && !p.slideIds) out.push('slideIds is required for pathology: say whether patient ids are global or per site');
+  if (p.domain === 'radiology' && p.slideDisplay) out.push('slideDisplay is for pathology; set it to null');
+  if (p.domain === 'pathology' && !p.slideDisplay) out.push("slideDisplay is required for pathology: say whether the slide's colour profile is applied");
   if (opts.locked) {
     if (p.appVersion === null) out.push('appVersion is set when the plan is locked');
     if (p.statsVersion === null) out.push('statsVersion is set when the plan is locked');
@@ -800,6 +815,8 @@ export function draftPlan(init: Pick<AnalysisPlan, 'title' | 'domain' | 'intende
     detection: null,
     aggregation: null,
     slideIds: init.domain === 'pathology' ? { patientIdScope: 'global', slidesWithoutPatient: 'refuse' } : null,
+    // Slides as stored, the viewer's default; the plan can say otherwise.
+    slideDisplay: init.domain === 'pathology' ? { colourProfile: 'not-applied' } : null,
     bootstrap: { resamples: 2000, seed: 20261227, cluster: 'patient' },
     delongMinPerClass: DEFAULT_DELONG_MIN_PER_CLASS,
     alpha: 0.05,

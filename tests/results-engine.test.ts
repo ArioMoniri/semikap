@@ -666,4 +666,6 @@ describe('order independence and web/desktop parity (strict review T5)', () => {
 // identical to the results on 1e9bd85 (diffed as JSON).
 // Re-pinned for H1: the plan gained `detection`, so the plan and lock hashes changed, and the results gained
 // `detection: null`. Every other byte is identical to the results on 53fbc09 (diffed as JSON).
-const PINNED_DIGEST = 'efcabd4336cbf6760956b3ee47f988e5f8fd44385c15d642e8cd48ef585afcc5';
+// Re-pinned again when #286 added `slideDisplay`: again only `planSha256` and `lockSha256` changed
+// (the results JSON diffed against the branch without the field).
+const PINNED_DIGEST = 'c5ffb496be9b86ab5984f3c126a2710dd32d7ce5b5c1b3822aa5790f67e36c7e';

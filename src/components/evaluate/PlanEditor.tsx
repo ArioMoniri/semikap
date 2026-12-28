@@ -461,6 +461,17 @@ export function PlanEditor({
             <option value="exclude">Leave out</option>
           </Select>
         </Field>
+        {plan.slideDisplay ? (
+          <Field label="Slides shown" help="Display only. Models and exports use the stored pixels.">
+            <Select
+              value={plan.slideDisplay.colourProfile}
+              onChange={(e) => set({ slideDisplay: { colourProfile: e.target.value as 'applied' | 'not-applied' } })}
+            >
+              <option value="not-applied">As stored</option>
+              <option value="applied">Through the slide&apos;s colour profile</option>
+            </Select>
+          </Field>
+        ) : null}
       </div>
       {!more ? (
         <Button variant="ghost" size="xs" onClick={() => setMore(true)}>
