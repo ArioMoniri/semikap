@@ -9,6 +9,13 @@
 import OpenSeadragon from 'openseadragon';
 import type { SlideDisplayWindow, SlideMetadata, TileLoader } from '../../types';
 import { drawerForRenderer, webglRendererName } from './osd-drawer';
+import {
+  adjustmentTable,
+  applyAdjustmentTable,
+  DEFAULT_DISPLAY,
+  normaliseDisplay,
+  type SlideDisplaySettings,
+} from './display';
 import { osdMaxLevel, osdTileRegion, tileWanted, type SlideView, type TileRegion } from './tile-geometry';
 import { createTileQueue, type TileQueue } from './tile-queue';
 import { isAbortError } from './tilesources/tiff-decode-pool';
@@ -182,8 +189,13 @@ export interface OsdViewer {
   onOrientation(listener: (o: Orientation) => void): () => void;
   /** Level-0 pixel → viewer-element CSS pixel, for the view on screen now. */
   viewTransform(): Affine;
-  /** The current view (slide + overlays) as PNG. */
-  screenshot(): Promise<Blob | null>;
+  /** The current view (slide + overlays) as PNG, with `caption` (the
+   *  display settings, #286) in a band under the image. */
+  screenshot(caption?: string): Promise<Blob | null>;
+  /** How tiles are shown (#286): the slide's colour profile, brightness,
+   *  contrast and gamma. Display only: `readLevel0Region` and every other
+   *  reader get the stored pixels. Re-reads the tiles when it changes. */
+  setDisplay(settings: SlideDisplaySettings): void;
   setOverlay(layer: OverlayLayer, overlay: MaskOverlay | null): void;
   /**
    * Read-only vector shapes (reference and products, #258 V2), drawn as
@@ -235,10 +247,22 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
   const { loader } = opts;
   const meta: SlideMetadata = { ...loader.meta };
 
+  /** How tiles are drawn (#286); only the slide view's own tile reads use it. */
+  let display: SlideDisplaySettings = { ...DEFAULT_DISPLAY };
+  let displayTimer: ReturnType<typeof setTimeout> | null = null;
   // Set right after the viewer is made; tiles asked for before that are wanted.
   let viewerRef: OpenSeadragon.Viewer | null = null;
   const tileQueue: TileQueue = createTileQueue({
-    read: (r, signal) => loader.readRegion(r.x, r.y, r.width, r.height, r.targetWidth, r.targetHeight, { signal }),
+    read: async (r, signal) => {
+      const shown = display;
+      const tile = await loader.readRegion(r.x, r.y, r.width, r.height, r.targetWidth, r.targetHeight, {
+        signal,
+        colourProfile: shown.colourProfile,
+      });
+      const lut = adjustmentTable(shown);
+      if (lut) applyAdjustmentTable(tile.rgba, lut);
+      return tile;
+    },
     wanted: (r) => (viewerRef ? tileWanted(r, currentViews(viewerRef)) : true),
     isAbort: isAbortError,
     resumeAfterMs: PARKED_RESUME_MS,
@@ -278,10 +302,19 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     tileRetryDelay: 300,
     // Parked tiles (tile-queue.ts) stay open requests; see PARKED_RESUME_MS.
     timeout: TILE_TIMEOUT_MS,
+    // While tiles are re-read (refreshTiles), the old and the new tile set
+    // are the same slide at the same place, so the viewport's coordinate
+    // conversions stay exact with two items in the world.
+    silenceMultiImageWarnings: true,
     ...(drawer ? { drawer } : {}),
     tileSources: buildTileSource(meta, 0, tileQueue) as unknown as OpenSeadragon.TileSourceOptions,
   } as OpenSeadragon.Options);
   viewerRef = viewer;
+  // Whether every tile of the current view is drawn, on the viewer element,
+  // for tests (with data-tiles-reading).
+  viewer.addHandler('fully-loaded-change', (e) => {
+    opts.element.dataset.viewLoaded = String((e as unknown as { fullyLoaded: boolean }).fullyLoaded);
+  });
   const reviewTiles = () => tileQueue.review();
   // While the view moves or its tiles are still arriving, the 2D canvas
   // drawer draws without smoothing; once the view rests with every tile in,
@@ -798,7 +831,7 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     measureListeners.forEach((fn) => fn(null));
   };
 
-  return {
+  const api: OsdViewer = {
     meta,
     ...(loader.display ? { display: loader.display } : {}),
     setDragMode(mode) {
@@ -859,19 +892,47 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     viewTransform() {
       return currentTransform();
     },
-    async screenshot() {
+    async screenshot(caption) {
       const drawer = (viewer as unknown as { drawer?: { canvas?: HTMLCanvasElement } }).drawer;
       const tileCanvas = drawer?.canvas;
       if (!tileCanvas) return null;
       const out = document.createElement('canvas');
+      const scale = Math.max(1, tileCanvas.width / Math.max(1, viewer.canvas.clientWidth || tileCanvas.width));
+      const band = caption ? Math.round(28 * scale) : 0;
       out.width = tileCanvas.width;
-      out.height = tileCanvas.height;
+      out.height = tileCanvas.height + band;
       const ctx = out.getContext('2d');
       if (!ctx) return null;
       ctx.drawImage(tileCanvas, 0, 0);
-      ctx.drawImage(overlayCanvas, 0, 0, out.width, out.height);
-      ctx.drawImage(vectorCanvas, 0, 0, out.width, out.height);
+      ctx.drawImage(overlayCanvas, 0, 0, tileCanvas.width, tileCanvas.height);
+      ctx.drawImage(vectorCanvas, 0, 0, tileCanvas.width, tileCanvas.height);
+      if (caption) {
+        ctx.fillStyle = '#0b1220';
+        ctx.fillRect(0, tileCanvas.height, out.width, band);
+        ctx.fillStyle = '#e5e7eb';
+        ctx.font = `${Math.round(13 * scale)}px ui-sans-serif, system-ui, sans-serif`;
+        ctx.textBaseline = 'middle';
+        ctx.fillText(caption, Math.round(8 * scale), tileCanvas.height + band / 2, out.width - 16 * scale);
+      }
       return new Promise<Blob | null>((res) => out.toBlob((b) => res(b), 'image/png'));
+    },
+    setDisplay(settings) {
+      const next = normaliseDisplay(settings);
+      if (
+        next.colourProfile === display.colourProfile &&
+        next.brightness === display.brightness &&
+        next.contrast === display.contrast &&
+        next.gamma === display.gamma
+      ) {
+        return;
+      }
+      display = next;
+      // A slider sends many values while it moves: re-read once it rests.
+      if (displayTimer) clearTimeout(displayTimer);
+      displayTimer = setTimeout(() => {
+        displayTimer = null;
+        if (!destroyed) api.refreshTiles();
+      }, 120);
     },
     probeAt(canvasX, canvasY) {
       if (canvasX === null || canvasY === undefined) {
@@ -881,13 +942,34 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
       emitProbe(toImage(new OpenSeadragon.Point(canvasX, canvasY)));
     },
     refreshTiles() {
-      // New tile URLs, so OSD's tile cache cannot serve the old pixels.
+      // New tile URLs, so OSD's tile cache cannot serve the old pixels. The
+      // new tiles are drawn over the old ones, which are removed once the
+      // new view is complete, so the slide does not blank while they load.
       tileGeneration++;
       tileQueue.clear();
+      const generation = tileGeneration;
       viewer.addTiledImage({
-        tileSource: buildTileSource(meta, tileGeneration, tileQueue),
-        index: 0,
-        replace: true,
+        tileSource: buildTileSource(meta, generation, tileQueue),
+        index: viewer.world.getItemCount(),
+        success: (e: { item: OpenSeadragon.TiledImage }) => {
+          const item = e.item;
+          const dropOld = () => {
+            if (destroyed || generation !== tileGeneration) return;
+            for (let i = viewer.world.getItemCount() - 1; i >= 0; i--) {
+              const other = viewer.world.getItemAt(i);
+              if (other !== item) viewer.world.removeItem(other);
+            }
+          };
+          if (item.getFullyLoaded()) dropOld();
+          else {
+            const onLoaded = (ev: { fullyLoaded: boolean }) => {
+              if (!ev.fullyLoaded) return;
+              item.removeHandler('fully-loaded-change', onLoaded as never);
+              dropOld();
+            };
+            item.addHandler('fully-loaded-change', onLoaded as never);
+          }
+        },
       } as unknown as Parameters<OpenSeadragon.Viewer['addTiledImage']>[0]);
     },
     setOverlay(layer, overlay) {
@@ -986,6 +1068,7 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     destroy() {
       destroyed = true;
       clearInterval(parkedTimer);
+      if (displayTimer) clearTimeout(displayTimer);
       tileQueue.clear();
       if (vectorFrame) cancelAnimationFrame(vectorFrame);
       vectors.clear();
@@ -1003,6 +1086,7 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
       loader.dispose();
     },
   };
+  return api;
 
   // ── helpers (closure scope) ─────────────────────────────────────────
 

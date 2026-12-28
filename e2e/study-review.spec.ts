@@ -431,6 +431,8 @@ test('pathology: the control on the colon slide opens it whole with the V2 layer
   expect(Math.hypot(zoomed[0] - 1280, zoomed[1] - 512)).toBeGreaterThan(50);
 
   // The results, from D2's files loaded again; the queue: SL-0009 as the fixed control, SL-0006 Product 1's miss.
+  // The control is chosen by the lock hash; the fixture's lock time is the first that picks SL-0009
+  // (tests/pathology.slide-study.test.ts, 'the e2e fixture'), so a plan change needs only a regenerated fixture.
   await go(page, '#/evaluate/study');
   // The fixture was locked under another TAMIAS version: opening its results records the change.
   await page.getByRole('button', { name: 'Open results', exact: true }).click();

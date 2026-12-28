@@ -38,6 +38,7 @@
 import { fromArrayBuffer, GeoTIFFImage, type Pool } from 'geotiff';
 import { isPlausibleMpp } from '../../../types/pathology';
 import type {
+  ColourProfileInfo,
   DisplayRange,
   MppIgnored,
   SlideChannels,
@@ -50,6 +51,7 @@ import type {
 import { SlideFormatError } from './errors';
 import { isLeicaScn, parseLeicaScn, type ScnLayout } from './leica-scn';
 import { installTiffDecoders, JPEG2000_COMPRESSION } from './tiff-decoders';
+import { createSrgbTransform, ICC_PROFILE_TAG, readIccInfo, type SrgbTransform } from '../colour-profile';
 import {
   abortError,
   sharedTiffDecodePool,
@@ -241,6 +243,7 @@ export async function createOmeTiffTileLoader(
   const ome = scn ? null : omeStack(await loadString(images[0]!.getFileDirectory(), 'ImageDescription'), base.samples);
   const channels = ome?.channels;
   const focalPlanes = ndpiPlanes ?? ome?.focalPlanes;
+  const colour = await readColourProfile(fd);
 
   const meta: SlideMetadata = {
     width: base.width,
@@ -255,6 +258,7 @@ export async function createOmeTiffTileLoader(
     ...(vendor ? { vendor } : {}),
     ...(channels ? { channels } : {}),
     ...(focalPlanes ? { focalPlanes } : {}),
+    ...(colour ? { colourProfile: colour.info } : {}),
   };
 
   return {
@@ -267,9 +271,15 @@ export async function createOmeTiffTileLoader(
         if (Math.max(l.dsX, l.dsY) <= requested * 1.001) lvl = l;
       }
       if (read?.signal?.aborted) throw abortError();
+      // The colour profile is for display only (#286), and for 8-bit samples.
+      const toSrgb =
+        read?.colourProfile && colour && !lvl.highBit
+          ? (rgba: Uint8ClampedArray) => colour.toSrgb(rgba, decodePool, read.signal)
+          : null;
       return readLevelRegion(lvl, x0, y0, w, h, targetW, targetH, display?.current() ?? null, {
         pool: poolFor(read?.signal),
         signal: read?.signal,
+        toSrgb,
         resample: decodePool
           ? (rgba, job) => decodePool.resample(job, rgba, read?.signal)
           : async (rgba, job) => resampleWindow(rgba, job),
@@ -433,6 +443,8 @@ async function readLevelRegion(
   read: {
     pool: GeotiffDecoderPool | null;
     signal: AbortSignal | undefined;
+    /** Display only: convert the read window to sRGB through the slide's profile. */
+    toSrgb: ((rgba: Uint8ClampedArray) => Promise<Uint8ClampedArray>) | null;
     /** Window → tile, smoothed (on the decode pool in the page, #285). */
     resample(rgba: Uint8ClampedArray, job: ResampleJob): Promise<Uint8ClampedArray<ArrayBuffer>>;
   }
@@ -467,7 +479,7 @@ async function readLevelRegion(
   const whole = exact && dx === 0 && dy === 0 && ww === targetW && wh === targetH;
 
   const window = [wx0, wy0, wx1, wy1] as [number, number, number, number];
-  const rgba = new Uint8ClampedArray(ww * wh * 4);
+  let rgba: Uint8ClampedArray<ArrayBuffer> = new Uint8ClampedArray(ww * wh * 4);
   const decode = geotiffReadOptions(read.pool, read.signal);
   if (read.pool && ((lvl.rgb8 && !lvl.convert && !lvl.highBit) || (lvl.ycbcr8 && lvl.convert))) {
     await readWindowRgba8(lvl, window, read.pool, rgba, read.signal, lvl.ycbcr8 && lvl.convert);
@@ -478,6 +490,8 @@ async function readLevelRegion(
     const raster = (await lvl.image.readRasters({ window, interleave: true, ...decode })) as unknown as Sample;
     toRgba(raster, lvl.samples, rgba, lvl.highBit ? range : null);
   }
+  if (read.signal?.aborted) throw abortError();
+  if (read.toSrgb) rgba = new Uint8ClampedArray(await read.toSrgb(rgba));
   if (read.signal?.aborted) throw abortError();
   if (whole) return { width: targetW, height: targetH, rgba };
 
@@ -506,6 +520,39 @@ async function readLevelRegion(
   });
   if (read.signal?.aborted) throw abortError();
   return { width: targetW, height: targetH, rgba: resampled };
+}
+
+interface SlideColourProfile {
+  info: ColourProfileInfo;
+  /** Convert RGBA to sRGB: on the decode pool when there is one, else here. */
+  toSrgb(rgba: Uint8ClampedArray, pool: TiffDecodePool | null, signal: AbortSignal | undefined): Promise<Uint8ClampedArray>;
+}
+
+/** The embedded ICC profile of the base image (tag 34675), if it is an RGB
+ *  profile TAMIAS can read. Its bytes stay with the loader. */
+async function readColourProfile(fd: FileDirectory): Promise<SlideColourProfile | null> {
+  const raw = (await fd.loadValue(ICC_PROFILE_TAG as never)) as unknown;
+  if (!raw || typeof raw !== 'object' || !('length' in raw)) return null;
+  const bytes = raw instanceof Uint8Array ? raw.slice() : Uint8Array.from(raw as ArrayLike<number>);
+  const info = readIccInfo(bytes);
+  if (!info) return null;
+  const key = `icc-${bytes.length}-${fnv1a(bytes)}`;
+  let local: Promise<SrgbTransform> | null = null;
+  return {
+    info,
+    async toSrgb(rgba, pool, signal) {
+      if (pool) return pool.transformColour({ key, bytes }, rgba, signal);
+      local ??= createSrgbTransform(bytes);
+      return (await local).apply(rgba);
+    },
+  };
+}
+
+/** FNV-1a, 32 bits: names a profile for the decode workers' cache. */
+function fnv1a(b: Uint8Array): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < b.length; i++) h = Math.imul(h ^ b[i]!, 0x01000193);
+  return (h >>> 0).toString(16);
 }
 
 /**

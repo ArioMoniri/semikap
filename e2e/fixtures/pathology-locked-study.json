@@ -3,7 +3,7 @@
   "study": {
     "schema": "tamias.study.v1",
     "id": "study_e2e_pathology_d2",
-    "createdAt": "2026-12-27T10:00:00.000Z",
+    "createdAt": "2026-12-27T10:10:00.000Z",
     "follows": null,
     "draft": null,
     "versions": [
@@ -16,9 +16,9 @@
         "reason": null,
         "amendedAfterResultsOpened": false,
         "changedFields": [],
-        "lockedAt": "2026-12-27T10:00:00.000Z",
+        "lockedAt": "2026-12-27T10:10:00.000Z",
         "sameDataInOtherStudies": [],
-        "planSha256": "4e2cc5154bcf9c085ec9ffaf4291628a82d495eae680f77472346a5641a8ae49",
+        "planSha256": "095ad6aa209c1e7751c28c2ffa5c44da392690fb22ab1f77f26a6a74561a11a5",
         "plan": {
           "schema": "tamias.plan.v1",
           "title": "Colon biopsy triage, made-up cohort",
@@ -83,6 +83,9 @@
           "slideIds": {
             "patientIdScope": "global",
             "slidesWithoutPatient": "refuse"
+          },
+          "slideDisplay": {
+            "colourProfile": "not-applied"
           },
           "bootstrap": {
             "resamples": 2000,
@@ -180,7 +183,7 @@
           ],
           "slideBytes": "manifest-hashes"
         },
-        "lockSha256": "5afa86c18cd3a1f3c3ddf903af9952efe4d4d363b3eee77554138d1a1f69e75a"
+        "lockSha256": "73ed4747287be4e352256555134cbdf4e507cb533904a6a7027460af3382ba7f"
       }
     ],
     "supersededBy": null,
@@ -189,7 +192,7 @@
       {
         "v": 1,
         "seq": 0,
-        "ts": "2026-12-27T10:00:00.000Z",
+        "ts": "2026-12-27T10:10:00.000Z",
         "kind": "plan.created",
         "actor": "e2e",
         "data": {
@@ -197,26 +200,26 @@
           "studyId": "study_e2e_pathology_d2"
         },
         "prev": "0000000000000000000000000000000000000000000000000000000000000000",
-        "hash": "b5cc9f3babb3bbd775761aac01b8dfe96288a35e8cdf6d99ba474edb0a84c587"
+        "hash": "b9e381d6ff1e0fd82331ff62279f70fd63a94bceeaa0247ea49a05d0f0a97ca3"
       },
       {
         "v": 1,
         "seq": 1,
-        "ts": "2026-12-27T10:00:00.000Z",
+        "ts": "2026-12-27T10:10:00.000Z",
         "kind": "plan.locked",
         "actor": "e2e",
         "data": {
           "appVersion": "0.22.0",
           "dataSha256": "df6eac3c5530e061789977aec8f81888afa89bbe7e1a26c8f220e64d8b193149",
-          "lockSha256": "5afa86c18cd3a1f3c3ddf903af9952efe4d4d363b3eee77554138d1a1f69e75a",
-          "planSha256": "4e2cc5154bcf9c085ec9ffaf4291628a82d495eae680f77472346a5641a8ae49",
+          "lockSha256": "73ed4747287be4e352256555134cbdf4e507cb533904a6a7027460af3382ba7f",
+          "planSha256": "095ad6aa209c1e7751c28c2ffa5c44da392690fb22ab1f77f26a6a74561a11a5",
           "sameDataInOtherStudies": [],
           "statsVersion": "tamias-stats-1",
           "studyId": "study_e2e_pathology_d2",
           "version": 1
         },
-        "prev": "b5cc9f3babb3bbd775761aac01b8dfe96288a35e8cdf6d99ba474edb0a84c587",
-        "hash": "3255eb610e9ed86c251a9ae28709ee10c725e24e5c37ee601e6aad06b168b897"
+        "prev": "b9e381d6ff1e0fd82331ff62279f70fd63a94bceeaa0247ea49a05d0f0a97ca3",
+        "hash": "9f69b35233c47275974d9e17823bdf8f97ef259ec47aced32fa3be6edf28dbd2"
       }
     ]
   }

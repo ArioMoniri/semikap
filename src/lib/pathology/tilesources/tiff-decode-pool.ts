@@ -13,6 +13,7 @@
 
 import * as Comlink from 'comlink';
 import { watchWorker } from '../../diagnostics/crash-log';
+import { MAX_WORKER_PROFILES } from '../colour-profile';
 import type { TiffDecodeWorkerApi } from '../../../workers/tiff-decode.worker';
 
 /** What geotiff hands a decoder: tile size, bits, predictor and codec tables. */
@@ -21,9 +22,18 @@ export type TiffDecoderParameters = Record<string, unknown>;
 /** One decoding thread. */
 export interface TiffDecodeBackend {
   decode(compression: number, params: TiffDecoderParameters, buffer: ArrayBuffer): Promise<ArrayBuffer>;
+  /** Convert RGBA pixels through a colour profile to sRGB (#286). `profile`
+   *  is sent the first time this thread sees `key`, null afterwards. */
+  transformColour(key: string, profile: Uint8Array | null, rgba: ArrayBuffer): Promise<ArrayBuffer>;
   /** Resample an RGBA window into a target tile (see `ResampleJob`). */
   resample(job: ResampleJob, rgba: ArrayBuffer): Promise<ArrayBuffer>;
   terminate(): void;
+}
+
+/** A colour profile, with a key that names it for the workers. */
+export interface PoolColourProfile {
+  key: string;
+  bytes: Uint8Array;
 }
 
 /** Draw a `width × height` RGBA window at (dx, dy) and `drawW × drawH` into
@@ -55,6 +65,8 @@ export interface TiffDecodePool {
     buffer: ArrayBuffer,
     signal?: AbortSignal
   ): Promise<ArrayBuffer>;
+  /** Convert RGBA pixels through `profile` to sRGB on a free worker. */
+  transformColour(profile: PoolColourProfile, rgba: Uint8ClampedArray, signal?: AbortSignal): Promise<Uint8ClampedArray>;
   /** Resample a read window into its tile on a free worker (#285). */
   resample(job: ResampleJob, rgba: Uint8ClampedArray, signal?: AbortSignal): Promise<Uint8ClampedArray<ArrayBuffer>>;
   /** A geotiff `pool` option whose tiles are all tied to `signal`. */
@@ -75,6 +87,8 @@ interface Job {
 interface Slot {
   backend: TiffDecodeBackend;
   busy: boolean;
+  /** Colour profiles this worker already holds. */
+  profiles: Set<string>;
 }
 
 export function abortError(): Error {
@@ -105,7 +119,7 @@ export function createTiffDecodePool(opts: {
     const idle = slots.find((s) => !s.busy);
     if (idle) return idle;
     if (slots.length < size) {
-      const slot = { backend: opts.spawn(), busy: false };
+      const slot: Slot = { backend: opts.spawn(), busy: false, profiles: new Set() };
       slots.push(slot);
       return slot;
     }
@@ -197,6 +211,22 @@ export function createTiffDecodePool(opts: {
 
   return {
     decode,
+    async transformColour(profile, rgba, signal) {
+      const copy = rgba.slice();
+      const out = await submit((slot) => {
+        const first = !slot.profiles.has(profile.key);
+        if (first) {
+          slot.profiles.add(profile.key);
+          // The worker keeps the same number, dropping the oldest first.
+          for (const old of slot.profiles) {
+            if (slot.profiles.size <= MAX_WORKER_PROFILES) break;
+            slot.profiles.delete(old);
+          }
+        }
+        return slot.backend.transformColour(profile.key, first ? profile.bytes : null, copy.buffer);
+      }, signal);
+      return new Uint8ClampedArray(out);
+    },
     async resample(job, rgba, signal) {
       const copy = rgba.buffer instanceof ArrayBuffer && rgba.byteOffset === 0 && rgba.byteLength === rgba.buffer.byteLength ? rgba : rgba.slice();
       const out = await submit((slot) => slot.backend.resample(job, copy.buffer as ArrayBuffer), signal);
@@ -243,6 +273,7 @@ function spawnWorker(): TiffDecodeBackend {
   return {
     decode: (compression, params, buffer) =>
       api.decode(compression, params, Comlink.transfer(buffer, [buffer])),
+    transformColour: (key, profile, rgba) => api.transformColour(key, profile, Comlink.transfer(rgba, [rgba])),
     resample: (job, rgba) => api.resample(job, Comlink.transfer(rgba, [rgba])),
     terminate: () => worker.terminate(),
   };

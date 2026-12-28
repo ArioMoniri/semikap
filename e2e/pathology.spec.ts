@@ -354,7 +354,8 @@ test('example kit: open, navigate, run the tissue model, measure and export', as
   expect(annJson.mask.level0).toEqual({ x: 0, y: 0, width: SLIDE_W, height: SLIDE_H });
 
   // Current view PNG: the slide and its layers as on screen, at the
-  // viewer's size in device pixels (DPR 1 here).
+  // viewer's size in device pixels (DPR 1 here), and under it a 28 px
+  // caption band with the display settings (#286).
   await page.mouse.move(box.x + 2, box.y + 2);
   await page.waitForTimeout(400);
   const screen = await page.screenshot({ clip: box, animations: 'disabled' });
@@ -369,7 +370,7 @@ test('example kit: open, navigate, run the tissue model, measure and export', as
     return { width: Math.round(r.width * devicePixelRatio), height: Math.round(r.height * devicePixelRatio) };
   });
   expect(viewPng.readUInt32BE(16)).toBe(viewSize.width);
-  expect(viewPng.readUInt32BE(20)).toBe(viewSize.height);
+  expect(viewPng.readUInt32BE(20)).toBe(viewSize.height + 28);
   // Its middle (clear of the tool bar, the readouts and the navigator) is
   // the picture on screen, pixel for pixel, and holds tissue.
   const match = await page.evaluate(
@@ -386,6 +387,8 @@ test('example kit: open, navigate, run the tissue model, measure and export', as
       };
       const a = await decode(file);
       const b = await decode(shot);
+      // The picture, without the caption band under it.
+      a.h = b.h;
       let diff = 0;
       let n = 0;
       let stained = 0;
