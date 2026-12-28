@@ -23,7 +23,8 @@ export const CollapsibleSection = forwardRef<ElementRef<typeof CollapsiblePrimit
   function CollapsibleSection({ title, trailing, children, className, contentClassName, keepMounted, ...props }, ref) {
     return (
       <CollapsiblePrimitive.Root ref={ref} className={cn('border-b border-line', className)} {...props}>
-        <CollapsiblePrimitive.Trigger className="group flex h-8 w-full items-center justify-between gap-2 px-3 text-left hover:bg-hover">
+        {/* Full width in a scrolling panel: the focus ring is drawn just inside the edge, where nothing cuts it (#270). */}
+        <CollapsiblePrimitive.Trigger className="group flex h-8 w-full items-center justify-between gap-2 px-3 text-left hover:bg-hover focus-visible:-outline-offset-2">
           <span className="flex items-center gap-1.5 text-body font-medium text-fg">
             <ChevronRight
               aria-hidden="true"

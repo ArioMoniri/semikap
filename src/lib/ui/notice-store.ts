@@ -8,6 +8,7 @@
 import { create } from 'zustand';
 import type { DesktopUpdateInfo } from '../desktop/updater';
 import type { AppError } from '../state/store';
+import { readLater, type DownloadProgress } from './update-flow';
 
 export interface ToastAction {
   label: string;
@@ -26,6 +27,12 @@ export interface ToastItem extends ToastOptions {
   message: string;
   tone: 'neutral' | 'success';
 }
+
+/** The desktop update's download and install, shared by the banner, the status bar and the update page. */
+export type UpdateInstall =
+  | { phase: 'idle' }
+  | { phase: 'downloading'; progress: DownloadProgress }
+  | { phase: 'failed'; message: string };
 
 /** The popovers that open from a status-bar item. One at a time. */
 export type PopoverId = 'problems' | 'update' | 'storage' | 'message';
@@ -53,6 +60,11 @@ interface NoticeState {
   slideWork: (() => boolean) | null;
   /** The desktop updater found a version. */
   desktopUpdate: DesktopUpdateInfo | null;
+  /** The version "Later" was chosen for on the update banner (kept in localStorage). */
+  updateLater: string | null;
+  /** The web app's banner was put off with "Later"; a newer waiting version clears it. */
+  webUpdateLater: boolean;
+  updateInstall: UpdateInstall;
   /** The storage check's answer: can this window keep files? Null until known. */
   canSave: boolean | null;
   /** The strip under the top bar was dismissed, or was never shown (the answer came after the first paint). */
@@ -89,6 +101,9 @@ export const useNotices = create<NoticeState>((set) => ({
   spoken: '',
   slideWork: null,
   desktopUpdate: null,
+  updateLater: readLater(),
+  webUpdateLater: false,
+  updateInstall: { phase: 'idle' },
   canSave: null,
   storageStripClosed: false,
   announcement: '',
