@@ -67,7 +67,7 @@ export function pText(p: number, alpha: number, below = false): string {
 }
 
 function bootName(b: BootstrapInterval, unit: ResultUnit): string {
-  return `${b.resampled === 'patient' ? 'patient' : unit} bootstrap`;
+  return `${b.resampled === 'unit' ? unit : b.resampled} bootstrap`;
 }
 
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);

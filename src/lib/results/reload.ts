@@ -20,6 +20,7 @@ import {
   type ParsedSlideScores,
 } from '../pathology/eval/slide-scores';
 import { parseScoredPositions, parseScoringRegion, type ParsedScoredPositions, type ParsedScoringRegion } from '../pathology/eval/scored-positions';
+import { parseQcFlags, type ParsedQcFlags } from '../pathology/eval/slide-qc';
 import { joinSlideStudy } from '../pathology/eval/slide-study';
 import { sameContent, type DataFingerprint, type FileRole } from '../plan/fingerprint';
 import { importFingerprint } from '../plan/from-import';
@@ -76,21 +77,28 @@ function labelOf(role: FileRole, product: string | null, domain: AnalysisPlan['d
       return 'Reference positions';
     case 'output-positions':
       return `Positions of ${product}`;
+    case 'qc-reference':
+      return 'QC reference';
+    case 'qc-output':
+      return `QC flags of ${product}`;
   }
 }
 
-const ORDER: FileRole[] = ['cases', 'slide-manifest', 'reference', 'reference-boxes', 'output', 'output-boxes', 'exclusions', 'scoring-region', 'reference-positions', 'output-positions'];
+const ORDER: FileRole[] = ['cases', 'slide-manifest', 'reference', 'reference-boxes', 'output', 'output-boxes', 'exclusions', 'scoring-region', 'reference-positions', 'output-positions', 'qc-reference', 'qc-output'];
 
 /** The files a locked study needs again, in the order the page asks for them. */
-export function expectedFiles(fp: DataFingerprint, plan: Pick<AnalysisPlan, 'products' | 'domain'>): ExpectedFile[] {
-  const name = new Map(plan.products.map((p) => [p.id, p.name]));
+export function expectedFiles(fp: DataFingerprint, plan: Pick<AnalysisPlan, 'products' | 'domain' | 'slideQc'>): ExpectedFile[] {
+  // A QC flag file belongs to a slide-QC product (#288 E7), the others to a product of the main endpoint.
+  const productsOf = (role: FileRole) => (role === 'qc-output' ? (plan.slideQc?.products ?? []) : plan.products);
+  const name = (role: FileRole, id: string) => productsOf(role).find((p) => p.id === id)?.name ?? id;
+  const at = (role: FileRole, id: string | null) => productsOf(role).findIndex((p) => p.id === id);
   return [...fp.files]
-    .sort((a, b) => ORDER.indexOf(a.role) - ORDER.indexOf(b.role) || plan.products.findIndex((p) => p.id === a.productId) - plan.products.findIndex((p) => p.id === b.productId))
+    .sort((a, b) => ORDER.indexOf(a.role) - ORDER.indexOf(b.role) || at(a.role, a.productId) - at(b.role, b.productId))
     .map((f) => ({
       key: fileKey(f.role, f.productId),
       role: f.role,
       productId: f.productId,
-      label: labelOf(f.role, f.productId ? (name.get(f.productId) ?? f.productId) : null, plan.domain),
+      label: labelOf(f.role, f.productId ? name(f.role, f.productId) : null, plan.domain),
       size: f.size,
       bytesSha256: f.bytesSha256,
       contentSha256: f.contentSha256,
@@ -156,12 +164,19 @@ type Parsed =
   | ParsedSlideScores
   | ParsedExclusions
   | ParsedScoringRegion
-  | ParsedScoredPositions;
+  | ParsedScoredPositions
+  | ParsedQcFlags;
 
 /** One file read again: whether it is the locked file, and what it says (kept only in memory). */
 export interface ReadFile {
   check: FileCheck;
   parsed: Parsed | null;
+}
+
+/** The plan's slide-QC section; a QC file of a plan without one is refused. */
+function qcPlanOf(plan: AnalysisPlan): NonNullable<AnalysisPlan['slideQc']> {
+  if (!plan.slideQc) throw new Error('The plan evaluates no slide-QC product.');
+  return plan.slideQc;
 }
 
 /** Read one file the locked study lists, with the profile's salt, and compare it with the locked file. */
@@ -186,7 +201,9 @@ export async function readLockedFile(e: ExpectedFile, file: PickedFile, salt: st
                 ? await parseScoringRegion(picked, salt, plan.scoring!.region)
                 : e.role === 'reference-positions' || e.role === 'output-positions'
                   ? await parseScoredPositions(picked, salt, e.productId)
-                  : await parseExclusions(picked, salt, ids);
+                  : e.role === 'qc-reference' || e.role === 'qc-output'
+                    ? await parseQcFlags(picked, salt, qcPlanOf(plan), e.role === 'qc-output' ? e.productId : null)
+                    : await parseExclusions(picked, salt, ids);
       parsed = p;
       hash = p.file;
     } else {
@@ -227,8 +244,21 @@ export function joinLockedFiles(plan: AnalysisPlan, locked: DataFingerprint, fil
       const positions = [get<ParsedScoredPositions>('reference-positions'), ...plan.products.map((p) => get<ParsedScoredPositions>(fileKey('output-positions', p.id)))].filter(
         (x): x is ParsedScoredPositions => !!x,
       );
+      const qcOutputs = (plan.slideQc?.products ?? []).flatMap((p) => {
+        const o = get<ParsedQcFlags>(fileKey('qc-output', p.id));
+        return o ? [o] : [];
+      });
       const s = joinSlideStudy(
-        { manifest, reference, outputs, exclusions: get<ParsedExclusions>('exclusions') ?? null, scoringRegion: get<ParsedScoringRegion>('scoring-region') ?? null, positions },
+        {
+          manifest,
+          reference,
+          outputs,
+          exclusions: get<ParsedExclusions>('exclusions') ?? null,
+          scoringRegion: get<ParsedScoringRegion>('scoring-region') ?? null,
+          positions,
+          qcReference: get<ParsedQcFlags>('qc-reference') ?? null,
+          qcOutputs,
+        },
         plan,
       );
       if (s.check.problems.length > 0) return { problem: s.check.problems.join(' ') };

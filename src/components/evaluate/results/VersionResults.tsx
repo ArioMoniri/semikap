@@ -14,6 +14,7 @@ import type { Verdict } from '../../../lib/results/format';
 import type { PageRegionCheck } from '../../../lib/results/format-region';
 import type { PageScoredProduct } from '../../../lib/results/format-scored';
 import type { PagePredictive } from '../../../lib/results/format-predictive';
+import type { PageSlideQc } from '../../../lib/results/format-slide-qc';
 import { InlineMessage } from '../../ui/Panel';
 import { HashLine } from '../HashLine';
 
@@ -339,6 +340,70 @@ function Hashes({ page, digest }: { page: PageVersion; digest: string | null }) 
   );
 }
 
+/**
+ * The primary endpoint on every slide and without the slides the QC
+ * reference flags (#288 E7), side by side, the plan's primary named.
+ */
+function QcMainEndpoint({ main }: { main: PageSlideQc['main'] }) {
+  return (
+    <section className="space-y-2" data-result="qc-main" aria-label={main.heading}>
+      <h4 className="text-body-sm font-medium text-fg">{main.heading}</h4>
+      <p className="text-caption text-subtle" data-result="qc-main-note">
+        {main.note}
+      </p>
+      <div className="grid gap-3 md:grid-cols-2">
+        {main.views.map((v) => (
+          <div key={v.view} className="space-y-1 rounded-sm border border-line p-2" data-result="qc-view" data-view={v.view} data-primary={v.primary ? 'true' : 'false'}>
+            <p className="text-body-sm font-medium text-fg">
+              {v.label}
+              {v.primary ? ' (primary)' : ' (secondary)'}
+            </p>
+            <p className="text-caption text-subtle" data-cell="slides">
+              {v.slides}
+            </p>
+            {v.measure ? <MeasureRow m={v.measure} /> : <p className="text-body-sm text-muted">{v.reason}</p>}
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+/** The slide-QC block (#288 E7): the plan's QC section, what the reference flags, and each QC product's measures. */
+function SlideQcBlock({ q }: { q: PageSlideQc }) {
+  return (
+    <section className="space-y-2" data-result="slide-qc" aria-label={q.heading}>
+      <h4 className="text-body font-medium text-fg">{q.heading}</h4>
+      <div className="space-y-0.5 text-caption text-subtle" data-result="qc-plan">
+        {q.plan.map((t) => (
+          <p key={t}>{t}</p>
+        ))}
+      </div>
+      <p className="text-body-sm text-fg" data-result="qc-reference">
+        {q.reference}
+      </p>
+      {q.products.map((p) => (
+        <section key={p.id} className="space-y-2" data-result="qc-product" data-product={p.id} aria-label={`Slide QC of ${p.heading}`}>
+          <h5 className="text-body-sm font-medium text-fg">{p.heading}</h5>
+          {p.levels.map((l) => (
+            <div key={l.level} className="space-y-1" data-result="qc-level" data-level={l.level}>
+              <p className="text-body-sm font-medium text-muted">{l.heading}</p>
+              <p className="text-caption text-subtle" data-result="qc-level-note">
+                {l.note}
+              </p>
+              <div>
+                {l.measures.map((m) => (
+                  <MeasureRow key={m.id} m={m} />
+                ))}
+              </div>
+            </div>
+          ))}
+        </section>
+      ))}
+    </section>
+  );
+}
+
 /** The results of one version, with its own red banner when it is an amendment made after results were seen. */
 export function VersionResults({ page, digest }: { page: PageVersion; digest: string | null }) {
   return (
@@ -362,6 +427,7 @@ export function VersionResults({ page, digest }: { page: PageVersion; digest: st
         {page.scope}
       </p>
       <p className="text-caption text-subtle">{page.intervalNote}</p>
+      {page.slideQc && <QcMainEndpoint main={page.slideQc.main} />}
       {page.regionCheck && <RegionCheckBlock c={page.regionCheck} />}
       {page.scored.map((p) => (
         <ScoredBlock key={p.id} p={p} />
@@ -377,6 +443,7 @@ export function VersionResults({ page, digest }: { page: PageVersion; digest: st
       {page.detection.map((p) => (
         <ProductBlock key={p.id} p={p} />
       ))}
+      {page.slideQc && <SlideQcBlock q={page.slideQc} />}
       {(page.tolerance || page.notComputed.length > 0) && (
         <div className="space-y-1 text-body-sm text-muted" data-result="matching">
           {page.tolerance && <p data-testid={`v${page.version}-tolerance`}>Matching: {page.tolerance}</p>}

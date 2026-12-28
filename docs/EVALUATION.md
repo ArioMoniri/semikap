@@ -1458,6 +1458,83 @@ has no region to check, and the page says that.
 (`src/lib/results/format-region.ts`): the region and the rule in a sentence, then one line per reader or
 product, and for a source with slides that break the rule a table of those slides (slide key, items,
 inside with its share, outside, the farthest distance outside).
+## 15. Slide-QC flag evaluation (#288 E7)
+
+A slide-QC product flags slides, or tiles of slides, for artefacts: blur, folds, pen marks, missing
+tissue. TAMIAS does not flag anything itself. It compares a QC product's flags with the study's QC
+reference and shows how the main endpoint changes when the flagged slides are left out.
+
+**The plan.** An optional `slideQc` section, for pathology plans only. It has:
+
+- the QC products under test (`products`), each with its own id, not one of the main endpoint's products;
+- the flag classes they may give (`flagClasses`, at most 12): lower-case words joined by hyphens, for
+  example `blur`, `fold`, `pen-mark` or `tissue-missing`;
+- the unit (`unit`): `slide` for whole-slide flags, or `tile` with the tile edge in level-0 pixels
+  (`tileSizePx`, null for whole slides);
+- who made the QC reference (`reference.description`);
+- which view of the main endpoint is primary (`mainEndpoint.primary`): `all-slides` or `without-flagged`.
+
+The section is amendment-class. A plan without it has no `slideQc` key, so it hashes as before: the
+pinned digests of the results engine, of H1 and of every fixture are unchanged. `validatePlan` refuses
+`null`, a radiology plan, an id shared with a main product, a class that is not a hyphenated lower-case
+word (or is `none` or `any`), a class given twice, and a tile size that does not fit the unit. The plan
+form and the locked plan show the section under "Slide QC".
+
+**The files** (`src/lib/pathology/eval/slide-qc.ts`). The study's QC reference file and one flag file per
+QC product, read as tables like the other files of a pathology study. Each row is one assessed slide, or
+one tile (`x` and `y`, its top-left corner in level-0 pixels on the plan's tile grid), and one class. An
+empty class cell, or `none`, means the slide or tile was assessed and not flagged. A slide or tile with
+several flags has one row per class. A slide or tile that a file does not list was not assessed. For a
+product, that means no output; it is never read as "no flag". A product column, if present, must name
+the QC product. Slide ids get the slide list's salted pseudonyms, as in the D2 and E6 readers. An id
+that looks like an accession number, a barcode or a name refuses the whole file, by row, and the message
+does not repeat the id. So do a class the plan does not have and a tile off the grid. Both files are
+part of the locked data, under the data-fingerprint roles `qc-reference` and `qc-output` (with the QC
+product's id). A study without them has the same fingerprint as before.
+
+**The results** (`src/lib/results/slide-qc.ts`, `slideQc` in the results; absent without the section).
+For each QC product, for any flag and for each class:
+
+- sensitivity: units both flag, of the units the reference flags;
+- specificity: units neither flags, of the units the reference does not flag;
+- PPV: units both flag, of the units the product flags.
+
+Each has its n and two named intervals: the cluster bootstrap first (the plan's B, seed and α) and the
+Wilson interval second. Wilson notes that it assumes independent units when a cluster has more than one.
+Results are given per slide and, with tile flags, per tile:
+
+- **Per slide.** A slide carries a class when the file flags the slide, or any of its tiles, with it.
+  Resampling follows the plan: whole patients, or single slides.
+- **Per tile, clustered by slide.** One unit per tile the reference assessed. The product's flag is the
+  one at the same position. The tiles of a slide are resampled together, so a slide with many tiles cannot
+  narrow the interval.
+
+These are left out and counted: slides or tiles the reference has no line for, slides or tiles the
+product has no line for, and the product's tiles that are not among the reference's.
+
+**The main endpoint with and without flagged slides.** The results engine runs twice on the same locked
+analysis: once on every slide (the study's own results), and once on the slides the QC reference does
+not flag with any class on any tile. There is no second copy of the engine. Both views of the plan's
+primary endpoint, primary analysis, are shown side by side, and the plan's primary is named. The verdict
+is read from that view. If the reference flags every slide, the second view says so and gives no
+numbers.
+
+**The blur test on the example slide** (`tests/fixtures/pathology-qc`, `e2e/fixtures/qc-blur.ts`). Eight
+slides are 1280 × 768 px windows of `examples/pathology/colon_he_cptac_coad.jpg` (CPTAC-COAD via NCI IDC,
+CC BY 4.0). On four of them, eight 256-px tiles are blurred by a declared method: a separable Gaussian
+of σ = 4 px of the unblurred window, kernel radius 12, edges clamped, then JPEG at quality 90. The copies
+are made when a test runs, and only their SHA-256 values are committed, in the slide list. So the QC
+reference is known by construction. A test checks that each blurred tile's sharpness (the variance of
+the Laplacian) falls below 5% of the original's while every other tile stays within 20%. A made-up QC
+product misses one blurred tile, raises one false blur and one false fold, and has no output for one
+slide. Its counts are worked by hand in the fixture's README. The e2e opens a blurred copy in the viewer,
+where it matches the locked slide list. It then loads the study's files on the results page and reads
+back the Slide QC block that the unit test pins.
+
+**On the results page** the with-and-without view sits right after the scope line. The "Slide QC" block
+follows the products' results. It gives the plan's QC section in words, what the reference assessed and
+flags, and, per QC product, per slide and then per tile, one row per class and measure: the value, the
+bootstrap interval, the Wilson interval and the n ("7 of 8 tiles the QC reference flags for blur").
 
 ## Verification
 
@@ -1600,6 +1677,14 @@ Reference values are hardcoded in the unit tests:
   the study's PPV and NPV and of every declared value, yes/no, continuous and ordinal, by patient and by unit, are
   checked against the exhaustive reference in `tests/exhaustive-bootstrap.test.ts`, and the results
   worker gives the page's digest (`tests/results-worker.test.ts`).
+- `tests/slide-qc.test.ts` and `tests/pathology.slide-qc.test.ts` (#288 E7): slide-QC flags, on a small
+  case and on the blur test of the example slide, both worked by hand. Wilson is checked against R 4.3.3
+  by `scripts/stats_refs_e7.R` (base R `prop.test(correct = FALSE)`, at 95% and 90%), within 5e-9
+  as the app's normal quantile allows. `tests/exhaustive-bootstrap.test.ts` checks every QC bootstrap
+  interval (any flag, blur and fold; sensitivity, specificity and PPV) against E9's exhaustive
+  reference: per tile clustered by slide (7 slides, 1716 resamples), and per slide by patient (5
+  patients, 126) and by slide (7 slides, 1716). The results worker gives the page's digest
+  (`tests/results-worker.test.ts`).
 
 ## References
 

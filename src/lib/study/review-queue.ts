@@ -265,7 +265,7 @@ export function queueRule(q: ReviewQueue): string[] {
 // Words
 // ---------------------------------------------------------------------------
 
-const UNIT_WORD: Record<ReviewQueue['unit'], string> = { exam: 'Exam', slide: 'Slide', case: 'Case', patient: 'Patient' };
+const UNIT_WORD: Record<ReviewQueue['unit'], string> = { exam: 'Exam', slide: 'Slide', case: 'Case', patient: 'Patient', tile: 'Tile' };
 
 /** "0.51": at most three decimals. */
 const num = (x: number) => String(Number(x.toFixed(3)));

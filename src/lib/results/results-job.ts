@@ -10,7 +10,8 @@
  *   first `results.opened` record's head lock hash (which version is
  *   primary), with no actor;
  * - the units' pseudonymous keys, strata, references, scores, findings,
- *   tissue areas, scoring regions and scored positions (#288 E6);
+ *   tissue areas, scoring regions and scored positions (#288 E6), and
+ *   slide-QC flags with their tile positions (#288 E7);
  * - for slide studies, each slide's pseudonymous slide and part key.
  * No file names, no file bytes and no profile name.
  *
@@ -70,6 +71,7 @@ function unitOf(u: EvalUnit): EvalUnit {
     ...(u.tissue ? { tissue: u.tissue } : {}),
     ...(u.scoringRegion ? { scoringRegion: u.scoringRegion } : {}),
     ...(u.scoredPositions ? { scoredPositions: u.scoredPositions } : {}),
+    ...(u.slideQc ? { slideQc: u.slideQc } : {}),
   };
 }
 
