@@ -171,7 +171,7 @@
     focus: function () { return 'Press Enter or Space to install.'; },
     drag: function () { return 'Drag onto the folder.'; },
     over: function () { return 'Let go over the folder to install.'; },
-    moving: function () { return 'Moving Tamias to Applications…'; }
+    moving: function () { return 'Moving TAMIAS to Applications…'; }
   };
   var hintKey = '';
   function setHint(key) {
@@ -258,7 +258,7 @@
       stage.classList.add('is-away');
       document.documentElement.classList.add('is-grabbing');
       setHint('drag');
-      say('Moving Tamias. Drop it on Applications.');
+      say('Moving TAMIAS. Drop it on Applications.');
     }
     st.x = clamp(HOME.x + dx, 24, G.w - 24);
     st.ry = clamp(HOME.y + dy, 24, G.h - 24); // the pointer's height; the loop lifts it over the folder
@@ -312,7 +312,7 @@
     setMode('return');
     st.over = false;
     setHint('idle');
-    say('Not dropped. Tamias goes back.');
+    say('Not dropped. TAMIAS goes back.');
     var wA = M.num('spring-along'), wC = M.num('spring-across');
     var s0 = sOf(st.x), on = pathAt(s0), off0 = st.y - on.y;
     var vs = vx / (MC.x1 - MC.x0), slope = 2 * (-2 * MC.lift) * (1 - 2 * s0);
@@ -329,7 +329,7 @@
         st.x = HOME.x; st.y = HOME.y;
         stage.classList.remove('is-away');
         setMode('idle');
-        say('Tamias is back. Drag it onto Applications, or press Enter.');
+        say('TAMIAS is back. Drag it onto Applications, or press Enter.');
         return false;
       }
     });
@@ -340,7 +340,7 @@
     setMode('auto');
     interacted = true;
     setHint('moving');
-    say('Moving Tamias to Applications.');
+    say('Moving TAMIAS to Applications.');
     wrap.classList.add('is-held');
     stage.classList.add('is-away');
     st.pickT = 1; kick();
@@ -369,7 +369,7 @@
     freezeScale();
     wrap.classList.remove('is-held');
     wrap.classList.add('is-inside');
-    stage.classList.add('is-cleared'); // the empty slot and the "Tamias" label go
+    stage.classList.add('is-cleared'); // the empty slot and the "TAMIAS" label go
     hint.classList.add('is-out');
     var y0 = st.y, s0 = st.s;
     // Going in: ease-in. It hides fully behind the front; the folder stays open until it is in.
@@ -472,7 +472,7 @@
       st.prog = null; render();
       setMode('idle');
       icon.focus({ preventScroll: true });
-      say('Reset. Drag Tamias onto Applications, or press Enter.');
+      say('Reset. Drag TAMIAS onto Applications, or press Enter.');
     });
   });
 

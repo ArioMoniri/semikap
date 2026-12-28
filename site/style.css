@@ -63,7 +63,7 @@ code { font: 500 0.9em ui-monospace, 'SF Mono', Menlo, Consolas, monospace; }
 .top-row { display: flex; align-items: center; justify-content: space-between; height: 64px; }
 .logo { display: block; line-height: 0; }
 .top-nav { display: flex; gap: 24px; font-size: 14px; }
-.top-nav a { color: var(--muted); text-decoration: none; }
+.top-nav a { display: inline-flex; align-items: center; min-height: 28px; color: var(--muted); text-decoration: none; }
 .top-nav a:hover { color: var(--text); }
 
 .hero {

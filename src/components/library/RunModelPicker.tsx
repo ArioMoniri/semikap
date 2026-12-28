@@ -56,7 +56,7 @@ export function RunModelPicker({
     <Section
       title="Model"
       actions={
-        <a href="#/library/models" className="text-caption text-accent underline-offset-2 hover:underline">
+        <a href="#/library/models" className="inline-flex min-h-6 items-center rounded-sm text-caption text-accent underline-offset-2 hover:underline">
           Library
         </a>
       }

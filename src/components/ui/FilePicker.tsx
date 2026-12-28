@@ -29,6 +29,7 @@ export function FilePicker({
   reopen,
   actions,
   primary,
+  refused,
 }: {
   /** Visible field label. */
   label: ReactNode;
@@ -55,6 +56,8 @@ export function FilePicker({
   actions?: ReactNode;
   /** The panel's main action (an empty state's one way forward): the primary button style. */
   primary?: boolean;
+  /** The chosen file was read and refused: its name is marked so, not shown like an accepted one. */
+  refused?: boolean;
 }) {
   const ids = { input: useId(), label: useId(), status: useId(), help: useId() };
   const input = useRef<HTMLInputElement>(null);
@@ -111,10 +114,23 @@ export function FilePicker({
           id={ids.status}
           // Until a file is picked the status is for screen readers only: a visible
           // "No file chosen" beside every import button is noise.
-          className={cn('min-w-0 truncate text-body-sm', shown ? 'text-fg' : 'sr-only')}
-          title={shown ?? undefined}
+          className={cn('min-w-0 truncate text-body-sm', !shown ? 'sr-only' : refused ? 'text-danger' : 'text-fg')}
+          title={shown ? (refused ? `${shown}: refused` : shown) : undefined}
+          data-refused={shown && refused ? '' : undefined}
         >
-          {shown ?? (directory ? 'No folder chosen' : 'No file chosen')}
+          {shown ? (
+            refused ? (
+              <>
+                <span className="line-through">{shown}</span>: refused
+              </>
+            ) : (
+              shown
+            )
+          ) : directory ? (
+            'No folder chosen'
+          ) : (
+            'No file chosen'
+          )}
         </span>
         {actions}
       </div>

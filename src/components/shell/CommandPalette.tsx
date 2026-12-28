@@ -410,11 +410,12 @@ function PaletteDialog({
                       >
                         <Icon aria-hidden="true" className="h-4 w-4 shrink-0 text-muted" />
                         <span className="min-w-0 flex-1">
-                          <span className="block truncate text-body text-fg">
+                          <span className="block truncate text-body text-fg" title={c.title}>
                             <Highlighted text={c.title} query={query} />
                           </span>
                           {c.description && (
-                            <span className="block truncate text-body-sm text-muted">
+                            // Two lines before it is cut, and the whole text on hover.
+                            <span className="line-clamp-2 break-words text-body-sm text-muted" title={c.description}>
                               {c.description}
                             </span>
                           )}

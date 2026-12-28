@@ -627,7 +627,7 @@ export function NewComparison({
     <>
       <InlineMessage role="note">
         <span className="block">New here? Try the example: two test models on the chest CT that comes with the app, with both models chosen.</span>
-        <a className="mt-1.5 inline-block font-medium text-accent underline-offset-2 hover:underline" href={`#/evaluate/new/review?example=${IMAGE_EXAMPLE}`}>
+        <a className="mt-1.5 inline-flex min-h-6 items-center rounded-sm font-medium text-accent underline-offset-2 hover:underline" href={`#/evaluate/new/review?example=${IMAGE_EXAMPLE}`}>
           Try the example comparison
         </a>
       </InlineMessage>

@@ -23,7 +23,9 @@ function ReadyText() {
 }
 
 /**
- * "Update ready" in the status bar, when a new version is waiting. It stays
+ * The status bar's update item. Desktop: "Update available" as soon as a
+ * newer signed version is found (nothing is downloaded until Install). Web:
+ * "Update ready" once the new build is downloaded and waiting. It stays
  * until the update is applied; "Not now" only closes the dialog.
  */
 export function UpdateItem() {
@@ -40,12 +42,12 @@ export function UpdateItem() {
     return (
       <StatusItem
         id="update"
-        label="Update ready"
+        label="Update available"
         status="running"
         help="A new version of TAMIAS can be installed"
         flashOnAppear
-        say="Update ready."
-        title={shown ? `TAMIAS ${shown} is ready to install` : 'A new version is ready to install'}
+        say="Update available."
+        title={shown ? `TAMIAS ${shown} is available` : 'A new version is available'}
         titleTooltip={shown !== version ? `TAMIAS ${version}` : undefined}
       >
         {(close) => (

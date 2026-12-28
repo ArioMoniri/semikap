@@ -169,7 +169,7 @@ export function DatasetsPage() {
                               type="button"
                               data-dataset-id={d.id}
                               aria-current={on ? 'true' : undefined}
-                              className="text-left hover:underline"
+                              className="min-h-6 text-left hover:underline"
                               onClick={(e) => {
                                 e.stopPropagation();
                                 setSelected(d.id);

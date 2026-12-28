@@ -228,7 +228,7 @@ function ModelsPage({ nav, onGo }: { nav: NavState; onGo(to: NavTarget): void })
                           <Td className="font-medium">
                             <button
                               type="button"
-                              className="text-left hover:underline"
+                              className="min-h-6 text-left hover:underline"
                               onClick={(e) => {
                                 e.stopPropagation();
                                 setSelected(id);

@@ -102,13 +102,13 @@ export function ReviewBar({ domain, className = 'bottom-2 left-2' }: { domain: '
         ))}
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <Button size="xs" variant="ghost" disabled={s.index === 0} onClick={() => s.requestOpen(s.index - 1)}>
+        <Button size="xs" variant="secondary" disabled={s.index === 0} onClick={() => s.requestOpen(s.index - 1)}>
           Previous (K)
         </Button>
-        <Button size="xs" variant="ghost" disabled={s.index === q.items.length - 1} onClick={() => s.requestOpen(s.index + 1)}>
+        <Button size="xs" variant="secondary" disabled={s.index === q.items.length - 1} onClick={() => s.requestOpen(s.index + 1)}>
           Next (J)
         </Button>
-        <a href="#/evaluate/study" className="text-body-sm text-accent underline-offset-2 hover:underline" data-testid="review-back">
+        <a href="#/evaluate/study" className="inline-flex min-h-6 items-center rounded-sm text-body-sm text-accent underline-offset-2 hover:underline" data-testid="review-back">
           Back to the review queue
         </a>
       </div>

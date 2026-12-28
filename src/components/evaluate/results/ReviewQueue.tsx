@@ -179,6 +179,17 @@ function ItemPanel({
   );
 }
 
+/**
+ * Queue item styles. The item in hand has an accent bar on its left (3:1 or
+ * more against the list in both themes), the accent wash and medium weight,
+ * so it stays marked when the focus is elsewhere; a hovered item only gets
+ * the hover fill.
+ */
+const QUEUE_ITEM =
+  'relative w-full rounded-sm py-1 pl-2.5 pr-1.5 text-left text-body-sm before:absolute before:inset-y-1 before:left-0.5 before:w-[3px] before:rounded-sm';
+const QUEUE_ITEM_CURRENT = 'bg-accent-soft font-medium text-fg before:bg-accent';
+const QUEUE_ITEM_OTHER = 'text-muted hover:bg-hover hover:text-fg';
+
 /** The queue under the primary version's results. */
 export function ReviewQueue({
   study,
@@ -322,7 +333,7 @@ export function ReviewQueue({
                         aria-current={k === index ? 'true' : undefined}
                         tabIndex={k === index ? 0 : -1}
                         onClick={() => session.select(k)}
-                        className={`w-full rounded-sm px-1.5 py-1 text-left text-body-sm ${k === index ? 'bg-hover text-fg' : 'text-muted hover:bg-hover'}`}
+                        className={`${QUEUE_ITEM} ${k === index ? QUEUE_ITEM_CURRENT : QUEUE_ITEM_OTHER}`}
                       >
                         <span className="tabular-nums">{k + 1}.</span> {open ? `${it.productIndex === null ? 'Control' : `Product ${it.productIndex}`} · ${kindLabel(it)}` : 'Not shown yet'}
                         {di?.category ? ' · reviewed' : ''}

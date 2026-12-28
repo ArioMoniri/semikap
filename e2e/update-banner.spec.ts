@@ -120,11 +120,11 @@ test('the banner offers the new version; "Later" puts it off until a newer one',
   await banner(page).getByRole('button', { name: 'Later' }).click();
   await expect(banner(page)).toHaveCount(0);
   // The status bar still says so.
-  await expect(statusBar(page).getByRole('button', { name: 'Update ready' })).toBeVisible();
+  await expect(statusBar(page).getByRole('button', { name: 'Update available' })).toBeVisible();
 
   // The same version after a restart: no banner.
   await page.reload();
-  await expect(statusBar(page).getByRole('button', { name: 'Update ready' })).toBeVisible({
+  await expect(statusBar(page).getByRole('button', { name: 'Update available' })).toBeVisible({
     timeout: 60_000,
   });
   await page.waitForTimeout(500);
@@ -207,7 +207,7 @@ test('with a study open, "Install and restart" first says what restarting closes
   await openCtAvm(page);
   await expect(banner(page)).toBeVisible({ timeout: 60_000 });
   await banner(page).getByRole('button', { name: 'Install and restart' }).click();
-  const dialog = page.getByRole('dialog', { name: 'TAMIAS 0.22.0 is ready to install' });
+  const dialog = page.getByRole('dialog', { name: 'TAMIAS 0.22.0 is available' });
   await expect(dialog).toContainText('Restarting closes the open study; open it again afterwards.');
   expect(await calls(page)).not.toContain('plugin:updater|download_and_install');
   await dialog.getByRole('button', { name: 'Restart to update' }).click();

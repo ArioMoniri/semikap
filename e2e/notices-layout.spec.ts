@@ -278,7 +278,7 @@ test('the desktop app with an update waiting: the item covers nothing, and its d
   const page = await newPage(browser, 'block');
   await stubDesktopUpdate(page);
   await page.goto('/');
-  const update = statusBar(page).getByRole('button', { name: 'Update ready' });
+  const update = statusBar(page).getByRole('button', { name: 'Update available' });
   await expect(update).toBeVisible({ timeout: 60_000 });
   await everySize(page, '9 desktop update, home');
 
@@ -292,7 +292,7 @@ test('the desktop app with an update waiting: the item covers nothing, and its d
     also: async (size) => {
       // Its dialog: inside the window, half its height at most, and the title on one line.
       await update.click();
-      const dialog = page.getByRole('dialog', { name: 'TAMIAS 0.16.0-rc.1 is ready to install' });
+      const dialog = page.getByRole('dialog', { name: 'TAMIAS 0.16.0-rc.1 is available' });
       const d = (await dialog.boundingBox())!;
       expect(d.x).toBeGreaterThanOrEqual(0);
       expect(d.y).toBeGreaterThanOrEqual(0);
