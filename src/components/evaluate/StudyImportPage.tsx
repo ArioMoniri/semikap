@@ -493,7 +493,7 @@ export function StudyImportPage() {
     }
   }, [input]);
   const live: LiveImport | null = useMemo(
-    () => (input && joined && 'ok' in joined ? { files: studyDataFiles(input), report: joined.ok.report } : null),
+    () => (input && joined && 'ok' in joined ? { files: studyDataFiles(input), report: joined.ok.report, units: joined.ok.units } : null),
     [input, joined]
   );
 

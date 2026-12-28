@@ -32,7 +32,7 @@ import { clearAlertsFocus, onAlertsFocus, peekAlertsFocus } from '../lib/monitor
 import { cn } from '../lib/ui/cn';
 import { Button } from './ui/Button';
 import { Sheet } from './ui/Sheet';
-import { StatusDot, Tag, type Status } from './ui/Tag';
+import { StatusDot, type Status } from './ui/Tag';
 import { StopRuleHistory, type FiringActions, type OnDecide } from './MonitoringAudit';
 import { TermText } from './monitor/TermText';
 
@@ -104,7 +104,8 @@ function RuleTable({
             <tr data-rule={r.id} tabIndex={r.rule ? -1 : undefined} className="border-t border-line align-top">
               <td className="break-words py-1.5 pr-2 text-fg">
                 {r.name}
-                {r.builtIn && <Tag className="ml-1.5 align-middle">Built in</Tag>}
+                {/* Plain text, not a bordered tag that reads as a button (#270). */}
+                {r.builtIn && <span className="ml-1.5 text-caption text-subtle">Built in</span>}
               </td>
               <td className="break-words py-1.5 pr-2 text-muted">{r.watches}</td>
               <td className="break-words py-1.5 pr-2 text-muted">{r.parts ? <TermText parts={r.parts} /> : r.condition}</td>

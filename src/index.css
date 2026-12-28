@@ -186,6 +186,59 @@ body {
   progress {
     accent-color: rgb(var(--accent-fill));
   }
+  /*
+   * Radio buttons are drawn empty until chosen (#270): the browser's own dark
+   * radio is a grey disc that reads as disabled. The ring is the control
+   * border (3:1 on every surface); the chosen one is the accent with a dot.
+   */
+  input[type='radio'] {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 16px;
+    height: 16px;
+    flex-shrink: 0;
+    border: 1px solid rgb(var(--border-control));
+    border-radius: 9999px;
+    background-color: transparent;
+    cursor: pointer;
+  }
+  input[type='radio']:checked {
+    border-color: rgb(var(--accent-fill));
+    background-image: radial-gradient(circle, rgb(var(--accent-fill)) 0 4px, transparent 4.5px);
+  }
+  input[type='radio']:disabled {
+    cursor: not-allowed;
+    border-color: rgb(var(--border-strong));
+  }
+  input[type='radio']:disabled:checked {
+    background-image: radial-gradient(circle, rgb(var(--border-strong)) 0 4px, transparent 4.5px);
+  }
+  /*
+   * Disclosures: the same chevron as the collapsible sections, not the
+   * browser's triangle (#270). A summary that draws its own icon has list-none.
+   */
+  summary:not(.list-none) {
+    list-style: none;
+  }
+  summary:not(.list-none)::-webkit-details-marker {
+    display: none;
+  }
+  summary:not(.list-none)::before {
+    content: '';
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    margin: 0 8px 1px 3px;
+    border-right: 1.5px solid rgb(var(--text-subtle));
+    border-bottom: 1.5px solid rgb(var(--text-subtle));
+    transform: rotate(-45deg);
+    transition: transform 150ms ease-out;
+    vertical-align: middle;
+    flex-shrink: 0;
+  }
+  details[open] > summary:not(.list-none)::before {
+    transform: rotate(45deg);
+  }
   input[type='file'] {
     color: rgb(var(--text-muted));
     font-size: 12px;
@@ -306,6 +359,14 @@ body {
  * are the only `tab` and `radio` buttons.
  */
 @media (forced-colors: active) {
+  /* The system draws radio buttons in contrast themes. */
+  input[type='radio'] {
+    -webkit-appearance: auto;
+    appearance: auto;
+  }
+  summary:not(.list-none)::before {
+    border-color: CanvasText;
+  }
   button[role='tab'][aria-selected='false'],
   button[role='radio'][aria-checked='false'] {
     border-color: Canvas;

@@ -550,7 +550,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
             <div className="px-3 pt-3">
               <Segmented<SlideSource>
                 label="Slide source"
-                className="w-full [&>button]:flex-1"
+                fill
                 items={[
                   { id: 'local', label: 'Local' },
                   { id: 'examples', label: 'Examples' },

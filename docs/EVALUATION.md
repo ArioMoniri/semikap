@@ -879,11 +879,14 @@ Evaluate › Product evaluation (section 7). Code: `src/lib/plan/` and
 `src/lib/state/study-store.ts`.
 
 **The plan** (`tamias.plan.v1`, `plan.ts`) holds every parameter a result uses: endpoints
-(one primary), each product's threshold, failure handling (intention-to-diagnose by default,
-with exclusion as a sensitivity analysis), the one pre-specified subgroup with its margin and
-fixed verdict rule, case-mix strata, vendor pairs, the box-matching rule and tolerance (mm, µm
-with the locked mpp, or px), bootstrap resamples and seed, alpha, the app and stats versions,
-and the data hash. A field that does not apply is `null`; a key the schema does not know is
+(one primary), each with an optional target (`target`, null for none; the primary endpoint's
+target is part of the primary endpoint, so changing it needs a new study), each product's
+threshold, failure handling (intention-to-diagnose by default, with exclusion as a sensitivity
+analysis), the one pre-specified subgroup with its margin and fixed verdict rule, case-mix
+strata, vendor pairs, the box-matching rule and tolerance (mm, µm with the locked mpp, or px),
+the slide-to-case or slide-to-patient rule (pathology), bootstrap resamples and seed, the DeLong
+minimum per class (`delongMinPerClass`, 10 by default, an amendment), alpha, the app and stats
+versions, and the data hash. A field that does not apply is `null`; a key the schema does not know is
 refused. Results code gets the plan only through the gate (`lockedAnalysis`), which throws
 when code reads a parameter the plan does not have.
 
@@ -990,11 +993,11 @@ primary and first, and each amendment made after that has a red banner, "Amendme
 results were seen: <reason>", shown above every result. The results engine (#258 S2) is not in this
 build: each version shows a placeholder and no outcome number.
 
-## 8. Results engine for locked-plan studies (#258, no screen yet)
+## 8. Results engine and results page for locked-plan studies (#258)
 
 `src/lib/results/engine.ts` computes the results of one locked plan version from the study's units
-(one per exam, or one per slide in pathology). It renders nothing: the results page comes later and
-words the numbers. It takes the plan only from the gate (`lockedAnalysis` or `openResults`), so a
+(one per exam, or one per slide in pathology). It renders nothing: the results page (below) words the
+numbers. It takes the plan only from the gate (`lockedAnalysis` or `openResults`), so a
 plan that is not locked, or a parameter that is not in the plan, is refused; a build other than the
 one the plan was locked with is refused unless the caller accepts it after `openResults` recorded it.
 
@@ -1015,9 +1018,10 @@ with no usable reference are always left out and counted.
 **Vendor pairs.** Exact McNemar is run separately on reference-positive units (paired sensitivity) and
 on reference-negative units (paired specificity), never on accuracy, with the 2×2 table of pairs, the
 exact p (the #259 binomial, never chi-squared), the mid-p and the Newcombe 1998b paired difference.
-b + c = 0 gives p = 1 with the note "no discordant pairs". The paired DeLong test needs at least 10
-reference-positive and 10 reference-negative units (`DELONG_MIN_PER_CLASS`, part of the stats version);
-below that the AUCs are given without a test, and the message names the minimum. When the DeLong
+b + c = 0 gives p = 1 with the note "no discordant pairs". The paired DeLong test needs at least
+`delongMinPerClass` reference-positive and as many reference-negative units, a plan field (10 by
+default; changing it is an amendment; strict review T7: "a minimum named in the plan"); below that the
+AUCs are given without a test, and the message names the minimum. When the DeLong
 variance is 0 there is no p-value (never p = 0). Beside it, a patient-cluster bootstrap of ΔAUC with a
 bootstrap p against 0.
 
@@ -1028,9 +1032,50 @@ Counts, Wilson and the bootstrap bounds use only +, −, ×, ÷ and √, which e
 same; the McNemar and DeLong p-values also use exp and log, which another JavaScript engine (the desktop
 webview on macOS and Linux) may round differently in the last bit.
 
-Not here yet: aggregation of slides into cases or patients (a plan that asks for it is refused),
-finding-level endpoints (they need box matching), the pre-specified subgroup and case-mix
-standardisation.
+**Aggregation (pathology).** When the plan combines slides (`aggregation`: to `case` or `patient`, rule
+`max`, `mean` or `any-positive`), the slide units from `joinSlideStudy` are combined first by
+`aggregateSlides`: the group's score is the highest or the mean slide score (`any-positive` takes the
+highest, so it gives the calls of `max`); a group with a slide that has no output has no output; the
+group is reference-positive when any slide is, unknown when any slide has no reference, and negative
+otherwise. Every count, interval and test is then per case or per patient, and the result names the
+counted unit and the rule. The slide list is needed (`opts.slides`); without it the plan is refused.
+`tests/results-pathology.test.ts` runs D2's fixture through `joinSlideStudy` at slide level and
+aggregated, with Wilson intervals from statsmodels.
+
+Not here yet: finding-level endpoints (they need box matching), the pre-specified subgroup and
+case-mix standardisation.
+
+**The results page** (Evaluate › Product evaluation, `src/components/evaluate/results/`, #258 S3). It
+renders only after the lock and after "Open results". Each version is opened through the store first,
+so `results.opened` is in the audit chain, then computed from its own locked plan, and shown in decision
+1's order: the version locked when results were first opened first, then the others; an amendment made
+after results were seen has its red banner above its results and no verdict.
+
+- Every number is worded by `src/lib/results/format.ts` with its value and unit, its primary interval
+  and method (the patient bootstrap when a patient has more than one unit, otherwise Wilson or DeLong),
+  the other interval beside it, and its n as "x of n <units>". A number that cannot be estimated says
+  why, and still has its n. p-values are never 0 ("p < 0.001").
+- The verdict on the primary endpoint uses a fixed vocabulary (medical review §2): "Met the
+  pre-specified target" when the whole primary interval is at or above the plan's target (at or below,
+  for false alarms), "Did not meet the pre-specified target" when it is wholly on the other side,
+  "Inconclusive" when it crosses it, with about how many more units would give an interval clearing the
+  target (normal approximation, Buderer 1996: n = z²·p(1 − p)/W²). With no target in the plan
+  (`endpoints.primary.target`, null by default) no verdict is given. It is always followed by a scope
+  line: population, sites, units, patients, plan version, lock time and lock hash.
+- Per product: the intention-to-diagnose analysis as primary and the exclusion analysis labelled
+  "sensitivity analysis". Per vendor pair: exact McNemar on positives and on negatives, the paired
+  DeLong or the engine's reason it was not tested, and the cluster ΔAUC. The plan's matching tolerance
+  is written out when the plan matches findings. The lock, plan and data hashes and the results digest
+  have copy buttons.
+- The study keeps no rows. After a reload the page asks for the same files and checks each against the
+  locked data fingerprint (`src/lib/results/reload.ts`): the same content is accepted (also when saved
+  again with other line ends or row order), a different file is refused with its name and its content
+  hash against the locked one, and the joined files must give the locked fingerprint as a whole.
+- `tests/results-page.test.ts` pins what the page shows on D1's 24 exams and D2's slides, and
+  `e2e/study-results.spec.ts` checks the screen shows exactly that, from import to rendered results.
+
+Known limits: the results are computed in the page, not in a worker, so a study of many thousand units
+pauses the page while the bootstraps run.
 
 ## Verification
 
@@ -1084,6 +1129,9 @@ Reference values are hardcoded in the unit tests:
   mid-p from `scipy.stats.binom`, AUC from `mannwhitneyu`, paired DeLong from a NumPy Heaviside-kernel
   implementation, and every bootstrap bound (proportions, AUC, ΔAUC) from an independent Python port,
   to the last digit.
+- `tests/results-format.test.ts`: the results page's wording: Wilson bounds from statsmodels
+  `proportion_confint(method='wilson')`, the sample-size line against Buderer (1996) (sensitivity 0.90,
+  half-width 0.05 → 139), and the fixed verdict vocabulary.
 - `tests/reader-band.test.ts`: the band over shared cases, the paired difference and its
   t interval (`scipy.stats.t.ppf`), and the case above reported as below.
 
@@ -1103,6 +1151,7 @@ Reference values are hardcoded in the unit tests:
 - Rohrbach, A., Hendricks, L. A., Burns, K., Darrell, T. & Saenko, K. (2018). Object hallucination in image captioning. *EMNLP 2018*, 4035–4045.
 - Li, Y., Du, Y., Zhou, K., Wang, J., Zhao, W. X. & Wen, J.-R. (2023). Evaluating object hallucination in large vision-language models. *EMNLP 2023*, 292–305.
 - Hassoon, A. & Dredze, M. Mechanism-aware adaptation of clinical-diagnostic agents (poster, Johns Hopkins University).
+- Buderer, N. M. F. (1996). Statistical methodology: I. Incorporating the prevalence of disease into the sample size calculation for sensitivity and specificity. *Acad Emerg Med* 3, 895–900.
 - Fleiss, J. L. (1971). Measuring nominal scale agreement among many raters. *Psychol Bull* 76, 378–382.
 - Gwet, K. L. (2008). Computing inter-rater reliability and its variance in the presence of high agreement. *Br J Math Stat Psychol* 61, 29–48.
 - Gwet, K. L. (2014). *Handbook of Inter-Rater Reliability*, 4th ed. Advanced Analytics.
