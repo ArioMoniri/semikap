@@ -146,9 +146,12 @@ describe('every guideline and scale in the closed list is accepted', () => {
     ['an annotated scoring region', { ...KI67, region: { source: 'annotated-region', label: 'invasive tumour', annotationSha256: h('e') } }],
     ['another marker on its own ordinal scale', { ...KI67, marker: 'other', antibody: null, guideline: null, scale: { kind: 'ordinal', levels: ['low', 'high'], cutoffs: ['high'] }, primaryCutoff: 0 }],
   ];
+  // E2 computes continuous scales only, so an ordinal plan is refused until E3, with this one message:
+  // its guideline, levels and cut-offs are accepted.
+  const ORDINAL_LATER = 'scoring.scale: results on an ordinal scale (weighted kappa) come in a later version of TAMIAS, so a plan with one cannot be locked yet';
   for (const [what, s] of ok) {
     it(what, () => {
-      expect(problems(s)).toEqual([]);
+      expect(problems(s)).toEqual(s.scale.kind === 'ordinal' ? [ORDINAL_LATER] : []);
     });
   }
 
@@ -210,8 +213,9 @@ describe('a guideline, a scale or a cut-off that does not fit is refused, by fie
     ['a scored endpoint with a threshold', KI67, { thresholds: [{ productId: 'A', threshold: 30, positiveWhen: 'score>=threshold' }] }, 'thresholds: a scored endpoint uses its cut-offs; set no thresholds'],
     ['a scored endpoint on radiology', KI67, { domain: 'radiology', unitLevel: 'exam', slideIds: null }, 'scoring is for pathology slides in this version; leave it out'],
     ['a finding-level endpoint', KI67, { endpoints: { primary: { id: 'primary', metric: 'finding-sensitivity', productId: 'A', target: null }, secondary: [] } }, 'endpoints: finding-level endpoints do not apply to a scored endpoint'],
-    ['any-positive aggregation', KI67, { aggregation: { to: 'patient', rule: 'any-positive' } }, 'aggregation: any-positive needs a threshold; use max or mean'],
-    ['the mean of ordinal levels', HER2, { aggregation: { to: 'patient', rule: 'mean' } }, 'aggregation: ordinal levels have no mean; use max'],
+    // E2 computes a scored endpoint per slide: no aggregation of any rule (#288 E2).
+    ['any-positive aggregation', KI67, { aggregation: { to: 'patient', rule: 'any-positive' } }, 'aggregation: a scored endpoint is computed per slide in this version; set it to null'],
+    ['max aggregation', KI67, { aggregation: { to: 'patient', rule: 'max' } }, 'aggregation: a scored endpoint is computed per slide in this version; set it to null'],
   ];
   for (const [what, s, patch, message] of bad) {
     it(what, () => {
@@ -305,7 +309,11 @@ describe('changing a scoring field after the lock is an amendment', () => {
     ['the scoring method', { ...KI67, method: 'hotspot' }],
     ['the guideline', { ...KI67, guideline: null }],
     ['the scoring region', { ...KI67, region: { source: 'annotated-region', label: 'invasive tumour', annotationSha256: h('e') } }],
-    ['the scale', { ...KI67, marker: 'other', antibody: null, guideline: null, scale: { kind: 'ordinal', levels: ['low', 'high'], cutoffs: ['high'] }, primaryCutoff: 0 }],
+    [
+      'the scale',
+      { ...KI67, marker: 'other', antibody: null, guideline: null, scale: { kind: 'continuous', measure: 'h-score', min: 0, max: 300, cutoffs: [{ value: 100, equalGoes: 'upper' }], differences: { kind: 'absolute', logOffset: null } }, primaryCutoff: 0 },
+    ],
+    ['the Bland–Altman differences', scale(KI67, { differences: { kind: 'log', logOffset: 0.5 } })],
   ];
   for (const [what, next] of edits) {
     it(what, async () => {

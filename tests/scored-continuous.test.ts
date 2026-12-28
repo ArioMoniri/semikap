@@ -28,9 +28,10 @@ import { buildDataFingerprint, type FileFingerprint } from '../src/lib/plan/fing
 import { planSha256 } from '../src/lib/plan/lock';
 import { draftPlan, validatePlan, type AnalysisPlan } from '../src/lib/plan/plan';
 import { ORDINAL_NOT_COMPUTED, scoringWords, type ContinuousScale, type ScoringPlan } from '../src/lib/plan/scoring';
+import { preLockChecklist } from '../src/lib/plan/gate';
 import { createStudy, lockStudy, type StudyContext } from '../src/lib/plan/study';
 import { computeStudyResults, ResultsInputError, resultsDigest, type ProportionMeasure, type StudyResults } from '../src/lib/results/engine';
-import type { CutoffAnalysis } from '../src/lib/results/scored';
+import { ScoredInputError, scoredResults, type CutoffAnalysis } from '../src/lib/results/scored';
 import { STATS_MODULE_VERSION } from '../src/lib/stats/version';
 import type { EvalUnit } from '../src/lib/study/eval-unit';
 
@@ -275,8 +276,8 @@ describe('scored results in the engine: Ki-67, H-score and TPS', () => {
     expect(r.vendorPairs).toEqual([]);
     expect(r.detection).toBeNull();
     expect('subgroup' in r).toBe(false);
-    // An AUC endpoint is not computed on a scored plan, and says why.
-    const auc = await results(plan(SCORING.ki67, { endpoints: { primary: { id: 'primary', metric: 'auc', productId: 'A', target: 0.8 }, secondary: [] } }), units('ki67'));
+    // An AUC endpoint on a scored plan cannot be locked (below); the engine's own guard still says why.
+    const auc = scoredResults(plan(SCORING.ki67, { endpoints: { primary: { id: 'primary', metric: 'auc', productId: 'A', target: 0.8 }, secondary: [] } }), units('ki67'));
     expect(auc.endpoints[0]!.analyses[0]!.measure).toEqual({ kind: 'not-computed', metric: 'auc', reason: 'Not computed: a scored endpoint gives sensitivity and specificity at its primary cut-off.' });
   });
 
@@ -334,18 +335,18 @@ describe('scored results in the engine: Ki-67, H-score and TPS', () => {
     expect(spec.reason).toBe('Not estimable: no slides below 30% by the reference.');
   });
 
-  it('an ordinal plan is still refused (weighted kappa is E3); what this version does not compute on a scored plan is refused with the reason', async () => {
-    const ordinal: ScoringPlan = { ...BASE, marker: 'her2', antibody: { clone: '4B5' }, guideline: { id: 'asco-cap-her2', year: 2018 }, scale: { kind: 'ordinal', levels: ['0', '1+', '2+', '3+'], cutoffs: ['1+'] }, primaryCutoff: 0 };
-    await expect(results(plan(ordinal), units('ki67'))).rejects.toThrow(ORDINAL_NOT_COMPUTED);
+  it('the engine keeps its own guards for a plan that reaches it unvalidated, and refuses an off-scale score', async () => {
+    // A valid plan cannot carry these (see the lock refusals below); the engine still refuses them with the reason.
     const two = { products: [{ id: 'A', name: 'Product A', version: '1.0' }, { id: 'B', name: 'Product B', version: '1.0' }] };
-    await expect(results(plan(SCORING.ki67, { ...two, vendorPairs: [{ a: 'A', b: 'B', tests: ['mcnemar-exact'] }] }), units('ki67'))).rejects.toThrow(
-      new ResultsInputError('Vendor pairs are not computed for a scored endpoint yet. Amend the plan to leave them out.'),
+    expect(() => scoredResults(plan(SCORING.ki67, { ...two, vendorPairs: [{ a: 'A', b: 'B', tests: ['mcnemar-exact'] }] }), units('ki67'))).toThrow(
+      new ScoredInputError('Vendor pairs are not computed for a scored endpoint yet. Amend the plan to leave them out.'),
     );
-    await expect(results(plan(SCORING.ki67, { aggregation: { to: 'patient', rule: 'max' } }), units('ki67'))).rejects.toThrow(
+    expect(() => scoredResults(plan(SCORING.ki67, { aggregation: { to: 'patient', rule: 'max' } }), units('ki67'))).toThrow(
       'Combining slides into cases or patients is not computed for a scored endpoint yet. Amend the plan to count slides.',
     );
     const off = units('ki67').map((u) => (u.unitId === 'S01' ? { ...u, scores: { A: 140 } } : u));
-    await expect(results(plan(SCORING.ki67), off)).rejects.toThrow('A product score is not a number on the plan’s scale.');
+    await expect(results(plan(SCORING.ki67), off)).rejects.toThrow(new ResultsInputError('A product score is not a number on the plan’s scale.'));
+    expect(ORDINAL_NOT_COMPUTED).toMatch(/ordinal/);
   });
 });
 
@@ -373,5 +374,53 @@ describe('the plan field: how the Bland–Altman differences are taken', () => {
     const a = await planSha256(plan(SCORING.ki67));
     const b = await planSha256(plan(withScale(SCORING.ki67, { differences: { kind: 'log', logOffset: 0.5 } })));
     expect(b).not.toBe(a);
+  });
+});
+
+describe('a scored plan that could not produce its results cannot be locked', () => {
+  // E2 computes a continuous scale per slide, sensitivity or specificity at the primary cut-off. Anything
+  // else on a scored plan would lock and then be refused at results time, so the plan refuses it first.
+  const two = { products: [{ id: 'A', name: 'Product A', version: '1.0' }, { id: 'B', name: 'Product B', version: '1.0' }] };
+  const ordinal: ScoringPlan = { ...BASE, marker: 'her2', antibody: { clone: '4B5' }, guideline: { id: 'asco-cap-her2', year: 2018 }, scale: { kind: 'ordinal', levels: ['0', '1+', '2+', '3+'], cutoffs: ['1+'] }, primaryCutoff: 0 };
+  const REFUSALS: [string, AnalysisPlan, string][] = [
+    ['slides combined into patients', plan(SCORING.ki67, { aggregation: { to: 'patient', rule: 'max' } }), 'aggregation: a scored endpoint is computed per slide in this version; set it to null'],
+    ['slides combined into cases', plan(SCORING.ki67, { aggregation: { to: 'case', rule: 'mean' } }), 'aggregation: a scored endpoint is computed per slide in this version; set it to null'],
+    [
+      'a vendor pair',
+      plan(SCORING.ki67, { ...two, vendorPairs: [{ a: 'A', b: 'B', tests: ['mcnemar-exact'] }] }),
+      'vendorPairs: paired tests are for yes/no endpoints at a threshold in this version; leave them out for a scored endpoint',
+    ],
+    [
+      'a subgroup',
+      plan(SCORING.ki67, { subgroup: { field: 'site', groupA: 'site-1', groupB: 'site-2', metric: 'sensitivity', productId: 'A', margin: 0.1, verdictRule: 'newcombe-lower-above-minus-margin', interval: 'newcombe-independent', minN: 5 } }),
+      'subgroup: the pre-specified subgroup comparison is for yes/no endpoints at a threshold in this version; set it to null for a scored endpoint',
+    ],
+    [
+      'an AUC endpoint',
+      plan(SCORING.ki67, { endpoints: { primary: { id: 'primary', metric: 'sensitivity', productId: 'A', target: null }, secondary: [{ id: 'auc', metric: 'auc', productId: 'A', target: null }] } }),
+      'endpoints: a scored endpoint gives sensitivity and specificity at its primary cut-off; auc is not computed for it in this version',
+    ],
+    ['an ordinal scale', plan(ordinal), 'scoring.scale: results on an ordinal scale (weighted kappa) come in a later version of TAMIAS, so a plan with one cannot be locked yet'],
+  ];
+  for (const [name, p, message] of REFUSALS) {
+    it(`refuses ${name}, in the plan and in the lock checklist, and the lock refuses it`, async () => {
+      expect(validatePlan(p)).toContain(message);
+      expect(preLockChecklist({ plan: p, dataBlocking: [], hasData: true })).toContain(message);
+      await expect(lockStudy(await createStudy(p, { ...ctx, id: 'study_e2_refused' }), DATA, ctx)).rejects.toThrow(message);
+    });
+  }
+  it('a continuous plan per slide with sensitivity and specificity at the cut-off is accepted, and a yes/no plan is not touched', () => {
+    for (const s of SETS) expect(validatePlan(plan(SCORING[s]))).toEqual([]);
+    const yesNo = plan(SCORING.ki67, {
+      ...two,
+      thresholds: [
+        { productId: 'A', threshold: 0.5, positiveWhen: 'score>=threshold' },
+        { productId: 'B', threshold: 0.5, positiveWhen: 'score>=threshold' },
+      ],
+      vendorPairs: [{ a: 'A', b: 'B', tests: ['mcnemar-exact'] }],
+      aggregation: { to: 'patient', rule: 'max' },
+    });
+    delete yesNo.scoring;
+    expect(validatePlan(yesNo)).toEqual([]);
   });
 });

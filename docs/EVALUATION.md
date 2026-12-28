@@ -1299,10 +1299,15 @@ its unit (slides, percentage points, H-score points, the coefficient), its inter
 named, the other interval beside it, and its n ("1 of 3 slides at 30% or more by the reference", "6 slides
 with both scores, from 5 patients").
 
-Not here yet: ordinal scales (the confusion table and weighted kappa, #288 E3; the engine refuses an
-ordinal plan with the reason), combining slides into cases or patients, vendor pairs and a subgroup on
-a scored endpoint (a plan with them is refused with the reason), and a plan form for the scoring
-fields.
+**What a scored plan can be locked with.** `validatePlan` (and so the lock checklist and the lock
+itself) accepts a scored plan only when it can give its results in this version: a continuous scale,
+counted per slide, with sensitivity or specificity endpoints. It refuses, each with a plain message
+naming the plan field, an ordinal scale (its confusion table and weighted kappa come with #288 E3),
+combining slides into cases or patients (`aggregation`), vendor pairs, a pre-specified subgroup, and an
+AUC or false-alarm endpoint. A study can therefore never lock a scored plan that cannot produce its
+results; the engine keeps the same refusals as a guard. Yes/no plans are not affected.
+
+Not here yet: ordinal scales (#288 E3), and a plan form for the scoring fields.
 
 ## Verification
 
