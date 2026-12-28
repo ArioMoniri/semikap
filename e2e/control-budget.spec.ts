@@ -154,8 +154,8 @@ test('Home renders without the viewer, within its byte and blocking-time budget'
 /**
  * Review › Radiology › Segment (#127 item 8): the same density rule, in each
  * state the step goes through while a structure is outlined: no model yet, a
- * model loaded, started on a slice with a preview of one prompt, and after
- * Keep. With the stand-in SAM pair (examples/sam-stub/), on the chest CT.
+ * model loaded, started on a slice with a preview of one prompt, after
+ * Keep, and after Propagate with slices to check. With the stand-in SAM pair (examples/sam-stub/), on the chest CT.
  */
 test('the Segment step stays within the control budget in each of its states', async ({ page }) => {
   test.setTimeout(180_000);
@@ -189,5 +189,9 @@ test('the Segment step stays within the control budget in each of its states', a
   await keep.click();
   await expect(step.getByText(/^Kept in /)).toBeVisible();
   await check('kept');
+  // After Propagate (#130): the slices to check, with Accept all and Remove from this slice on, in place of Propagate.
+  await step.getByRole('button', { name: '±5 slices' }).click();
+  await expect(step.getByText(/^\d+ slices to check$/)).toBeVisible({ timeout: 60_000 });
+  await check('to check');
   console.log(`Segment step controls by state: ${JSON.stringify(counted)}`);
 });

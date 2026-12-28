@@ -9,6 +9,7 @@ import { Section } from './ui/Panel';
 import { Button } from './ui/Button';
 import { Badge } from './ui/Badge';
 import { Progress } from './ui/Progress';
+import { Input } from './ui/Input';
 import type { SamPrompt } from '../lib/sam/types';
 import type { SamBusy } from '../lib/state/store';
 import type { SamApi } from '../workers/sam.worker';
@@ -39,6 +40,7 @@ import {
   structureName,
 } from '../lib/sam/annotate';
 import { SamAnnotateSession } from '../lib/sam/annotate-session';
+import { DEFAULT_AREA_FACTOR } from '../lib/assist/propagate';
 import { TimeLeftTracker } from '../lib/ui/time-left';
 
 const SAM_DOC_URL = 'https://github.com/ArioMoniri/semikap/blob/main/docs/SAM.md';
@@ -407,7 +409,9 @@ export function SamPanel() {
         labelListId: () => live.current.labelListId,
       })
   );
-  const { updating, lastKept, kept, note, structures } = useSyncExternalStore(session.subscribe, session.getState);
+  const { updating, lastKept, kept, note, structures, toCheck } = useSyncExternalStore(session.subscribe, session.getState);
+  /** The stop rule of Propagate (#130): a way stops where the area changes by more than this. */
+  const [areaFactor, setAreaFactor] = useState(DEFAULT_AREA_FACTOR);
 
   useEffect(() => {
     if (!sam.modelLoaded) {
@@ -454,7 +458,7 @@ export function SamPanel() {
   );
   const handleStart = useCallback(() => void session.start(), [session]);
   const handleKeep = useCallback(async () => keptInto(await session.keep()), [session, keptInto]);
-  const handlePropagate = useCallback((radius: number) => void session.propagate(radius), [session]);
+  const handlePropagate = useCallback((radius: number) => void session.propagate(radius, { areaFactor }), [session, areaFactor]);
   const handleUndo = useCallback(() => session.undo(), [session]);
   const handleRedo = useCallback(() => session.redo(), [session]);
 
@@ -575,6 +579,11 @@ export function SamPanel() {
               onDiscard={() => session.discard()}
               canPropagate={!!lastKept}
               onPropagate={handlePropagate}
+              areaFactor={areaFactor}
+              onAreaFactor={setAreaFactor}
+              toCheck={toCheck?.slices.length ?? 0}
+              onAcceptAll={() => session.acceptAll()}
+              onRemoveFromHere={() => void session.removeFromHere()}
               kept={kept}
               onUndo={handleUndo}
               onRedo={handleRedo}
@@ -766,6 +775,12 @@ export function ReadyView(props: {
   /** There is a mask to carry: the preview, or the last one kept. Not while the preview is updated. */
   canPropagate: boolean;
   onPropagate: (radius: number) => void;
+  areaFactor?: number;
+  onAreaFactor?: (factor: number) => void;
+  /** Slices the last propagation wrote that are still to be looked at (#130). */
+  toCheck?: number;
+  onAcceptAll?: () => void;
+  onRemoveFromHere?: () => void;
   /** Something was kept: Undo and Redo are offered. */
   kept: boolean;
   onUndo: () => void;
@@ -922,9 +937,13 @@ export function ReadyView(props: {
         </div>
       )}
 
-      {(started || props.kept) && (
+      {props.toCheck ? (
+        <ToCheckControls count={props.toCheck} onAcceptAll={() => props.onAcceptAll?.()} onRemoveFromHere={() => props.onRemoveFromHere?.()} />
+      ) : (started || props.kept) && (
         <PropagateControls
           onPropagate={props.onPropagate}
+          areaFactor={props.areaFactor ?? DEFAULT_AREA_FACTOR}
+          {...(props.onAreaFactor ? { onAreaFactor: props.onAreaFactor } : {})}
           {...(props.updating
             ? { disabledReason: 'Wait for the preview to match the prompts.' }
             : props.hasPreview
@@ -978,7 +997,18 @@ function RenameField({ value, placeholder, onCommit }: { value: string; placehol
  * (`disabledReason`), it says why and offers no button: three disabled
  * buttons would break the step's control budget (#127 item 8).
  */
-export function PropagateControls({ onPropagate, disabledReason }: { onPropagate: (radius: number) => void; disabledReason?: string }) {
+export function PropagateControls({
+  onPropagate,
+  disabledReason,
+  areaFactor = DEFAULT_AREA_FACTOR,
+  onAreaFactor,
+}: {
+  onPropagate: (radius: number) => void;
+  disabledReason?: string;
+  /** A way stops where the mask's area changes by more than this from the slice before (#130). */
+  areaFactor?: number;
+  onAreaFactor?: (factor: number) => void;
+}) {
   if (disabledReason) {
     return (
       <div className="min-w-0 space-y-1 border-t border-line pt-1.5">
@@ -992,7 +1022,9 @@ export function PropagateControls({ onPropagate, disabledReason }: { onPropagate
       <div className="text-caption font-medium">Propagate to neighbours</div>
       <div className="text-caption text-muted">
         SAM works on one slice at a time. Propagate grows the mask through the neighbouring
-        slices of this plane, using each new slice&apos;s mask outline as the next prompt.
+        slices of this plane, each way on its own, using each new slice&apos;s mask outline as the next prompt.
+        A way stops where nothing is found or the outline changes size more than {areaFactor} times. Slices
+        that already hold the label are left as drawn.
       </div>
       <div className="grid grid-cols-2 gap-1.5">
         <Button
@@ -1021,6 +1053,62 @@ export function PropagateControls({ onPropagate, disabledReason }: { onPropagate
           title="Encode every slice of this plane (at most 200 on each side). Stops by itself when the mask becomes empty."
         >
           <Layers aria-hidden className="h-3.5 w-3.5 shrink-0" /> Whole volume
+        </Button>
+      </div>
+      {onAreaFactor && (
+        <details className="text-caption">
+          <summary className="cursor-pointer text-muted">Stop rule</summary>
+          <label className="mt-1 flex min-w-0 items-center gap-1.5 text-muted">
+            <span className="min-w-0">Stop where the outline changes size more than</span>
+            <Input
+              type="number"
+              min={1.5}
+              max={20}
+              step={0.5}
+              value={areaFactor}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                if (Number.isFinite(v) && v >= 1.5 && v <= 20) onAreaFactor(v);
+              }}
+              className="w-16 shrink-0"
+              aria-label="Stop where the outline changes size more than this many times"
+            />
+            <span className="shrink-0">times</span>
+          </label>
+        </details>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The slices the last propagation wrote that are still to be looked at
+ * (#130): marked on the slice map; each leaves the list once it has been
+ * the slice shown for a second. "Accept all" takes them as they are;
+ * "Remove from this slice on" takes the label off the ones from the slice
+ * shown outward.
+ */
+function ToCheckControls({ count, onAcceptAll, onRemoveFromHere }: { count: number; onAcceptAll: () => void; onRemoveFromHere: () => void }) {
+  return (
+    <div className="min-w-0 space-y-1.5 border-t border-line pt-1.5" role="group" aria-label="Slices to check">
+      <div className="text-caption font-medium">
+        {count} {count === 1 ? 'slice' : 'slices'} to check
+      </div>
+      <div className="text-caption text-muted">
+        Marked on the slice map. Scroll through them: a slice shown for a second leaves the list. Where the mask goes
+        wrong, remove it from that slice on.
+      </div>
+      <div className="grid grid-cols-2 gap-1.5">
+        <Button size="sm" onClick={onAcceptAll} className="min-w-0" title="Take every slice still to check as it is">
+          <Check aria-hidden className="h-3.5 w-3.5 shrink-0" /> Accept all
+        </Button>
+        <Button
+          size="sm"
+          onClick={onRemoveFromHere}
+          className="h-auto min-h-7 min-w-0 whitespace-normal py-1"
+          title="Take the label off the slices still to check, from the slice shown outward"
+        >
+          <Trash2 aria-hidden className="h-3.5 w-3.5 shrink-0" /> Remove from this slice on
         </Button>
       </div>
     </div>

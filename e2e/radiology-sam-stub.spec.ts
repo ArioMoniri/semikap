@@ -437,3 +437,148 @@ test.describe('Segment with SAM: live preview and Keep, with the stand-in model 
     expect(errors).toEqual([]);
   });
 });
+
+/* ----------------------------- propagation you can trust (#130) ----------------------------- */
+
+/** Voxels of label 1 of the working segmentation on axial plane `index` (bridge numbering). */
+async function onSlice(page: Page, index: number): Promise<number> {
+  return page.evaluate(
+    ({ index, name }) => {
+      const b = (window as any).__bridge;
+      const seg = (b.listSegmentations() as Array<{ segmentationId: string; label: string }>).find((s) => s.label === name);
+      if (!seg) return 0;
+      const plane = b.readSegmentationPlane({ segmentationId: seg.segmentationId, segmentValue: 1, plane: { axis: 2, index, orientation: 'axial' } }) as ArrayLike<number>;
+      let n = 0;
+      for (let i = 0; i < plane.length; i++) n += plane[i]!;
+      return n;
+    },
+    { index, name: WORKING }
+  );
+}
+
+/** The axial plane shown, in bridge numbering. */
+const viewIndex = (page: Page) => page.evaluate(async () => ((await (window as any).__bridge.getViewPlane()) as { index: number }).index);
+/** Show axial plane `index` (bridge numbering), as scrolling there would. */
+const goTo = (page: Page, index: number) => page.evaluate((index) => (window as any).__bridge.goToSlice(index), index);
+
+/** The slice map, opened; its hatched ("to check") cells. */
+async function hatched(page: Page) {
+  const map = page.getByTestId('slice-map');
+  const trigger = map.getByRole('button', { name: /Slice map/ });
+  if ((await trigger.getAttribute('aria-expanded')) === 'false') await trigger.click();
+  return map.locator('svg[data-chart] [data-kind="hatch"]');
+}
+
+/** Open the chest CT, load the stub, start on the slice shown and keep a disc in its middle; returns that slice (bridge numbering). */
+async function keptDisc(page: Page): Promise<{ frame: Frame; origin: number }> {
+  await page.goto('/#/radiology');
+  await waitForViewer(page);
+  const frame = await openChestCt(page);
+  await installBridge(page);
+  await loadSamStub(page);
+  await start(page);
+  const s = await shown(frame);
+  const t0 = Date.now();
+  await probe(page, frame, [Math.round(s.cols / 2), Math.round(s.rows / 2)]);
+  await previewChange(frame, '{}', t0);
+  await keep(page);
+  await expect(page.locator('#rad-panel-segment').getByText(/^Kept in /)).toBeVisible();
+  return { frame, origin: await viewIndex(page) };
+}
+
+test.describe('Propagation you can trust, with the stand-in model on the chest CT (#130)', () => {
+  test('both ways stop and say why; the slices written are marked to check, leave the list once looked at, and can be removed from a slice on or all accepted', async ({ page }) => {
+    test.setTimeout(240_000);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    const { origin } = await keptDisc(page);
+    const panel = page.locator('#rad-panel-segment');
+    const N = EXAMPLE_CT.dims[2];
+    expect(origin).toBeGreaterThanOrEqual(5);
+    expect(origin).toBeLessThan(N - 5);
+    const before = (await listed(page)).results;
+
+    await panel.getByRole('button', { name: '±5 slices' }).click();
+    // Item 3: where and why each way stopped, in slice numbers as the panel shows them (from 1).
+    const note = panel.getByText(/^10 slices kept in /);
+    await expect(note).toBeVisible({ timeout: 60_000 });
+    await expect(note).toContainText(`Towards slice ${N}: stopped at slice ${origin + 6}, 5 slices out.`);
+    await expect(note).toContainText(`Towards slice 1: stopped at slice ${origin - 4}, 5 slices out.`);
+    // Item 6: into the same label of the working segmentation; no segmentation added.
+    expect((await listed(page)).results).toEqual(before);
+    for (let k = origin - 5; k <= origin + 5; k++) expect(await onSlice(page, k), `slice ${k}`).toBeGreaterThan(0);
+    expect(await onSlice(page, origin + 6)).toBe(0);
+
+    // Item 7: the ten slices are marked to check on the slice map, and the panel offers Accept all and Remove from this slice on.
+    const marks = await hatched(page);
+    await expect(marks).toHaveCount(10, { timeout: 30_000 });
+    await expect(panel.getByText('10 slices to check')).toBeVisible();
+    await expect(panel.getByRole('button', { name: '±5 slices' })).toHaveCount(0);
+
+    // A slice shown for a second leaves the list.
+    await goTo(page, origin + 2);
+    await expect(panel.getByText('9 slices to check')).toBeVisible({ timeout: 5_000 });
+    await expect(marks).toHaveCount(9);
+
+    // From there on, that way: the label leaves the three slices still to check beyond it (the one looked at stays).
+    await panel.getByRole('button', { name: 'Remove from this slice on' }).click();
+    await expect(panel.getByText(`Removed from 3 slices (slices ${origin + 4} to ${origin + 6}).`)).toBeVisible();
+    for (const k of [origin + 3, origin + 4, origin + 5]) expect(await onSlice(page, k), `slice ${k}`).toBe(0);
+    for (const k of [origin - 5, origin, origin + 1, origin + 2]) expect(await onSlice(page, k), `slice ${k}`).toBeGreaterThan(0);
+    await expect(marks).toHaveCount(6);
+    await expect(panel.getByText('6 slices to check')).toBeVisible();
+
+    // Accept all: the list is gone, and Propagate is offered again.
+    await panel.getByRole('button', { name: 'Accept all' }).click();
+    await expect(marks).toHaveCount(0);
+    await expect(panel.getByRole('button', { name: '±5 slices' })).toBeVisible();
+    expect((await listed(page)).results).toEqual(before);
+    expect(errors).toEqual([]);
+  });
+
+  test('Cancel stops within a slice; the slices written stay, and the panel says how many', async ({ page }) => {
+    test.setTimeout(240_000);
+    const { origin } = await keptDisc(page);
+    const panel = page.locator('#rad-panel-segment');
+    await panel.getByRole('button', { name: 'Whole volume' }).click();
+    await expect(page.getByText(/[1-9]\d* of \d+ slices done/)).toBeVisible({ timeout: 30_000 });
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    const note = panel.getByText(/^Stopped after \d+ of \d+ slices\. \d+ slices? kept in /);
+    await expect(note).toBeVisible({ timeout: 10_000 });
+    const n = Number(/slices\. (\d+) slices? kept in/.exec((await note.textContent())!)![1]);
+    expect(n).toBeGreaterThan(0);
+    expect(n).toBeLessThan(EXAMPLE_CT.dims[2] - 1);
+    let filled = 0;
+    for (let k = 0; k < EXAMPLE_CT.dims[2]; k++) if ((await onSlice(page, k)) > 0) filled++;
+    expect(filled).toBe(n + 1);
+    expect(await onSlice(page, origin)).toBeGreaterThan(0);
+  });
+
+  test('a slice that already holds the label is left as drawn and prompts the slices after it', async ({ page }) => {
+    test.setTimeout(240_000);
+    const { frame, origin } = await keptDisc(page);
+    const panel = page.locator('#rad-panel-segment');
+    const drawn = await onSlice(page, origin);
+    // A second Keep, in the same label, three slices on, in another place: Propagate now carries that one.
+    await goTo(page, origin + 3);
+    await expect.poll(() => viewIndex(page)).toBe(origin + 3);
+    await start(page);
+    const s = await shown(frame);
+    const t0 = Date.now();
+    await probe(page, frame, [Math.round(s.cols / 4), Math.round(s.rows / 4)]);
+    await previewChange(frame, '{}', t0);
+    await keep(page);
+    await expect(panel.getByText(/^Kept in /)).toBeVisible();
+
+    await panel.getByRole('button', { name: '±5 slices' }).click();
+    const note = panel.getByText(/slices? kept in .*Towards/);
+    await expect(note).toBeVisible({ timeout: 60_000 });
+    await expect(note).toContainText('1 slice that already held');
+    await expect(note).toContainText('was left as drawn.');
+    // The first disc is as it was: not overwritten by the second one carried down.
+    expect(await onSlice(page, origin)).toBe(drawn);
+    // Below it, the slices are prompted from that first disc, so they are filled too.
+    expect(await onSlice(page, origin - 1)).toBeGreaterThan(0);
+    await expect(await hatched(page)).toHaveCount(9, { timeout: 30_000 });
+  });
+});
