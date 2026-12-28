@@ -52,6 +52,7 @@
  */
 import { byCodePoint, canonicalV2 } from '../plan/canonical';
 import { sha256Text } from '../plan/fingerprint';
+import { SCORED_NOT_COMPUTED } from '../plan/scoring';
 import type {
   AnalysisPlan,
   EndpointMetric,
@@ -1051,10 +1052,6 @@ function subgroupResults(
     analyses: runs.map((x) => subgroupAnalysis(c, rows, sg, t, x.failureRule, x.role)),
   };
 }
-
-/** Why a scored plan's results are not computed. */
-export const SCORED_NOT_COMPUTED =
-  'This plan has a scored endpoint (continuous or ordinal). TAMIAS does not compute its statistics yet; the plan and its data stay locked.';
 
 const FINDING_METRICS: ReadonlySet<EndpointMetric> = new Set([
   'finding-sensitivity',

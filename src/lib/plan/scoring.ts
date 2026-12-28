@@ -85,6 +85,13 @@ export interface ScoringPlan {
   region: ScoringRegion;
 }
 
+/**
+ * Why a scored plan's results are not computed: its statistics (agreement
+ * at the cut-offs, weighted kappa) come in later slices of #288.
+ */
+export const SCORED_NOT_COMPUTED =
+  'This plan has a scored endpoint (continuous or ordinal). TAMIAS does not compute its statistics yet; the plan and its data stay locked.';
+
 // ---------------------------------------------------------------------------
 // The closed lists
 // ---------------------------------------------------------------------------
@@ -117,7 +124,7 @@ interface MeasureSpec {
   markers?: readonly ScoreMarker[];
 }
 
-export const MEASURES: Readonly<Record<ContinuousMeasure, MeasureSpec>> = {
+const MEASURES: Readonly<Record<ContinuousMeasure, MeasureSpec>> = {
   'percent-positive-cells': { words: 'the percent of positive tumour cells', min: 0, max: 100, unit: '%' },
   'h-score': { words: 'the H-score', min: 0, max: 300, unit: '' },
   tps: { words: 'the tumour proportion score (TPS)', min: 0, max: 100, unit: '%', markers: ['pd-l1'] },
@@ -154,7 +161,7 @@ const ER_CATEGORIES = ['negative', 'low positive', 'positive'] as const;
  * IKWG 2021; Gleason: ISUP 2014 or 2019, GUPS 2019; lymph nodes: AJCC 8th
  * edition categories (2017).
  */
-export const GUIDELINES: Readonly<Record<GuidelineId, GuidelineSpec>> = {
+const GUIDELINES: Readonly<Record<GuidelineId, GuidelineSpec>> = {
   'asco-cap-her2': {
     name: 'ASCO/CAP HER2',
     markers: ['her2'],
