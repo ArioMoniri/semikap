@@ -21,6 +21,28 @@ import { InlineMessage } from '../../ui/Panel';
 import { HashLine } from '../HashLine';
 
 /** One number: its label and value, then its interval, the other interval and its n. */
+/**
+ * A label that breaks between words, never at a hyphen inside one: "site =
+ * site-a" and "30% cut-off" stay whole on a line (UI test 2, finding 14). The
+ * text is unchanged; hyphenated words are only kept on one line.
+ */
+function Unbroken({ text }: { text: string }) {
+  const parts = text.split(/(\s+)/);
+  return (
+    <>
+      {parts.map((w, i) =>
+        w.includes('-') ? (
+          <span key={i} className="whitespace-nowrap">
+            {w}
+          </span>
+        ) : (
+          w
+        )
+      )}
+    </>
+  );
+}
+
 function MeasureRow({ m }: { m: PageMeasure }) {
   return (
     <div
@@ -30,7 +52,9 @@ function MeasureRow({ m }: { m: PageMeasure }) {
       data-unit={m.shown.unit}
     >
       <div className="min-w-0">
-        <div className="text-body-sm text-muted">{m.label}</div>
+        <div className="text-body-sm text-muted">
+          <Unbroken text={m.label} />
+        </div>
         <div className="break-words text-body font-medium tabular-nums text-fg" data-cell="value">
           {m.shown.value}
         </div>
@@ -416,7 +440,8 @@ function QcMainEndpoint({ main }: { main: PageSlideQc['main'] }) {
       <p className="text-caption text-subtle" data-result="qc-main-note">
         {main.note}
       </p>
-      <div className="grid gap-3 md:grid-cols-2">
+      {/* Side by side only where each card keeps room for its intervals (UI test 2, finding 14); stacked below 1280 px. */}
+      <div className="grid gap-3 xl:grid-cols-2">
         {main.views.map((v) => (
           <div key={v.view} className="space-y-1 rounded-sm border border-line p-2" data-result="qc-view" data-view={v.view} data-primary={v.primary ? 'true' : 'false'}>
             <p className="text-body-sm font-medium text-fg">

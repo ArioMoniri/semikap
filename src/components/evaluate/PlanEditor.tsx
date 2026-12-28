@@ -196,8 +196,13 @@ function SubgroupInput({ plan, fields, onChange }: { plan: AnalysisPlan; fields:
             </Field>
             <NumberInput key={`m-${sg.field}`} label="Margin in percentage points" value={sg.margin} scale={100} onValue={(v) => put({ margin: v })} />
             <NumberInput key={`n-${sg.field}`} label="Fewest per group" help="In the measure’s denominator, per group." value={sg.minN} onValue={(v) => put({ minN: v })} />
-            <Field label="Subgroup interval">
-              <Select value={sg.interval} onChange={(e) => put({ interval: e.target.value as SubgroupPlan['interval'] })}>
+            {/* Wide enough for its longest choice; the title gives it whole if it is still cut (UI test 2, finding 14). */}
+            <Field label="Subgroup interval" className="md:col-span-2">
+              <Select
+                value={sg.interval}
+                title={sg.interval === 'newcombe-independent' ? 'Newcombe, independent groups' : 'Cluster bootstrap'}
+                onChange={(e) => put({ interval: e.target.value as SubgroupPlan['interval'] })}
+              >
                 <option value="newcombe-independent">Newcombe, independent groups</option>
                 <option value="cluster-bootstrap">Cluster bootstrap</option>
               </Select>
