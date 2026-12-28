@@ -99,6 +99,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- Home's recent files say "5 min ago", not "yesterday", for something opened a few minutes before midnight. Under an hour, minutes are shown whatever the day.
 - Evaluate › Product evaluation: an edit to the analysis plan draft made just before a reload or a
   closed tab is no longer lost. Each edit is kept at once and saved to the study store after a reload,
   the plan shows when the draft is saved, and the lock waits until the plan on screen is saved (#258).
