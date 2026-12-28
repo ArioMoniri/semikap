@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 
 /*
@@ -49,6 +49,43 @@ async function readsReadAgain(page: Page): Promise<void> {
         };
         globalThis.dispatchEvent(new CustomEvent('tamias:reads', { detail: 'local-default' }));
       })
+  );
+}
+
+type HeldReads = typeof globalThis & { __holdReads?: boolean; __heldReads?: CustomEvent<string>[] };
+
+/**
+ * Holds the next "reads saved" event until releaseReadsEvent. The listener is added before the
+ * page loads, so it runs before the page's own: a listener added later, even a capturing one,
+ * runs after them on `window` and holds nothing.
+ */
+async function holdNextReadsEvent(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    (globalThis as HeldReads).__holdReads = true;
+  });
+}
+
+async function releaseReadsEvent(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const e = (globalThis as HeldReads).__heldReads?.shift();
+    if (e) globalThis.dispatchEvent(new CustomEvent('tamias:reads', { detail: e.detail }));
+  });
+}
+
+/** Watches `button` for `ms`: true if it stayed disabled all along. */
+async function stillDisabledFor(button: Locator, ms: number): Promise<boolean> {
+  return button.evaluate(
+    (b, ms) =>
+      new Promise<boolean>((resolve) => {
+        const end = performance.now() + ms;
+        const check = () => {
+          if (!b.isConnected || !(b as HTMLButtonElement).disabled) return resolve(false);
+          if (performance.now() >= end) return resolve(true);
+          requestAnimationFrame(check);
+        };
+        check();
+      }),
+    ms
   );
 }
 
@@ -166,6 +203,20 @@ test('four readers and an AI column: set up in four steps, placed on the readers
 test('a large table: "Working out the interval…" with progress and Cancel, then "Work it out" gives the result (#161)', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
+  await page.addInitScript(() => {
+    const g = globalThis as HeldReads;
+    g.__heldReads = [];
+    globalThis.addEventListener(
+      'tamias:reads',
+      (e) => {
+        if (!g.__holdReads) return;
+        g.__holdReads = false;
+        e.stopImmediatePropagation();
+        g.__heldReads?.push(e as CustomEvent<string>);
+      },
+      { capture: true }
+    );
+  });
   await page.goto('/#/evaluate/new/type');
   await setup(page).getByRole('radio', { name: /^Readers vs AI/ }).check();
   await setup(page).getByRole('button', { name: /^Next: choose the cases/ }).click();
@@ -179,26 +230,20 @@ test('a large table: "Working out the interval…" with progress and Cancel, the
   await setup(page).getByTestId('reads-file').setInputFiles({ name: 'large.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
   await expect(setup(page)).toContainText(/20,?000 cases, 4 readers/);
   // 20,000 rows take a while to save and read back: Next waits (disabled, saying why) until
-  // the reads are in, so a press is never lost to a list about to change. The read-back is
-  // held for 2 s here, as a busy CI runner can, so a lost press would show every run.
-  await page.evaluate(() => {
-    let held = false;
-    globalThis.addEventListener(
-      'tamias:reads',
-      (e) => {
-        if (held) return;
-        held = true;
-        e.stopImmediatePropagation();
-        const again = new CustomEvent('tamias:reads', { detail: (e as CustomEvent<string>).detail });
-        setTimeout(() => globalThis.dispatchEvent(again), 2000);
-      },
-      { capture: true }
-    );
-  });
+  // the list of reads read back holds the new table, so a press is never lost to a list about
+  // to change. The save's event (after which the page reads the list back) is held here, as a
+  // busy CI runner can delay that read: Next must keep waiting until it is let through.
+  await holdNextReadsEvent(page);
   await setup(page).getByRole('button', { name: 'Add these reads' }).click();
   const nextModels = setup(page).getByRole('button', { name: /^Next: choose the models/ });
   await expect(nextModels).toBeDisabled();
   await expect(setup(page)).toContainText('Adding the reads…');
+  // The save is done and its event held: the page has not read the new table back yet.
+  await expect.poll(() => page.evaluate(() => (globalThis as HeldReads).__heldReads?.length)).toBe(1);
+  expect(await stillDisabledFor(nextModels, 1000)).toBe(true);
+  await expect(setup(page)).toContainText('Adding the reads…');
+  await releaseReadsEvent(page);
+  await expect(nextModels).toBeEnabled();
   await nextModels.click();
   await setup(page).getByRole('checkbox', { name: /^AI/ }).check();
   await setup(page).getByRole('button', { name: /^Next: review and run/ }).click();
@@ -212,8 +257,8 @@ test('a large table: "Working out the interval…" with progress and Cancel, the
   await working.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(working.getByRole('status')).toHaveText('The interval was not worked out.');
   await expect(page.getByTestId('readers-sentence')).toHaveCount(0);
-  // The list of reads is read again after any save (on CI, the held read-back above landed
-  // here, #293). The table did not change: the interval stays cancelled, and Work it out
+  // The list of reads is read again after any save (on CI, a late copy of the save's event
+  // landed here, #293). The table did not change: the interval stays cancelled, and Work it out
   // stays where it was, instead of a new run starting under the pointer with its Cancel.
   await readsReadAgain(page);
   await expect(working.getByRole('status')).toHaveText('The interval was not worked out.');
