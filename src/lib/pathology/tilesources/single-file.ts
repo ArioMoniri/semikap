@@ -36,6 +36,8 @@ export async function createSingleFileTileLoader(
   bgCtx.drawImage(bitmap, 0, 0);
   bitmap.close();
 
+  let scratch: OffscreenCanvas | HTMLCanvasElement | null = null;
+
   return {
     meta,
     async readRegion(x0, y0, w, h, targetW, targetH, read) {
@@ -44,9 +46,14 @@ export async function createSingleFileTileLoader(
       // that left the view meanwhile is not cut at all.
       await nextTask();
       if (read?.signal?.aborted) throw abortError();
-      const out = makeCanvas(targetW, targetH);
-      const ctx = out.getContext('2d') as CanvasRenderingContext2D | null;
+      // One scratch canvas per tile size, cleared for each read, instead of a
+      // new one per tile: less garbage for the page to collect while zooming.
+      if (!scratch || scratch.width !== targetW || scratch.height !== targetH) {
+        scratch = makeCanvas(targetW, targetH);
+      }
+      const ctx = scratch.getContext('2d') as CanvasRenderingContext2D | null;
       if (!ctx) throw new Error('Could not acquire a 2D canvas context for a region read.');
+      ctx.clearRect(0, 0, targetW, targetH);
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = 'high';
       // Source rectangles outside the image are clipped by drawImage, so
