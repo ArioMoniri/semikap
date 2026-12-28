@@ -412,8 +412,29 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
       orientation
     );
   };
-  const toImage = (p: OpenSeadragon.Point): [number, number] =>
-    applyAffine(invertAffine(currentTransform()), p.x, p.y);
+  /**
+   * Viewer-element pixel → level-0 pixel, in the view as it is about to be
+   * drawn. OpenSeadragon applies a new container size (Details opened, a
+   * window resize) on its next animation frame, keeping the view's centre and
+   * scale; a pointer event that arrives before that frame was converted with
+   * the old size, so the readout was off by half the change. The pending
+   * resize is accounted for here, as the shift OpenSeadragon will make.
+   */
+  const toImage = (p: OpenSeadragon.Point): [number, number] => {
+    const pending = pendingResizeShift();
+    return applyAffine(invertAffine(currentTransform()), p.x - pending.x, p.y - pending.y);
+  };
+  /** Half the change between the container's size now and the size the
+   *  viewport still has: what OpenSeadragon's next resize moves the view by. */
+  const pendingResizeShift = (): { x: number; y: number } => {
+    const el = viewer.container;
+    const w = el.clientWidth;
+    const h = el.clientHeight;
+    const auto = (viewer as unknown as { autoResize?: boolean }).autoResize !== false;
+    if (!auto || w <= 0 || h <= 0) return { x: 0, y: 0 };
+    const size = viewer.viewport.getContainerSize();
+    return { x: (w - size.x) / 2, y: (h - size.y) / 2 };
+  };
   const toElement = (x: number, y: number): { x: number; y: number } => {
     const [ex, ey] = applyAffine(currentTransform(), x, y);
     return { x: ex, y: ey };
