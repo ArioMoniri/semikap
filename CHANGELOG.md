@@ -121,6 +121,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - Pathology: slide tiles are decoded in background workers, and tiles that leave the view are not
   decoded, so zooming and panning a large slide no longer holds the page (#285).
+- Monitor: a change to a limit or a stop rule made just before a reload or a closed tab is no longer
+  lost, nor is its audit record. Each change is kept at once and, on the next load, logged and saved
+  before anything else, with exactly one `settings.change` record even if the page went away part-way (#309).
 - Home's recent files say "5 min ago", not "yesterday", for something opened a few minutes before midnight. Under an hour, minutes are shown whatever the day.
 - Evaluate › Product evaluation: an edit to the analysis plan draft made just before a reload or a
   closed tab is no longer lost. Each edit is kept at once and saved to the study store after a reload,
