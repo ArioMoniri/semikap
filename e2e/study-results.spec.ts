@@ -13,6 +13,8 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
  * What the screen must show is pinned in e2e/fixtures/study-results by
  * tests/results-page.test.ts, which runs the results engine on the same files
  * with the same salt and plan: the numbers on screen are the engine's output.
+ * The radiology plan declares the pre-specified subgroup (#258 S4): site-b
+ * against site-a, sensitivity, a 10-point margin, at least 4 per group.
  */
 const D1 = 'e2e/fixtures/study-import';
 const D2 = 'tests/fixtures/pathology-eval';
@@ -25,6 +27,7 @@ const SCORES = ['0.797', '0.426', '0.12', '0.01'];
 
 type Pinned = {
   verdict: { kind: string; headline: string; detail: string | null };
+  subgroup: { heading: string; verdict: { kind: string; headline: string; detail: string | null; note: string | null }; rule: string[] } | null;
   measures: Record<string, { label: string; value: string; interval: string; other: string | null; n: string }>;
 };
 const RADIOLOGY = JSON.parse(readFileSync('e2e/fixtures/study-results/radiology.json', 'utf8')) as Pinned;
@@ -50,6 +53,15 @@ async function expectNoResults(page: Page) {
 /** Every pinned number of one version, part by part, and its verdict. */
 async function expectPinned(version: Locator, pinned: Pinned) {
   await expect(version.getByTestId('verdict-headline')).toHaveText(pinned.verdict.headline);
+  const sg = version.locator('[data-result="subgroup"]');
+  if (pinned.subgroup === null) await expect(sg).toHaveCount(0);
+  else {
+    await expect(sg.getByRole('heading', { level: 4 })).toHaveText(pinned.subgroup.heading);
+    await expect(sg.locator('[data-result="subgroup-verdict"]')).toHaveAttribute('data-verdict', pinned.subgroup.verdict.kind);
+    await expect(sg.getByTestId('subgroup-verdict-headline')).toHaveText(pinned.subgroup.verdict.headline);
+    if (pinned.subgroup.verdict.detail) await expect(sg.locator('[data-result="subgroup-verdict"]')).toContainText(pinned.subgroup.verdict.detail);
+    for (const line of pinned.subgroup.rule) await expect(sg.locator('[data-result="subgroup-rule"]')).toContainText(line);
+  }
   for (const [id, m] of Object.entries(pinned.measures)) {
     const row = version.locator(`[data-measure="${id}"]`);
     await expect(row, id).toHaveCount(1);
@@ -86,6 +98,14 @@ async function planAndLock(page: Page) {
   await plan.getByRole('button', { name: 'More plan settings' }).click();
   await plan.getByLabel('Paired comparison').selectOption({ label: 'Product A with Product B' });
   await plan.getByLabel('Also report the AUC').check();
+  // The one pre-specified subgroup, with its fixed rule in words before the lock (no numbers).
+  await plan.getByLabel('Pre-specified subgroup').selectOption('site');
+  await plan.getByLabel('Group A (comparison)').selectOption('site-a');
+  await plan.getByLabel('Group B (subgroup)').selectOption('site-b');
+  await plan.getByLabel('Margin in percentage points').fill('10');
+  await plan.getByLabel('Fewest per group').fill('4');
+  await expect(plan.getByTestId('plan-subgroup-rule')).toContainText('Sensitivity of Product A in site = site-b (group B) compared with site = site-a (group A)');
+  await expect(plan.getByTestId('plan-subgroup-rule')).toContainText('1. Not enough data, if either group has fewer than 4 reference-positive exams.');
   await expect(page.getByTestId('lock-checklist')).toHaveCount(0);
   await expectNoResults(page);
   await page.getByRole('button', { name: 'Lock the plan' }).click();
@@ -135,6 +155,7 @@ test('radiology: import to rendered results, equal to the engine; an amendment a
   await expect(page.getByTestId('amendment-banners')).toContainText(`Amendment 1, made after results were seen: ${REASON}`);
   await expect(v2.locator('[data-result="version-banner"]')).toContainText(`Amendment 1, made after results were seen: ${REASON}`);
   await expect(v2.getByTestId('verdict-headline')).toHaveText('No verdict: secondary analysis, plan amended after results were seen');
+  await expect(v2.getByTestId('subgroup-verdict-headline')).toHaveText('No verdict: secondary analysis, plan amended after results were seen');
   await expect(v2.getByTestId('v2-scope')).toContainText('Plan version 2 of 2');
   // Opening version 2 is in the audit chain too.
   await page.getByText(/^Audit chain \(/).click();

@@ -116,6 +116,40 @@ describe('newcombeDiff (independent, method 10)', () => {
     close(r.low, 0.0765641915, 1e-9);
     close(r.high, 0.3136445836, 1e-9);
   });
+  // A second, independent reference (#258 S4): R 4.3.3, written by `Rscript scripts/stats_refs_s4.R`.
+  // Each group's Wilson limits come from base R `prop.test(x, n, correct = FALSE)$conf.int`, checked there
+  // against CRAN PropCIs::scoreci (4 decimals), and are combined by method 10 in R. PropCIs::diffscoreci
+  // is the Mee / Miettinen-Nurminen interval, not this one. [x1, n1, x2, n2, α, D, L, U]
+  const R: [number, number, number, number, number, number, number, number][] = [
+    [56, 70, 48, 80, 0.05, 0.2, 0.052431472402, 0.333872654037],
+    [9, 10, 3, 10, 0.05, 0.6, 0.170522723935, 0.809017973535],
+    [6, 7, 2, 7, 0.05, 0.571428571429, 0.058227927482, 0.806249637524],
+    [5, 56, 0, 29, 0.05, 0.089285714286, -0.038137147904, 0.192560013855],
+    [0, 10, 0, 20, 0.05, 0, -0.161125158053, 0.277532799863],
+    [0, 10, 0, 10, 0.05, 0, -0.277532799863, 0.277532799863],
+    [10, 10, 0, 20, 0.05, 1, 0.679086037142, 1],
+    [10, 10, 0, 10, 0.05, 1, 0.607509350431, 1],
+    [48, 80, 56, 70, 0.05, -0.2, -0.333872654037, -0.052431472402],
+    [3, 10, 9, 10, 0.05, -0.6, -0.809017973535, -0.170522723935],
+    [56, 70, 48, 80, 0.1, 0.2, 0.076564191544, 0.313644583583],
+    [0, 10, 0, 10, 0.1, 0, -0.212941970083, 0.212941970083],
+    [41, 50, 45, 50, 0.05, -0.08, -0.219888841991, 0.060279929783],
+    [27, 30, 28, 30, 0.05, -0.033333333333, -0.196808297089, 0.127163796964],
+    [120, 150, 131, 150, 0.05, -0.073333333333, -0.157011076677, 0.010839830503],
+  ];
+  it.each(R)('R: %i/%i − %i/%i at α = %s', (x1, n1, x2, n2, alpha, D, L, U) => {
+    const r = newcombeDiff(x1, n1, x2, n2, alpha);
+    close(r.estimate, D, 1e-11);
+    close(r.low, L, 1e-9);
+    close(r.high, U, 1e-9);
+  });
+  it('9/10 − 3/10 by hand (z = 1.959963985, Wilson 0.5958500 to 0.9821238 and 0.1077913 to 0.6032219)', () => {
+    // L = 0.6 − √((0.9 − 0.5958500)² + (0.6032219 − 0.3)²) = 0.1705227,
+    // U = 0.6 + √((0.9821238 − 0.9)² + (0.3 − 0.1077913)²) = 0.8090180.
+    const r = newcombeDiff(9, 10, 3, 10);
+    close(r.low, 0.1705227, 1e-7);
+    close(r.high, 0.809018, 1e-6);
+  });
   it('an empty group is not estimable', () => {
     expect(Number.isNaN(newcombeDiff(0, 0, 3, 10).low)).toBe(true);
     expect(Number.isNaN(newcombeDiff(3, 10, 0, 0).estimate)).toBe(true);

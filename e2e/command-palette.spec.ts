@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { waitForViewer } from './fixtures/ohif';
 
 /**
  * The command palette (docs/design/UX_SIMPLIFICATION.md §6): Ctrl+K (⌘K on a
@@ -272,9 +273,7 @@ test('Esc closes it and gives focus back to where it was', async ({ page }) => {
 test('works while the OHIF viewer has focus, and gives focus back to it', async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto('/#/radiology');
-  await expect(page.getByRole('status', { name: 'Study' })).toContainText('No study open', {
-    timeout: 90_000,
-  });
+  await waitForViewer(page);
   const frame = page.locator('iframe[title="OHIF viewer"]');
   await frame.evaluate((el: HTMLIFrameElement) => {
     el.focus();
@@ -302,8 +301,7 @@ test('works while the OHIF viewer has focus, and gives focus back to it', async 
 test('shortcuts still work in the viewer after it restarts', async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto('/#/radiology');
-  const study = page.getByRole('status', { name: 'Study' });
-  await expect(study).toContainText('No study open', { timeout: 90_000 });
+  await waitForViewer(page);
   const frame = page.locator('iframe[title="OHIF viewer"]');
   const body = page.frameLocator('iframe[title="OHIF viewer"]').locator('body');
   await frame.evaluate((el: HTMLIFrameElement) => {

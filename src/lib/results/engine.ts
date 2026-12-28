@@ -15,6 +15,13 @@
  *   patient-cluster bootstrap interval (plan B, seed and α);
  * - the AUC, when the plan has an AUC endpoint, with a DeLong interval and a
  *   patient-cluster bootstrap interval;
+ * for the plan's one pre-specified subgroup, when it declares one (slice S4):
+ * - the measure in group A and in group B, each with a Wilson interval, and
+ *   the difference B − A with the Newcombe hybrid score interval for
+ *   independent groups (method 10) and a patient-cluster bootstrap interval
+ *   (stratified by group when no patient is in both); the plan's `interval`
+ *   says which is primary. No verdict text: `format-subgroup.ts` applies the
+ *   fixed rule. A plan without a subgroup gives results without the key;
  * and per vendor pair in the plan:
  * - exact McNemar on reference-positive units (paired sensitivity) and on
  *   reference-negative units (paired specificity) separately, never on
@@ -50,6 +57,7 @@ import type {
   EndpointMetric,
   ProductRef,
   ThresholdRule,
+  SubgroupPlan,
   VendorPair,
 } from '../plan/plan';
 import {
@@ -62,12 +70,13 @@ import {
   type VersionStatus,
 } from '../plan/study';
 import {
+  clusterBootstrap,
   clusterRatioBootstrap,
   clusterRowsBootstrap,
   type ClusterBootstrapStat,
 } from '../stats/cluster-bootstrap';
 import { mcNemarMidP, mcNemarSensSpec } from '../stats/paired-tests';
-import { newcombePairedDiff, wilson } from '../stats/proportions';
+import { newcombeDiff, newcombePairedDiff, wilson } from '../stats/proportions';
 import { deLongTest } from '../stats/roc-compare';
 import { DetectionInputError, detectionResults, type DetectionResults } from './detection';
 import { STATS_MODULE_VERSION } from '../stats/version';
@@ -287,6 +296,66 @@ export interface PairResults {
   analyses: PairAnalysis[];
 }
 
+/** One group of the pre-specified subgroup comparison. */
+export interface SubgroupGroupResult {
+  /** The plan's value of the subgroup field for this group. */
+  value: string;
+  /** Units in the group, and their patients. */
+  units: number;
+  clusters: number;
+  /** The measure's numerator and denominator (true positives of reference-positive units, for sensitivity). */
+  numerator: number;
+  denominator: number;
+  /** numerator / denominator; null when the denominator is 0. */
+  estimate: number | null;
+  wilson: { method: 'wilson'; low: number | null; high: number | null; note: string | null };
+}
+
+export interface SubgroupAnalysis {
+  failureRule: FailureRule;
+  role: AnalysisRole;
+  label: string;
+  /** Units in this analysis (with a usable reference; with an output when failures are left out). */
+  units: number;
+  /** Units in neither group: another value of the field, or no value. Left out of both. */
+  otherUnits: number;
+  /** Patients with units in both groups. */
+  clustersInBothGroups: number;
+  groupA: SubgroupGroupResult;
+  groupB: SubgroupGroupResult;
+  /** The difference B − A. */
+  difference: {
+    /** pB − pA; null when a group's denominator is 0. */
+    estimate: number | null;
+    /** Newcombe 1998 method 10, which treats the two groups' units as independent. */
+    newcombe: { method: 'newcombe-independent'; low: number | null; high: number | null; note: string | null };
+    /** Patient-cluster (or unit) bootstrap of pB − pA. */
+    bootstrap: BootstrapInterval;
+    /** Patients were resampled within each group (true), or across both because some patient is in both (false). */
+    stratifiedByGroup: boolean;
+    /** The plan's interval, the one the verdict reads. */
+    primaryInterval: SubgroupPlan['interval'];
+  };
+}
+
+/** The plan's one pre-specified subgroup comparison, computed (no verdict text). */
+export interface SubgroupResults {
+  productId: string;
+  field: string;
+  groupA: string;
+  groupB: string;
+  metric: SubgroupPlan['metric'];
+  margin: number;
+  minN: number;
+  interval: SubgroupPlan['interval'];
+  verdictRule: SubgroupPlan['verdictRule'];
+  unit: ResultUnit;
+  /** What the measure's denominator counts, for example "reference-positive exams". */
+  denominatorLabel: string;
+  /** The primary analysis first, then the sensitivity analysis when the plan asks for one. */
+  analyses: SubgroupAnalysis[];
+}
+
 export interface StudyResults {
   schema: typeof RESULTS_SCHEMA;
   studyId: string;
@@ -329,6 +398,11 @@ export interface StudyResults {
    * has no `detection` settings.
    */
   detection: DetectionResults | null;
+  /**
+   * The plan's pre-specified subgroup comparison (#258 S4). The key is absent
+   * when the plan declares none: no other subgroup is ever computed here.
+   */
+  subgroup?: SubgroupResults;
 }
 
 // ---------------------------------------------------------------------------
@@ -339,6 +413,8 @@ interface Row {
   cluster: string;
   positive: boolean;
   scores: Record<string, number | null>;
+  /** Stratum and subgroup values by field, NFC. */
+  strata: Record<string, string>;
 }
 
 interface Ctx {
@@ -376,6 +452,7 @@ interface UnitIn {
   level: ResultUnit;
   reference: { positive: boolean | null };
   scores: Record<string, number | null>;
+  strata?: Record<string, string>;
 }
 
 function prepare(
@@ -422,7 +499,10 @@ function prepare(
     }
     if (typeof pos !== 'boolean')
       throw new ResultsInputError('A reference is neither positive, negative nor missing.');
-    rows.push({ id, cluster: u.clusterId.normalize('NFC'), positive: pos, scores });
+    const strata: Record<string, string> = {};
+    for (const [k, v] of Object.entries(u.strata ?? {}))
+      if (typeof v === 'string') strata[k.normalize('NFC')] = v.normalize('NFC');
+    rows.push({ id, cluster: u.clusterId.normalize('NFC'), positive: pos, scores, strata });
   }
   rows.sort((a, b) => byCodePoint(a.id, b.id));
   return { rows, noReference };
@@ -842,6 +922,136 @@ function pairedAuc(c: Ctx, rows: readonly Row[], pair: VendorPair): PairedAuc {
   };
 }
 
+/**
+ * The pre-specified subgroup under one failure rule: the measure in each
+ * group, and B − A with Newcombe (independent groups) and the cluster
+ * bootstrap. Units outside both groups are counted and left out.
+ */
+function subgroupAnalysis(
+  c: Ctx,
+  all: readonly Row[],
+  sg: SubgroupPlan,
+  t: ThresholdRule,
+  rule: FailureRule,
+  role: AnalysisRole
+): SubgroupAnalysis {
+  const rows = rowsFor(all, [sg.productId], rule);
+  const field = sg.field.normalize('NFC');
+  const valueA = sg.groupA.normalize('NFC');
+  const valueB = sg.groupB.normalize('NFC');
+  const sens = sg.metric === 'sensitivity';
+  const num = (r: Row) => (r.positive === sens && callOf(r, sg.productId, t) === sens ? 1 : 0);
+  const den = (r: Row) => (r.positive === sens ? 1 : 0);
+  const groupOf = (r: Row): 'a' | 'b' | null => {
+    const v = r.strata[field];
+    return v === valueA ? 'a' : v === valueB ? 'b' : null;
+  };
+  const inGroups = rows.filter((r) => groupOf(r) !== null);
+  const groupsOfCluster = new Map<string, Set<'a' | 'b'>>();
+  for (const r of inGroups) {
+    const k = c.clusterOf(r);
+    const g = groupsOfCluster.get(k) ?? new Set<'a' | 'b'>();
+    g.add(groupOf(r)!);
+    groupsOfCluster.set(k, g);
+  }
+  const inBoth = [...groupsOfCluster.values()].filter((g) => g.size > 1).length;
+  const group = (which: 'a' | 'b', value: string): SubgroupGroupResult => {
+    const rs = inGroups.filter((r) => groupOf(r) === which);
+    let x = 0;
+    let n = 0;
+    for (const r of rs) {
+      x += num(r);
+      n += den(r);
+    }
+    const w = wilson(x, n, c.alpha);
+    return {
+      value,
+      units: rs.length,
+      clusters: new Set(rs.map(c.clusterOf)).size,
+      numerator: x,
+      denominator: n,
+      estimate: n === 0 ? null : x / n,
+      wilson: {
+        method: 'wilson',
+        low: finite(w.low),
+        high: finite(w.high),
+        note: c.several
+          ? `Assumes the ${plural(c.unit)} are independent; some patients have more than one ${c.unit}.`
+          : null,
+      },
+    };
+  };
+  const a = group('a', sg.groupA);
+  const b = group('b', sg.groupB);
+  const nc = newcombeDiff(b.numerator, b.denominator, a.numerator, a.denominator, c.alpha);
+  const independenceNote =
+    c.several || inBoth > 0
+      ? `Assumes independent ${plural(c.unit)}; some patients have more than one ${c.unit}${inBoth > 0 ? `, and ${inBoth} ${inBoth === 1 ? 'patient is' : 'patients are'} in both groups` : ''}.`
+      : null;
+  // Resample within each group when every patient is in one; otherwise both groups move together.
+  const stratified = inBoth === 0;
+  const boot = clusterBootstrap(
+    inGroups,
+    (r) => (groupOf(r) === 'b' ? [num(r), den(r), 0, 0] : [0, 0, num(r), den(r)]),
+    (s) => s[0]! / s[1]! - s[2]! / s[3]!,
+    {
+      clusterOf: c.clusterOf,
+      ...(stratified ? { stratumOf: (r: Row) => groupOf(r)! } : {}),
+      B: c.B,
+      seed: c.seed,
+      alpha: c.alpha,
+    }
+  );
+  return {
+    failureRule: rule,
+    role,
+    label: ruleLabel(c, rule, role),
+    units: rows.length,
+    otherUnits: rows.length - inGroups.length,
+    clustersInBothGroups: inBoth,
+    groupA: a,
+    groupB: b,
+    difference: {
+      estimate: finite(nc.estimate),
+      newcombe: {
+        method: 'newcombe-independent',
+        low: finite(nc.low),
+        high: finite(nc.high),
+        note: independenceNote,
+      },
+      bootstrap: bootInterval(boot, c.plan.bootstrap.cluster),
+      stratifiedByGroup: stratified,
+      primaryInterval: sg.interval,
+    },
+  };
+}
+
+function subgroupResults(
+  c: Ctx,
+  rows: readonly Row[],
+  sg: SubgroupPlan,
+  t: ThresholdRule | undefined,
+  runs: readonly { failureRule: FailureRule; role: AnalysisRole }[]
+): SubgroupResults {
+  // validatePlan refuses a subgroup on a product without a threshold; a hand-built plan is refused here.
+  if (!t)
+    throw new ResultsInputError('The pre-specified subgroup needs a threshold for its product.');
+  return {
+    productId: sg.productId,
+    field: sg.field,
+    groupA: sg.groupA,
+    groupB: sg.groupB,
+    metric: sg.metric,
+    margin: sg.margin,
+    minN: sg.minN,
+    interval: sg.interval,
+    verdictRule: sg.verdictRule,
+    unit: c.unit,
+    denominatorLabel: `reference-${sg.metric === 'sensitivity' ? 'positive' : 'negative'} ${plural(c.unit)}`,
+    analyses: runs.map((x) => subgroupAnalysis(c, rows, sg, t, x.failureRule, x.role)),
+  };
+}
+
 const FINDING_METRICS: ReadonlySet<EndpointMetric> = new Set([
   'finding-sensitivity',
   'false-findings-per-unit',
@@ -903,10 +1113,12 @@ export function computeResults(
     endpoints.filter((x) => x.e.metric === 'auc').map((x) => x.e.productId)
   );
   const pairs = [...plan.vendorPairs];
+  const sg = plan.subgroup;
   const needed = new Set<string>([
     ...thresholds.keys(),
     ...aucProducts,
     ...pairs.flatMap((p) => [p.a, p.b]),
+    ...(sg ? [sg.productId] : []),
   ]);
 
   const { rows, noReference } = prepare(plan, unit, counted, needed);
@@ -999,6 +1211,8 @@ export function computeResults(
     };
   });
 
+  const subgroup = sg ? subgroupResults(c, rows, sg, thresholds.get(sg.productId), runs) : null;
+
   let detection: DetectionResults | null;
   try {
     detection = detectionResults(plan, units);
@@ -1049,14 +1263,15 @@ export function computeResults(
     endpoints: endpointResults,
     vendorPairs,
     detection,
+    ...(subgroup ? { subgroup } : {}),
   };
 }
 
 export interface ComputeOptions {
   /** Compute under another build than the lock's (after `openResults` recorded it). */
   acceptBuildChange?: boolean;
-  /** The slides behind slide units (from `joinSlideStudy`); needed when the plan aggregates. */
-  slides?: readonly SlideRecord[];
+  /** The slides behind slide units (from `joinSlideStudy`); needed when the plan aggregates. Only their keys are read. */
+  slides?: readonly Pick<SlideRecord, 'slideKey' | 'partKey'>[];
 }
 
 /**

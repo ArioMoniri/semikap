@@ -9,6 +9,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Added
 
 - Review › Segment: propagation you can trust (#130). Each way goes on its own and stops where nothing is found or the outline changes size more than 3 times (a Stop rule option), and the panel says where and why for each way ("Towards slice 41: stopped at slice 25: nothing found."). Slices that already hold the label are left as drawn and prompt the slices after them. The slices written are marked "to check" on the slice map; each leaves the list once it has been shown for a second, and the panel offers Accept all and Remove from this slice on. Cancel keeps what is done and says how many slices were kept. Axial, coronal and sagittal; an oblique view is refused.
+- Evaluate › Product evaluation: the one pre-specified subgroup comparison (#258, S4). The plan names a
+  case-list column, its two groups, sensitivity or specificity, a margin and the fewest per group, with
+  the fixed rule shown in words before the lock; changing it is an amendment. The results give each
+  group with its Wilson interval and the difference with the Newcombe interval for independent groups
+  and a patient bootstrap (stratified by group when no patient is in both), and a verdict from the
+  fixed rule order: not enough data, lower by more than the margin, no shortfall larger than the
+  margin, or inconclusive. Only the declared subgroup gets a verdict.
+- README download buttons for the macOS (Apple silicon, Intel), Windows and Linux builds, drawn as
+  SVG in light and dark versions (docs/assets/buttons), centred, one width, with the Apple, Windows and
+  Tux marks from Simple Icons (CC0-1.0), and a line on what TAMIAS is
+  and the platforms it runs on. `scripts/check-downloads.mjs` checks every download link against the names
+  the release workflow uploads.
+- A project page for GitHub Pages (site/), deployed by `.github/workflows/pages.yml` on each
+  release, on changes to site/ or README.md on main, and by hand. It loads nothing from other
+  sites; its two small animations (lottie-web, MIT, served from the page) show a still frame when
+  the system asks for reduced motion.
+- An install page on the project page (site/install.html, linked as "See how installing works" under
+  the download buttons): a practice run of the Mac install step. Drag the TAMIAS icon onto the
+  Applications folder, or click or press Enter, and the folder takes it; the download button for this
+  computer is then ringed once, picked from the platform alone (no graphics-card probe). With reduced
+  motion it shows three still steps. It makes no request outside the site; `scripts/build-site.mjs`
+  now checks every page and its stylesheets for that, and each site button carries a `data-target`.
+- Pathology › Open › Overlays: the reference's and up to three products' boxes, points and polygons from GeoJSON or TAMIAS box files, in level-0 pixels or µm (x and y by their own µm per pixel), drawn as outlines over the slide through the same view transform, so they stay on the tissue when the slide is turned or mirrored. Read off the main thread, only what is on screen is drawn, with dots and density cells when zoomed out. A key names the layers "Reference", "Product 1", … with a check box each to show or hide it. Read-only: never unsaved work (#258, V2).
 - Review › Segment: a test stand-in for SAM (`examples/sam-stub/`, built by `scripts/build_sam_stub_onnx.py`) that draws the prompts, so the live preview, Keep, Discard, the overwrite rule, keys 1 to 9 and Undo/Redo are checked on the real chest CT with no download. Propagate is offered once a mask is kept, instead of as disabled buttons, so the step stays within the control budget; the preview shows a busy mark while it is worked out, and the SAM decoder is made at Start, so the first preview does not wait for it (#127).
 - Evaluate › Product evaluation: the results page of a locked study (#258, S3). Per version, in the
   order of the primacy rule: a verdict from a fixed vocabulary against the plan's target, a scope line,
@@ -93,6 +116,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- Evaluate › Product evaluation: the results page computes a study's results in a background worker, so a
+  study of thousands of exams with bootstraps of B 20 000 and more no longer stops the page. A bar shows each
+  bootstrap's draws ("Bootstrap 12 000 of 20 000") with Cancel; a cancelled run shows no result, and a reload
+  mid-run asks for the files again and starts over. Where no worker can start, the results are computed in
+  the page, with a note. The numbers and the results digest are the same either way (S3 follow-up).
+- The macOS installer window is redrawn and a little larger (720 × 420): flat and light, "Drag TAMIAS to Applications" centred above the icons, a line with an arrowhead from the app to a framed Applications folder, and one slate band under both icons so Finder's labels read in light and dark mode (4.58:1 for black and for white). The art and its renderer are in `src-tauri/dmg/` (`gen.mjs`); `node scripts/build-dmg-background.mjs --preview` renders the window for the README.
 - Updates: a one-line banner above the status bar says "TAMIAS x.y.z is available" with What's new, Install and restart and Later (Later puts off that version only); the web app's says "A new version of the web app is ready" with Reload. Settings › About › Updates shows this version and the new one, the release notes as written, the download's progress, and a plain error with Try again. Updates still come only from the signed GitHub releases.
 - The top bar, the rail, the status bar, menus, popovers, the command palette, dialogs and sheets
   are frosted glass. Menus, popovers, the palette and dialogs are solid while a viewer is on screen,
@@ -117,6 +146,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Fixed
 
 - Review › Segment and Pathology › SAM: "Choose model files" opens one file dialog that takes the manifest, the encoder and the decoder at once, in any order, instead of three dialogs in a row, which a browser may refuse to open without a fresh click. A missing file is named, and "Choose the missing file" asks for it from a click. Propagate no longer has a path that started straight from a preview: the panel offers it only once a mask is kept (#127).
+- Collapsible sections (Review › Details and others): a button pressed while its section was still opening
+  could miss the press, so Measurements › Download (JSON) sometimes downloaded nothing; and the More menu
+  of Measurements no longer scrolls the section up to show itself, it drops over what follows (#274).
+- New comparison: the example opened again from Home while the first one was still being added no longer
+  leaves Run comparison disabled, saying the results are still being read.
+- An address typed or a link opened just as a page tidied its own address (New comparison dropping
+  `?kind=foundation`) is no longer undone: the app kept showing the earlier page.
 - Monitor: a change to a limit or a stop rule made just before a reload or a closed tab is no longer
   lost, nor is its audit record. Each change is kept at once and, on the next load, logged and saved
   before anything else, with exactly one `settings.change` record even if the page went away part-way (#309).

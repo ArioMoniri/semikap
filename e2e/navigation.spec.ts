@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Browser, type Page } from '@playwright/test';
+import { waitForViewer } from './fixtures/ohif';
 
 /**
  * The shell: a first run lands on Home (PR 7); every workspace is reachable
@@ -93,7 +94,7 @@ const mainOf = (page: Page, view: View) => page.locator(`main[data-view="${view}
 
 /** Waits until OHIF inside the iframe has started (the top bar reports it). */
 async function waitForOhif(page: Page): Promise<void> {
-  await expect(page.getByRole('status', { name: 'Study' })).toContainText('No study open', { timeout: 90_000 });
+  await waitForViewer(page);
 }
 
 test('every workspace is reachable with the mouse', async ({ page }) => {
@@ -358,7 +359,7 @@ async function shoot(browser: Browser, view: View, theme: 'dark' | 'light', dpr:
   if (view === 'radiology' || view === 'settings') {
     // Radiology waits for OHIF; Settings shows the viewer's state in About.
     await page.goto('/#/radiology');
-    await expect(page.getByRole('status', { name: 'Study' })).toContainText('No study open', { timeout: 90_000 });
+    await waitForViewer(page);
     if (view === 'settings') {
       await page.goto('/#/settings');
       await expectView(page, 'settings');

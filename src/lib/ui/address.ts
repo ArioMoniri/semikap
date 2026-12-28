@@ -31,20 +31,32 @@ export interface AddressTracker {
   movedOn(navHash: string): boolean;
   /** A redirect: replace the address with `hash` unless it moved on (then false, nothing written). */
   redirect(hash: string, navHash: string): boolean;
+  /**
+   * Write the app's state (`navHash`) to the address, as `apply` does, unless
+   * the state only repeats an address: one the app read (`read`), or the one
+   * its last redirect wrote. Such a state can be shown after the address
+   * moved on (a redirect replaced the address it was read from; a link or a
+   * typed address came while the redirect's state was still to be shown), and
+   * writing it then would undo that move: false, nothing written (#300 CI).
+   */
+  mirror(update: { mode: 'push' | 'replace'; hash: string } | null, navHash: string, read: boolean): boolean;
 }
 
 export function addressTracker(env: AddressEnv): AddressTracker {
   let known = env.hash();
+  /** The address the last redirect wrote, until the app's state for it is mirrored. */
+  let redirected: string | null = null;
   const movedOn = (navHash: string) => {
     const now = env.hash();
     return now !== known && now !== navHash;
   };
+  const apply = (update: { mode: 'push' | 'replace'; hash: string } | null) => {
+    if (update?.mode === 'push') env.push(update.hash);
+    else if (update) env.replace(update.hash);
+    known = env.hash();
+  };
   return {
-    apply(update) {
-      if (update?.mode === 'push') env.push(update.hash);
-      else if (update) env.replace(update.hash);
-      known = env.hash();
-    },
+    apply,
     read() {
       known = env.hash();
     },
@@ -53,6 +65,14 @@ export function addressTracker(env: AddressEnv): AddressTracker {
       if (movedOn(navHash)) return false;
       env.replace(hash);
       known = env.hash();
+      redirected = known;
+      return true;
+    },
+    mirror(update, navHash, read) {
+      const repeat = read || navHash === redirected;
+      if (navHash === redirected) redirected = null;
+      if (repeat && env.hash() !== navHash) return false;
+      apply(update);
       return true;
     },
   };
