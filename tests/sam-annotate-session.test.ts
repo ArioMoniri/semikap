@@ -532,3 +532,30 @@ describe('the working segmentation', () => {
     expect(countOn(w, Z, 2)).toBe(21 * 21 - 5);
   });
 });
+
+describe('the first preview does not wait for the decoder to be made (#127)', () => {
+  it('Start asks the worker to make the decoder once the slice is encoded, before any prompt', async () => {
+    const prepared: Array<{ manifest: unknown; decoderBytes: unknown }> = [];
+    Object.assign(t.worker.api, {
+      prepareDecoder: (req: { manifest: unknown; decoderBytes: unknown }) => {
+        prepared.push(req);
+        return Promise.resolve();
+      },
+    });
+    await t.session.start();
+    await settle();
+    expect(t.worker.encodes).toHaveLength(1);
+    expect(prepared).toHaveLength(1);
+    expect(prepared[0]!.manifest).toBe(MANIFEST);
+    expect(prepared[0]!.decoderBytes).toBe(useAppStore.getState().sam.decoderBytes);
+    expect(t.worker.decodes).toHaveLength(0);
+  });
+
+  it('a decoder that fails to be made is not an error at Start (the first decode says why)', async () => {
+    Object.assign(t.worker.api, { prepareDecoder: () => Promise.reject(new Error('no provider')) });
+    await t.session.start();
+    await settle();
+    expect(t.errors).toEqual([]);
+    expect(useAppStore.getState().sam.embedding).not.toBeNull();
+  });
+});

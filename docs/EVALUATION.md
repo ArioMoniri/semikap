@@ -1077,6 +1077,73 @@ after results were seen has its red banner above its results and no verdict.
 Known limits: the results are computed in the page, not in a worker, so a study of many thousand units
 pauses the page while the bootstraps run.
 
+## 9. Pathology detection metrics: false positives per mm², FROC and count agreement (#258 H1)
+
+`src/lib/results/detection.ts` adds finding-level results on slides to the results engine
+(`StudyResults.detection`). It runs when the locked plan has `detection` settings (null by default)
+and a `matching` rule; each setting is a plan field, so changing one after the lock is an amendment.
+Per product that has findings, and per failure rule (the plan's primary rule, and the other as a
+labelled sensitivity analysis), at the product's operating point:
+
+- **Finding sensitivity** = ΣTP / Σ reference objects, and **false positives per slide** = ΣFP /
+  N slides. Every analysed slide is in the denominator, normal slides with no finding included.
+- **False positives per area** = ΣFP / ΣA × `areaMm2` (per 1 mm², or per 2 mm² for mitotic counts; never
+  per HPF), the ratio of sums, with the per-slide median beside it. A slide's analysed area is
+  A = mask pixels × (mppX × downsample x) × (mppY × downsample y) × 10⁻⁶ mm² (`maskAreaMm2` in
+  `src/lib/pathology/mpp-source.ts`), from the slide's own µm per pixel along each axis, so pixels that
+  are not square are measured as they are. The mask comes from the source the plan locks
+  (`detection.tissue`): the reference's tissue or ROI annotation, or a tissue model named by its SHA-256
+  and threshold. A slide whose mask came from another model or threshold is refused (strict review T5).
+  With source `none`, false positives are given per slide only. The result names the source next to
+  every rate per area. Beside the bootstrap, the Garwood exact Poisson interval
+  [χ²_{α/2}(2k)/2, χ²_{1−α/2}(2k+2)/2] / ΣA is a check: it assumes Poisson counts and is too narrow when
+  false positives cluster on some slides.
+- **FROC**: sensitivity against false positives per slide or per `areaMm2` of tissue (`froc.fpAxis`),
+  over every finding (no operating point). Duplicates the plan ignores and hits on areas to ignore are
+  neither true nor false positives. With greedy matching by score (required with a FROC) the match at a
+  threshold does not depend on the findings below it, so one matching gives the whole curve. The curve
+  kept is its upper envelope from (0, 0): for each number of false positives, the highest sensitivity
+  reached with that many. It is read at the plan's rates (`froc.rates`) by linear interpolation
+  (`linear`, as `numpy.interp`; past the last point the last sensitivity is held) or by the step rule
+  (`step`, the best sensitivity at or below the rate). The score is the mean of those sensitivities.
+  `camelyon16Froc` (`src/lib/plan/detection-presets.ts`) fills the CAMELYON16-style plan: a point is a
+  hit inside a tumour region dilated by 75 µm, several hits on one region count once, regions labelled
+  `itc` are left out, and the rates are 1/4, 1/2, 1, 2, 4 and 8 false positives per slide with the
+  linear reader. ITC regions are marked by label; the challenge's 275 µm diameter rule is not applied.
+- **Count agreement** per slide: reference objects (not those to ignore) against the product's findings
+  at the operating point (true and false positives and duplicates; hits on areas to ignore are not
+  counted), as counts or as densities per `areaMm2` (`counts.normalise`). Bland-Altman on product −
+  reference, or on log(count + 0.5) (`counts.scale: log`, back-transformed to a ratio): the bias with a
+  Student-t interval, and the limits bias ± z·SD (z the 1 − α/2 normal quantile, 1.96 at α = 0.05)
+  with the Bland & Altman (1999) interval limit ± t·SD·√(1/n + z²/(2(n − 1))). Lin's concordance
+  correlation coefficient ρc = 2s_xy / (s_x² + s_y² + (x̄ − ȳ)²) with 1/n moments, with its Fisher-z
+  interval and Lin's standard error (with the 2000 correction). Below 3 slides there is no interval
+  for the limits or ρc; when a side does not vary there is no Fisher-z interval, and the result says
+  why.
+
+**Units, n and intervals.** Every measure names its unit ("false positives per 2 mm² of tissue",
+"objects per slide") and its n (slides) and clusters. Every interval names its method: `cluster-bootstrap`
+(primary for each estimate), `garwood-exact-poisson`, `student-t`, `bland-altman-1999` or
+`fisher-z-lin`. The bootstrap resamples what the plan says (`bootstrap.cluster`): whole patients, or single
+slides; for the FROC and the agreement statistics each draw recomputes the whole statistic from the drawn
+slides. With the plan's B, seed and α, the same plan and data give the same numbers to the last digit,
+also with the slides or the findings in another order.
+
+**Failures and missing references.** A slide whose product score is `null` has no output. Under
+intention-to-diagnose every reference object on it is missed, it adds no false positive, and its count is
+0; under exclusion it is left out. Slides with no usable reference (none at all, or a positive reference
+without its objects) are left out and counted.
+
+**On the results page** (section 8) each product with findings gets a "detection metrics" block after
+the vendor pairs, worded by `src/lib/results/format-detection.ts`: every number with its unit, its
+bootstrap interval (with B and the seed) first, the other interval and its method beside it (Garwood with
+the per-slide median, Student t, Bland & Altman 1999, Fisher z), and its n. `tests/detection-results-page.test.tsx`
+pins the wording on the fixture.
+
+Not here yet: slides scored on annotated regions only (a plan that asks for it is refused, since the slides
+do not carry their regions), a plan form for these settings, and an import that puts findings and tissue
+masks on slide units; the masks' own files are not yet part of the data fingerprint.
+
 ## Verification
 
 Reference values are hardcoded in the unit tests:
@@ -1134,6 +1201,16 @@ Reference values are hardcoded in the unit tests:
   half-width 0.05 → 139), and the fixed verdict vocabulary.
 - `tests/reader-band.test.ts`: the band over shared cases, the paired difference and its
   t interval (`scipy.stats.t.ppf`), and the case above reported as below.
+- `tests/detection-metrics.test.ts`: false positives per slide and per 2 mm², finding sensitivity, the
+  FROC curve and score (per slide and per area, linear and step readers), Bland-Altman and Lin's CCC on
+  22 slides of 12 patients with 0.5 × 0.25 µm pixels, against `scripts/stats_refs_h1.py`: Garwood from
+  `scipy.stats.chi2.ppf` (also the pins k = 0, 1, 10, 37: 0–3.6889, 0.0253–5.5716, 4.7954–18.3904,
+  26.0514–50.9996), the curve from counts at every threshold and `numpy.interp`, Bland-Altman with
+  `scipy.stats.norm.ppf` and `scipy.stats.t.ppf`, Lin's CCC and its Fisher-z interval in NumPy, and every
+  bootstrap bound from an independent Python port. Hand-worked: the CAMELYON16-style fixture of
+  sprint-patho-eval §4.4 (step score 0.833333, linear 0.875; the duplicate and the ITC hit change
+  nothing), ρc = 1 for y = x and 0.8 for y = x + 1, no detections, no reference objects, all false
+  positives, and a duplicate matched once.
 
 ## References
 
@@ -1160,3 +1237,7 @@ Reference values are hardcoded in the unit tests:
 - Shrout, P. E. & Fleiss, J. L. (1979). Intraclass correlations: uses in assessing rater reliability. *Psychol Bull* 86, 420–428.
 - McGraw, K. O. & Wong, S. P. (1996). Forming inferences about some intraclass correlation coefficients. *Psychol Methods* 1, 30–46.
 - Warfield, S. K., Zou, K. H. & Wells, W. M. (2004). Simultaneous truth and performance level estimation (STAPLE). *IEEE Trans Med Imaging* 23, 903–921.
+- Garwood, F. (1936). Fiducial limits for the Poisson distribution. *Biometrika* 28, 437–442.
+- Bland, J. M. & Altman, D. G. (1999). Measuring agreement in method comparison studies. *Stat Methods Med Res* 8, 135–160.
+- Lin, L. I. (1989). A concordance correlation coefficient to evaluate reproducibility. *Biometrics* 45, 255–268; correction (2000) *Biometrics* 56, 324–325.
+- Ehteshami Bejnordi, B. et al. (2017). Diagnostic assessment of deep learning algorithms for detection of lymph node metastases in women with breast cancer. *JAMA* 318, 2199–2210.

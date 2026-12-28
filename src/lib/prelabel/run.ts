@@ -75,6 +75,8 @@ export interface PrelabelRunOptions {
   /** The mapping saved for this model and that list; checked before the run starts. */
   mapping: RunMapping | null;
   infer: Infer;
+  /** Also work out each case's margin between the top two class scores (#135). */
+  margins?: boolean;
   sink: PrelabelSink;
   /** Name of the record in the output (prelabel.json unless that name is not this tool's). */
   recordName?: string;
@@ -136,6 +138,7 @@ export async function runPrelabel(opts: PrelabelRunOptions): Promise<PrelabelRun
       cancelled,
       entries,
       earlierFiles: opts.earlierFiles ?? [],
+      ...(opts.margins ? { margins: true } : {}),
     });
   const report = () =>
     opts.onProgress?.({
@@ -173,7 +176,7 @@ export async function runPrelabel(opts: PrelabelRunOptions): Promise<PrelabelRun
       current = i;
       report();
       try {
-        const res = await labelCase(await opts.read(c), opts.model, mapping, opts.infer, opts.appVersion, schema);
+        const res = await labelCase(await opts.read(c), opts.model, mapping, opts.infer, opts.appVersion, schema, !!opts.margins);
         if (aborted()) throw new DOMException('Stopped', 'AbortError');
         let wrote = false;
         try {
@@ -190,7 +193,16 @@ export async function runPrelabel(opts: PrelabelRunOptions): Promise<PrelabelRun
           throw new Error(`The mask could not be written: ${outputProblem}.`);
         }
         const written = { mask: await digestOf(c.maskName, res.maskFile), labels: await digestOf(c.labelsName, res.labelsFile) };
-        entries[i] = { case: c, status: 'done', ms: clock() - t0, stats: res.stats, leftOut: res.leftOut, ...(res.noValueVoxels ? { noValueVoxels: res.noValueVoxels } : {}), written };
+        entries[i] = {
+          case: c,
+          status: 'done',
+          ms: clock() - t0,
+          stats: res.stats,
+          leftOut: res.leftOut,
+          ...(res.noValueVoxels ? { noValueVoxels: res.noValueVoxels } : {}),
+          ...(res.margin ? { margin: res.margin } : {}),
+          written,
+        };
       } catch (e) {
         // Dropped on abort: the case under way counts as not started.
         if (!aborted()) entries[i] = { case: c, status: 'failed', ms: clock() - t0, reason: (e as Error).message };

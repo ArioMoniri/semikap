@@ -11,6 +11,7 @@ import {
   slidingWindowInference,
   type EnsembleMemberSource,
 } from '../lib/inference/sliding-window';
+import { runMargins, WHOLE_VOLUME_REASON, type RunMargins } from '../lib/inference/margins';
 import { imageForModel, noValuePositions, nonFiniteOutputMessage, restoreNoValue } from '../lib/inference/non-finite';
 import { createSession, type CreatedSession, type Provider } from '../lib/inference/ort';
 import { SESSION_GONE } from '../lib/inference/session-gone';
@@ -47,6 +48,11 @@ export interface InferenceInputs {
   reuse?: { sessions?: number };
   /** Given back unchanged with the result, so the caller can check the result is for this run. */
   runId?: string;
+  /**
+   * Also give the margin between the top two class scores per slice and label (#135,
+   * `margins` in the result). Off by default: without it the run is as before.
+   */
+  margins?: boolean;
   /**
    * With `reuse`: the model file's key, the Library's SHA-256 of it (without one the worker
    * hashes the bytes). When the worker keeps a session for it (`hasSession`), `modelBytes`
@@ -107,6 +113,8 @@ export interface InferenceApi {
       runId?: string;
       /** With `reuse`: whether the run used a session kept from an earlier run. */
       sessionReused?: boolean;
+      /** With `margins` only: per slice of the grid given (its third axis) and per label, or why there are none. */
+      margins?: RunMargins;
     }
   >;
   /** Whether a session is kept for this model key and provider (the caller may then send no model bytes). */
@@ -281,7 +289,7 @@ async function inferOn(
   inputs: InferenceInputs,
   pre: ReturnType<typeof preparePreprocessing>,
   onProgress: (e: InferenceProgressEvent) => void
-): Promise<{ mask: Bytes; dims: [number, number, number] }> {
+): Promise<{ mask: Bytes; dims: [number, number, number]; margins?: RunMargins }> {
   if (inputs.manifest.inference.type === 'whole') {
     const { ort } = await import('../lib/inference/ort-runtime');
     const inputName = session.inputNames[0]!;
@@ -308,7 +316,7 @@ async function inferOn(
       // More than 256 classes is refused before any label is written (#179).
       const out = wholeVolumeArgmax(data, C, [X, Y, Z]);
       if (out.nonFiniteVoxels > 0) throw new Error(nonFiniteOutputMessage(out.nonFiniteVoxels));
-      return { mask: out.mask, dims: [X, Y, Z] };
+      return { mask: out.mask, dims: [X, Y, Z], ...(inputs.margins ? { margins: { available: false as const, reason: WHOLE_VOLUME_REASON } } : {}) };
     } finally {
       for (const t of Object.values(output)) t.dispose?.();
     }
@@ -319,10 +327,11 @@ async function inferOn(
   // The sliding window disposes each patch's tensors itself.
   const sw = await slidingWindowInference(session, pre.data, pre.dims, {
     ...manifestWindowOptions(inf),
+    ...(inputs.margins ? { margins: true } : {}),
     onProgress: (f) => onProgress({ stage: 'inference', fraction: f }),
   });
   if (sw.nonFiniteVoxels > 0) throw new Error(nonFiniteOutputMessage(sw.nonFiniteVoxels));
-  return { mask: sw.mask, dims: sw.dims };
+  return { mask: sw.mask, dims: sw.dims, ...(inputs.margins ? { margins: runMargins(sw.margins ?? null, inputs.dims[2]) } : {}) };
 }
 
 /** Said when a box detector is sent to the segmentation run. */
@@ -378,7 +387,7 @@ async function runModel(inputs: InferenceInputs, onProgress: (e: InferenceProgre
       preprocessMs: tPre - t0,
       loadMs: ens.loadMs,
       inferStart: tPre + ens.loadMs,
-    });
+    }, ens.margins);
   }
   onProgress({ stage: 'inference', fraction: 0, message: 'Loading model…' });
 
@@ -409,7 +418,7 @@ async function runModel(inputs: InferenceInputs, onProgress: (e: InferenceProgre
   // images: many cases, many models) do not pile up WebAssembly or GPU memory in this
   // worker. The session is released too, unless the caller asked to keep it and the run
   // went well (SessionCache).
-  let out: { mask: Bytes; dims: [number, number, number] };
+  let out: Awaited<ReturnType<typeof inferOn>>;
   const first = watchRuns(got.created.session);
   try {
     out = await inferOn(first.session, inputs, pre, onProgress);
@@ -438,7 +447,7 @@ async function runModel(inputs: InferenceInputs, onProgress: (e: InferenceProgre
     preprocessMs: tPre - t0,
     loadMs: tLoad - tPre,
     inferStart: tLoad,
-  });
+  }, out.margins);
   return key ? { ...result, sessionReused } : result;
 }
 
@@ -542,7 +551,8 @@ function finish(
   modelDims: [number, number, number],
   onProgress: (e: InferenceProgressEvent) => void,
   session: Pick<CreatedSession, 'provider' | 'attempted' | 'nativeError'>,
-  t: { t0: number; noValueVoxels: number; preprocessMs: number; loadMs: number; inferStart: number }
+  t: { t0: number; noValueVoxels: number; preprocessMs: number; loadMs: number; inferStart: number },
+  margins?: RunMargins
 ): RunOutput {
   const tInfer = performance.now();
   onProgress({ stage: 'postprocessing', fraction: 0.5 });
@@ -565,6 +575,7 @@ function finish(
     attempted: session.attempted,
     ...(session.nativeError ? { nativeError: session.nativeError } : {}),
     ...(t.noValueVoxels > 0 ? { noValueVoxels: t.noValueVoxels } : {}),
+    ...(margins ? { margins } : {}),
     timings: { preprocessMs: t.preprocessMs, loadMs: t.loadMs, inferMs: tInfer - t.inferStart, postprocessMs: tEnd - tInfer },
   };
 }
@@ -604,6 +615,7 @@ async function runEnsemble(
   nonFiniteVoxels: number;
   session: Pick<CreatedSession, 'provider' | 'attempted' | 'nativeError'>;
   loadMs: number;
+  margins?: RunMargins;
 }> {
   const spec = inputs.manifest.ensemble!;
   const inf = inputs.manifest.inference;
@@ -686,12 +698,20 @@ async function runEnsemble(
       ...manifestWindowOptions(inf),
       aggregation: spec.aggregation,
       tta: tta ? 'mirror' : null,
+      ...(inputs.margins ? { margins: true } : {}),
       onProgress: onFraction,
     });
     // The provider of the ensemble as a whole (every member ran on it), and every provider tried for any member.
     const attempted = [...new Set(made.flatMap((c) => c.attempted))];
     const session = { provider: first.provider, attempted, ...(first.nativeError ? { nativeError: first.nativeError } : {}) };
-    return { mask: sw.mask, dims: sw.dims, nonFiniteVoxels: sw.nonFiniteVoxels, session, loadMs };
+    return {
+      mask: sw.mask,
+      dims: sw.dims,
+      nonFiniteVoxels: sw.nonFiniteVoxels,
+      session,
+      loadMs,
+      ...(inputs.margins ? { margins: runMargins(sw.margins ?? null, inputs.dims[2]) } : {}),
+    };
   } finally {
     await releaseAll(made);
   }

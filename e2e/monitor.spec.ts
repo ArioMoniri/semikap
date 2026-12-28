@@ -711,3 +711,47 @@ test('Settings › Activity log links to the monitoring audit log, opened and in
   await expect(audit.getByRole('button', { name: 'Export audit log' })).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+/** The `settings.change` records of the exported audit log that set `setting` to `to`. */
+async function exportedSettingChanges(page: Page, setting: string, to: number) {
+  await openTab(page, 'Alerts');
+  const audit = await openAudit(page);
+  await expect(audit.getByTestId('audit-status')).toContainText('hash chain intact');
+  const [file] = await Promise.all([page.waitForEvent('download'), audit.getByRole('button', { name: 'Export audit log' }).click()]);
+  const records = auditRecords(readFileSync((await file.path())!, 'utf8'));
+  return records.filter(
+    (r) => r.kind === 'settings.change' && (r.data.changes as { setting?: string; to?: unknown }[]).some((c) => c.setting === setting && c.to === to),
+  );
+}
+
+test('a limit changed just before a reload is kept, with exactly one audit record (#309)', async ({ page }) => {
+  const errors = watchErrors(page);
+  // E2E_CPU_THROTTLE=<n> slows the CPU n times, to show this does not depend on timing.
+  const throttle = Number(process.env.E2E_CPU_THROTTLE ?? 1);
+  if (throttle > 1) await (await page.context().newCDPSession(page)).send('Emulation.setCPUThrottlingRate', { rate: throttle });
+  await page.goto('/#/monitor/agreement');
+  await panel(page).getByRole('button', { name: 'Use the sample records' }).click();
+  await expect(panel(page)).toContainText('200 exams');
+  const options = panel(page).getByRole('button', { name: /^Options/ });
+  await options.click();
+  await panel(page).getByLabel('Alarm limit: Running-total limit (CUSUM h)').fill('7');
+  // Reload at once: well inside the 800 ms the change waits for typing to stop.
+  await page.reload();
+
+  await expect(panel(page)).toContainText('200 exams');
+  await expect(options).toContainText('running-total limit 7');
+  if ((await options.getAttribute('aria-expanded')) !== 'true') await options.click();
+  await expect(panel(page).getByLabel('Alarm limit: Running-total limit (CUSUM h)')).toHaveValue('7');
+  // The change has exactly one audit record, in an intact chain.
+  expect(await exportedSettingChanges(page, 'cusumH', 7)).toHaveLength(1);
+  // Restoring the change wrote it to the store and dropped the scratch copy.
+  const scratch = () => page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('tamias.monitor-settings-scratch')));
+  await expect.poll(scratch).toEqual([]);
+
+  // A second load neither logs the change again nor loses it.
+  await page.reload();
+  await openTab(page, 'Agreement');
+  await expect(options).toContainText('running-total limit 7');
+  expect(await exportedSettingChanges(page, 'cusumH', 7)).toHaveLength(1);
+  expect(errors).toEqual([]);
+});

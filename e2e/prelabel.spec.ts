@@ -4,7 +4,7 @@ import { gunzipSync, gzipSync, inflateRawSync } from 'node:zlib';
 import { expect, test, type Page } from '@playwright/test';
 import { addFolder, allowReads, fakeFolders, pick, readFolder, readOnly, touchFile } from './fixtures/prelabel-folders';
 import { addModelInReview, addModelInSheet, captureSaves, dropFiles, example, ohifFrame, savedFile, viewportInk, waitForViewer } from './fixtures/ohif';
-import { countOnes, cutSlices, readNodeNifti, thresholdLabels, voxelMm3, type ThresholdModel } from './fixtures/prelabel';
+import { countOnes, cutSlices, readNodeNifti, thresholdLabels, thresholdMargins, voxelMm3, type ThresholdModel } from './fixtures/prelabel';
 
 /**
  * "Label a folder" (#133) in the browser: Library › the example threshold
@@ -159,6 +159,63 @@ test.describe('Label a folder', () => {
     const side = JSON.parse(out['chest_ct.seg.labels.json']!.toString('utf8')) as { schema: string; labels: Array<{ voxels: number }> };
     expect(side.schema).toBe('tamias.labels.v1');
     expect(side.labels[0]!.voxels).toBe(countOnes(expected['chest_ct.nii.gz']!));
+    expect(errors).toEqual([]);
+  });
+
+  test('with Scores on: each row says its margin and least sure slice, the list sorts least sure first, and prelabel.json has the scores (#135)', async ({ page }) => {
+    const errors = watchErrors(page);
+    await fakeFolders(page, { picker: true });
+    await openDemoDetails(page);
+    await addFolder(page, 'scans', FILES);
+    await addFolder(page, 'masks', {});
+    await details(page).getByRole('button', { name: 'Label a folder' }).click();
+    await pick(page, 'scans');
+    await sheet(page).getByTestId('prelabel-choose-images').click();
+    await pick(page, 'masks');
+    await sheet(page).getByTestId('prelabel-choose-output').click();
+    const scores = sheet(page).getByTestId('prelabel-margins');
+    await expect(scores).not.toBeChecked();
+    await expect(sheet(page).getByTestId('prelabel-margins-note')).toContainText('it ranks cases of this one model only');
+    await scores.check();
+    await sheet(page).getByTestId('prelabel-run').click();
+    await expect(sheet(page).getByTestId('prelabel-summary')).toContainText('3 done, 1 failed, 0 not started.', { timeout: 240_000 });
+
+    const out = await readFolder(page, 'masks');
+    // The masks are those of the run without scores: worked out here, voxel for voxel.
+    for (const name of IMAGES) checkMask(name, out[name.replace('.nii.gz', '.seg.nii.gz')]!);
+    type Margin = { available: true; mean: number; voxels: number; leastSureSlice: number; slices: Array<{ slice: number; mean: number; voxels: number }> };
+    const rec = JSON.parse(out['prelabel.json']!.toString('utf8')) as Omit<Record_, 'cases'> & { margins: { description: string }; cases: Array<{ image: string; margin?: Margin }> };
+    expect(rec.margins.description).toMatch(/^Mean margin between the top two class scores/);
+    const means = new Map<string, number>();
+    for (const name of IMAGES) {
+      const want = thresholdMargins(readNodeNifti(FILES[name]!), MODEL);
+      const got = rec.cases.find((c) => c.image === name)!.margin!;
+      expect(got.available, name).toBe(true);
+      expect(got.voxels, name).toBe(want.voxels);
+      expect(got.mean, name).toBeCloseTo(want.mean, 4);
+      const lowest = got.slices.reduce((a, b) => (b.mean < a.mean ? b : a));
+      expect(got.leastSureSlice, name).toBe(lowest.slice);
+      means.set(name, got.mean);
+    }
+    expect(rec.cases.find((c) => c.image === 'broken.nii.gz')!.margin).toBeUndefined();
+
+    // Each row says its score and least sure slice in words.
+    const rows = sheet(page).getByTestId('prelabel-cases').locator('li');
+    const rowText = (name: string) => rows.filter({ hasText: name }).getByTestId('prelabel-case-margin');
+    for (const name of IMAGES) {
+      const got = rec.cases.find((c) => c.image === name)!.margin!;
+      const v = got.mean < 0.1 ? got.mean.toFixed(3) : got.mean.toFixed(2);
+      await expect(rowText(name)).toHaveText(`margin ${v}, least sure on slice ${got.leastSureSlice}`);
+    }
+    // Least sure first: lowest mean first, the failed image last.
+    const order = async () => (await rows.locator('span.truncate').allTextContents()).map((t) => t.trim());
+    expect(await order()).toEqual(['broken.nii.gz', 'chest_ct.nii.gz', 'chest_upper20.nii.gz', 'CT_AVM.nii.gz']);
+    const sort = sheet(page).getByTestId('prelabel-least-sure-first');
+    await expect(sort).toBeEnabled();
+    await sort.check();
+    const byMean = [...IMAGES].sort((a, b) => means.get(a)! - means.get(b)!);
+    expect(await order()).toEqual([...byMean, 'broken.nii.gz']);
+    console.log(`prelabel margins: ${byMean.map((n) => `${n} ${means.get(n)!.toFixed(4)}`).join(', ')}`);
     expect(errors).toEqual([]);
   });
 
