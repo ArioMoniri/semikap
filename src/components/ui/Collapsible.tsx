@@ -34,10 +34,16 @@ export const CollapsibleSection = forwardRef<ElementRef<typeof CollapsiblePrimit
           </span>
           {trailing && <span className="truncate text-body-sm text-muted">{trailing}</span>}
         </CollapsiblePrimitive.Trigger>
+        {/*
+          Clipped, not hidden, while it opens and closes: an overflow-hidden box can still be
+          scrolled by code, so a focus or a scroll to a button in a section that is still opening
+          scrolled the box, which scrolled back as it grew and took the button from under a press
+          that had started on it (#274). A clipped box cannot scroll at all.
+        */}
         <CollapsiblePrimitive.Content
           forceMount={keepMounted || undefined}
           className={cn(
-            'overflow-hidden px-3 pb-3 pt-1 text-body',
+            'overflow-clip px-3 pb-3 pt-1 text-body',
             'data-[state=closed]:animate-accordion-up data-[state=open]:animate-accordion-down',
             keepMounted && 'data-[state=closed]:hidden',
             contentClassName
