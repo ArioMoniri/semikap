@@ -11,6 +11,7 @@ import type { AnalysisPlan } from '../plan/plan';
 import { count, formatLocalMinute } from '../ui/format';
 import type { AnalysisRole, FailureRule, ProductAnalysis, ResultUnit, StudyResults } from './engine';
 import { detectionMeasures } from './format-detection';
+import { regionPage, type PageRegionCheck } from './format-region';
 import { scoredPage, type PageScoredProduct } from './format-scored';
 import { predictivePage, type PagePredictive } from './format-predictive';
 import { sideAt } from './scored';
@@ -100,6 +101,8 @@ export interface PageVersion {
    * continuous scale (secondary). Empty for a yes/no plan.
    */
   scored: PageScoredProduct[];
+  /** Did scoring stay inside the locked region? (#288 E6) Shown above the scored results; null for a yes/no plan. */
+  regionCheck: PageRegionCheck | null;
   /** The plan's matching rule in words; null when the plan matches no findings. */
   tolerance: string | null;
   /** The plan's pre-specified subgroup; null when the plan declares none (no other subgroup gets a verdict). */
@@ -330,6 +333,7 @@ export function pageVersion(
     pairs,
     detection,
     scored: scoredPage(r),
+    regionCheck: r.scored ? regionPage(r.scored.regionCheck) : null,
     subgroup,
     caseMix,
     tolerance: plan.matching ? toleranceText(plan.matching) : null,

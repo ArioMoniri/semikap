@@ -1415,6 +1415,50 @@ reference-positive exams; specificity 14 of 15 reference-negative exams"). A per
 0.0% or 100.0% without being 0 or 1 gets more decimals (an NPV of 99.73%). No verdict comes from these
 rows.
 
+## 13. Scoring region check: did scoring stay inside the locked region? (#288 E6)
+
+A scored pathology plan locks where slides are scored (`scoring.region`): the whole slide, or one region
+of an annotation file named by its SHA-256 and the region's class (E1). For an annotated region the
+study takes that file and, for the reference and each product, an optional file of the positions they
+scored, and the results check each slide's positions against its region
+(`src/lib/results/region-check.ts`).
+
+**Files.** Both are GeoJSON FeatureCollections in level-0 pixels (origin at the top-left corner, y down),
+read by the shared GeoJSON reader (`geometry/geojson.ts`; `pathology/eval/scored-positions.ts`). One
+file covers the whole study, so each feature names its slide in `properties.slide_id` with the slide
+list's pseudonymous ids, which are replaced by the same salted pseudonyms at once. The region file's
+features of the plan's class (`properties.classification.name`, case and spacing ignored) are the
+region, polygons with holes, boxes or MultiPolygons, a slide's region being the union of its features;
+features of other classes are counted and not used. A positions file gives one item per feature point
+(Point, MultiPoint) or per shape (the centre of its box, the centre the matcher uses). The region file
+must be the one the plan locks: a file with another SHA-256 is refused, and a plan with an annotated
+region cannot be joined without it. All of them are part of the data fingerprint (roles
+`scoring-region`, `reference-positions`, `output-positions`), so they are loaded again on the results
+page and a changed file is refused.
+
+**The check.** Per slide and per source: the items, how many are inside, the share inside, and the
+largest distance outside, in µm from the slide list's µm per pixel along x and y, or in level-0 pixels
+when the slide list gives none. Inside means at distance 0 from the region, from the matcher's
+`pointPolygonDistance` (`geometry/match.ts`): a point on the boundary is inside, a point in a hole is
+outside at its distance from the hole's edge. A slide with no region drawn has every item outside. A
+slide breaks the plan when more items lie outside than its rule allows: `scoring.region.outside`
+(`maxItems`, and `handling` `report` or `exclude-slide`), an amendment-class field. A plan that states
+no rule has no `outside` key, so it hashes as before, and it gets the default: no item outside, reported
+as a deviation.
+
+**What it changes.** It is a reported check, never a silent exclusion: with `report` (and by default)
+the results are computed as planned on every slide and the page says so. Only with `exclude-slide` are
+the slides that break the rule left out of that product's results (each cut-off, its PPV and NPV at the
+plan's declared prevalences (section 12), which come from the same 2 × 2, and the secondary statistics),
+and the check names them. A source with no positions file (for example a product that only
+gives a slide-level Ki-67 %) is shown as not checked, never as a pass. A plan that scores the whole slide
+has no region to check, and the page says that.
+
+**On the results page** a "Scoring region" block sits above the scored results
+(`src/lib/results/format-region.ts`): the region and the rule in a sentence, then one line per reader or
+product, and for a source with slides that break the rule a table of those slides (slide key, items,
+inside with its share, outside, the farthest distance outside).
+
 ## Verification
 
 Reference values are hardcoded in the unit tests:
@@ -1521,6 +1565,11 @@ Reference values are hardcoded in the unit tests:
   Since #288 E2 also every interval of a scored endpoint: sensitivity, specificity and overall agreement
   at both Ki-67 cut-offs under both failure rules, and the Bland–Altman bias and limits (log scale), Lin's
   CCC and ICC(A,1), by patient (6 patients, 462 resamples) and by slide (7 slides, 1716 resamples).
+- `tests/scoring-region.test.ts` (#288 E6): the region check on made-up annotations
+  (`tests/fixtures/pathology-ki67-region`), by hand: a point on an edge or a vertex is inside, a point in a
+  hole is outside at its distance from the hole, a MultiPolygon is one region, distances scale by the µm
+  per pixel along x and y (0.25 µm/px: 500 px is 125 µm), and the default and stated rules.
+  `tests/results-worker.test.ts` checks the worker gives the page's results to the byte.
 - `tests/scored-ordinal.test.ts` (#288 E3): agreement at the cut-offs, the confusion table and kappa for
   HER2 (quadratic weights) and Grade Groups (linear), on made-up tables of grades
   (`tests/fixtures/ordinal-agreement`), against R 4.3.3 by `scripts/stats_refs_e3.R`: kappa unweighted

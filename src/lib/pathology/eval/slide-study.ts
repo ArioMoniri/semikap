@@ -26,8 +26,10 @@ import { buildDataFingerprint } from '../../plan/fingerprint';
 import type { AggregationPlan, AnalysisPlan } from '../../plan/plan';
 import { byCodePoint } from '../../plan/canonical';
 import { maxOf } from '../../stats/extent';
+import type { Point2D } from '../../geometry/types';
 import type { EvalUnit, EvalReference } from '../../study/eval-unit';
 import type { ParsedExclusions, ParsedSlideManifest, SlideRecord } from './slide-manifest';
+import type { ParsedScoredPositions, ParsedScoringRegion } from './scored-positions';
 import { sameScale } from '../../plan/scoring';
 import type { ParsedSlideReference, ParsedSlideScoreReference, ParsedSlideScores } from './slide-scores';
 import { rowList, studyFileHash, type StudyFileHash } from './table';
@@ -39,6 +41,10 @@ export interface SlideStudyInput {
   /** One score file per product. */
   outputs: ParsedSlideScores[];
   exclusions?: ParsedExclusions | null;
+  /** The locked scoring region's annotation file (#288 E6): needed when the plan scores an annotated region. */
+  scoringRegion?: ParsedScoringRegion | null;
+  /** Where the reference and the products scored (#288 E6), each optional. */
+  positions?: ParsedScoredPositions[];
 }
 
 /** Counts per product. No score, call or result. */
@@ -243,6 +249,35 @@ export function joinSlideStudy(input: SlideStudyInput, plan: Pick<AnalysisPlan, 
   }
   products.sort((a, b) => byCodePoint(a.productId, b.productId));
 
+  // Where the slides were scored (#288 E6): the locked region file and the positions files.
+  const region = plan.scoring?.region ?? null;
+  const regionFile = input.scoringRegion ?? null;
+  if (region?.source === 'annotated-region') {
+    if (!regionFile) problems.push('Scoring region file: the plan scores an annotated region; load the annotation file it locks.');
+    else if (regionFile.file.bytesSha256 !== region.annotationSha256) problems.push('Scoring region file: it is not the annotation file the plan locks (its SHA-256 differs).');
+    else if (regionFile.label !== region.label) problems.push('Scoring region file: it was read for another region label than the plan’s.');
+  } else if (regionFile) problems.push('Scoring region file: the plan scores the whole slide, so it takes no region file.');
+  const positions = input.positions ?? [];
+  const seenPositions = new Set<string>();
+  for (const pf of positions) {
+    const who = pf.productId === null ? 'the reference' : JSON.stringify(pf.productId);
+    if (!plan.scoring) problems.push('Positions file: positions are checked against a scored plan’s region only.');
+    if (pf.productId !== null && !productIds.has(pf.productId)) problems.push(`Positions file for ${who}: the plan has no such product.`);
+    if (seenPositions.has(pf.productId ?? '')) problems.push(`Two positions files are for ${who}. Give one file each.`);
+    seenPositions.add(pf.productId ?? '');
+    const outside = [...pf.positions.keys()].filter((k) => !allKeys.has(k)).length;
+    if (outside > 0) notes.push(`Positions file for ${who}: ${outside} slide(s) are not in the slide list and are not used.`);
+  }
+  const regionOf = (s: SlideRecord): Pick<EvalUnit, 'scoringRegion'> =>
+    regionFile && region?.source === 'annotated-region' ? { scoringRegion: { polygons: regionFile.regions.get(s.slideKey) ?? [], mpp: s.mpp ? { x: s.mpp.x, y: s.mpp.y } : null } } : {};
+  const positionsOf = (s: SlideRecord): Pick<EvalUnit, 'scoredPositions'> => {
+    if (positions.length === 0) return {};
+    const ref = positions.find((p) => p.productId === null);
+    const products: Record<string, Point2D[]> = {};
+    for (const p of positions) if (p.productId !== null) products[p.productId] = [...(p.positions.get(s.slideKey) ?? [])];
+    return { scoredPositions: { ...(ref ? { reference: [...(ref.positions.get(s.slideKey) ?? [])] } : {}), products } };
+  };
+
   const slides = [...kept].sort((a, b) => byCodePoint(a.slideKey, b.slideKey));
   const units: EvalUnit[] = slides.map((s) => {
     const scores: Record<string, number | null> = {};
@@ -250,10 +285,17 @@ export function joinSlideStudy(input: SlideStudyInput, plan: Pick<AnalysisPlan, 
       const dup = o.duplicates.some((d) => d.slideKey === s.slideKey);
       scores[o.productId] = dup ? null : (o.values.get(s.slideKey)?.value ?? null);
     }
-    return { unitId: s.slideKey, clusterId: s.clusterKey, level: 'slide', strata: strataOf(s), reference: referenceOf(s.slideKey), scores };
+    return { unitId: s.slideKey, clusterId: s.clusterKey, level: 'slide', strata: strataOf(s), reference: referenceOf(s.slideKey), scores, ...regionOf(s), ...positionsOf(s) };
   });
 
-  const fileFps = [input.manifest.file, ref.file, ...input.outputs.map((o) => o.file), ...(input.exclusions ? [input.exclusions.file] : [])];
+  const fileFps = [
+    input.manifest.file,
+    ref.file,
+    ...input.outputs.map((o) => o.file),
+    ...(input.exclusions ? [input.exclusions.file] : []),
+    ...(regionFile ? [regionFile.file] : []),
+    ...positions.map((p) => p.file),
+  ];
   let fingerprint: DataFingerprint | null = null;
   if (problems.length === 0) {
     const hashes: SlideHash[] = all.filter((s) => s.sha256 !== null).map((s) => ({ slideKey: s.slideKey, size: s.size, sha256: s.sha256! }));

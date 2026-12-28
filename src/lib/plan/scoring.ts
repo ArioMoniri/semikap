@@ -85,7 +85,24 @@ export interface ScoringRegion {
   source: 'whole-slide' | 'annotated-region';
   label: string | null;
   annotationSha256: string | null;
+  /**
+   * How scoring outside an annotated region is judged (#288 E6): a slide
+   * breaks the plan when more than `maxItems` of a reader's or a product's
+   * scored items lie outside its region. `report` shows it as a deviation and
+   * computes the results as planned; `exclude-slide` leaves that slide out of
+   * that product's results, and says so. Left out (never null), it is
+   * {@link DEFAULT_OUTSIDE}, so a plan written before it hashes as before.
+   */
+  outside?: RegionOutsideRule;
 }
+
+export interface RegionOutsideRule {
+  maxItems: number;
+  handling: 'report' | 'exclude-slide';
+}
+
+/** The rule of a plan that states none: no item outside, reported as a deviation. */
+export const DEFAULT_OUTSIDE: RegionOutsideRule = { maxItems: 0, handling: 'report' };
 
 export interface ScoringPlan {
   marker: ScoreMarker;
@@ -311,7 +328,10 @@ export function validateScoring(s: ScoringPlan): string[] {
     if (r.label === null || r.label.trim() === '' || r.annotationSha256 === null || !SHA256.test(r.annotationSha256)) {
       out.push('scoring.region: an annotated region needs its label and the annotation file’s SHA-256');
     }
-  } else if (r.label !== null || r.annotationSha256 !== null) out.push('scoring.region: the whole slide has no label or annotation file; set them to null');
+  } else {
+    if (r.label !== null || r.annotationSha256 !== null) out.push('scoring.region: the whole slide has no label or annotation file; set them to null');
+    if (r.outside) out.push('scoring.region.outside: the whole slide has no region to score outside of; leave it out');
+  }
 
   // The guideline.
   const g = s.guideline;
@@ -451,7 +471,16 @@ export function scoringWords(s: ScoringPlan): { label: string; text: string }[] 
       label: 'Scoring region',
       text: s.region.source === 'whole-slide' ? 'Whole slide' : `Annotated region “${s.region.label ?? ''}”, annotation file SHA-256 ${s.region.annotationSha256 ?? ''}`,
     },
+    ...(s.region.source === 'annotated-region' ? [{ label: 'Scoring outside the region', text: outsideWords(s.region) }] : []),
   ];
+}
+
+/** How the plan judges scoring outside its region, in words. */
+export function outsideWords(r: ScoringRegion): string {
+  const o = r.outside ?? DEFAULT_OUTSIDE;
+  const items = o.maxItems === 0 ? 'No scored item may lie outside the region on a slide' : `At most ${o.maxItems} scored item${o.maxItems === 1 ? '' : 's'} may lie outside the region on a slide`;
+  const how = o.handling === 'report' ? 'a slide past that is reported as a deviation, and the results are computed as planned' : 'a slide past that is left out of that product’s results';
+  return `${items}; ${how}${r.outside ? '' : ' (the default: the plan states no rule)'}.`;
 }
 
 /** True when two scales are the same (the files were read on the plan's scale). */

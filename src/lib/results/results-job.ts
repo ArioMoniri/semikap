@@ -9,8 +9,8 @@
  * - the study with its locked versions, and of its audit chain only the
  *   first `results.opened` record's head lock hash (which version is
  *   primary), with no actor;
- * - the units' pseudonymous keys, strata, references, scores, findings and
- *   tissue areas;
+ * - the units' pseudonymous keys, strata, references, scores, findings,
+ *   tissue areas, scoring regions and scored positions (#288 E6);
  * - for slide studies, each slide's pseudonymous slide and part key.
  * No file names, no file bytes and no profile name.
  *
@@ -68,6 +68,8 @@ function unitOf(u: EvalUnit): EvalUnit {
     scores: u.scores,
     ...(u.findings ? { findings: u.findings } : {}),
     ...(u.tissue ? { tissue: u.tissue } : {}),
+    ...(u.scoringRegion ? { scoringRegion: u.scoringRegion } : {}),
+    ...(u.scoredPositions ? { scoredPositions: u.scoredPositions } : {}),
   };
 }
 

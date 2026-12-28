@@ -1,0 +1,373 @@
+{
+ "type": "FeatureCollection",
+ "features": [
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       1000,
+       1000
+      ],
+      [
+       3000,
+       1000
+      ],
+      [
+       3000,
+       3000
+      ],
+      [
+       1000,
+       3000
+      ],
+      [
+       1000,
+       1000
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0101",
+    "classification": {
+     "name": "Invasive tumour"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       3000,
+       3000
+      ],
+      [
+       4000,
+       3000
+      ],
+      [
+       4000,
+       4000
+      ],
+      [
+       3000,
+       4000
+      ],
+      [
+       3000,
+       3000
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0101",
+    "classification": {
+     "name": "Stroma"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       0,
+       0
+      ],
+      [
+       4000,
+       0
+      ],
+      [
+       4000,
+       4000
+      ],
+      [
+       0,
+       4000
+      ],
+      [
+       0,
+       0
+      ]
+     ],
+     [
+      [
+       1000,
+       1000
+      ],
+      [
+       2000,
+       1000
+      ],
+      [
+       2000,
+       2000
+      ],
+      [
+       1000,
+       2000
+      ],
+      [
+       1000,
+       1000
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0102",
+    "classification": {
+     "name": "Invasive tumour"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "MultiPolygon",
+    "coordinates": [
+     [
+      [
+       [
+        0,
+        0
+       ],
+       [
+        1000,
+        0
+       ],
+       [
+        1000,
+        1000
+       ],
+       [
+        0,
+        1000
+       ],
+       [
+        0,
+        0
+       ]
+      ]
+     ],
+     [
+      [
+       [
+        2000,
+        0
+       ],
+       [
+        3000,
+        0
+       ],
+       [
+        3000,
+        1000
+       ],
+       [
+        2000,
+        1000
+       ],
+       [
+        2000,
+        0
+       ]
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0103",
+    "classification": {
+     "name": "Invasive tumour"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       0,
+       0
+      ],
+      [
+       4000,
+       0
+      ],
+      [
+       0,
+       3000
+      ],
+      [
+       0,
+       0
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0104",
+    "classification": {
+     "name": "Invasive tumour"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       500,
+       500
+      ],
+      [
+       2500,
+       500
+      ],
+      [
+       2500,
+       2500
+      ],
+      [
+       500,
+       2500
+      ],
+      [
+       500,
+       500
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0105",
+    "classification": {
+     "name": "Invasive tumour"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       500,
+       500
+      ],
+      [
+       2500,
+       500
+      ],
+      [
+       2500,
+       2500
+      ],
+      [
+       500,
+       2500
+      ],
+      [
+       500,
+       500
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0106",
+    "classification": {
+     "name": "Invasive tumour"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       500,
+       500
+      ],
+      [
+       2500,
+       500
+      ],
+      [
+       2500,
+       2500
+      ],
+      [
+       500,
+       2500
+      ],
+      [
+       500,
+       500
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0107",
+    "classification": {
+     "name": "Invasive tumour"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       500,
+       500
+      ],
+      [
+       2500,
+       500
+      ],
+      [
+       2500,
+       2500
+      ],
+      [
+       500,
+       2500
+      ],
+      [
+       500,
+       500
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0108",
+    "classification": {
+     "name": "Invasive tumour"
+    }
+   }
+  }
+ ]
+}
