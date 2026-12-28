@@ -382,7 +382,7 @@ export function scoreUnit(measure: ContinuousMeasure): { value: '%' | ''; name: 
 }
 
 /** The Bland–Altman differences of a continuous scale in words. */
-export function differencesWords(sc: ContinuousScale): string {
+function differencesWords(sc: ContinuousScale): string {
   const d = sc.differences;
   if (d.kind === 'absolute') return `Product − reference, in ${scoreUnit(sc.measure).difference}`;
   return `log(score + ${d.logOffset ?? ''}), product − reference, read back as a ratio`;

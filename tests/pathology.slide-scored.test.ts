@@ -16,7 +16,7 @@ import { SlideImportError, type PickedTable } from '../src/lib/pathology/eval/ta
 import { draftPlan, validatePlan, type AnalysisPlan } from '../src/lib/plan/plan';
 import type { OrdinalScale, ScoringPlan } from '../src/lib/plan/scoring';
 import { createStudy, lockStudy, openResults, type StudyContext } from '../src/lib/plan/study';
-import { computeResults, ResultsInputError } from '../src/lib/results/engine';
+import { computeResults } from '../src/lib/results/engine';
 import { expectedFiles, joinLockedFiles, readLockedFile } from '../src/lib/results/reload';
 import { pageVersion } from '../src/lib/results/page';
 import { resultsView } from '../src/lib/plan/gate';

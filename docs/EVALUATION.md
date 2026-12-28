@@ -1142,8 +1142,9 @@ labelled sensitivity analysis), at the product's operating point:
   hit inside a tumour region dilated by 75 µm, several hits on one region count once, regions labelled
   `itc` are left out, and the rates are 1/4, 1/2, 1, 2, 4 and 8 false positives per slide with the
   linear reader. ITC regions are marked by label; the challenge's 275 µm diameter rule is not applied.
-- **Count agreement** per slide: reference objects (not those to ignore) against the product's findings
-  at the operating point (true and false positives and duplicates; hits on areas to ignore are not
+- **Count agreement** per slide (on the shared continuous-agreement engine,
+  `src/lib/agreement/continuous.ts`, the one scored endpoints use; section 10): reference objects (not
+  those to ignore) against the product's findings at the operating point (true and false positives and duplicates; hits on areas to ignore are not
   counted), as counts or as densities per `areaMm2` (`counts.normalise`). Bland-Altman on product −
   reference, or on log(count + 0.5) (`counts.scale: log`, back-transformed to a ratio): the bias with a
   Student-t interval, and the limits bias ± z·SD (z the 1 − α/2 normal quantile, 1.96 at α = 0.05)
@@ -1175,6 +1176,67 @@ pins the wording on the fixture.
 Not here yet: slides scored on annotated regions only (a plan that asks for it is refused, since the slides
 do not carry their regions), a plan form for these settings, and an import that puts findings and tissue
 masks on slide units; the masks' own files are not yet part of the data fingerprint.
+
+## 10. Scored endpoints: agreement at the cut-off and on the continuous scale (#288 E1, E2)
+
+A locked plan can score slides instead of calling them yes or no (`scoring`, #288 E1): the reference and
+each product give a number on a continuous scale (Ki-67 as the percent of positive tumour cells, the
+H-score from 0 to 300, PD-L1 TPS or CPS) with the plan's cut-offs, or a level on an ordinal scale. The
+slide import reads every value on the plan's scale and refuses one off it. For a continuous scale
+`src/lib/results/scored.ts` computes, per product (`StudyResults.scored`; the key is absent for a yes/no
+plan, so those results are unchanged to the byte):
+
+- **Primary: agreement at the plan's primary cut-off** (`scoring.primaryCutoff`), then, as secondary, at
+  each other cut-off. A cut-off's `equalGoes` says which side a score equal to it is on ("30% or more",
+  "5% or less"). The 2 × 2 table of the reference's side against the product's, and **sensitivity**
+  (slides the product puts on the upper side, of those the reference puts there), **specificity** (the
+  same for the lower side) and **overall agreement** (same side, of all slides with a reference score).
+  Each has a cluster bootstrap interval, shown first (whole patients, or single slides, as
+  `bootstrap.cluster` says, with the plan's B, seed and α), and a Wilson interval beside it, labelled as
+  assuming independent slides when a patient has more than one.
+- **Secondary: agreement on the continuous scale**, on the slides with both scores, from the
+  continuous-agreement engine `src/lib/agreement/continuous.ts` (the same code as H1's count agreement,
+  section 9):
+  - Bland–Altman (1986): the bias (product − reference) with its Student-t interval, and the limits of
+    agreement bias ± z·SD with the Bland & Altman (1999) interval limit ± t·SD·√(1/n + z²/(2(n − 1))).
+    The plan's `scale.differences` says how a difference is taken: `absolute` (in percentage points or
+    H-score points) or `log`, log(score + `logOffset`) of product minus reference, read back as a ratio;
+    every scale here can read 0, so the log needs an offset above 0. Changing it after the lock is an
+    amendment.
+  - Lin's concordance correlation coefficient with its Fisher-z interval (Lin's standard error, with
+    the 2000 correction).
+  - **ICC(A,1)**: two-way random effects, absolute agreement, single measure (McGraw & Wong 1996; the
+    same as Shrout & Fleiss ICC(2,1)), from the two-way ANOVA of `agreement/icc.ts`, with its F-based
+    interval (Satterthwaite's degrees of freedom). The result states this form next to the number. A
+    constant offset between product and reference lowers it; ICC(C,1) (consistency) would not, so it is
+    not the one reported.
+  Each also has a cluster bootstrap interval. The CCC and the ICC read the scores as they are, whatever
+  `scale.differences` says.
+
+**The plan's endpoints and the verdict.** The plan's endpoints (sensitivity or specificity of a product)
+are read at the primary cut-off, so the verdict on the results page comes from the plan's primary
+endpoint and its target, by the rule of section 8, and from nothing else. No verdict is given on the
+other cut-offs or on the continuous scale. An AUC or false-alarm endpoint is not computed on a scored
+plan and the page says why.
+
+**Failures and missing references.** A slide with no reference score is left out and counted. A slide
+with no product score is on the wrong side of every cut-off under intention-to-diagnose, and left out
+under exclusion (the sensitivity analysis when the plan asks for one); it has no value on the continuous
+scale, so the continuous statistics always leave it out and say how many. Below 2 slides with both
+scores nothing on the continuous scale is estimated; below 3 the limits and the CCC have no analytic
+interval. Shuffled slides give the same numbers to the last digit.
+
+**On the results page** each product gets a block after the scope line, worded by
+`src/lib/results/format-scored.ts`: agreement at the primary cut-off first, in a frame and labelled
+"Primary", then the other cut-offs and the continuous scale, each labelled "Secondary". Every number has
+its unit (slides, percentage points, H-score points, the coefficient), its interval with the method
+named, the other interval beside it, and its n ("1 of 3 slides at 30% or more by the reference", "6 slides
+with both scores, from 5 patients").
+
+Not here yet: ordinal scales (the confusion table and weighted kappa, #288 E3; the engine refuses an
+ordinal plan with the reason), combining slides into cases or patients, vendor pairs and a subgroup on
+a scored endpoint (a plan with them is refused with the reason), and a plan form for the scoring
+fields.
 
 ## Verification
 
@@ -1271,6 +1333,19 @@ Reference values are hardcoded in the unit tests:
   for the mean of 1.3, 2.1, 2.9, 4.6, 6.2 and 9.7, percentile 2.3833 to 6.8667 and BCa 2.5167 to
   7.1667 (`boot`'s tie rule; 2.65 to 7.30 with the half weight); for ΣTP / Σpositives over 6 patients,
   percentile 0.2222 to 0.8571. The Monitor has no bootstrap (its drift tests are permutation tests).
+  Since #288 E2 also every interval of a scored endpoint: sensitivity, specificity and overall agreement
+  at both Ki-67 cut-offs under both failure rules, and the Bland–Altman bias and limits (log scale), Lin's
+  CCC and ICC(A,1), by patient (6 patients, 462 resamples) and by slide (7 slides, 1716 resamples).
+- `tests/scored-continuous.test.ts` (#288 E2): agreement at the cut-offs and on the continuous scale for
+  Ki-67, the H-score and PD-L1 TPS (made-up tables of scores, `tests/fixtures/continuous-agreement`),
+  against R 4.3.3 by `scripts/stats_refs_e2.R`: Bland–Altman bias and limits from base R (checked against
+  BlandAltmanLeh 0.3.1), their Student-t and Bland & Altman (1999) intervals by hand in base R
+  (BlandAltmanLeh's own limit intervals use the older SD·√(3/n) approximation); Lin's CCC and its Fisher-z
+  interval from epiR 3.0.3's `epi.ccc` (its R/epi.ccc.R sourced, as epiR needs sf, which would not
+  install); ICC(A,1) and its F interval from irr 0.85 `icc(model = "twoway", type = "agreement",
+  unit = "single")`; Wilson from `prop.test(correct = FALSE)`. What depends on the app's normal quantile
+  agrees to about 1e-9, as with SciPy. `tests/detection-metrics.test.ts` pins H1's whole results digest
+  in four plans, computed before its count agreement moved onto the shared engine.
 
 ## References
 
