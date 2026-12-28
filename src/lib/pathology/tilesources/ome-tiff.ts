@@ -55,8 +55,10 @@ import {
   sharedTiffDecodePool,
   type GeotiffDecoderPool,
   type TiffDecodePool,
+  type ResampleJob,
   type TiffDecoderParameters,
 } from './tiff-decode-pool';
+import { resampleWindow } from './resample';
 import { descendantsNamed, parseXml } from './xml';
 
 interface LevelInfo {
@@ -76,6 +78,9 @@ interface LevelInfo {
   /** 8-bit RGB or RGBA, interleaved, read as stored: tiles decoded on the
    *  pool are put together here directly (readWindowRgba8). */
   rgb8: boolean;
+  /** 8-bit YCbCr (JFIF, as NDPI and some Aperio files) read through readRGB:
+   *  put together and converted in the same pass, as geotiff converts it. */
+  ycbcr8: boolean;
   /** geotiff's decoder parameters for this level, once known. */
   decoderParams?: Promise<{ compression: number; params: TiffDecoderParameters }>;
 }
@@ -191,6 +196,12 @@ export async function createOmeTiffTileLoader(
         AS_STORED_PHOTOMETRIC.has(photometric) &&
         (image.getBitsPerSample(0) > 8 || image.getSampleFormat(0) === 3),
       associated: associated.has(image),
+      ycbcr8:
+        photometric === 6 &&
+        !aperioJp2k &&
+        image.getSamplesPerPixel() === 3 &&
+        Number(fd.getValue('PlanarConfiguration') ?? 1) === 1 &&
+        [0, 1, 2].every((i) => image.getBitsPerSample(i) === 8 && image.getSampleFormat(i) === 1),
       rgb8:
         AS_STORED_PHOTOMETRIC.has(photometric) &&
         (image.getSamplesPerPixel() === 3 || image.getSamplesPerPixel() === 4) &&
@@ -259,6 +270,9 @@ export async function createOmeTiffTileLoader(
       return readLevelRegion(lvl, x0, y0, w, h, targetW, targetH, display?.current() ?? null, {
         pool: poolFor(read?.signal),
         signal: read?.signal,
+        resample: decodePool
+          ? (rgba, job) => decodePool.resample(job, rgba, read?.signal)
+          : async (rgba, job) => resampleWindow(rgba, job),
       });
     },
     dispose() {
@@ -416,7 +430,12 @@ async function readLevelRegion(
   targetW: number,
   targetH: number,
   range: DisplayRange | null,
-  read: { pool: GeotiffDecoderPool | null; signal: AbortSignal | undefined }
+  read: {
+    pool: GeotiffDecoderPool | null;
+    signal: AbortSignal | undefined;
+    /** Window → tile, smoothed (on the decode pool in the page, #285). */
+    resample(rgba: Uint8ClampedArray, job: ResampleJob): Promise<Uint8ClampedArray<ArrayBuffer>>;
+  }
 ): Promise<TileBitmap> {
   const blank = () => ({ width: targetW, height: targetH, rgba: new Uint8ClampedArray(targetW * targetH * 4) });
   // Requested rectangle in this level's pixel grid (fractional).
@@ -450,8 +469,8 @@ async function readLevelRegion(
   const window = [wx0, wy0, wx1, wy1] as [number, number, number, number];
   const rgba = new Uint8ClampedArray(ww * wh * 4);
   const decode = geotiffReadOptions(read.pool, read.signal);
-  if (read.pool && lvl.rgb8 && !lvl.convert && !lvl.highBit) {
-    await readWindowRgba8(lvl, window, read.pool, rgba, read.signal);
+  if (read.pool && ((lvl.rgb8 && !lvl.convert && !lvl.highBit) || (lvl.ycbcr8 && lvl.convert))) {
+    await readWindowRgba8(lvl, window, read.pool, rgba, read.signal, lvl.ycbcr8 && lvl.convert);
   } else if (lvl.convert) {
     const rgb = (await lvl.image.readRGB({ window, interleave: true, ...decode })) as unknown as Uint8Array;
     toRgba(rgb, 3, rgba, null);
@@ -475,20 +494,18 @@ async function readLevelRegion(
     return { width: targetW, height: targetH, rgba: out };
   }
 
-  const src = makeCanvas(ww, wh);
-  const srcCtx = src.getContext('2d') as CanvasRenderingContext2D | null;
-  const dst = makeCanvas(targetW, targetH);
-  const dstCtx = dst.getContext('2d') as CanvasRenderingContext2D | null;
-  if (!srcCtx || !dstCtx) throw new Error('Could not acquire a 2D canvas context.');
-  srcCtx.putImageData(new ImageData(rgba, ww, wh), 0, 0);
-  dstCtx.imageSmoothingEnabled = true;
-  dstCtx.imageSmoothingQuality = 'high';
-  dstCtx.drawImage(src as CanvasImageSource, dx, dy, ww * sx, wh * sy);
-  return {
-    width: targetW,
-    height: targetH,
-    rgba: dstCtx.getImageData(0, 0, targetW, targetH).data,
-  };
+  const resampled = await read.resample(rgba, {
+    width: ww,
+    height: wh,
+    dx,
+    dy,
+    drawW: ww * sx,
+    drawH: wh * sy,
+    targetW,
+    targetH,
+  });
+  if (read.signal?.aborted) throw abortError();
+  return { width: targetW, height: targetH, rgba: resampled };
 }
 
 /**
@@ -504,7 +521,8 @@ async function readWindowRgba8(
   [x0, y0, x1, y1]: [number, number, number, number],
   pool: GeotiffDecoderPool,
   out: Uint8ClampedArray,
-  signal: AbortSignal | undefined
+  signal: AbortSignal | undefined,
+  ycbcr = false
 ): Promise<void> {
   const image = lvl.image;
   const { compression, params } = await (lvl.decoderParams ??= decoderParamsOf(image));
@@ -542,6 +560,19 @@ async function readWindowRgba8(
           for (let r = r0; r < r1; r++) {
             let s = ((r - top) * tw + (c0 - left)) * spp;
             let o = ((r - y0) * ww + (c0 - x0)) * 4;
+            if (ycbcr) {
+              // geotiff's fromYCbCr, written into a clamped array as it does.
+              for (let c = c0; c < c1; c++, s += 3, o += 4) {
+                const y = d[s]!;
+                const cb = d[s + 1]!;
+                const cr = d[s + 2]!;
+                out[o] = y + 1.402 * (cr - 0x80);
+                out[o + 1] = y - 0.34414 * (cb - 0x80) - 0.71414 * (cr - 0x80);
+                out[o + 2] = y + 1.772 * (cb - 0x80);
+                out[o + 3] = 255;
+              }
+              continue;
+            }
             for (let c = c0; c < c1; c++, s += spp, o += 4) {
               out[o] = d[s]!;
               out[o + 1] = d[s + 1]!;
@@ -581,11 +612,6 @@ function geotiffReadOptions(
   signal: AbortSignal | undefined
 ): { pool?: Pool; signal?: AbortSignal } {
   return { ...(pool ? { pool: pool as unknown as Pool } : {}), ...(signal ? { signal } : {}) };
-}
-
-function makeCanvas(w: number, h: number): OffscreenCanvas | HTMLCanvasElement {
-  if (typeof OffscreenCanvas !== 'undefined') return new OffscreenCanvas(w, h);
-  return Object.assign(document.createElement('canvas'), { width: w, height: h });
 }
 
 function clamp(v: number, lo: number, hi: number): number {

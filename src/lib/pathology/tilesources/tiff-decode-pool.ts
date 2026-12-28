@@ -21,7 +21,22 @@ export type TiffDecoderParameters = Record<string, unknown>;
 /** One decoding thread. */
 export interface TiffDecodeBackend {
   decode(compression: number, params: TiffDecoderParameters, buffer: ArrayBuffer): Promise<ArrayBuffer>;
+  /** Resample an RGBA window into a target tile (see `ResampleJob`). */
+  resample(job: ResampleJob, rgba: ArrayBuffer): Promise<ArrayBuffer>;
   terminate(): void;
+}
+
+/** Draw a `width × height` RGBA window at (dx, dy) and `drawW × drawH` into
+ *  a `targetW × targetH` tile, smoothed at high quality (as the page did). */
+export interface ResampleJob {
+  width: number;
+  height: number;
+  dx: number;
+  dy: number;
+  drawW: number;
+  drawH: number;
+  targetW: number;
+  targetH: number;
 }
 
 /** The part of geotiff's Pool that readRasters / readRGB use. */
@@ -40,6 +55,8 @@ export interface TiffDecodePool {
     buffer: ArrayBuffer,
     signal?: AbortSignal
   ): Promise<ArrayBuffer>;
+  /** Resample a read window into its tile on a free worker (#285). */
+  resample(job: ResampleJob, rgba: Uint8ClampedArray, signal?: AbortSignal): Promise<Uint8ClampedArray<ArrayBuffer>>;
   /** A geotiff `pool` option whose tiles are all tied to `signal`. */
   forRead(signal?: AbortSignal): GeotiffDecoderPool;
   /** Tiles waiting for a worker plus tiles being decoded. */
@@ -48,9 +65,7 @@ export interface TiffDecodePool {
 }
 
 interface Job {
-  compression: number;
-  params: TiffDecoderParameters;
-  buffer: ArrayBuffer;
+  run(slot: Slot): Promise<ArrayBuffer>;
   signal?: AbortSignal;
   resolve(v: ArrayBuffer): void;
   reject(e: unknown): void;
@@ -129,8 +144,8 @@ export function createTiffDecodePool(opts: {
         job.reject(abortError());
       };
       job.signal?.addEventListener('abort', onAbort, { once: true });
-      slot.backend
-        .decode(job.compression, job.params, job.buffer)
+      job
+        .run(slot)
         .then(
           (out) => {
             if (!settled) {
@@ -157,11 +172,11 @@ export function createTiffDecodePool(opts: {
     }
   };
 
-  const decode: TiffDecodePool['decode'] = (compression, params, buffer, signal) => {
+  const submit = (run: Job['run'], signal?: AbortSignal): Promise<ArrayBuffer> => {
     if (destroyed) return Promise.reject(new Error('The tile decoder was stopped.'));
     if (signal?.aborted) return Promise.reject(abortError());
     return new Promise<ArrayBuffer>((resolve, reject) => {
-      const job: Job = { compression, params, buffer, resolve, reject };
+      const job: Job = { run, resolve, reject };
       if (signal) {
         job.signal = signal;
         job.onAbort = () => {
@@ -177,8 +192,16 @@ export function createTiffDecodePool(opts: {
     });
   };
 
+  const decode: TiffDecodePool['decode'] = (compression, params, buffer, signal) =>
+    submit((slot) => slot.backend.decode(compression, params, buffer), signal);
+
   return {
     decode,
+    async resample(job, rgba, signal) {
+      const copy = rgba.buffer instanceof ArrayBuffer && rgba.byteOffset === 0 && rgba.byteLength === rgba.buffer.byteLength ? rgba : rgba.slice();
+      const out = await submit((slot) => slot.backend.resample(job, copy.buffer as ArrayBuffer), signal);
+      return new Uint8ClampedArray(out);
+    },
     forRead(signal) {
       return {
         bindParameters(compression, params) {
@@ -220,6 +243,7 @@ function spawnWorker(): TiffDecodeBackend {
   return {
     decode: (compression, params, buffer) =>
       api.decode(compression, params, Comlink.transfer(buffer, [buffer])),
+    resample: (job, rgba) => api.resample(job, Comlink.transfer(rgba, [rgba])),
     terminate: () => worker.terminate(),
   };
 }
