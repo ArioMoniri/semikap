@@ -1,0 +1,217 @@
+/**
+ * The results page of one locked version, as plain data (#258 slice S3): the
+ * scope line, the verdict, every product's measures and every vendor pair's
+ * tests, each number already worded by `format.ts`. The page renders this
+ * model and nothing else, so a test can pin what the page shows for a
+ * fixture (the e2e test reads the same model back from the screen).
+ *
+ * Pure module: no DOM, no storage.
+ */
+import type { AnalysisPlan } from '../plan/plan';
+import { count, formatLocalMinute } from '../ui/format';
+import type { AnalysisRole, FailureRule, ProductAnalysis, ResultUnit, StudyResults } from './engine';
+import { detectionMeasures } from './format-detection';
+import { showAuc, showDeltaAuc, showMcNemar, showProportion, toleranceText, verdictFor, type Shown, type Verdict } from './format';
+
+export interface PageMeasure {
+  /** Stable id: `<product id>:<failure rule>:<metric>`, or `<a>-<b>:<failure rule>:<test>` for a pair. */
+  id: string;
+  label: string;
+  shown: Shown;
+}
+
+export interface PageAnalysis {
+  role: AnalysisRole;
+  failureRule: FailureRule;
+  /** "Primary analysis: intention-to-diagnose", "Sensitivity analysis: exams with no output left out". */
+  title: string;
+  /** What the rule does, in a sentence; empty when the title says it all. */
+  rule: string;
+  measures: PageMeasure[];
+}
+
+export interface PageProduct {
+  id: string;
+  heading: string;
+  threshold: string;
+  failures: string;
+  analyses: PageAnalysis[];
+}
+
+export interface PagePair {
+  id: string;
+  heading: string;
+  analyses: (PageAnalysis & { units: string })[];
+}
+
+export interface PageVersion {
+  version: number;
+  primary: boolean;
+  label: string;
+  banner: string | null;
+  scope: string;
+  endpoint: string;
+  verdict: Verdict;
+  intervalNote: string;
+  products: PageProduct[];
+  pairs: PagePair[];
+  /** Finding-level detection metrics on slides (#258 H1), per product with findings; empty without a detection plan. */
+  detection: PageProduct[];
+  /** The plan's matching rule in words; null when the plan matches no findings. */
+  tolerance: string | null;
+  /** Endpoints in the plan that this version of TAMIAS does not compute, with why. */
+  notComputed: string[];
+  hashes: { label: string; value: string }[];
+}
+
+const plural = (u: ResultUnit) => `${u}s`;
+
+function metricWords(metric: string, u: ResultUnit): string {
+  const words: Record<string, string> = {
+    sensitivity: 'sensitivity',
+    specificity: 'specificity',
+    'false-alarm-rate': `false alarms per negative ${u}`,
+    'false-alarms-per-100': `false alarms per 100 ${plural(u)}`,
+    auc: 'AUC',
+    'finding-sensitivity': 'finding-level sensitivity',
+    'false-findings-per-unit': `false findings per ${u}`,
+  };
+  return words[metric] ?? metric;
+}
+
+const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+const RULE_WORDS = { max: 'highest slide score', mean: 'mean slide score', 'any-positive': 'any positive slide' } as const;
+
+/** The engine's rule label without the heading the title already says ("Primary analysis, intention-to-diagnose: "). */
+function ruleSentence(label: string): string {
+  const i = label.indexOf(': ');
+  return i < 0 ? '' : capital(label.slice(i + 2));
+}
+
+function analysisTitle(role: AnalysisRole, rule: FailureRule, unit: ResultUnit): string {
+  const what = rule === 'intention-to-diagnose' ? 'intention-to-diagnose' : `${plural(unit)} with no output left out`;
+  return `${role === 'primary' ? 'Primary analysis' : 'Sensitivity analysis'}: ${what}`;
+}
+
+/** The scope line every result carries (medical review §2): population, units, patients, sites, plan version and lock. */
+function scopeLine(r: StudyResults, plan: AnalysisPlan, v: { version: number; of: number; lockedAt: string }): string {
+  const u = r.unitLevel;
+  const n = r.units;
+  const combined = r.aggregation
+    ? `${count(r.aggregation.slides, 'slide')} combined into ${count(n.total, u)} by the ${RULE_WORDS[r.aggregation.rule]}; `
+    : `${count(n.total, u)}; `;
+  const left = n.noReference > 0 ? `; ${n.noReference} left out with no usable reference` : '';
+  return (
+    `${plan.population.description.trim()}, at ${plan.population.sites.join(', ')}. ` +
+    `${combined}${n.withReference} with a usable reference, from ${count(n.clusters, 'patient')} ` +
+    `(${n.positive} reference-positive, ${n.negative} reference-negative)${left}. ` +
+    `Plan version ${v.version} of ${v.of}, locked ${formatLocalMinute(v.lockedAt)}, lock hash ${r.lockSha256.slice(0, 16)}.`
+  );
+}
+
+function productMeasures(a: ProductAnalysis, productId: string, alpha: number): PageMeasure[] {
+  const out: PageMeasure[] = [];
+  const id = (m: string) => `${productId}:${a.failureRule}:${m}`;
+  for (const m of [a.sensitivity, a.specificity, a.falseAlarmRate, a.falseAlarmsPer100]) {
+    if (m) out.push({ id: id(m.metric), label: m.label, shown: showProportion(m, alpha) });
+  }
+  if (a.auc) out.push({ id: id('auc'), label: 'AUC', shown: showAuc(a.auc, alpha) });
+  return out;
+}
+
+/** The page model of one version's results. `status` is the version's line in `resultsView` (gate.ts). */
+export function pageVersion(
+  r: StudyResults,
+  plan: AnalysisPlan,
+  status: { version: number; primary: boolean; label: string; banner: string | null; verdictAllowed: boolean; lockedAt: string },
+  of: number,
+): PageVersion {
+  const u = r.unitLevel;
+  const names = new Map(plan.products.map((p) => [p.id, p.name]));
+  const name = (id: string) => names.get(id) ?? id;
+  const primaryEndpoint = r.endpoints.find((e) => e.primary)!;
+  const primaryMeasure = primaryEndpoint.analyses.find((a) => a.role === 'primary')!.measure;
+  const verdict = verdictFor(primaryMeasure, plan.endpoints.primary, { allowed: status.verdictAllowed, alpha: r.alpha });
+
+  const products: PageProduct[] = r.products.map((p) => ({
+    id: p.productId,
+    heading: `${p.name}${p.version ? ` ${p.version}` : ''}`,
+    threshold: p.threshold
+      ? `Positive when the score is ${p.threshold.positiveWhen === 'score>threshold' ? 'above' : 'at or above'} ${p.threshold.value}.`
+      : 'The plan gives this product no threshold, so no sensitivity or specificity.',
+    failures: `No output on ${count(p.failures.positive, `reference-positive ${u}`)} and ${count(p.failures.negative, `reference-negative ${u}`)}.`,
+    analyses: p.analyses.map((a) => ({
+      role: a.role,
+      failureRule: a.failureRule,
+      title: analysisTitle(a.role, a.failureRule, u),
+      rule: ruleSentence(a.label),
+      measures: productMeasures(a, p.productId, r.alpha),
+    })),
+  }));
+
+  const pairs: PagePair[] = r.vendorPairs.map((pair) => {
+    const ab = { a: name(pair.a), b: name(pair.b) };
+    return {
+      id: `${pair.a}-${pair.b}`,
+      heading: `${ab.a} and ${ab.b}, paired on the same ${plural(u)}`,
+      analyses: pair.analyses.map((a) => {
+        const id = (t: string) => `${pair.a}-${pair.b}:${a.failureRule}:${t}`;
+        const measures: PageMeasure[] = [];
+        if (a.mcnemar?.positives) measures.push({ id: id('mcnemar-positives'), label: 'Sensitivity, paired', shown: showMcNemar(a.mcnemar.positives, r.alpha, u, ab) });
+        if (a.mcnemar?.negatives) measures.push({ id: id('mcnemar-negatives'), label: 'Specificity, paired', shown: showMcNemar(a.mcnemar.negatives, r.alpha, u, ab) });
+        if (a.auc) measures.push({ id: id('delta-auc'), label: `AUC difference (${ab.a} − ${ab.b})`, shown: showDeltaAuc(a.auc, r.alpha, u) });
+        return {
+          role: a.role,
+          failureRule: a.failureRule,
+          title: analysisTitle(a.role, a.failureRule, u),
+          rule: ruleSentence(a.label),
+          units: `${count(a.units, u)} in the comparison.`,
+          measures,
+        };
+      }),
+    };
+  });
+
+  const detection: PageProduct[] = (r.detection?.products ?? []).map((p) => ({
+    id: `detection-${p.productId}`,
+    heading: `${p.name}${p.version ? ` ${p.version}` : ''}: detection metrics`,
+    threshold: p.operatingPoint
+      ? `Findings kept when the score is ${p.operatingPoint.positiveWhen === 'score>threshold' ? 'above' : 'at or above'} ${p.operatingPoint.threshold}; the FROC uses every finding.`
+      : 'The plan gives this product no threshold, so every finding is kept.',
+    failures: p.reason ?? `No output on ${count(p.failedSlides, 'slide')} with a usable reference.`,
+    analyses: p.analyses.map((a) => ({
+      role: a.role,
+      failureRule: a.failureRule,
+      title: analysisTitle(a.role, a.failureRule, 'slide'),
+      rule: ruleSentence(a.label),
+      measures: detectionMeasures(a, p.productId, r.alpha),
+    })),
+  }));
+
+  const notComputed = r.endpoints.flatMap((e) => {
+    const m = e.analyses[0]!.measure;
+    return m.kind === 'not-computed' ? [`${capital(metricWords(e.metric, u))} of ${name(e.productId)}: ${m.reason}`] : [];
+  });
+
+  return {
+    version: status.version,
+    primary: status.primary,
+    label: status.label,
+    banner: status.banner,
+    scope: scopeLine(r, plan, { version: status.version, of, lockedAt: status.lockedAt }),
+    endpoint: `Primary endpoint: ${metricWords(plan.endpoints.primary.metric, u)} of ${name(plan.endpoints.primary.productId)}, ${analysisTitle('primary', plan.failureHandling.primary, u).replace(/^Primary analysis: /, '')}.`,
+    verdict,
+    intervalNote: r.intervalNote,
+    products,
+    pairs,
+    detection,
+    tolerance: plan.matching ? toleranceText(plan.matching) : null,
+    notComputed,
+    hashes: [
+      { label: 'Lock hash', value: r.lockSha256 },
+      { label: 'Plan hash', value: r.planSha256 },
+      { label: 'Data fingerprint', value: r.dataSha256 },
+    ],
+  };
+}

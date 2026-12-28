@@ -223,8 +223,8 @@ export function ComparisonAnswer({ answer, action }: { answer: Answer | null; ac
         </div>
         {action && <div className="flex shrink-0 items-center gap-1">{action}</div>}
       </div>
-      <div className="px-3 pb-3">
-        <Table aria-label="Headline measures">
+      <div>
+        <Table flush aria-label="Headline measures">
           <THead>
             <tr>
               <Th>Measure</Th>

@@ -83,9 +83,8 @@ test('no result before the lock; lock, open results, amend after: red banner, v1
   await expect(results).toBeVisible();
   await expect(page.locator('[data-result]').first()).toBeVisible();
   await expect(page.getByTestId('amendment-banners')).toHaveCount(0);
-  // A placeholder only: the results engine is not in this build.
-  const shown = await results.innerText();
-  for (const s of [...SCORES, '%']) expect(shown, s).not.toContain(s);
+  // The results page computes them (#258 S3; its own e2e test checks the numbers).
+  await expect(results.locator('[data-result="measure"]').first()).toBeVisible();
 
   await page.getByRole('button', { name: 'Amend the plan' }).click();
   const amend = page.getByTestId('plan-amendment');
@@ -111,9 +110,10 @@ test('no result before the lock; lock, open results, amend after: red banner, v1
 
   await page.getByText(/^Audit chain \(/).click();
   const audit = page.getByRole('table', { name: 'Audit chain' });
-  await expect(audit.locator('tr[data-kind]')).toHaveCount(4);
+  await expect(audit.locator('tr[data-kind]')).toHaveCount(5);
   const kinds = await audit.locator('tr[data-kind]').evaluateAll((rows) => rows.map((r) => r.getAttribute('data-kind')));
-  expect(kinds).toEqual(['plan.created', 'plan.locked', 'results.opened', 'plan.amended']);
+  // The results page opens version 2 too, so its opening is recorded.
+  expect(kinds).toEqual(['plan.created', 'plan.locked', 'results.opened', 'plan.amended', 'results.opened']);
 
   // After a reload the banner and the order are still there.
   await page.reload();

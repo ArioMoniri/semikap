@@ -39,7 +39,6 @@ import {
 import {
   computeResults,
   computeStudyResults,
-  DELONG_MIN_PER_CLASS,
   ResultsInputError,
   resultsDigest,
   type ProportionMeasure,
@@ -156,15 +155,15 @@ function plan(
   return {
     ...p,
     endpoints: {
-      primary: { id: 'primary', metric: 'sensitivity', productId: 'A' },
+      primary: { id: 'primary', metric: 'sensitivity', productId: 'A', target: null },
       secondary: [
-        { id: 'spec', metric: 'specificity', productId: 'A' },
-        { id: 'fa', metric: 'false-alarm-rate', productId: 'A' },
-        { id: 'fa100', metric: 'false-alarms-per-100', productId: 'A' },
-        { id: 'auc-a', metric: 'auc', productId: 'A' },
-        { id: 'auc-b', metric: 'auc', productId: 'B' },
-        { id: 'sens-b', metric: 'sensitivity', productId: 'B' },
-        { id: 'boxes', metric: 'finding-sensitivity', productId: 'A' },
+        { id: 'spec', metric: 'specificity', productId: 'A', target: null },
+        { id: 'fa', metric: 'false-alarm-rate', productId: 'A', target: null },
+        { id: 'fa100', metric: 'false-alarms-per-100', productId: 'A', target: null },
+        { id: 'auc-a', metric: 'auc', productId: 'A', target: null },
+        { id: 'auc-b', metric: 'auc', productId: 'B', target: null },
+        { id: 'sens-b', metric: 'sensitivity', productId: 'B', target: null },
+        { id: 'boxes', metric: 'finding-sensitivity', productId: 'A', target: null },
       ],
     },
     thresholds: [
@@ -436,14 +435,14 @@ describe('exam-level sensitivity, specificity and false alarms (medical review P
       )
     ).rejects.toThrow(/finite/);
   });
-  it('a plan that combines slides into patients is refused, not computed per slide', async () => {
+  it('a plan that combines slides needs the slide list to group them', async () => {
     const p = { ...plan({}, 'pathology'), aggregation: { to: 'patient' as const, rule: 'max' as const } };
     await expect(
       results(
         UNITS.map((u) => ({ ...u, level: 'slide' as const })),
         p
       )
-    ).rejects.toThrow(/per slide only/);
+    ).rejects.toThrow(/slide list is needed/);
   });
   it('scores keyed by plan product id (the pathology import) work the same as by product name', async () => {
     const byId = UNITS.map((u) => ({
@@ -512,7 +511,7 @@ describe('paired comparison (medical review P5, strict review T6 and T7)', () =>
     plan({
       vendorPairs: [{ a: 'A', b: 'B', tests: ['mcnemar-exact'] }],
       endpoints: {
-        primary: { id: 'primary', metric: 'sensitivity', productId: 'A' },
+        primary: { id: 'primary', metric: 'sensitivity', productId: 'A', target: null },
         secondary: [],
       },
     });
@@ -544,7 +543,7 @@ describe('paired comparison (medical review P5, strict review T6 and T7)', () =>
     const pa = (await results()).vendorPairs[0]!.analyses[0]!;
     expect(Object.keys(pa.mcnemar!).sort()).toEqual(['negatives', 'positives']);
   });
-  it(`fewer than ${DELONG_MIN_PER_CLASS} positives: AUCs without a DeLong test, and the message names the minimum (T7)`, async () => {
+  it('fewer positives than the plan’s DeLong minimum: AUCs without a DeLong test, and the message names the minimum (T7)', async () => {
     // One positive: labels [1, 0, 0, 0] with AUC 1 vs 0.33 gave p = 0.046 before #259.
     const few: EvalUnit[] = [
       [true, 0.9, 0.2],
@@ -562,7 +561,21 @@ describe('paired comparison (medical review P5, strict review T6 and T7)', () =>
     const d = (await results(few)).vendorPairs[0]!.analyses[0]!.auc!;
     expect(d.aucA).toBe(1);
     expect(d.delong).toBeNull();
-    expect(d.delongReason).toContain(String(DELONG_MIN_PER_CLASS));
+    expect(d.delongReason).toContain('at least 10 reference-positive and 10 reference-negative exams');
+  });
+  it('the DeLong minimum comes from the plan (strict review T7: "a minimum named in the plan")', async () => {
+    const r10 = await results();
+    expect(r10.delongMinPerClass).toBe(10);
+    expect(r10.vendorPairs[0]!.analyses[0]!.auc!.delong).not.toBeNull();
+    // The fixture has fewer than 40 positives: a plan asking for 40 gets no DeLong test, named in its words.
+    const r40 = await results(UNITS, plan({ delongMinPerClass: 40 }));
+    expect(r40.delongMinPerClass).toBe(40);
+    const d = r40.vendorPairs[0]!.analyses[0]!.auc!;
+    expect(d.delong).toBeNull();
+    expect(d.delongReason).toMatch(/^DeLong needs at least 40 reference-positive and 40 reference-negative exams; this has \d+ and \d+\./);
+    expect(r40.products[0]!.analyses[0]!.auc!.delong).toBeNull();
+    // Everything else is the same.
+    expect(r40.products[0]!.analyses[0]!.sensitivity).toEqual(r10.products[0]!.analyses[0]!.sensitivity);
   });
   it('a DeLong variance of 0 with a non-zero difference gives no p-value, not p = 0 (T7)', async () => {
     // A separates the classes perfectly and B gives every exam the same score: every structural component
@@ -648,6 +661,9 @@ describe('order independence and web/desktop parity (strict review T5)', () => {
 
 // Re-pinned when D2 (#280) added `slideIds` to the plan schema: the plan and lock hashes inside the
 // results changed, and every other byte of the results stayed identical (checked against the S2 branch).
+// Re-pinned for S3: the plan gained `delongMinPerClass` and `endpoints.*.target`, so the plan and lock hashes
+// changed, and the results gained `aggregation: null` and `delongMinPerClass: 10`. Every other byte is
+// identical to the results on 1e9bd85 (diffed as JSON).
 // Re-pinned for H1: the plan gained `detection`, so the plan and lock hashes changed, and the results gained
-// `detection: null`. Every other byte is identical to the results on 9117c33 (diffed as JSON).
-const PINNED_DIGEST = 'fbc6fe45138226096da91c5603e1cd9f60e2d4e67ed5b6124ace3ae871c672dd';
+// `detection: null`. Every other byte is identical to the results on 53fbc09 (diffed as JSON).
+const PINNED_DIGEST = 'efcabd4336cbf6760956b3ee47f988e5f8fd44385c15d642e8cd48ef585afcc5';

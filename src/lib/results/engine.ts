@@ -23,9 +23,13 @@
  *
  * Rules:
  * - Every parameter comes from the locked plan (a {@link strictPlan} view
- *   throws on any other read). Fixed constants of the engine, such as
- *   {@link DELONG_MIN_PER_CLASS}, belong to `STATS_MODULE_VERSION`, which the
- *   plan records.
+ *   throws on any other read), the DeLong minimum per class included
+ *   (`delongMinPerClass`, strict review T7).
+ * - Aggregation (pathology): when the plan combines slides into cases or
+ *   patients, the slide units are combined first by the plan's rule
+ *   (`aggregateSlides` in `pathology/eval/slide-study.ts`), and every count,
+ *   interval and test is per case or per patient. The slides behind the units
+ *   must be given (`opts.slides`, from `joinSlideStudy`).
  * - Failures (a unit a product gave no output for): the plan's primary rule,
  *   normally intention-to-diagnose (the failure counts against the product:
  *   a miss on a reference-positive unit, a false alarm on a reference-negative
@@ -68,15 +72,16 @@ import { deLongTest } from '../stats/roc-compare';
 import { DetectionInputError, detectionResults, type DetectionResults } from './detection';
 import { STATS_MODULE_VERSION } from '../stats/version';
 import type { EvalUnit, EvalUnitLevel } from '../study/eval-unit';
+import { aggregateSlides } from '../pathology/eval/slide-study';
+import type { SlideRecord } from '../pathology/eval/slide-manifest';
 
 export const RESULTS_SCHEMA = 'tamias.results.v1' as const;
 
 /**
- * Fewest reference-positive and fewest reference-negative units for a DeLong
- * interval or test (strict review T7 suggests 10). Below it the AUCs are given
- * without a DeLong test. Part of the engine of `STATS_MODULE_VERSION`.
+ * What one counted unit is: an exam or a slide, or, when the plan combines
+ * slides, a case (part) or a patient.
  */
-export const DELONG_MIN_PER_CLASS = 10;
+export type ResultUnit = EvalUnitLevel | 'case' | 'patient';
 
 export type FailureRule = 'intention-to-diagnose' | 'exclude';
 export type AnalysisRole = 'primary' | 'sensitivity-analysis';
@@ -134,7 +139,7 @@ export interface ProportionMeasure {
   label: string;
   /** What the denominator counts, for example "reference-positive exams". */
   denominatorLabel: string;
-  unit: EvalUnitLevel;
+  unit: ResultUnit;
   scale: 1 | 100;
   numerator: number;
   denominator: number;
@@ -152,12 +157,12 @@ export interface AucMeasure {
   kind: 'auc';
   metric: 'auc';
   label: 'AUC';
-  unit: EvalUnitLevel;
+  unit: ResultUnit;
   positives: number;
   negatives: number;
   /** Mann-Whitney AUC of the unit-level score; null when a class is empty. */
   estimate: number | null;
-  /** DeLong interval; null below {@link DELONG_MIN_PER_CLASS} per class (see `delongReason`). */
+  /** DeLong interval; null below the plan's `delongMinPerClass` per class (see `delongReason`). */
   delong: { low: number; high: number; se: number } | null;
   delongReason: string | null;
   bootstrap: BootstrapInterval;
@@ -255,7 +260,7 @@ export interface PairedAuc {
   aucB: number | null;
   /** aucA − aucB. */
   difference: number | null;
-  /** Null below {@link DELONG_MIN_PER_CLASS} per class; `pValue` null when the variance is 0. */
+  /** Null below the plan's `delongMinPerClass` per class; `pValue` null when the variance is 0. */
   delong: { low: number; high: number; se: number; z: number | null; pValue: number | null } | null;
   delongReason: string | null;
   /** Patient-cluster bootstrap of aucA − aucB, with a bootstrap p against 0. */
@@ -293,7 +298,12 @@ export interface StudyResults {
   build: LockedAnalysis['build'];
   /** The stats module that computed these numbers. */
   statsVersion: string;
-  unitLevel: EvalUnitLevel;
+  /** What each count counts: the plan's unit level, or the aggregation target. */
+  unitLevel: ResultUnit;
+  /** The plan's aggregation rule and the slides it combined; null when units are counted as given. */
+  aggregation: { to: 'case' | 'patient'; rule: 'max' | 'mean' | 'any-positive'; slides: number } | null;
+  /** The plan's DeLong minimum per class. */
+  delongMinPerClass: number;
   alpha: number;
   bootstrap: { resamples: number; seed: number; cluster: 'patient' | 'unit'; prng: 'mulberry32' };
   units: {
@@ -333,7 +343,8 @@ interface Row {
 
 interface Ctx {
   plan: AnalysisPlan;
-  unit: EvalUnitLevel;
+  unit: ResultUnit;
+  delongMin: number;
   clusterOf: (r: Row) => string;
   several: boolean;
   B: number;
@@ -342,11 +353,11 @@ interface Ctx {
 }
 
 const finite = (x: number): number | null => (Number.isFinite(x) ? x : null);
-const plural = (unit: EvalUnitLevel) => `${unit}s`;
-const article = (unit: EvalUnitLevel) => (unit === 'exam' ? 'an exam' : 'a slide');
+const plural = (unit: ResultUnit) => `${unit}s`;
+const article = (unit: ResultUnit) => (unit === 'exam' ? 'an exam' : `a ${unit}`);
 
 /** Which key of `EvalUnit.scores` holds a product: its plan id (pathology import) or its name (radiology import). */
-function scoreKey(p: ProductRef, units: readonly EvalUnit[]): string | null {
+function scoreKey(p: ProductRef, units: readonly { scores: Record<string, number | null> }[]): string | null {
   const seen = (k: string) => units.some((u) => Object.prototype.hasOwnProperty.call(u.scores, k));
   const name = p.name.trim().normalize('NFC');
   const byId = seen(p.id);
@@ -358,9 +369,19 @@ function scoreKey(p: ProductRef, units: readonly EvalUnit[]): string | null {
   return byId ? p.id : byName ? name : null;
 }
 
+/** The fields of a unit the engine reads: an {@link EvalUnit}, or a part or patient made from slides. */
+interface UnitIn {
+  unitId: string;
+  clusterId: string;
+  level: ResultUnit;
+  reference: { positive: boolean | null };
+  scores: Record<string, number | null>;
+}
+
 function prepare(
   plan: AnalysisPlan,
-  units: readonly EvalUnit[],
+  level: ResultUnit,
+  units: readonly UnitIn[],
   needed: ReadonlySet<string>
 ): { rows: Row[]; noReference: number } {
   const keys = new Map<string, string | null>();
@@ -377,19 +398,15 @@ function prepare(
   const rows: Row[] = [];
   let noReference = 0;
   for (const u of units) {
-    if (u.level !== plan.unitLevel)
-      throw new ResultsInputError(
-        `The plan counts per ${plan.unitLevel}, but a unit is ${article(u.level)}.`
-      );
+    if (u.level !== level)
+      throw new ResultsInputError(`The plan counts per ${level}, but a unit is ${article(u.level)}.`);
     if (typeof u.unitId !== 'string' || u.unitId === '')
       throw new ResultsInputError('A unit has no id.');
     if (typeof u.clusterId !== 'string' || u.clusterId === '')
       throw new ResultsInputError('A unit has no patient id. Give a unit without one its own id.');
     const id = u.unitId.normalize('NFC');
     if (ids.has(id))
-      throw new ResultsInputError(
-        `A ${plan.unitLevel} id appears twice. Each ${plan.unitLevel} must be one unit.`
-      );
+      throw new ResultsInputError(`A ${level} id appears twice. Each ${level} must be one unit.`);
     ids.add(id);
     const scores: Record<string, number | null> = {};
     for (const [pid, k] of keys) {
@@ -568,8 +585,9 @@ function classCounts(rows: readonly { positive: boolean }[]): {
 
 function delongShortReason(c: Ctx, positives: number, negatives: number): string | null {
   const u = plural(c.unit);
-  return positives < DELONG_MIN_PER_CLASS || negatives < DELONG_MIN_PER_CLASS
-    ? `DeLong needs at least ${DELONG_MIN_PER_CLASS} reference-positive and ${DELONG_MIN_PER_CLASS} reference-negative ${u}; this has ${positives} and ${negatives}. The AUCs are given without a DeLong interval or test.`
+  const min = c.delongMin;
+  return positives < min || negatives < min
+    ? `DeLong needs at least ${min} reference-positive and ${min} reference-negative ${u}; this has ${positives} and ${negatives}. The AUCs are given without a DeLong interval or test.`
     : null;
 }
 
@@ -596,7 +614,7 @@ function aucMeasure(c: Ctx, rows: readonly Row[], productId: string): AucMeasure
       scores,
       scores,
       c.alpha,
-      { minPerClass: DELONG_MIN_PER_CLASS }
+      { minPerClass: c.delongMin }
     );
     delong = { low: d.auc1Ci[0], high: d.auc1Ci[1], se: d.auc1Se };
   }
@@ -796,7 +814,7 @@ function pairedAuc(c: Ctx, rows: readonly Row[], pair: VendorPair): PairedAuc {
       sa,
       sb,
       c.alpha,
-      { minPerClass: DELONG_MIN_PER_CLASS }
+      { minPerClass: c.delongMin }
     );
     const defined = d.variance > 0;
     delong = {
@@ -840,7 +858,7 @@ const FINDING_METRICS: ReadonlySet<EndpointMetric> = new Set([
 export function computeResults(
   analysis: LockedAnalysis,
   units: readonly EvalUnit[],
-  opts: { acceptBuildChange?: boolean } = {}
+  opts: ComputeOptions = {}
 ): StudyResults {
   if (!isLockedAnalysis(analysis)) throw new NotLockedError();
   const b = analysis.build;
@@ -850,12 +868,31 @@ export function computeResults(
       { app: b.app, stats: b.stats }
     );
   const plan = analysis.plan;
-  if (plan.aggregation !== null) {
-    throw new ResultsInputError(
-      'This plan combines slides into cases or patients. This version of TAMIAS computes results per slide only; amend the plan, or wait for aggregation support.'
-    );
+  const agg = plan.aggregation;
+  let counted: readonly UnitIn[] = units;
+  let unit: ResultUnit = plan.unitLevel;
+  if (agg !== null) {
+    if (plan.unitLevel !== 'slide')
+      throw new ResultsInputError('Only slides can be combined into cases or patients.');
+    if (!opts.slides)
+      throw new ResultsInputError(
+        'This plan combines slides into cases or patients: the slide list is needed to group them.'
+      );
+    const ids = new Set<string>();
+    for (const u of units) {
+      if (u.level !== 'slide')
+        throw new ResultsInputError(`The plan counts slides, but a unit is ${article(u.level)}.`);
+      if (ids.has(u.unitId))
+        throw new ResultsInputError('A slide id appears twice. Each slide must be one unit.');
+      ids.add(u.unitId);
+    }
+    try {
+      counted = aggregateSlides(units, opts.slides, { to: agg.to, rule: agg.rule });
+    } catch (e) {
+      throw new ResultsInputError((e as Error).message);
+    }
+    unit = agg.to;
   }
-  const unit = plan.unitLevel;
   const endpoints = [
     { e: plan.endpoints.primary, primary: true },
     ...plan.endpoints.secondary.map((e) => ({ e, primary: false })),
@@ -872,7 +909,7 @@ export function computeResults(
     ...pairs.flatMap((p) => [p.a, p.b]),
   ]);
 
-  const { rows, noReference } = prepare(plan, units, needed);
+  const { rows, noReference } = prepare(plan, unit, counted, needed);
   const perCluster = new Map<string, number>();
   for (const r of rows) perCluster.set(r.cluster, (perCluster.get(r.cluster) ?? 0) + 1);
   const several = [...perCluster.values()].some((n) => n > 1);
@@ -880,6 +917,7 @@ export function computeResults(
   const c: Ctx = {
     plan,
     unit,
+    delongMin: plan.delongMinPerClass,
     clusterOf: resampled === 'patient' ? (r) => r.cluster : (r) => r.id,
     several,
     B: plan.bootstrap.resamples,
@@ -988,6 +1026,8 @@ export function computeResults(
     build: { ...analysis.build },
     statsVersion: STATS_MODULE_VERSION,
     unitLevel: unit,
+    aggregation: agg ? { to: agg.to, rule: agg.rule, slides: units.length } : null,
+    delongMinPerClass: plan.delongMinPerClass,
     alpha: plan.alpha,
     bootstrap: {
       resamples: plan.bootstrap.resamples,
@@ -996,7 +1036,7 @@ export function computeResults(
       prng: 'mulberry32',
     },
     units: {
-      total: units.length,
+      total: counted.length,
       noReference,
       withReference: rows.length,
       positive,
@@ -1012,6 +1052,13 @@ export function computeResults(
   };
 }
 
+export interface ComputeOptions {
+  /** Compute under another build than the lock's (after `openResults` recorded it). */
+  acceptBuildChange?: boolean;
+  /** The slides behind slide units (from `joinSlideStudy`); needed when the plan aggregates. */
+  slides?: readonly SlideRecord[];
+}
+
 /**
  * The gate and the engine in one call: throws {@link NotLockedError} when the
  * study has no locked version. `version` defaults to the primary one. Records
@@ -1020,7 +1067,7 @@ export function computeResults(
 export function computeStudyResults(
   study: Study,
   units: readonly EvalUnit[],
-  ctx: { appVersion: string; statsVersion: string; version?: number; acceptBuildChange?: boolean }
+  ctx: { appVersion: string; statsVersion: string; version?: number } & ComputeOptions
 ): StudyResults {
   return computeResults(lockedAnalysis(study, ctx), units, ctx);
 }
