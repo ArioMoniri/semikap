@@ -20,7 +20,8 @@ import { aggregateSlides, joinSlideStudy, type SlideStudy } from '../src/lib/pat
 import { SlideImportError, type PickedTable } from '../src/lib/pathology/eval/table';
 import { checkSlideSha256, dataSha256 } from '../src/lib/plan/fingerprint';
 import { draftPlan, validatePlan, type AnalysisPlan, type SlideIdPlan } from '../src/lib/plan/plan';
-import { lockStudy, createStudy, type StudyContext } from '../src/lib/plan/study';
+import { lockStudy, createStudy, lockedAnalysis, type Study, type StudyContext } from '../src/lib/plan/study';
+import { buildReviewQueue } from '../src/lib/study/review-queue';
 import { memoryKV } from '../src/lib/state/profile-data';
 import { createStudyStore } from '../src/lib/state/study-store';
 import { clusterRatioBootstrap } from '../src/lib/stats/cluster-bootstrap';
@@ -445,8 +446,20 @@ describe('the e2e fixture', () => {
       },
       p,
     );
-    const at = { ...ctx, actor: 'e2e' };
-    const locked = await lockStudy(await createStudy(p, { ...at, id: 'study_e2e_pathology_d2' }), s.fingerprint!, at);
+    // e2e/study-review.spec.ts opens the review queue's control on the colon slide (SL-0009, the one real
+    // full-size slide), and the queue picks its control from the concordant slides by the lock hash. So the
+    // fixture takes the first lock time, minute by minute from 10:00, whose lock hash picks that slide.
+    // Any change to the plan's fields moves the hash: regenerating finds the time again.
+    const colon = sha('examples/pathology/colon_he_cptac_coad.jpg');
+    let locked: Study | null = null;
+    for (let minute = 0; minute < 120 && !locked; minute++) {
+      const at = { ...ctx, actor: 'e2e', now: new Date(Date.parse(ctx.now!) + minute * 60_000).toISOString() };
+      const l = await lockStudy(await createStudy(p, { ...at, id: 'study_e2e_pathology_d2' }), s.fingerprint!, at);
+      const q = await buildReviewQueue(lockedAnalysis(l, { appVersion: ctx.appVersion, statsVersion: ctx.statsVersion }), s.units);
+      const key = l.versions[0]!.data.slides!.find((x) => x.sha256 === colon)!.slideKey;
+      if (q.items.filter((i) => i.kind === 'control').map((i) => i.unitId).join() === key) locked = l;
+    }
+    expect(locked, 'a lock time whose control is the colon slide').not.toBeNull();
     const json = `${JSON.stringify({ salt: E2E_SALT, study: locked }, null, 2)}\n`;
     if (process.env.UPDATE_E2E_FIXTURE === '1') writeFileSync(E2E_STUDY, json);
     expect(readFileSync(E2E_STUDY, 'utf8')).toBe(json);
