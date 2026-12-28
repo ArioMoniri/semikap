@@ -210,6 +210,12 @@ export class ShapeIndex {
     this.grid.query(r.x0, r.y0, r.x1, r.y1, visit);
   }
 
+  /** The box around every item. */
+  extent(): Rect {
+    const p = this.grid.parts();
+    return { x0: p.ox, y0: p.oy, x1: p.maxX, y1: p.maxY };
+  }
+
   /** One buffer for {@link visible}, kept between frames. */
   private hits: Int32Array | null = null;
 
@@ -269,115 +275,238 @@ export interface DrawStats {
   mode: 'outline' | 'density';
 }
 
+/** The three paths a layer draws into. */
+export interface LayerSinks {
+  stroke: PathSink;
+  fill: PathSink;
+  marker: PathSink;
+}
+
+/** Shapes drawn between two checks of the time budget. */
+const STEP = 128;
+/** Layers with more items than this are culled by a scan in batches when the view covers much of them. */
+const SCAN_ABOVE = 4096;
+
 /**
- * Draw one layer's shapes on screen into three paths: outlines into
- * `stroke` (dashed in the layer's style), point markers into `marker`
- * (solid: their shape is the cue), dots and density cells into `fill`.
- * Coordinates are CSS pixels of the viewer element.
+ * One layer drawn on screen, in steps: outlines into `stroke` (dashed in
+ * the layer's style), point markers into `marker` (solid: their shape is
+ * the cue), dots and density cells into `fill`. Coordinates are CSS pixels
+ * of the viewer element, for the view transform it was made with.
+ *
+ * {@link step} draws until its `more` callback says the time is up, and
+ * carries on where it stopped on the next call, so a layer of tens of
+ * thousands of shapes is drawn over a few frames instead of in one long
+ * task. Run to the end, the paths hold exactly what one pass would draw.
  */
+export class ShapeDraw {
+  /** Items on screen, in the order they are drawn (complete once culling is done). */
+  visible: Int32Array;
+  /** Outlines, or density cells when more than {@link DENSITY_ABOVE} shapes are on screen; known once culling is done. */
+  mode: 'outline' | 'density' = 'outline';
+  /** Culling by a scan of every item's box, in batches: the next item to test, or -1 when done. */
+  private scanNext = -1;
+  private scanFound = 0;
+  private readonly rect: Rect;
+  private readonly view: { width: number; height: number };
+  private next = 0;
+  private dots = 0;
+  /** Density mode: the screen cells hit, then the next cell to emit. */
+  private cells: Uint8Array | null = null;
+  private cols = 0;
+  private nextCell = 0;
+  private readonly scale: number;
+
+  constructor(
+    private readonly packed: PackedShapes,
+    index: ShapeIndex,
+    private readonly m: Affine,
+    view: { width: number; height: number },
+    private readonly marker: Marker,
+  ) {
+    this.scale = viewScale(m);
+    this.view = view;
+    const r = (this.rect = viewRect(m, view.width, view.height, MARKER_RADIUS + 2));
+    // A view over a small part of the layer asks the grid, whose answer is
+    // small and quick. A view over much of it scans every box instead, in
+    // batches, so culling tens of thousands of shapes is never one long task.
+    const all = index.extent();
+    const area = (x0: number, y0: number, x1: number, y1: number) => Math.max(0, x1 - x0) * Math.max(0, y1 - y0);
+    const whole = Math.max(area(all.x0, all.y0, all.x1, all.y1), 1e-9);
+    const seen = area(Math.max(r.x0, all.x0), Math.max(r.y0, all.y0), Math.min(r.x1, all.x1), Math.min(r.y1, all.y1));
+    if (packed.count > SCAN_ABOVE && seen / whole > 0.25) {
+      this.visible = new Int32Array(packed.count);
+      this.scanNext = 0;
+    } else {
+      // A copy: the index's buffer is reused by the next query.
+      this.visible = index.visible(r).slice();
+      this.culled();
+    }
+  }
+
+  /** Culling is done: choose outlines or density cells. */
+  private culled(): void {
+    this.mode = this.visible.length > DENSITY_ABOVE ? 'density' : 'outline';
+    if (this.mode === 'density') {
+      this.cols = Math.ceil(this.view.width / CELL_PX);
+      this.cells = new Uint8Array(this.cols * Math.ceil(this.view.height / CELL_PX));
+    }
+  }
+
+  get done(): boolean {
+    return this.scanNext < 0 && this.next >= this.visible.length && (!this.cells || this.nextCell >= this.cells.length);
+  }
+
+  stats(): DrawStats {
+    return { visible: this.visible.length, dots: this.dots, mode: this.mode };
+  }
+
+  /** Draw on until every shape is drawn (true) or `more()` returns false (false). */
+  step(sink: LayerSinks, more: () => boolean): boolean {
+    const { packed, m } = this;
+    const b = packed.bounds;
+    const at = (x: number, y: number): [number, number] => [m.a * x + m.c * y + m.e, m.b * x + m.d * y + m.f];
+    const centre = (k: number) => at((b[4 * k]! + b[4 * k + 2]!) / 2, (b[4 * k + 1]! + b[4 * k + 3]!) / 2);
+
+    if (this.scanNext >= 0) {
+      const { x0, y0, x1, y1 } = this.rect;
+      const n = packed.count;
+      while (this.scanNext < n) {
+        const end = Math.min(n, this.scanNext + STEP * 32);
+        let found = this.scanFound;
+        const out = this.visible;
+        for (let k = this.scanNext; k < end; k++) {
+          if (b[4 * k]! <= x1 && x0 <= b[4 * k + 2]! && b[4 * k + 1]! <= y1 && y0 <= b[4 * k + 3]!) out[found++] = k;
+        }
+        this.scanFound = found;
+        this.scanNext = end;
+        if (end < n && !more()) return false;
+      }
+      this.visible = this.visible.subarray(0, this.scanFound);
+      this.scanNext = -1;
+      this.culled();
+      if (!more()) return this.done;
+    }
+    const visible = this.visible;
+
+    if (this.cells) {
+      const cells = this.cells;
+      const cols = this.cols;
+      const rows = cells.length / cols;
+      while (this.next < visible.length) {
+        const end = Math.min(visible.length, this.next + STEP * 8);
+        for (let q = this.next; q < end; q++) {
+          const [x, y] = centre(visible[q]!);
+          const cx = Math.floor(x / CELL_PX);
+          const cy = Math.floor(y / CELL_PX);
+          if (cx >= 0 && cy >= 0 && cx < cols && cy < rows) cells[cy * cols + cx] = 1;
+        }
+        this.next = end;
+        if (!more()) return this.done;
+      }
+      while (this.nextCell < cells.length) {
+        const end = Math.min(cells.length, this.nextCell + STEP * 16);
+        for (let c = this.nextCell; c < end; c++) if (cells[c]) sink.fill.rect((c % cols) * CELL_PX, Math.floor(c / cols) * CELL_PX, CELL_PX, CELL_PX);
+        this.nextCell = end;
+        if (!more()) return this.done;
+      }
+      return true;
+    }
+
+    const { stroke, fill, marker: mark } = sink;
+    const nb = packed.boxes.length / 4;
+    const np = packed.points.length / 2;
+    const r = MARKER_RADIUS;
+    while (this.next < visible.length) {
+      const end = Math.min(visible.length, this.next + STEP);
+      for (let q = this.next; q < end; q++) {
+        const k = visible[q]!;
+        const small = Math.max(b[4 * k + 2]! - b[4 * k]!, b[4 * k + 3]! - b[4 * k + 1]!) * this.scale < DOT_BELOW_PX;
+        if (k >= nb && k < nb + np) {
+          const i = k - nb;
+          const [x, y] = at(packed.points[2 * i]!, packed.points[2 * i + 1]!);
+          drawMarker(mark, this.marker, x, y, r);
+          continue;
+        }
+        if (small) {
+          const [x, y] = centre(k);
+          fill.rect(x - 1, y - 1, 2, 2);
+          this.dots++;
+          continue;
+        }
+        if (k < nb) {
+          const p = packed.boxes;
+          const [x0, y0, x1, y1] = [p[4 * k]!, p[4 * k + 1]!, p[4 * k + 2]!, p[4 * k + 3]!];
+          stroke.moveTo(...at(x0, y0));
+          stroke.lineTo(...at(x1, y0));
+          stroke.lineTo(...at(x1, y1));
+          stroke.lineTo(...at(x0, y1));
+          stroke.closePath();
+          continue;
+        }
+        const p = k - nb - np;
+        const c = packed.coords;
+        for (let ring = packed.polyRings[p]!; ring < packed.polyRings[p + 1]!; ring++) {
+          const v0 = packed.ringStart[ring]!;
+          const v1 = packed.ringStart[ring + 1]!;
+          if (v1 - v0 < 2) continue;
+          let [lx, ly] = at(c[2 * v0]!, c[2 * v0 + 1]!);
+          stroke.moveTo(lx, ly);
+          for (let v = v0 + 1; v < v1; v++) {
+            const [x, y] = at(c[2 * v]!, c[2 * v + 1]!);
+            // Skip a vertex closer than a screen pixel to the last one drawn; never the last.
+            if (v < v1 - 1 && Math.abs(x - lx) < 1 && Math.abs(y - ly) < 1 && Math.hypot(x - lx, y - ly) < 1) continue;
+            stroke.lineTo(x, y);
+            lx = x;
+            ly = y;
+          }
+          stroke.closePath();
+        }
+      }
+      this.next = end;
+      if (!more()) return this.done;
+    }
+    return true;
+  }
+}
+
+function drawMarker(mark: PathSink, marker: Marker, x: number, y: number, r: number): void {
+  if (marker === 'circle') {
+    mark.moveTo(x + r, y);
+    mark.arc(x, y, r, 0, Math.PI * 2);
+  } else if (marker === 'square') {
+    mark.moveTo(x - r, y - r);
+    mark.lineTo(x + r, y - r);
+    mark.lineTo(x + r, y + r);
+    mark.lineTo(x - r, y + r);
+    mark.closePath();
+  } else if (marker === 'diamond') {
+    const d = r * 1.3;
+    mark.moveTo(x, y - d);
+    mark.lineTo(x + d, y);
+    mark.lineTo(x, y + d);
+    mark.lineTo(x - d, y);
+    mark.closePath();
+  } else {
+    const t = r * 1.3;
+    mark.moveTo(x, y - t);
+    mark.lineTo(x + t, y + t * 0.75);
+    mark.lineTo(x - t, y + t * 0.75);
+    mark.closePath();
+  }
+}
+
+/** Draw one layer in a single pass (see {@link ShapeDraw}). */
 export function drawShapes(
-  sink: { stroke: PathSink; fill: PathSink; marker: PathSink },
+  sink: LayerSinks,
   packed: PackedShapes,
   index: ShapeIndex,
   m: Affine,
   view: { width: number; height: number },
   marker: Marker,
 ): DrawStats {
-  const { stroke, fill, marker: mark } = sink;
-  const scale = viewScale(m);
-  const visible = index.visible(viewRect(m, view.width, view.height, MARKER_RADIUS + 2));
-  const nb = packed.boxes.length / 4;
-  const np = packed.points.length / 2;
-  const b = packed.bounds;
-  const at = (x: number, y: number): [number, number] => [m.a * x + m.c * y + m.e, m.b * x + m.d * y + m.f];
-
-  if (visible.length > DENSITY_ABOVE) {
-    const cols = Math.ceil(view.width / CELL_PX);
-    const rows = Math.ceil(view.height / CELL_PX);
-    const cells = new Uint8Array(cols * rows);
-    for (const k of visible) {
-      const [x, y] = at((b[4 * k]! + b[4 * k + 2]!) / 2, (b[4 * k + 1]! + b[4 * k + 3]!) / 2);
-      const cx = Math.floor(x / CELL_PX);
-      const cy = Math.floor(y / CELL_PX);
-      if (cx >= 0 && cy >= 0 && cx < cols && cy < rows) cells[cy * cols + cx] = 1;
-    }
-    for (let c = 0; c < cells.length; c++) if (cells[c]) fill.rect((c % cols) * CELL_PX, Math.floor(c / cols) * CELL_PX, CELL_PX, CELL_PX);
-    return { visible: visible.length, dots: 0, mode: 'density' };
-  }
-
-  let dots = 0;
-  const dot = (k: number) => {
-    const [x, y] = at((b[4 * k]! + b[4 * k + 2]!) / 2, (b[4 * k + 1]! + b[4 * k + 3]!) / 2);
-    fill.rect(x - 1, y - 1, 2, 2);
-    dots++;
-  };
-  const r = MARKER_RADIUS;
-  for (const k of visible) {
-    const small = Math.max(b[4 * k + 2]! - b[4 * k]!, b[4 * k + 3]! - b[4 * k + 1]!) * scale < DOT_BELOW_PX;
-    if (k < nb) {
-      if (small) {
-        dot(k);
-        continue;
-      }
-      const q = packed.boxes;
-      const [x0, y0, x1, y1] = [q[4 * k]!, q[4 * k + 1]!, q[4 * k + 2]!, q[4 * k + 3]!];
-      stroke.moveTo(...at(x0, y0));
-      stroke.lineTo(...at(x1, y0));
-      stroke.lineTo(...at(x1, y1));
-      stroke.lineTo(...at(x0, y1));
-      stroke.closePath();
-    } else if (k < nb + np) {
-      const i = k - nb;
-      const [x, y] = at(packed.points[2 * i]!, packed.points[2 * i + 1]!);
-      if (marker === 'circle') {
-        mark.moveTo(x + r, y);
-        mark.arc(x, y, r, 0, Math.PI * 2);
-      } else if (marker === 'square') {
-        mark.moveTo(x - r, y - r);
-        mark.lineTo(x + r, y - r);
-        mark.lineTo(x + r, y + r);
-        mark.lineTo(x - r, y + r);
-        mark.closePath();
-      } else if (marker === 'diamond') {
-        const d = r * 1.3;
-        mark.moveTo(x, y - d);
-        mark.lineTo(x + d, y);
-        mark.lineTo(x, y + d);
-        mark.lineTo(x - d, y);
-        mark.closePath();
-      } else {
-        const t = r * 1.3;
-        mark.moveTo(x, y - t);
-        mark.lineTo(x + t, y + t * 0.75);
-        mark.lineTo(x - t, y + t * 0.75);
-        mark.closePath();
-      }
-    } else {
-      if (small) {
-        dot(k);
-        continue;
-      }
-      const p = k - nb - np;
-      const c = packed.coords;
-      for (let ring = packed.polyRings[p]!; ring < packed.polyRings[p + 1]!; ring++) {
-        const v0 = packed.ringStart[ring]!;
-        const v1 = packed.ringStart[ring + 1]!;
-        if (v1 - v0 < 2) continue;
-        let [lx, ly] = at(c[2 * v0]!, c[2 * v0 + 1]!);
-        stroke.moveTo(lx, ly);
-        for (let v = v0 + 1; v < v1; v++) {
-          const [x, y] = at(c[2 * v]!, c[2 * v + 1]!);
-          // Skip a vertex closer than a screen pixel to the last one drawn; never the last.
-          if (v < v1 - 1 && Math.abs(x - lx) < 1 && Math.abs(y - ly) < 1 && Math.hypot(x - lx, y - ly) < 1) continue;
-          stroke.lineTo(x, y);
-          lx = x;
-          ly = y;
-        }
-        stroke.closePath();
-      }
-    }
-  }
-  return { visible: visible.length, dots, mode: 'outline' };
+  const d = new ShapeDraw(packed, index, m, view, marker);
+  d.step(sink, () => true);
+  return d.stats();
 }
 
 /** A level-0 rectangle by its corner and size, as the viewer's `goToRegion` takes it. */

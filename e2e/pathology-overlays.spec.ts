@@ -409,11 +409,31 @@ async function moveAround(page: Page): Promise<{ p50: number; p95: number; frame
   }, from);
 }
 
+/**
+ * Wait until the page has run no long task for 1.5 s: the slide's own
+ * drawing after a move (its zoom springs back, tiles arrive) is over, so a
+ * window opened now holds only what it measures. On a slow machine that
+ * takes longer than any fixed wait.
+ */
+async function quiet(page: Page): Promise<void> {
+  await expect
+    .poll(
+      () =>
+        page.evaluate(() => {
+          const now = performance.now();
+          const long = (window as unknown as { __long: { start: number; duration: number }[] }).__long;
+          return now > 1500 && long.every((l) => l.start + l.duration < now - 1500);
+        }),
+      { intervals: [500], timeout: 90_000 }
+    )
+    .toBe(true);
+}
+
 const longSince = (page: Page, from: number) =>
   page.evaluate((from) => (window as unknown as { __long: { start: number; duration: number }[] }).__long.filter((l) => l.start >= from), from);
 
 test('20 000 polygons and 50 000 points: read off the main thread, drawn without a task of 50 ms or more', async ({ page }, info) => {
-  test.setTimeout(240_000);
+  test.setTimeout(480_000);
   await page.addInitScript(() => {
     const w = window as unknown as { __long: { start: number; duration: number }[] };
     w.__long = [];
@@ -423,6 +443,9 @@ test('20 000 polygons and 50 000 points: read off the main thread, drawn without
   });
   await noFilePickerApi(page);
   await openExample(page);
+  // E2E_CPU_THROTTLE=4 slows the page's CPU fourfold (Chrome DevTools throttling), as a slow runner would.
+  const throttle = Number(process.env.E2E_CPU_THROTTLE ?? 1);
+  if (throttle > 1) await (await page.context().newCDPSession(page)).send('Emulation.setCPUThrottlingRate', { rate: throttle });
 
   // 20 000 hexagons (10 px across) and 50 000 points over the section, from a fixed seed,
   // written to disk so the browser reads the file as a person's file would be read.
@@ -445,7 +468,7 @@ test('20 000 polygons and 50 000 points: read off the main thread, drawn without
   const baseline = await moveAround(page);
 
   // Reading, checking, packing and indexing the file: in the worker.
-  await page.waitForTimeout(1000);
+  await quiet(page);
   const t0 = await page.evaluate(() => performance.now());
   await panel(page).getByRole('radiogroup', { name: 'Coordinates in the file' }).getByRole('radio', { name: 'Pixels' }).click();
   const chooser = page.waitForEvent('filechooser');
@@ -464,7 +487,8 @@ test('20 000 polygons and 50 000 points: read off the main thread, drawn without
   const modes: string[] = [];
   for (const zoom of [0, 3]) {
     for (let i = 0; i < zoom; i++) await page.getByRole('button', { name: 'Zoom in' }).click();
-    await page.waitForTimeout(2500);
+    await page.waitForTimeout(500);
+    await quiet(page);
     const from = await page.evaluate(() => performance.now());
     for (let i = 0; i < 4; i++) {
       await product.focus();
@@ -484,7 +508,7 @@ test('20 000 polygons and 50 000 points: read off the main thread, drawn without
   // The same moves with the overlay on.
   const withShapes = await moveAround(page);
   console.log(
-    `read and first drawn in ${(tRead - t0).toFixed(0)} ms; long tasks while reading: ${JSON.stringify(onLoad)}; ` +
+    `CPU ×${throttle}: read and first drawn in ${(tRead - t0).toFixed(0)} ms; long tasks while reading: ${JSON.stringify(onLoad)}; ` +
       `while repainting the layer: ${JSON.stringify(onRepaint)} (${modes.join(', ')}); ` +
       `moving, no overlay: ${JSON.stringify(baseline)}; moving, 70 000 shapes: ${JSON.stringify(withShapes)}`
   );

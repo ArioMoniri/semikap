@@ -12,10 +12,11 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { Finding, ImageRef, Shape } from '../src/lib/geometry/types';
-import { ORIENTATIONS, applyAffine, viewTransform, type Orientation, type ViewGeometry } from '../src/lib/pathology/view-transform';
+import { ORIENTATIONS, applyAffine, composeAffine, invertAffine, viewTransform, type Orientation, type ViewGeometry } from '../src/lib/pathology/view-transform';
 import {
   DENSITY_ABOVE,
   DOT_BELOW_PX,
+  ShapeDraw,
   ShapeIndex,
   drawShapes,
   level0ToMicrons,
@@ -384,5 +385,94 @@ describe('reading an overlay file for the open slide', () => {
     await expect(
       loadVectorLayer({ kind: 'file', bytes: new TextEncoder().encode('# frame units=px order=xywh\nslide,x,y,w,h\na,1,1,2,2\n'), name: 'b.csv', units: 'um', reference: true, slide: colon }),
     ).rejects.toThrow(/GeoJSON files only/);
+  });
+});
+
+describe('drawing in steps', () => {
+  const m = viewTransform(GEOM, o(0));
+  const view = { width: 1000, height: 600 };
+  const many = (n: number) => {
+    const fs: Finding[] = [];
+    for (let i = 0; i < n; i++) {
+      const x = (i % 200) * 8 + 4;
+      const y = Math.floor(i / 200) * 8 + 4;
+      const k = i % 3;
+      if (k === 0) fs.push(finding({ kind: 'point', x, y }));
+      else if (k === 1) fs.push(finding({ kind: 'box2d', x0: x, y0: y, x1: x + 6, y1: y + 6 }));
+      else fs.push(finding({ kind: 'polygon', rings: [ring(x, y, x + 7, y, x + 7, y + 7, x, y + 7)] }));
+    }
+    return packFindings(fs, SLIDE);
+  };
+
+  for (const [label, n] of [
+    ['outlines', 2_000],
+    ['density cells', DENSITY_ABOVE + 500],
+  ] as const) {
+    it(`draws exactly what one pass draws, a little at a time (${label})`, () => {
+      const packed = many(n);
+      const index = new ShapeIndex(packed);
+      const once = { stroke: new Recorder(), fill: new Recorder(), marker: new Recorder() };
+      const all = drawShapes(once, packed, index, m, view, 'square');
+      const parts = { stroke: new Recorder(), fill: new Recorder(), marker: new Recorder() };
+      const d = new ShapeDraw(packed, index, m, view, 'square');
+      let steps = 0;
+      // A budget that runs out at every check: one batch per step.
+      while (!d.step(parts, () => false)) steps++;
+      expect(d.mode).toBe(all.mode);
+      expect(steps).toBeGreaterThan(5);
+      expect(d.done).toBe(true);
+      expect(parts.stroke.ops).toEqual(once.stroke.ops);
+      expect(parts.fill.ops).toEqual(once.fill.ops);
+      expect(parts.marker.ops).toEqual(once.marker.ops);
+      expect(d.stats()).toEqual(all);
+    });
+  }
+
+  it('culls a large layer by a scan in batches, to the same shapes the grid finds', () => {
+    const packed = many(DENSITY_ABOVE + 500);
+    const index = new ShapeIndex(packed);
+    // A view over part of the layer, but more than a quarter of it.
+    const zoomed = viewTransform({ ...GEOM, scale: 1, originX: -200 }, o(90, true));
+    const d = new ShapeDraw(packed, index, zoomed, view, 'square');
+    let steps = 0;
+    while (!d.step({ stroke: new Recorder(), fill: new Recorder(), marker: new Recorder() }, () => false)) steps++;
+    expect(steps).toBeGreaterThan(3);
+    const grid = Array.from(index.visible(viewRect(zoomed, view.width, view.height, 6))).sort((a, b) => a - b);
+    expect(Array.from(d.visible)).toEqual(grid);
+    expect(grid.length).toBeGreaterThan(0);
+    expect(grid.length).toBeLessThan(packed.count);
+  });
+
+  it('keeps its own list of shapes when the index is asked again', () => {
+    const packed = many(600);
+    const index = new ShapeIndex(packed);
+    const d = new ShapeDraw(packed, index, m, view, 'circle');
+    d.step({ stroke: new Recorder(), fill: new Recorder(), marker: new Recorder() }, () => true);
+    const before = Array.from(d.visible);
+    index.visible({ x0: 0, y0: 0, x1: 10, y1: 10 });
+    expect(Array.from(d.visible)).toEqual(before);
+  });
+});
+
+describe('blitting a layer drawn for another view', () => {
+  it('maps the old screen to the new one exactly, for every turn and mirror, and zoom', () => {
+    // A layer drawn upright at 0.5 px per pixel, shown at another view: the blit
+    // through m ∘ old⁻¹ puts every drawn pixel where the new view puts its slide pixel.
+    const old = viewTransform(GEOM, o(0));
+    for (const v of ORIENTATIONS) {
+      const now = viewTransform({ ...GEOM, scale: 0.8, originX: -40 }, v);
+      const d = composeAffine(now, invertAffine(old));
+      for (const [x, y] of [
+        [200, 100],
+        [2559, 0],
+        [1300, 777],
+      ] as const) {
+        const [ox, oy] = applyAffine(old, x, y);
+        const got = applyAffine(d, ox, oy);
+        const want = applyAffine(now, x, y);
+        expect(got[0]).toBeCloseTo(want[0], 9);
+        expect(got[1]).toBeCloseTo(want[1], 9);
+      }
+    }
   });
 });

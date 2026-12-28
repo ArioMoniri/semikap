@@ -124,3 +124,15 @@ export function invertAffine(m: Affine): Affine {
   const d = m.a / det;
   return { a, b, c, d, e: -(a * m.e + c * m.f), f: -(b * m.e + d * m.f) };
 }
+
+/** `p ∘ q`: the map that applies q, then p. */
+export function composeAffine(p: Affine, q: Affine): Affine {
+  return {
+    a: p.a * q.a + p.c * q.b,
+    b: p.b * q.a + p.d * q.b,
+    c: p.a * q.c + p.c * q.d,
+    d: p.b * q.c + p.d * q.d,
+    e: p.a * q.e + p.c * q.f + p.e,
+    f: p.b * q.e + p.d * q.f + p.f,
+  };
+}
