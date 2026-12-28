@@ -192,6 +192,30 @@ test('radiology: import to rendered results, equal to the engine; an amendment a
   const a = v1.locator('[data-result="product"][data-product="A"]');
   await expect(a.locator('[data-result="analysis"]').first()).toHaveAttribute('data-rule', 'intention-to-diagnose');
   await expect(a.locator('[data-result="analysis"][data-role="sensitivity-analysis"] h5')).toHaveText('Sensitivity analysis: exams with no output left out');
+  // Results text uses proportional figures, so a hyphen is as tight as in running text: "reference-positive",
+  // "Mid-p", never "reference - positive" (UI re-check N1). Measured: a hyphen in the cell against a tabular one.
+  const prose = v1.locator('[data-result="measure"] [data-cells="prose"]').filter({ hasText: 'reference-positive' }).first();
+  await expect(prose).toHaveCSS('font-variant-numeric', 'normal');
+  const [inCell, tabular] = await prose.evaluate((el) => {
+    const width = (style: string) => {
+      const probe = document.createElement('span');
+      probe.textContent = '-';
+      probe.style.fontVariantNumeric = style;
+      el.appendChild(probe);
+      const w = probe.getBoundingClientRect().width;
+      probe.remove();
+      return w;
+    };
+    const probe = document.createElement('span');
+    probe.textContent = '-';
+    el.appendChild(probe);
+    const w = probe.getBoundingClientRect().width;
+    probe.remove();
+    return [w, width('tabular-nums')];
+  });
+  expect(inCell, 'hyphen width in results text').toBeLessThan(tabular);
+  await expect(v1.getByText(/reference - positive|Mid - p/)).toHaveCount(0);
+
   // Its 2 × 2 is a table, reference down and the product's call across (UI test 2, finding 16): 7 found, 1 missed, 1 false alarm.
   const tbl = a.locator('[data-result="analysis"][data-role="primary"] [data-result="two-by-two"]');
   await expect(tbl.locator('caption')).toHaveText('Exams by reference and product call: reference down, product across');

@@ -59,7 +59,8 @@ function MeasureRow({ m }: { m: PageMeasure }) {
           {m.shown.value}
         </div>
       </div>
-      <div className="min-w-0 space-y-0.5 text-body-sm tabular-nums">
+      {/* Prose, not a figure column: proportional figures, so a hyphen is not given a digit's width ("reference-positive", "Mid-p"; UI re-check N1). */}
+      <div className="min-w-0 space-y-0.5 text-body-sm normal-nums" data-cells="prose">
         <div className="break-words text-fg" data-cell="interval">
           {m.shown.interval}
         </div>
@@ -198,7 +199,7 @@ function RegionCheckBlock({ c }: { c: PageRegionCheck }) {
           <p className={s.status === 'outside' ? 'text-body-sm font-medium text-fg' : 'text-body-sm text-muted'}>{s.line}</p>
           {s.rows.length > 0 && (
             <div className="overflow-x-auto">
-              <table className="text-body-sm tabular-nums" aria-label={`Slides where ${s.name} scored outside the region`}>
+              <table className="text-body-sm normal-nums [&_td]:tabular-nums" aria-label={`Slides where ${s.name} scored outside the region`}>
                 <thead>
                   <tr className="text-left text-muted">
                     <th scope="col" className="px-2 py-0.5 font-normal">
@@ -249,7 +250,7 @@ function RegionCheckBlock({ c }: { c: PageRegionCheck }) {
 function CountsTable({ table, kind }: { table: PageTable; kind: 'confusion' | 'two-by-two' }) {
   return (
     <div className="overflow-x-auto">
-      <table className="text-body-sm tabular-nums" data-result={kind} aria-label={table.caption}>
+      <table className="text-body-sm normal-nums [&_td]:tabular-nums" data-result={kind} aria-label={table.caption}>
         <caption className="pb-1 text-left text-caption text-subtle">{table.caption}</caption>
         <thead>
           <tr>

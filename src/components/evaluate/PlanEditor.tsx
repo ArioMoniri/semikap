@@ -18,7 +18,7 @@
 import { useState } from 'react';
 import type { SubgroupField } from '../../lib/plan/from-import';
 import { productsNeedingThreshold, type AnalysisPlan, type CaseMixPlan, type EndpointMetric, type ProductRef, type SubgroupPlan } from '../../lib/plan/plan';
-import { targetScale } from '../../lib/plan/form-words';
+import { countedUnitWord, endpointChoices, targetScale } from '../../lib/plan/form-words';
 import { caseMixPlanText } from '../../lib/results/format-casemix';
 import { subgroupRuleText } from '../../lib/results/format-subgroup';
 import { Button } from '../ui/Button';
@@ -27,12 +27,6 @@ import { ScoringSummary } from './ScoringSummary';
 import { SlideQcSummary } from './SlideQcSummary';
 import { PrevalenceInput } from './PrevalenceInput';
 
-const METRICS: { value: EndpointMetric; label: string }[] = [
-  { value: 'sensitivity', label: 'Sensitivity (exam level)' },
-  { value: 'specificity', label: 'Specificity (exam level)' },
-  { value: 'false-alarms-per-100', label: 'False alarms per 100 exams' },
-  { value: 'auc', label: 'Area under the ROC curve' },
-];
 
 /** The plan with `productUnderTest` changed, and the endpoints that measured the old one moved with it. */
 function withProductUnderTest(plan: AnalysisPlan, id: string): AnalysisPlan {
@@ -55,7 +49,7 @@ function withProductUnderTest(plan: AnalysisPlan, id: string): AnalysisPlan {
  */
 function TargetInput({ plan, onChange }: { plan: AnalysisPlan; onChange(p: AnalysisPlan): void }) {
   const e = plan.endpoints.primary;
-  const { label, factor } = targetScale(e.metric);
+  const { label, factor } = targetScale(e.metric, countedUnitWord(plan));
   const [text, setText] = useState(e.target === null ? '' : String(Math.round(e.target * factor * 1e6) / 1e6));
   return (
     <Field label={label} help="Met when the whole interval is on the right side of it.">
@@ -456,7 +450,7 @@ export function PlanEditor({
               set({ endpoints: { ...plan.endpoints, primary: { ...plan.endpoints.primary, metric: e.target.value as EndpointMetric, target: null } } })
             }
           >
-            {METRICS.map((m) => (
+            {endpointChoices(plan).map((m) => (
               <option key={m.value} value={m.value}>
                 {m.label}
               </option>

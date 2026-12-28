@@ -13,11 +13,41 @@
 import type { AnalysisPlan, EndpointMetric } from './plan';
 
 /** The scale a target is typed in: percent for sensitivity and specificity, as stored otherwise. */
-export function targetScale(metric: EndpointMetric): { label: string; factor: number } {
+export function targetScale(metric: EndpointMetric, unit = 'exam'): { label: string; factor: number } {
   if (metric === 'sensitivity' || metric === 'specificity') return { label: 'Target in percent (optional)', factor: 100 };
-  if (metric === 'false-alarms-per-100') return { label: 'Target, false alarms per 100 exams at most (optional)', factor: 1 };
+  if (metric === 'false-alarms-per-100') return { label: `Target, false alarms per 100 ${unit}s at most (optional)`, factor: 1 };
   if (metric === 'auc') return { label: 'Target AUC (optional)', factor: 1 };
   return { label: 'Target (optional)', factor: 1 };
+}
+
+/** The unit the plan counts: a slide, or the case or patient its slides are combined into; an exam in radiology. */
+export function countedUnitWord(plan: Pick<AnalysisPlan, 'unitLevel' | 'aggregation'>): 'exam' | 'slide' | 'case' | 'patient' {
+  return plan.aggregation ? plan.aggregation.to : plan.unitLevel;
+}
+
+/**
+ * The primary endpoints the plan form offers (UI re-check N2), in the plan's
+ * counted unit: a scored plan only sensitivity and specificity, read at its
+ * primary cut-off, as `validatePlan` allows; a yes/no plan also the false
+ * alarms per 100 and the AUC. The plan's own metric is always offered, so
+ * the select shows what the plan holds.
+ */
+export function endpointChoices(plan: Pick<AnalysisPlan, 'unitLevel' | 'aggregation' | 'endpoints'> & { scoring?: unknown }): { value: EndpointMetric; label: string }[] {
+  const u = countedUnitWord(plan);
+  const scored = 'scoring' in plan && !!plan.scoring;
+  const at = scored ? `${u} level, at the primary cut-off` : `${u} level`;
+  const out: { value: EndpointMetric; label: string }[] = [
+    { value: 'sensitivity', label: `Sensitivity (${at})` },
+    { value: 'specificity', label: `Specificity (${at})` },
+    ...(scored
+      ? []
+      : [
+          { value: 'false-alarms-per-100' as const, label: `False alarms per 100 ${u}s` },
+          { value: 'auc' as const, label: 'Area under the ROC curve' },
+        ]),
+  ];
+  const own = plan.endpoints.primary.metric;
+  return out.some((c) => c.value === own) ? out : [...out, { value: own, label: own }];
 }
 
 /** The field a problem is about, as the form names it, and what to enter there. */
@@ -42,7 +72,7 @@ const RULES: FormRule[] = [
     key: () => 'target',
     words: (_m, plan) => {
       const metric = plan.endpoints.primary.metric;
-      const label = targetScale(metric).label.replace(/ \(optional\)$/, '');
+      const label = targetScale(metric, countedUnitWord(plan)).label.replace(/ \(optional\)$/, '');
       const range = metric === 'sensitivity' || metric === 'specificity' ? 'from 0 to 100 %' : metric === 'false-alarms-per-100' ? 'from 0 to 100' : 'from 0 to 1';
       return `${label}: enter a value ${range}, or leave it empty for no verdict.`;
     },
