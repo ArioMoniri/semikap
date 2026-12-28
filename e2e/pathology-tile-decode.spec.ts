@@ -31,6 +31,17 @@ async function openPathology(page: Page): Promise<string[]> {
         w.__longTasks.push({ start: e.startTime, duration: e.duration, src: src ?? '' });
       }
     }).observe({ type: 'longtask', buffered: true });
+    // Long Animation Frames: what each long frame ran (scripts, style and
+    // layout, rendering), so a failure names its cause.
+    const lw = window as unknown as { __loaf: unknown[] };
+    lw.__loaf = [];
+    try {
+      new PerformanceObserver((list) => {
+        for (const e of list.getEntries()) lw.__loaf.push((e as unknown as { toJSON(): unknown }).toJSON());
+      }).observe({ type: 'long-animation-frame', buffered: true });
+    } catch {
+      // No Long Animation Frames in this browser.
+    }
   });
   // E2E_CPU_THROTTLE=4 slows the page's CPU fourfold (CDP), to stand in for
   // a 2-core CI runner on a fast machine.
@@ -101,16 +112,73 @@ async function longTasks(page: Page): Promise<number[]> {
 
 async function resetLongTasks(page: Page): Promise<void> {
   await page.evaluate(() => {
-    (window as unknown as { __longTasks: LongTask[] }).__longTasks = [];
+    (window as unknown as { __longTasks: LongTask[]; __loaf: unknown[] }).__longTasks = [];
+    (window as unknown as { __loaf: unknown[] }).__loaf = [];
   });
 }
 
+interface LoafScript {
+  invoker: string;
+  invokerType: string;
+  sourceURL: string;
+  sourceFunctionName: string;
+  sourceCharPosition: number;
+  duration: number;
+  forcedStyleAndLayoutDuration: number;
+  pauseDuration: number;
+}
+interface Loaf {
+  startTime: number;
+  duration: number;
+  blockingDuration: number;
+  renderStart: number;
+  styleAndLayoutStart: number;
+  firstUIEventTimestamp: number;
+  scripts: LoafScript[];
+}
+
+/** The long animation frames of the window being measured, longest first,
+ *  attached to the test and summed up in words for the assertion message. */
+async function explainLongFrames(page: Page, label: string): Promise<string> {
+  const frames = (await page.evaluate(() => (window as unknown as { __loaf: unknown[] }).__loaf.slice())) as Loaf[];
+  frames.sort((a, b) => b.duration - a.duration);
+  await test.info().attach(`long-animation-frames-${label}.json`, {
+    body: JSON.stringify(frames, null, 2),
+    contentType: 'application/json',
+  });
+  const ms = (v: number) => Math.round(v);
+  const file = (u: string) => u.split('/').pop() || '(none)';
+  return frames
+    .filter((f) => f.duration > 50)
+    .slice(0, 3)
+    .map((f) => {
+      const scripts = [...f.scripts].sort((a, b) => b.duration - a.duration);
+      const inScripts = scripts.reduce((n, sc) => n + sc.duration, 0);
+      const render = f.renderStart ? f.startTime + f.duration - f.renderStart : 0;
+      const style = f.styleAndLayoutStart ? f.startTime + f.duration - f.styleAndLayoutStart : 0;
+      const top = scripts
+        .slice(0, 4)
+        .map(
+          (sc) =>
+            `${sc.invokerType} ${sc.invoker} → ${sc.sourceFunctionName || '(anonymous)'} @ ${file(sc.sourceURL)}:${sc.sourceCharPosition} ` +
+            `${ms(sc.duration)} ms (forced style/layout ${ms(sc.forcedStyleAndLayoutDuration)} ms)`
+        )
+        .join('; ');
+      return (
+        `frame ${ms(f.duration)} ms (blocking ${ms(f.blockingDuration)}): scripts ${ms(inScripts)} ms, ` +
+        `rendering ${ms(render)} ms (style and layout ${ms(style)} ms), other ${ms(f.duration - inScripts - render)} ms` +
+        `${f.firstUIEventTimestamp ? ', after an input event' : ''}; ${top || 'no script'}`
+      );
+    })
+    .join(' | ');
+}
+
 /** Six zoom-ins in a row, then wait for the view to settle. */
-async function zoomSixTimes(page: Page): Promise<{ settleMs: number; tasks: number[] }> {
+async function zoomSixTimes(page: Page): Promise<{ settleMs: number; tasks: number[]; frames: string }> {
   await resetLongTasks(page);
   for (let i = 0; i < 6; i++) await page.getByRole('button', { name: 'Zoom in' }).click();
   const settleMs = await settle(page);
-  return { settleMs, tasks: await longTasks(page) };
+  return { settleMs, tasks: await longTasks(page), frames: await explainLongFrames(page, 'zoom') };
 }
 
 function longest(tasks: number[]): number {
@@ -124,8 +192,8 @@ test('the example slide: zooming leaves the page responsive', async ({ page }) =
   await expect(page.getByRole('status', { name: 'Slide metadata' })).toContainText('2,560 × 1,024 px');
   await settle(page);
   await waitForQuietPage(page);
-  const { tasks } = await zoomSixTimes(page);
-  expect(longest(tasks), `long tasks: ${tasks.map(Math.round).join(', ')}`).toBeLessThanOrEqual(LONG_TASK_MS);
+  const { tasks, frames } = await zoomSixTimes(page);
+  expect(longest(tasks), `long tasks: ${tasks.map(Math.round).join(', ')}; ${frames}`).toBeLessThanOrEqual(LONG_TASK_MS);
   expect(errors).toEqual([]);
 });
 
@@ -143,8 +211,8 @@ test('the example as a JPEG-tiled Aperio-layout slide: tiles decode off the main
   await expect(page.getByRole('status', { name: 'Slide metadata' })).toContainText('example-jpeg-tiles.svs');
   await settle(page);
   await waitForQuietPage(page);
-  const { tasks } = await zoomSixTimes(page);
-  expect(longest(tasks), `long tasks: ${tasks.map(Math.round).join(', ')}`).toBeLessThanOrEqual(LONG_TASK_MS);
+  const { tasks, frames } = await zoomSixTimes(page);
+  expect(longest(tasks), `long tasks: ${tasks.map(Math.round).join(', ')}; ${frames}`).toBeLessThanOrEqual(LONG_TASK_MS);
   // Decoded in the workers, the tiles still show H&E colours: no YCbCr left unconverted.
   expect(await tealShare(page)).toBeLessThan(0.05);
   expect(errors).toEqual([]);
@@ -197,6 +265,7 @@ test.describe('real Aperio AT2 slide', () => {
     await page.mouse.up();
     const panSettle = await settle(page);
     const pan = await longTasks(page);
+    const panFrames = await explainLongFrames(page, 'pan');
     // Regression numbers only, never a claim.
     console.log(
       JSON.stringify({
@@ -204,8 +273,8 @@ test.describe('real Aperio AT2 slide', () => {
         pan: { settleMs: panSettle, longTasks: pan.length, longestMs: Math.round(longest(pan)) },
       })
     );
-    expect(longest(zoom.tasks), `zoom: ${zoom.tasks.map(Math.round).join(', ')}`).toBeLessThanOrEqual(LONG_TASK_MS);
-    expect(longest(pan), `pan: ${pan.map(Math.round).join(', ')}`).toBeLessThanOrEqual(LONG_TASK_MS);
+    expect(longest(zoom.tasks), `zoom: ${zoom.tasks.map(Math.round).join(', ')}; ${zoom.frames}`).toBeLessThanOrEqual(LONG_TASK_MS);
+    expect(longest(pan), `pan: ${pan.map(Math.round).join(', ')}; ${panFrames}`).toBeLessThanOrEqual(LONG_TASK_MS);
     expect(errors).toEqual([]);
   });
 });
