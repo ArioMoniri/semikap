@@ -144,7 +144,7 @@ If decoder latency exceeds 200 ms on a target device, we fall back to running it
 
 When the user opens **SAM** for the first time, the panel offers three paths:
 
-1. **Pick local files** — same as the existing model picker; `manifest.json` first, then encoder + decoder ONNX.
+1. **Choose model files**: one file dialog takes `manifest.json`, the encoder and the decoder ONNX at once, in any order (told apart by the names in the manifest URLs, or by "encoder" and "decoder" in the file names). A missing file is named, and **Choose the missing file** asks for it.
 2. **Download from HuggingFace** — explicit consent prompt with model size + license info. URL is fetched once, cached in OPFS keyed by sha256, and verified on every load.
 3. **Use a custom URL** — paste a manifest URL (e.g. self-hosted on a research lab's intranet).
 

@@ -1042,8 +1042,40 @@ counted unit and the rule. The slide list is needed (`opts.slides`); without it 
 `tests/results-pathology.test.ts` runs D2's fixture through `joinSlideStudy` at slide level and
 aggregated, with Wilson intervals from statsmodels.
 
-Not here yet: finding-level endpoints (they need box matching), the pre-specified subgroup and
-case-mix standardisation.
+**The pre-specified subgroup** (#258 S4; evaluation review §2.3, medical review P4). The plan holds at
+most one subgroup comparison (`subgroup`): a stratum field of the case list, group A (the comparison
+group) and group B (the subgroup), the measure (sensitivity or specificity) of the product under test,
+the margin δ, the fewest units per group (`minN`, counted in the measure's denominator) and the interval
+(`newcombe-independent` or `cluster-bootstrap`). It is set in the plan form before the lock, with the
+rule shown in words, and changing any part of it after the lock is an amendment. Per failure rule the
+engine gives the measure in each group with its Wilson interval, and the difference B − A with:
+- the Newcombe hybrid score interval for two independent proportions (Newcombe 1998, method 10,
+  `newcombeDiff`), with a note when some patients have more than one unit or are in both groups;
+- a patient-cluster bootstrap (plan B and seed), stratified by group when every patient is in one
+  group, and resampling patients across both groups when some patient is in both.
+The plan's interval decides the verdict. Units in neither group, or without the field, are counted and
+left out. A plan without a subgroup gives results without the `subgroup` key, so no other subgroup is
+computed or given a verdict; the exploratory subgroup views never use these strings.
+
+The verdict (`src/lib/results/format-subgroup.ts`) is the first of these that applies, on the primary
+analysis:
+1. "Not enough data": either group has fewer than `minN`.
+2. "Lower in <B> by more than δ": the whole interval is below −δ.
+3. "No shortfall larger than δ in <B>": the whole interval is above −δ.
+4. "Inconclusive for <B>": otherwise; the interval crosses −δ.
+
+A bound exactly at −δ is inconclusive. If the interval excludes 0, a note says the difference is
+statistically significant at α; that never changes the verdict. The wording never says "no difference"
+or "the same". As for the primary endpoint, a version made after results were seen shows "No verdict:
+secondary analysis, plan amended after results were seen". The results page shows the rule verbatim,
+both groups and the difference, each with its n and unit, and the method beside every interval.
+`tests/subgroup-verdict.test.ts` pins the rule order and the strings, including the three pinned cases
+of the evaluation review (56/70 vs 48/80 → inconclusive, with the note; 9/10 vs 3/10 → lower, or not
+enough data at minN = 30; 0/10 vs 0/10 → not enough data, or inconclusive at minN = 5).
+
+Not here yet: finding-level endpoints (they need box matching) and case-mix standardisation. A group
+is one value of its field; a group made of several values (for example density C or D) needs a
+derived column in the case list.
 
 **The results page** (Evaluate › Product evaluation, `src/components/evaluate/results/`, #258 S3). It
 renders only after the lock and after "Open results". Each version is opened through the store first,
@@ -1196,6 +1228,13 @@ Reference values are hardcoded in the unit tests:
   mid-p from `scipy.stats.binom`, AUC from `mannwhitneyu`, paired DeLong from a NumPy Heaviside-kernel
   implementation, and every bootstrap bound (proportions, AUC, ΔAUC) from an independent Python port,
   to the last digit.
+- `tests/subgroup-results.test.ts`: the pre-specified subgroup on the same fixture, against
+  `scripts/stats_refs_s4.py`: Newcombe method 10 from statsmodels
+  `confint_proportions_2indep(method='newcomb')`, Wilson per group from statsmodels, and the bootstrap
+  of B − A (stratified by group, and across groups when patients are in both) from an independent Python
+  port, to the last digit. `tests/stats-proportions.test.ts` also pins `newcombeDiff` to R 4.3.3
+  (`scripts/stats_refs_s4.R`: Wilson limits from `prop.test(correct = FALSE)`, checked against
+  PropCIs::scoreci, combined by method 10) and to a hand computation.
 - `tests/results-format.test.ts`: the results page's wording: Wilson bounds from statsmodels
   `proportion_confint(method='wilson')`, the sample-size line against Buderer (1996) (sensitivity 0.90,
   half-width 0.05 → 139), and the fixed verdict vocabulary.
@@ -1241,3 +1280,4 @@ Reference values are hardcoded in the unit tests:
 - Bland, J. M. & Altman, D. G. (1999). Measuring agreement in method comparison studies. *Stat Methods Med Res* 8, 135–160.
 - Lin, L. I. (1989). A concordance correlation coefficient to evaluate reproducibility. *Biometrics* 45, 255–268; correction (2000) *Biometrics* 56, 324–325.
 - Ehteshami Bejnordi, B. et al. (2017). Diagnostic assessment of deep learning algorithms for detection of lymph node metastases in women with breast cancer. *JAMA* 318, 2199–2210.
+- Newcombe, R. G. (1998). Interval estimation for the difference between independent proportions: comparison of eleven methods. *Stat Med* 17, 873–890.

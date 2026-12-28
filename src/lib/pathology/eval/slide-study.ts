@@ -277,7 +277,7 @@ export interface AggregatedUnit {
  * Slides without a part are their own part. Order-independent: groups and
  * their slides are taken in code-point order of their keys.
  */
-export function aggregateSlides(units: readonly EvalUnit[], slides: readonly SlideRecord[], rule: AggregationPlan): AggregatedUnit[] {
+export function aggregateSlides(units: readonly EvalUnit[], slides: readonly Pick<SlideRecord, 'slideKey' | 'partKey'>[], rule: AggregationPlan): AggregatedUnit[] {
   const slideOf = new Map(slides.map((s) => [s.slideKey, s]));
   const groups = new Map<string, EvalUnit[]>();
   for (const u of units) {

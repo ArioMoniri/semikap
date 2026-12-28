@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { openChestCt, waitForViewer } from './fixtures/ohif';
-import { loadSamStub, standInFilePicker } from './fixtures/sam-stub';
+import { loadSamStub } from './fixtures/sam-stub';
 
 /**
  * Density rule (docs/design/UX_SIMPLIFICATION.md §10, rule 2): an empty page
@@ -159,7 +159,6 @@ test('Home renders without the viewer, within its byte and blocking-time budget'
  */
 test('the Segment step stays within the control budget in each of its states', async ({ page }) => {
   test.setTimeout(180_000);
-  await standInFilePicker(page);
   await page.goto('/#/radiology');
   await waitForViewer(page);
   const frame = await openChestCt(page);

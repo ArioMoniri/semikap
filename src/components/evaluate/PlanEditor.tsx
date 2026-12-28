@@ -7,9 +7,16 @@
  * number: there is no slider and no "best threshold" button, because a
  * threshold chosen on the study's own cases inflates the results
  * (medical review §2.4).
+ *
+ * The one pre-specified subgroup (#258 S4) is chosen here too: a stratum
+ * field of the case list, its two groups, the measure, the margin, the
+ * fewest units per group and the interval, with the fixed rule shown in
+ * words before the lock. Only the stratum values are listed, never counts.
  */
 import { useState } from 'react';
-import type { AnalysisPlan, EndpointMetric, ProductRef } from '../../lib/plan/plan';
+import type { SubgroupField } from '../../lib/plan/from-import';
+import type { AnalysisPlan, EndpointMetric, ProductRef, SubgroupPlan } from '../../lib/plan/plan';
+import { subgroupRuleText } from '../../lib/results/format-subgroup';
 import { Button } from '../ui/Button';
 import { Checkbox, Field, Input, Select } from '../ui/Input';
 
@@ -30,6 +37,7 @@ function withProductUnderTest(plan: AnalysisPlan, id: string): AnalysisPlan {
     endpoints: { primary: move(plan.endpoints.primary), secondary: plan.endpoints.secondary.map(move) },
     // A pair is always the product under test with another product: choose it again.
     vendorPairs: [],
+    subgroup: plan.subgroup ? { ...plan.subgroup, productId: id } : null,
   };
 }
 
@@ -87,7 +95,138 @@ function ThresholdInput({ plan, product, onChange }: { plan: AnalysisPlan; produ
   );
 }
 
-export function PlanEditor({ plan, onChange, idPrefix = 'plan' }: { plan: AnalysisPlan; onChange(p: AnalysisPlan): void; idPrefix?: string }) {
+/** A number typed in a text box: the box keeps what was typed, the plan gets the number (NaN while it is not one). */
+function NumberInput({ label, value, scale = 1, help, onValue }: { label: string; value: number; scale?: number; help?: string; onValue(v: number): void }) {
+  const [text, setText] = useState(Number.isFinite(value) ? String(Math.round(value * scale * 1e6) / 1e6) : '');
+  return (
+    <Field label={label} help={help}>
+      <Input
+        inputMode="decimal"
+        value={text}
+        onChange={(e) => {
+          setText(e.target.value);
+          const v = e.target.value.trim() === '' ? NaN : Number(e.target.value.replace(',', '.'));
+          onValue(v / scale);
+        }}
+      />
+    </Field>
+  );
+}
+
+/** A group's value: chosen from the case list's values when the import is loaded, typed otherwise. */
+function GroupInput({ label, value, values, onValue }: { label: string; value: string; values: string[] | null; onValue(v: string): void }) {
+  if (!values) {
+    return (
+      <Field label={label}>
+        <Input value={value} maxLength={120} onChange={(e) => onValue(e.target.value)} />
+      </Field>
+    );
+  }
+  const all = value && !values.includes(value) ? [value, ...values] : values;
+  return (
+    <Field label={label}>
+      <Select value={value} onChange={(e) => onValue(e.target.value)}>
+        {value === '' && <option value="">Choose</option>}
+        {all.map((v) => (
+          <option key={v} value={v}>
+            {v}
+          </option>
+        ))}
+      </Select>
+    </Field>
+  );
+}
+
+/**
+ * The plan's one pre-specified subgroup (#258 S4; evaluation review §2.3).
+ * Changing it after the lock is an amendment, like every analysis setting.
+ */
+function SubgroupInput({ plan, fields, onChange }: { plan: AnalysisPlan; fields: SubgroupField[] | null; onChange(p: AnalysisPlan): void }) {
+  const sg = plan.subgroup;
+  const names = fields?.map((f) => f.field) ?? [];
+  const options = sg && !names.includes(sg.field) ? [sg.field, ...names] : names;
+  const values = sg && fields ? (fields.find((f) => f.field === sg.field)?.values ?? null) : null;
+  const put = (patch: Partial<SubgroupPlan>) => sg && onChange({ ...plan, subgroup: { ...sg, ...patch } });
+  const product = plan.products.find((p) => p.id === plan.productUnderTest)?.name ?? plan.productUnderTest;
+  const ruleReady = sg && sg.groupA !== '' && sg.groupB !== '' && Number.isFinite(sg.margin) && Number.isInteger(sg.minN);
+  return (
+    <div className="space-y-2 md:col-span-4" data-testid="plan-subgroup">
+      <div className="grid gap-3 md:grid-cols-3">
+        <Field label="Pre-specified subgroup" help="One comparison between two groups of a case-list column. Other subgroups stay exploratory.">
+          <Select
+            value={sg?.field ?? ''}
+            onChange={(e) => {
+              const field = e.target.value;
+              if (!field) return onChange({ ...plan, subgroup: null });
+              const vs = fields?.find((f) => f.field === field)?.values ?? [];
+              onChange({
+                ...plan,
+                subgroup: {
+                  field,
+                  groupA: vs[0] ?? '',
+                  groupB: vs[1] ?? '',
+                  metric: sg?.metric ?? 'sensitivity',
+                  productId: plan.productUnderTest,
+                  margin: sg?.margin ?? 0.1,
+                  verdictRule: 'newcombe-lower-above-minus-margin',
+                  interval: sg?.interval ?? 'newcombe-independent',
+                  minN: sg?.minN ?? 30,
+                },
+              });
+            }}
+          >
+            <option value="">None</option>
+            {options.map((f) => (
+              <option key={f} value={f}>
+                {f}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        {sg && (
+          <>
+            <GroupInput label="Group A (comparison)" value={sg.groupA} values={values} onValue={(v) => put({ groupA: v })} />
+            <GroupInput label="Group B (subgroup)" value={sg.groupB} values={values} onValue={(v) => put({ groupB: v })} />
+            <Field label="Subgroup measure">
+              <Select value={sg.metric} onChange={(e) => put({ metric: e.target.value as SubgroupPlan['metric'] })}>
+                <option value="sensitivity">Sensitivity</option>
+                <option value="specificity">Specificity</option>
+              </Select>
+            </Field>
+            <NumberInput key={`m-${sg.field}`} label="Margin in percentage points" value={sg.margin} scale={100} onValue={(v) => put({ margin: v })} />
+            <NumberInput key={`n-${sg.field}`} label="Fewest per group" help="In the measure’s denominator, per group." value={sg.minN} onValue={(v) => put({ minN: v })} />
+            <Field label="Subgroup interval">
+              <Select value={sg.interval} onChange={(e) => put({ interval: e.target.value as SubgroupPlan['interval'] })}>
+                <option value="newcombe-independent">Newcombe, independent groups</option>
+                <option value="cluster-bootstrap">Cluster bootstrap</option>
+              </Select>
+            </Field>
+          </>
+        )}
+      </div>
+      {sg && ruleReady && (
+        <div className="space-y-0.5 text-body-sm text-muted" data-testid="plan-subgroup-rule">
+          {subgroupRuleText(sg, { product, alpha: plan.alpha, unit: plan.unitLevel, resampled: plan.bootstrap.cluster }).map((t, i) => (
+            <p key={i}>{i >= 1 && i <= 4 ? `${i}. ${t}` : t}</p>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function PlanEditor({
+  plan,
+  onChange,
+  idPrefix = 'plan',
+  subgroupFields = null,
+}: {
+  plan: AnalysisPlan;
+  onChange(p: AnalysisPlan): void;
+  idPrefix?: string;
+  /** The case list's stratum fields and values, when the import is loaded. */
+  subgroupFields?: SubgroupField[] | null;
+}) {
   const [more, setMore] = useState(false);
   const set = (patch: Partial<AnalysisPlan>) => onChange({ ...plan, ...patch });
   return (
@@ -271,6 +410,7 @@ export function PlanEditor({ plan, onChange, idPrefix = 'plan' }: { plan: Analys
               }
             />
           </div>
+          <SubgroupInput plan={plan} fields={subgroupFields} onChange={onChange} />
           <Field label="Notes" className="md:col-span-4" help="Free text. Never patient identifiers.">
             <Input value={plan.notes} maxLength={500} onChange={(e) => set({ notes: e.target.value })} />
           </Field>

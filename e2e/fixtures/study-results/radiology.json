@@ -4,6 +4,23 @@
     "headline": "Inconclusive",
     "detail": "Target: sensitivity at least 80.0%. The 95% interval is 60.0% to 100.0% (patient bootstrap): it crosses the target. About 67 more reference-positive exams would be needed for an interval of ±7.5 points, if the estimate stayed at 87.5% (normal approximation)."
   },
+  "subgroup": {
+    "heading": "Pre-specified subgroup: sensitivity of Product A, site = site-b compared with site = site-a",
+    "verdict": {
+      "kind": "inconclusive",
+      "headline": "Inconclusive for site = site-b",
+      "detail": "The 95% interval of site = site-b − site = site-a is −69.9 to +28.1 percentage points (Newcombe hybrid score, independent groups, assumes independent exams): it crosses −10 percentage points.",
+      "note": null
+    },
+    "rule": [
+      "Sensitivity of Product A in site = site-b (group B) compared with site = site-a (group A): the difference B − A, with its two-sided 95 percent interval (Newcombe hybrid score, independent groups) and a margin of 10 percentage points.",
+      "Not enough data, if either group has fewer than 4 reference-positive exams.",
+      "Lower in site = site-b by more than 10 percentage points, if the whole interval is below −10 percentage points.",
+      "No shortfall larger than 10 percentage points in site = site-b, if the whole interval is above −10 percentage points.",
+      "Inconclusive for site = site-b, otherwise: the interval crosses −10 percentage points, so the data can neither confirm nor rule out a shortfall of 10 percentage points.",
+      "The first rule that applies is the verdict. If the interval also excludes 0, that is noted; it never changes the verdict."
+    ]
+  },
   "measures": {
     "A:intention-to-diagnose:sensitivity": {
       "label": "Sensitivity",
@@ -172,6 +189,48 @@
       "interval": "95% CI 0.000 to 0.000, p = 1.000 (patient bootstrap)",
       "other": "Paired DeLong not tested: DeLong needs at least 10 reference-positive and 10 reference-negative exams; this has 7 and 14.",
       "n": "7 reference-positive and 14 reference-negative exams"
+    },
+    "subgroup:intention-to-diagnose:group-b": {
+      "label": "Sensitivity, site = site-b",
+      "value": "75.0%",
+      "interval": "95% CI 30.1% to 95.4% (Wilson, assumes independent exams)",
+      "other": null,
+      "n": "3 of 4 reference-positive exams in site = site-b; the group has 11 exams from 11 patients"
+    },
+    "subgroup:intention-to-diagnose:group-a": {
+      "label": "Sensitivity, site = site-a",
+      "value": "100.0%",
+      "interval": "95% CI 51.0% to 100.0% (Wilson, assumes independent exams)",
+      "other": null,
+      "n": "4 of 4 reference-positive exams in site = site-a; the group has 12 exams from 12 patients"
+    },
+    "subgroup:intention-to-diagnose:difference": {
+      "label": "Difference, site = site-b − site = site-a",
+      "value": "−25.0 percentage points",
+      "interval": "95% CI −69.9 to +28.1 percentage points (Newcombe hybrid score, independent groups, assumes independent exams)",
+      "other": "95% CI −100.0 to 0.0 percentage points (patient bootstrap)",
+      "n": "4 and 4 reference-positive exams in site = site-b and site = site-a; 23 exams from 17 patients in the two groups"
+    },
+    "subgroup:exclude:group-b": {
+      "label": "Sensitivity, site = site-b",
+      "value": "100.0%",
+      "interval": "95% CI 43.9% to 100.0% (Wilson, assumes independent exams)",
+      "other": null,
+      "n": "3 of 3 reference-positive exams in site = site-b; the group has 9 exams from 9 patients"
+    },
+    "subgroup:exclude:group-a": {
+      "label": "Sensitivity, site = site-a",
+      "value": "100.0%",
+      "interval": "95% CI 51.0% to 100.0% (Wilson, assumes independent exams)",
+      "other": null,
+      "n": "4 of 4 reference-positive exams in site = site-a; the group has 12 exams from 12 patients"
+    },
+    "subgroup:exclude:difference": {
+      "label": "Difference, site = site-b − site = site-a",
+      "value": "0.0 percentage points",
+      "interval": "95% CI −56.1 to +49.0 percentage points (Newcombe hybrid score, independent groups, assumes independent exams)",
+      "other": "95% CI 0.0 to 0.0 percentage points (patient bootstrap)",
+      "n": "3 and 4 reference-positive exams in site = site-b and site = site-a; 21 exams from 17 patients in the two groups"
     }
   }
 }

@@ -1,0 +1,77 @@
+{
+ "type": "FeatureCollection",
+ "features": [
+  {
+   "type": "Feature",
+   "id": "cell-1",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     600,
+     640
+    ]
+   },
+   "properties": {
+    "objectType": "detection",
+    "classification": {
+     "name": "Tumor cell"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "cell-2",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1300,
+     480
+    ]
+   },
+   "properties": {
+    "objectType": "detection",
+    "classification": {
+     "name": "Tumor cell"
+    },
+    "score": 0.8
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "cell-3",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1900,
+     300
+    ]
+   },
+   "properties": {
+    "objectType": "detection",
+    "classification": {
+     "name": "Tumor cell"
+    },
+    "score": 0.7
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "cell-4",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     2200,
+     850
+    ]
+   },
+   "properties": {
+    "objectType": "detection",
+    "classification": {
+     "name": "Tumor cell"
+    },
+    "score": 0.6
+   }
+  }
+ ]
+}

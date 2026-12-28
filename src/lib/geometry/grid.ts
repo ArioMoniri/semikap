@@ -19,6 +19,24 @@
 /** Cells one item may cover before it goes on the always-visited list. */
 const MAX_CELLS_PER_ITEM = 64;
 
+/**
+ * A built grid as plain numbers and typed arrays, so a worker can build it
+ * and hand it to the page without copying (#258, slice V2).
+ */
+export interface BoxGridParts {
+  boxes: Float64Array;
+  ox: number;
+  oy: number;
+  maxX: number;
+  maxY: number;
+  size: number;
+  nx: number;
+  ny: number;
+  start: Int32Array;
+  items: Int32Array;
+  big: Int32Array;
+}
+
 export class BoxGrid {
   private readonly ox: number;
   private readonly oy: number;
@@ -93,6 +111,19 @@ export class BoxGrid {
       for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) this.items[fill[cy * this.nx + cx]!++] = k;
     }
     this.big = Int32Array.from(bigList);
+  }
+
+  /** The grid's arrays, for a transfer out of a worker. */
+  parts(): BoxGridParts {
+    const { boxes, ox, oy, maxX, maxY, size, nx, ny, start, items, big } = this;
+    return { boxes, ox, oy, maxX, maxY, size, nx, ny, start, items, big };
+  }
+
+  /** The grid {@link parts} described, without building it again. */
+  static fromParts(p: BoxGridParts): BoxGrid {
+    const g = Object.create(BoxGrid.prototype) as BoxGrid;
+    Object.assign(g, { ...p, seen: new Int32Array(p.boxes.length / 4), stamp: 0 });
+    return g;
   }
 
   private cellX(x: number): number {
