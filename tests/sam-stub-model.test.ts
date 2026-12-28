@@ -11,29 +11,21 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import type { SamApi } from '../src/workers/sam.worker';
 import type { SamManifest, SamPrompt } from '../src/lib/sam/types';
+import type * as OrtModule from '../src/lib/inference/ort';
 
 const exposed: { api: SamApi | null } = { api: null };
 vi.mock('comlink', () => ({
   expose: (api: SamApi) => void (exposed.api = api),
   proxy: <T>(x: T) => x,
 }));
-// Node cannot fetch the runtime's binary: hand it over, one thread.
-vi.mock('../src/lib/inference/ort', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../src/lib/inference/ort')>();
-  return {
-    ...real,
-    configureOrt: () => {
-      void import('../src/lib/inference/ort-runtime').then(({ ort }) => {
-        ort.env.wasm.numThreads = 1;
-      });
-    },
-  };
-});
+// The runtime is set up by worker() below (Node has no `self` for the app's own set-up).
+vi.mock('../src/lib/inference/ort', async (importOriginal) => ({ ...(await importOriginal<typeof OrtModule>()), configureOrt: () => undefined }));
 
 const DIR = 'examples/sam-stub';
 /** The stub's disc radius, in the 1024 x 1024 input space. */
 const RADIUS = 96;
 
+/** The app's SAM worker module, on the app's ONNX Runtime with its binary handed over (Node cannot fetch it), one thread. */
 async function worker(): Promise<SamApi> {
   const { ort } = await import('../src/lib/inference/ort-runtime');
   ort.env.wasm.numThreads = 1;
