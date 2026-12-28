@@ -347,6 +347,35 @@ describe('the plan declares the standardisation in advance', () => {
     expect(validatePlan({ ...plan(), thresholds: [] })).toContain('thresholds: product "A" needs a threshold');
   });
 
+  it('a scored plan (#288 E1) is refused a case mix: S5 standardises yes/no measures at a threshold', () => {
+    const scored: AnalysisPlan = {
+      ...draftPlan({
+        title: 'Ki-67 in breast biopsies, local check',
+        domain: 'pathology',
+        intendedUse: 'Score Ki-67 in invasive breast carcinoma biopsies as the percent of positive tumour cells.',
+        population: { description: 'Made-up biopsies', sites: ['site-a', 'site-b'] },
+        products: [{ id: 'A', name: 'Product A', version: '1.0' }],
+        productUnderTest: 'A',
+      }),
+      scoring: {
+        marker: 'ki67',
+        antibody: { clone: 'MIB-1' },
+        platform: 'Automated stainer, laboratory protocol 4',
+        tissue: 'Breast, invasive carcinoma, core biopsy',
+        method: 'global',
+        guideline: { id: 'ikwg-ki67', year: 2021 },
+        scale: { kind: 'continuous', measure: 'percent-positive-cells', min: 0, max: 100, cutoffs: [{ value: 5, equalGoes: 'lower' }, { value: 30, equalGoes: 'upper' }] },
+        primaryCutoff: 1,
+        region: { source: 'whole-slide', label: null, annotationSha256: null },
+      },
+    };
+    expect(validatePlan(scored)).toEqual([]);
+    const problems = validatePlan({ ...scored, caseMix: CASE_MIX });
+    expect(problems).toContain('caseMix: the site case-mix standardisation is for yes/no endpoints at a threshold; set it to null for a scored endpoint');
+    // It is not also asked for a threshold the scored plan cannot have.
+    expect(problems).not.toContain('thresholds: product "A" needs a threshold');
+  });
+
   it('the plan in words, before the lock (no numbers from the data)', () => {
     expect(caseMixPlanText(CASE_MIX, { product: 'Product A', alpha: 0.05, unit: 'exam', resampled: 'patient' })).toEqual([
       'Sensitivity of Product A at each value of site, standardised directly over lesion_size to the pooled case mix of all sites (counted in reference-positive exams), with its crude value beside it.',

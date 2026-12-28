@@ -12,7 +12,13 @@
  * No DOM and no storage: the page hands in the bytes it read.
  */
 import { parseExclusions, parseSlideManifest, type ParsedExclusions, type ParsedSlideManifest, type SlideRecord } from '../pathology/eval/slide-manifest';
-import { parseSlideReference, parseSlideScores, type ParsedSlideReference, type ParsedSlideScores } from '../pathology/eval/slide-scores';
+import {
+  parseSlideReference,
+  parseSlideScores,
+  type ParsedSlideReference,
+  type ParsedSlideScoreReference,
+  type ParsedSlideScores,
+} from '../pathology/eval/slide-scores';
 import { joinSlideStudy } from '../pathology/eval/slide-study';
 import { sameContent, type DataFingerprint, type FileRole } from '../plan/fingerprint';
 import { importFingerprint } from '../plan/from-import';
@@ -132,7 +138,16 @@ export interface PickedFile {
   bytes: Uint8Array;
 }
 
-type Parsed = ParsedCases | ParsedReference | ParsedOutput | ParsedBoxes | ParsedSlideManifest | ParsedSlideReference | ParsedSlideScores | ParsedExclusions;
+type Parsed =
+  | ParsedCases
+  | ParsedReference
+  | ParsedOutput
+  | ParsedBoxes
+  | ParsedSlideManifest
+  | ParsedSlideReference
+  | ParsedSlideScoreReference
+  | ParsedSlideScores
+  | ParsedExclusions;
 
 /** One file read again: whether it is the locked file, and what it says (kept only in memory). */
 export interface ReadFile {
@@ -155,9 +170,9 @@ export async function readLockedFile(e: ExpectedFile, file: PickedFile, salt: st
         e.role === 'slide-manifest'
           ? await parseSlideManifest(picked, salt, ids)
           : e.role === 'reference'
-            ? await parseSlideReference(picked, salt)
+            ? await parseSlideReference(picked, salt, plan.scoring?.scale ?? null)
             : e.role === 'output'
-              ? await parseSlideScores(picked, salt, e.productId!)
+              ? await parseSlideScores(picked, salt, e.productId!, plan.scoring?.scale ?? null)
               : await parseExclusions(picked, salt, ids);
       parsed = p;
       hash = p.file;
@@ -190,7 +205,7 @@ export function joinLockedFiles(plan: AnalysisPlan, locked: DataFingerprint, fil
   try {
     if (plan.domain === 'pathology') {
       const manifest = get<ParsedSlideManifest>('slide-manifest');
-      const reference = get<ParsedSlideReference>('reference');
+      const reference = get<ParsedSlideReference | ParsedSlideScoreReference>('reference');
       if (!manifest || !reference) return { problem: 'Load the slide list and the reference.' };
       const outputs = plan.products.flatMap((p) => {
         const o = get<ParsedSlideScores>(fileKey('output', p.id));

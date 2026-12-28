@@ -3,8 +3,11 @@
  *
  * Every parameter a result depends on is a field here, and the whole plan is
  * hashed with {@link canonicalV2}, so a parameter cannot change without the
- * hash changing. There are no optional keys: a field that does not apply is
- * `null`, never missing, and a key the schema does not know is refused. The
+ * hash changing. A field that does not apply is `null`, never missing, and a
+ * key the schema does not know is refused. The one exception is `scoring`
+ * (#288 E1): a scored endpoint's scale and immunostain fields, left out of a
+ * yes/no plan altogether so that every yes/no plan hashes as it did before.
+ * The
  * results engine only ever sees a locked plan through `gate.ts`, which throws
  * when a results function reads a field that is not in the plan.
  *
@@ -15,6 +18,7 @@
  */
 import type { EvalUnitLevel } from '../study/eval-unit';
 import type { ToleranceUnit } from '../geometry/types';
+import { GUIDELINE_IDS, validateScoring, type ScoringPlan } from './scoring';
 
 export const PLAN_SCHEMA = 'tamias.plan.v1' as const;
 
@@ -296,6 +300,14 @@ export interface AnalysisPlan {
   statsVersion: string | null;
   /** SHA-256 of the data fingerprint (`fingerprint.ts`). Null in a draft; set at lock. */
   dataSha256: string | null;
+  /**
+   * A scored endpoint (#288 E1): the reference and the products' outputs are
+   * continuous or ordinal scores, read against this scale, with these
+   * cut-offs, in this region. Left out (never null) for a yes/no endpoint,
+   * so a yes/no plan hashes as before. With it, the cut-offs are the
+   * operating points and the plan has no thresholds.
+   */
+  scoring?: ScoringPlan;
 }
 
 // ---------------------------------------------------------------------------
@@ -309,12 +321,16 @@ type Spec =
   | { t: 'sha256' }
   | { t: 'array'; of: Spec; min?: number; max?: number }
   | { t: 'object'; fields: Record<string, Field> }
-  | { t: 'nullable'; of: Spec };
+  | { t: 'nullable'; of: Spec }
+  /** One of several object shapes, told apart by the enum field `tag`. */
+  | { t: 'union'; tag: string; of: Record<string, Record<string, Field>> };
 
 /** A field: its value spec and what changing it means after the lock. */
 interface Field {
   spec: Spec;
   change: ChangeClass;
+  /** The key may be left out (only `scoring`; null is refused). */
+  optional?: true;
 }
 
 const str = (nonEmpty = true): Spec => ({ t: 'string', nonEmpty });
@@ -329,6 +345,43 @@ const endpointSpec = obj({
   metric: inner(en('sensitivity', 'specificity', 'false-alarm-rate', 'false-alarms-per-100', 'auc', 'finding-sensitivity', 'false-findings-per-unit')),
   productId: inner(str()),
   target: inner({ t: 'nullable', of: { t: 'number', min: 0 } }),
+});
+
+const scaleCommon = (cutoff: Spec): Record<string, Field> => ({ cutoffs: inner({ t: 'array', of: cutoff, min: 1 }) });
+
+const scoringSpec = obj({
+  marker: inner(en('ki67', 'er', 'pr', 'her2', 'pd-l1', 'gleason', 'lymph-node', 'other')),
+  antibody: inner({ t: 'nullable', of: obj({ clone: inner(str()) }) }),
+  platform: inner(str()),
+  tissue: inner(str()),
+  method: inner(en('global', 'hotspot')),
+  guideline: inner({ t: 'nullable', of: obj({ id: inner(en(...GUIDELINE_IDS)), year: inner({ t: 'number', int: true, min: 1900, max: 2100 }) }) }),
+  scale: inner({
+    t: 'union',
+    tag: 'kind',
+    of: {
+      continuous: {
+        kind: inner(en('continuous')),
+        measure: inner(en('percent-positive-cells', 'h-score', 'tps', 'cps')),
+        min: inner({ t: 'number' }),
+        max: inner({ t: 'number' }),
+        ...scaleCommon(obj({ value: inner({ t: 'number' }), equalGoes: inner(en('upper', 'lower')) })),
+      },
+      ordinal: {
+        kind: inner(en('ordinal')),
+        levels: inner({ t: 'array', of: str(), min: 2, max: 20 }),
+        ...scaleCommon(str()),
+      },
+    },
+  }),
+  primaryCutoff: inner({ t: 'number', int: true, min: 0 }),
+  region: inner(
+    obj({
+      source: inner(en('whole-slide', 'annotated-region')),
+      label: inner({ t: 'nullable', of: str() }),
+      annotationSha256: inner({ t: 'nullable', of: { t: 'sha256' } }),
+    }),
+  ),
 });
 
 /**
@@ -469,7 +522,11 @@ export const PLAN_SCHEMA_TABLE: Readonly<Record<keyof AnalysisPlan, Field>> = {
   appVersion: f({ t: 'nullable', of: str() }, 'amendment'),
   statsVersion: f({ t: 'nullable', of: str() }, 'amendment'),
   dataSha256: f({ t: 'nullable', of: { t: 'sha256' } }, 'new-study'),
+  scoring: { spec: scoringSpec, change: 'amendment', optional: true },
 };
+
+/** Top-level plan fields that may be left out: absent in a yes/no plan. */
+export const OPTIONAL_PLAN_FIELDS: readonly (keyof AnalysisPlan)[] = (Object.keys(PLAN_SCHEMA_TABLE) as (keyof AnalysisPlan)[]).filter((k) => PLAN_SCHEMA_TABLE[k].optional);
 
 /** The change class of a nested path, for fields whose parts differ (only `endpoints`). */
 export function changeClassOfPath(path: readonly string[]): ChangeClass {
@@ -491,6 +548,18 @@ export function planFieldPaths(): string[] {
   const out: string[] = [];
   const walk = (spec: Spec, path: string) => {
     if (spec.t === 'nullable') return walk(spec.of, path);
+    if (spec.t === 'union') {
+      out.push(path);
+      const seen = new Set<string>();
+      for (const fields of Object.values(spec.of)) {
+        for (const [k, fl] of Object.entries(fields)) {
+          if (seen.has(k)) continue;
+          seen.add(k);
+          walk(fl.spec, `${path}.${k}`);
+        }
+      }
+      return;
+    }
     if (spec.t === 'array') {
       out.push(path);
       return walk(spec.of, `${path}[]`);
@@ -548,6 +617,16 @@ function checkSpec(spec: Spec, v: unknown, path: string, out: string[]): void {
       if (spec.max !== undefined && v.length > spec.max) out.push(`${path} allows at most ${spec.max} items`);
       v.forEach((x, i) => checkSpec(spec.of, x, `${path}[${i}]`, out));
       return;
+    case 'union': {
+      const tag = v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>)[spec.tag] : undefined;
+      const fields = typeof tag === 'string' && Object.hasOwn(spec.of, tag) ? spec.of[tag]! : null;
+      if (!fields) {
+        out.push(`${path}.${spec.tag} must be one of ${Object.keys(spec.of).join(', ')}`);
+        return;
+      }
+      checkSpec({ t: 'object', fields }, v, path, out);
+      return;
+    }
     case 'object': {
       if (!v || typeof v !== 'object' || Array.isArray(v)) {
         out.push(`${path} must be an object`);
@@ -559,12 +638,16 @@ function checkSpec(spec: Spec, v: unknown, path: string, out: string[]): void {
       }
       for (const [k, fl] of Object.entries(spec.fields)) {
         const p = path ? `${path}.${k}` : k;
-        if (!(k in o) || o[k] === undefined) out.push(`${p} is missing (use null when it does not apply)`);
+        if (fl.optional && (!(k in o) || o[k] === undefined)) continue;
+        if (fl.optional && o[k] === null) out.push(`${p}: leave it out for a yes/no endpoint`);
+        else if (!(k in o) || o[k] === undefined) out.push(`${p} is missing (use null when it does not apply)`);
         else checkSpec(fl.spec, o[k], p, out);
       }
     }
   }
 }
+
+const FINDING_LEVEL: ReadonlySet<EndpointMetric> = new Set(['finding-sensitivity', 'false-findings-per-unit']);
 
 const dupes = (xs: string[]) => xs.filter((x, i) => xs.indexOf(x) !== i);
 
@@ -595,11 +678,24 @@ export function validatePlan(plan: unknown, opts: { locked?: boolean } = {}): st
   thresholdIds.forEach((id) => {
     if (!has(id)) out.push(`thresholds: product ${JSON.stringify(id)} is not in products`);
   });
+  const sc = p.scoring;
   const scored = new Set<string>();
-  for (const e of endpoints) if (e.metric !== 'auc' && e.metric !== 'finding-sensitivity' && e.metric !== 'false-findings-per-unit') scored.add(e.productId);
-  if (p.subgroup) scored.add(p.subgroup.productId);
-  if (p.caseMix) scored.add(p.caseMix.productId);
-  for (const v of p.vendorPairs) if (v.tests.includes('mcnemar-exact')) [v.a, v.b].forEach((id) => scored.add(id));
+  if (sc) {
+    out.push(...validateScoring(sc));
+    if (p.domain !== 'pathology') out.push('scoring is for pathology slides in this version; leave it out');
+    if (p.thresholds.length > 0) out.push('thresholds: a scored endpoint uses its cut-offs; set no thresholds');
+    if (p.matching) out.push('matching: a scored endpoint has no box matching; set it to null');
+    if (endpoints.some((e) => FINDING_LEVEL.has(e.metric))) out.push('endpoints: finding-level endpoints do not apply to a scored endpoint');
+    if (p.aggregation?.rule === 'any-positive') out.push('aggregation: any-positive needs a threshold; use max or mean');
+    if (p.aggregation?.rule === 'mean' && sc.scale.kind === 'ordinal') out.push('aggregation: ordinal levels have no mean; use max');
+    // S5 standardises a yes/no measure at the product's threshold; a scored endpoint has none.
+    if (p.caseMix) out.push('caseMix: the site case-mix standardisation is for yes/no endpoints at a threshold; set it to null for a scored endpoint');
+  }
+  // A scored endpoint's cut-offs are its operating points: no product threshold is needed.
+  if (!sc) for (const e of endpoints) if (e.metric !== 'auc' && e.metric !== 'finding-sensitivity' && e.metric !== 'false-findings-per-unit') scored.add(e.productId);
+  if (p.subgroup && !sc) scored.add(p.subgroup.productId);
+  if (p.caseMix && !sc) scored.add(p.caseMix.productId);
+  if (!sc) for (const v of p.vendorPairs) if (v.tests.includes('mcnemar-exact')) [v.a, v.b].forEach((id) => scored.add(id));
   for (const id of scored) if (!thresholdIds.includes(id)) out.push(`thresholds: product ${JSON.stringify(id)} needs a threshold`);
   if (p.subgroup) {
     if (!has(p.subgroup.productId)) out.push('subgroup.productId is not in products');

@@ -21,6 +21,7 @@ import { caseMixPlanText } from '../../lib/results/format-casemix';
 import { subgroupRuleText } from '../../lib/results/format-subgroup';
 import { Button } from '../ui/Button';
 import { Checkbox, Field, Input, Select } from '../ui/Input';
+import { ScoringSummary } from './ScoringSummary';
 
 const METRICS: { value: EndpointMetric; label: string }[] = [
   { value: 'sensitivity', label: 'Sensitivity (exam level)' },
@@ -414,11 +415,16 @@ export function PlanEditor({
                 onChange={(e) => set({ products: plan.products.map((q) => (q.id === p.id ? { ...q, version: e.target.value } : q)) })}
               />
             </Field>
-            <ThresholdInput plan={plan} product={p} onChange={onChange} />
+            {!plan.scoring && <ThresholdInput plan={plan} product={p} onChange={onChange} />}
           </div>
         ))}
-        <p className="text-body-sm text-muted">An exam is positive when its score is at or above the threshold.</p>
+        {plan.scoring ? (
+          <p className="text-body-sm text-muted">The reference and every product are read on the scale below, and its cut-offs are the operating points: no threshold is set.</p>
+        ) : (
+          <p className="text-body-sm text-muted">An exam is positive when its score is at or above the threshold.</p>
+        )}
       </div>
+      {plan.scoring && <ScoringSummary scoring={plan.scoring} testId={`${idPrefix}-scoring`} />}
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         {plan.products.length > 1 && (
           <Field label="Product under test">

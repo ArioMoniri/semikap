@@ -108,8 +108,13 @@ function frameRecorder(marks: { failure: string; event: string }): void {
   // What stops a document's loads the way the failed requests were stopped (net::ERR_ABORTED in a
   // document that lives on): window.stop() and document.open(), with where they were called from, and
   // the viewer frame's navigations, said as they start (one that never commits shows nowhere else).
+  // The page's own document too (a top frame), for what stops every load in it and its frames: a
+  // window.stop() there, or a navigation of the page that starts, cancels the viewer frame's loads
+  // while the viewer document keeps running (checked: the same page errors, #255).
+  const inPage = () => window.top === window && !inViewer();
   const event = (what: string) => {
     if (inViewer()) console.debug(`${marks.event}${JSON.stringify({ at: Date.now(), what })}`);
+    else if (inPage()) console.debug(`${marks.event}${JSON.stringify({ at: Date.now(), what: `page: ${what}` })}`);
   };
   const caller = () => (new Error().stack ?? '').split('\n').slice(2, 8).map((l) => l.trim().replace(/\?[^\s)]*/g, '')).join(' < ');
   const stop = window.stop;
@@ -127,6 +132,8 @@ function frameRecorder(marks: { failure: string; event: string }): void {
     const n = e as Event & { destination?: { url: string; sameDocument?: boolean }; navigationType?: string };
     // The viewer's own router (history.replaceState) is a same-document navigation: no new document, no load stopped.
     const kind = `${n.navigationType ?? '?'}${n.destination?.sameDocument ? ', same document' : ', new document'}`;
+    // The page's own hash moves are same-document and stop nothing: only its new documents are said.
+    if (inPage() && n.destination?.sameDocument) return;
     // Said while the navigation starts, so a script that started it (the shell restarting the viewer) is in the stack.
     event(`navigation starts (${kind}) to ${n.destination ? new URL(n.destination.url).pathname : '?'} from ${caller()}`);
   });
@@ -201,8 +208,13 @@ export async function watchViewerRequests(context: BrowserContext) {
   const failures: string[] = [];
   const timeline: string[] = [];
   const since = (at = Date.now()) => `+${((at - t0) / 1000).toFixed(1)} s`;
+  // The latest entries are kept: in a long test the failure comes late.
+  const keep = (list: string[], line: string, max: number) => {
+    list.push(line);
+    if (list.length > max) list.shift();
+  };
   const mark = (line: string) => {
-    if (on && timeline.length < 80) timeline.push(`${since()} [${step}] ${line}`);
+    if (on) keep(timeline, `${since()} [${step}] ${line}`, 120);
   };
   const frameOf = (r: Request): string => {
     try {
@@ -214,8 +226,7 @@ export async function watchViewerRequests(context: BrowserContext) {
   };
   const note = (r: Request, what: string) => {
     if (!on || r.serviceWorker() || !isViewerFile(r.url())) return;
-    if (notes.length < 60)
-      notes.push(`[${step}] ${since()} ${what} ${r.resourceType()} ${pathOnly(r.url())} (${frameOf(r)})`);
+    keep(notes, `[${step}] ${since()} ${what} ${r.resourceType()} ${pathOnly(r.url())} (${frameOf(r)})`, 60);
   };
   await context.addInitScript(frameRecorder, { failure: MARK, event: EVENT });
   context.on('console', (m) => {
@@ -223,7 +234,7 @@ export async function watchViewerRequests(context: BrowserContext) {
     if (on && text.startsWith(EVENT)) {
       try {
         const e = JSON.parse(text.slice(EVENT.length)) as { at: number; what: string };
-        if (timeline.length < 80) timeline.push(`${since(e.at)} [${step}] viewer document: ${e.what}`);
+        keep(timeline, `${since(e.at)} [${step}] ${e.what.startsWith('page: ') ? e.what : `viewer document: ${e.what}`}`, 120);
       } catch {
         /* not one of ours */
       }

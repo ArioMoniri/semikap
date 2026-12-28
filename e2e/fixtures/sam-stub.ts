@@ -11,35 +11,21 @@ const STUB = 'examples/sam-stub';
 /** The stub's name, as the Segment step shows it once loaded. */
 const SAM_STUB_NAME = 'SAM test stub (draws the prompts)';
 
-/** Before the page loads: a stand-in for the system file dialog that gives the files queued on window.__picks, one per call. */
-export async function standInFilePicker(page: Page): Promise<void> {
-  await page.addInitScript(() => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const w = window as any;
-    w.__picks = [];
-    w.showOpenFilePicker = async () => {
-      const file: File | undefined = w.__picks.shift();
-      if (!file) throw new DOMException('cancelled', 'AbortError');
-      return [{ kind: 'file', name: file.name, getFile: async () => file }];
-    };
-  });
-}
-
 /**
- * Open the Segment step and load the stub as model files from disk: the
- * manifest, then the encoder, then the decoder, as "Choose model files" asks
- * for them (needs {@link standInFilePicker}).
+ * Open the Segment step and load the stub as model files from disk: one
+ * click on "Choose model files" opens one file dialog, which takes the
+ * manifest, the encoder and the decoder at once.
  */
 export async function loadSamStub(page: Page): Promise<void> {
-  const files = ['manifest.json', 'encoder.onnx', 'decoder.onnx'].map((name) => ({ name, base64: readFileSync(`${STUB}/${name}`).toString('base64') }));
-  await page.evaluate((files) => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (window as any).__picks = files.map((f) => new File([Uint8Array.from(atob(f.base64), (c) => c.charCodeAt(0))], f.name));
-  }, files);
   await page.getByRole('tab', { name: 'Segment' }).click();
   const panel = page.locator('#rad-panel-segment');
-  await panel.getByRole('button', { name: 'Choose model files' }).click();
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), panel.getByRole('button', { name: 'Choose model files' }).click()]);
+  await chooser.setFiles(
+    ['manifest.json', 'encoder.onnx', 'decoder.onnx'].map((name) => ({
+      name,
+      mimeType: name.endsWith('.json') ? 'application/json' : 'application/octet-stream',
+      buffer: readFileSync(`${STUB}/${name}`),
+    }))
+  );
   await expect(panel.getByText(SAM_STUB_NAME)).toBeVisible();
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  expect(await page.evaluate(() => (window as any).__picks.length)).toBe(0);
 }

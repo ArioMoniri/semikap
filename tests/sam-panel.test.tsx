@@ -191,3 +191,28 @@ describe('keys of the Segment step (1 to 9, Ctrl+Z) are not taken from the Name 
     expect(segmentStepKey({ key: '1', ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, target: step }, false, 3)).toBeNull();
   });
 });
+
+describe('propagation you can trust (#130)', () => {
+  it('after a propagation, the slices to check are offered with Accept all and Remove from this slice on, in place of Propagate', () => {
+    const html = ready({ hasPreview: false, canPropagate: true, kept: true, prompts: [], toCheck: 6 });
+    expect(text(html)).toContain('6 slices to check');
+    expect(byText(html, 'Accept all')).toHaveLength(1);
+    expect(byText(html, 'Remove from this slice on')).toHaveLength(1);
+    for (const t of ['±5 slices', '±15 slices', 'Whole volume']) expect(byText(html, t)).toEqual([]);
+  });
+
+  it('once none are left to check, Propagate comes back', () => {
+    const html = ready({ hasPreview: false, canPropagate: true, kept: true, prompts: [], toCheck: 0 });
+    expect(byText(html, 'Accept all')).toEqual([]);
+    expect(byText(html, 'Whole volume')).toHaveLength(1);
+  });
+
+  it('the stop rule is an option, closed by default, at 3 times', () => {
+    const html = renderToStaticMarkup(<PropagateControls onPropagate={() => {}} onAreaFactor={() => {}} />);
+    expect(html).toMatch(/<details/);
+    expect(html).not.toMatch(/<details[^>]*\sopen/);
+    expect(html).toMatch(/<summary[^>]*>Stop rule<\/summary>/);
+    expect(html).toMatch(/type="number"[^>]*value="3"/);
+    expect(text(html)).toContain('changes size more than 3 times');
+  });
+});

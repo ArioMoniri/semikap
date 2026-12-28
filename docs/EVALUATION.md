@@ -1298,6 +1298,27 @@ Reference values are hardcoded in the unit tests:
   sprint-patho-eval §4.4 (step score 0.833333, linear 0.875; the duplicate and the ITC hit change
   nothing), ρc = 1 for y = x and 0.8 for y = x + 1, no detections, no reference objects, all false
   positives, and a duplicate matched once.
+- `tests/exhaustive-bootstrap.test.ts` (#288 E9): every bootstrap in the app against an exhaustive
+  reference (`tests/exhaustive-bootstrap.ts`). On 5 to 7 clusters it lists all C(2n − 1, n) resamples
+  with their multinomial weights (Fisher & Hall 1991), which gives the B = ∞ bootstrap distribution
+  exactly, so no random number generator has to match. Checked: the patient, stratified and single-unit
+  bootstraps of `stats/cluster-bootstrap.ts`; every interval of the results engine (sensitivity,
+  specificity, false alarms, AUC, ΔAUC and its p, both failure rules, by patient and by unit); every
+  interval of the H1 detection metrics (finding sensitivity, false positives per slide and per mm²,
+  FROC score, Bland-Altman bias and limits, Lin's CCC); `bootstrapDiffCI` and `pairedClusterBootstrap`
+  (Evaluate's paired comparison); the Readers vs AI interval, percentile and BCa; and the benchmark
+  median interval and rank figure. A run with B = 20 000 to 100 000 and a fixed seed must return a value
+  of the exact distribution between its limits at p − ε and p + ε, with ε six binomial standard errors
+  at p (0.0066 at B = 20 000, p = 2.5 %); where that holds a single value it must be that value.
+  Degenerate draws and bootstrap p-values are within 6 standard errors. Quantile rules, pinned on the
+  draws: nearest rank, index round(p · (N − 1)) of the sorted finite draws, everywhere except the
+  benchmark median interval (floor and ceil of p · (B − 1)) and the rank figure (linear
+  interpolation, Hyndman & Fan type 7); all three have the same B = ∞ limit, the smallest value with
+  F > p. The Readers vs AI BCa counts a resample equal to the estimate as half below; R's `boot` counts
+  it as not below. Pinned to R 4.3.3 (an independent enumeration, and `boot` 1.3-30 with R = 999 999):
+  for the mean of 1.3, 2.1, 2.9, 4.6, 6.2 and 9.7, percentile 2.3833 to 6.8667 and BCa 2.5167 to
+  7.1667 (`boot`'s tie rule; 2.65 to 7.30 with the half weight); for ΣTP / Σpositives over 6 patients,
+  percentile 0.2222 to 0.8571. The Monitor has no bootstrap (its drift tests are permutation tests).
 
 ## References
 

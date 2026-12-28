@@ -52,6 +52,7 @@
  */
 import { byCodePoint, canonicalV2 } from '../plan/canonical';
 import { sha256Text } from '../plan/fingerprint';
+import { SCORED_NOT_COMPUTED } from '../plan/scoring';
 import type {
   AnalysisPlan,
   EndpointMetric,
@@ -1475,6 +1476,11 @@ export function computeResults(
       { app: b.app, stats: b.stats }
     );
   const plan = analysis.plan;
+  // A scored endpoint (#288 E1) is locked and its files are checked, but its
+  // statistics (agreement at the cut-offs, weighted kappa) are later slices.
+  // `in`, not a read: a yes/no plan has no `scoring` key, and the strict plan
+  // view throws on a read of a key it lacks.
+  if ('scoring' in plan) throw new ResultsInputError(SCORED_NOT_COMPUTED);
   const agg = plan.aggregation;
   let counted: readonly UnitIn[] = units;
   let unit: ResultUnit = plan.unitLevel;

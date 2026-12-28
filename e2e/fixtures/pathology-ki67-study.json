@@ -1,0 +1,317 @@
+{
+  "salt": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+  "draft": {
+    "schema": "tamias.study.v1",
+    "id": "study_e2e_ki67_draft",
+    "createdAt": "2026-12-28T10:00:00.000Z",
+    "follows": null,
+    "draft": {
+      "schema": "tamias.plan.v1",
+      "title": "Ki-67 in breast biopsies, local check",
+      "notes": "",
+      "domain": "pathology",
+      "unitLevel": "slide",
+      "intendedUse": "Score Ki-67 in invasive breast carcinoma biopsies as the percent of positive tumour cells.",
+      "population": {
+        "description": "Made-up biopsies",
+        "sites": [
+          "site-1",
+          "site-2"
+        ]
+      },
+      "productUnderTest": "A",
+      "products": [
+        {
+          "id": "A",
+          "name": "Product A",
+          "version": "1.0"
+        }
+      ],
+      "endpoints": {
+        "primary": {
+          "id": "primary",
+          "metric": "sensitivity",
+          "productId": "A",
+          "target": null
+        },
+        "secondary": [
+          {
+            "id": "specificity",
+            "metric": "specificity",
+            "productId": "A",
+            "target": null
+          }
+        ]
+      },
+      "thresholds": [],
+      "failureHandling": {
+        "primary": "intention-to-diagnose",
+        "sensitivityAnalysis": "exclude",
+        "missingReference": "exclude"
+      },
+      "subgroup": null,
+      "caseMix": null,
+      "vendorPairs": [],
+      "matching": null,
+      "detection": null,
+      "aggregation": null,
+      "slideIds": {
+        "patientIdScope": "global",
+        "slidesWithoutPatient": "refuse"
+      },
+      "bootstrap": {
+        "resamples": 2000,
+        "seed": 20261227,
+        "cluster": "patient"
+      },
+      "delongMinPerClass": 10,
+      "alpha": 0.05,
+      "appVersion": null,
+      "statsVersion": null,
+      "dataSha256": null,
+      "scoring": {
+        "marker": "ki67",
+        "antibody": {
+          "clone": "MIB-1"
+        },
+        "platform": "Automated stainer, laboratory protocol 4",
+        "tissue": "Breast, invasive carcinoma, core biopsy",
+        "method": "global",
+        "guideline": {
+          "id": "ikwg-ki67",
+          "year": 2021
+        },
+        "scale": {
+          "kind": "continuous",
+          "measure": "percent-positive-cells",
+          "min": 0,
+          "max": 100,
+          "cutoffs": [
+            {
+              "value": 5,
+              "equalGoes": "lower"
+            },
+            {
+              "value": 30,
+              "equalGoes": "upper"
+            }
+          ]
+        },
+        "primaryCutoff": 1,
+        "region": {
+          "source": "whole-slide",
+          "label": null,
+          "annotationSha256": null
+        }
+      }
+    },
+    "versions": [],
+    "supersededBy": null,
+    "tombstone": null,
+    "audit": [
+      {
+        "v": 1,
+        "seq": 0,
+        "ts": "2026-12-28T10:00:00.000Z",
+        "kind": "plan.created",
+        "actor": "e2e",
+        "data": {
+          "follows": null,
+          "studyId": "study_e2e_ki67_draft"
+        },
+        "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+        "hash": "66a3786eb0f2bab3a574df90b47cd64234aede9dde1bb1f7d1034dedeac94c51"
+      }
+    ]
+  },
+  "locked": {
+    "schema": "tamias.study.v1",
+    "id": "study_e2e_ki67",
+    "createdAt": "2026-12-28T10:00:00.000Z",
+    "follows": null,
+    "draft": null,
+    "versions": [
+      {
+        "schema": "tamias.lock.v1",
+        "version": 1,
+        "classification": "initial",
+        "dataSha256": "423f2522659ec94a20068f60e8bdf152b1bcf3c6f919e0c87170e7e32fb6b88f",
+        "prevLockSha256": null,
+        "reason": null,
+        "amendedAfterResultsOpened": false,
+        "changedFields": [],
+        "lockedAt": "2026-12-28T10:00:00.000Z",
+        "sameDataInOtherStudies": [],
+        "planSha256": "543e521e28ca702816bcfb8b1b03f48d84ad2f67395649efd42fab6a0712affe",
+        "plan": {
+          "schema": "tamias.plan.v1",
+          "title": "Ki-67 in breast biopsies, local check",
+          "notes": "",
+          "domain": "pathology",
+          "unitLevel": "slide",
+          "intendedUse": "Score Ki-67 in invasive breast carcinoma biopsies as the percent of positive tumour cells.",
+          "population": {
+            "description": "Made-up biopsies",
+            "sites": [
+              "site-1",
+              "site-2"
+            ]
+          },
+          "productUnderTest": "A",
+          "products": [
+            {
+              "id": "A",
+              "name": "Product A",
+              "version": "1.0"
+            }
+          ],
+          "endpoints": {
+            "primary": {
+              "id": "primary",
+              "metric": "sensitivity",
+              "productId": "A",
+              "target": null
+            },
+            "secondary": [
+              {
+                "id": "specificity",
+                "metric": "specificity",
+                "productId": "A",
+                "target": null
+              }
+            ]
+          },
+          "thresholds": [],
+          "failureHandling": {
+            "primary": "intention-to-diagnose",
+            "sensitivityAnalysis": "exclude",
+            "missingReference": "exclude"
+          },
+          "subgroup": null,
+          "caseMix": null,
+          "vendorPairs": [],
+          "matching": null,
+          "detection": null,
+          "aggregation": null,
+          "slideIds": {
+            "patientIdScope": "global",
+            "slidesWithoutPatient": "refuse"
+          },
+          "bootstrap": {
+            "resamples": 2000,
+            "seed": 20261227,
+            "cluster": "patient"
+          },
+          "delongMinPerClass": 10,
+          "alpha": 0.05,
+          "appVersion": "0.21.1",
+          "statsVersion": "tamias-stats-1",
+          "dataSha256": "423f2522659ec94a20068f60e8bdf152b1bcf3c6f919e0c87170e7e32fb6b88f",
+          "scoring": {
+            "marker": "ki67",
+            "antibody": {
+              "clone": "MIB-1"
+            },
+            "platform": "Automated stainer, laboratory protocol 4",
+            "tissue": "Breast, invasive carcinoma, core biopsy",
+            "method": "global",
+            "guideline": {
+              "id": "ikwg-ki67",
+              "year": 2021
+            },
+            "scale": {
+              "kind": "continuous",
+              "measure": "percent-positive-cells",
+              "min": 0,
+              "max": 100,
+              "cutoffs": [
+                {
+                  "value": 5,
+                  "equalGoes": "lower"
+                },
+                {
+                  "value": 30,
+                  "equalGoes": "upper"
+                }
+              ]
+            },
+            "primaryCutoff": 1,
+            "region": {
+              "source": "whole-slide",
+              "label": null,
+              "annotationSha256": null
+            }
+          }
+        },
+        "data": {
+          "schema": "tamias.data-fingerprint.v1",
+          "files": [
+            {
+              "role": "reference",
+              "productId": null,
+              "format": "csv",
+              "size": 106,
+              "bytesSha256": "4894cc656195b88edd5a8769b36397b737dd211385556a3b7c15028445c7d71c",
+              "contentSha256": "fa1eb602b10e753b1f5a43dd95b2582123a26092e6f0874c93e948073725ed2f"
+            },
+            {
+              "role": "output",
+              "productId": "A",
+              "format": "csv",
+              "size": 125,
+              "bytesSha256": "2e7dc86007ce6cc3c32626db7dd0e00b87f2d46d5e9516fb1a0c4899e3d7ae62",
+              "contentSha256": "fe4764088f94dcbb15e461c231eea62228a768aa31b50cc4ba1693208642821c"
+            },
+            {
+              "role": "slide-manifest",
+              "productId": null,
+              "format": "csv",
+              "size": 415,
+              "bytesSha256": "3e200330ac38d68a4f3734aad5b391fd5dfe449a0c779485ec8548401b4d257e",
+              "contentSha256": "f69f27cf029331f8c944ce92eae6b25b1d05adfbfdb6ae7b3f163693f0af23f6"
+            }
+          ],
+          "slides": [],
+          "slideBytes": "manifest-hashes"
+        },
+        "lockSha256": "5842030f14c344a6e0dfc9bbe90a8058e3ae6fc93ada30ef2e907277dfd8ea6d"
+      }
+    ],
+    "supersededBy": null,
+    "tombstone": null,
+    "audit": [
+      {
+        "v": 1,
+        "seq": 0,
+        "ts": "2026-12-28T10:00:00.000Z",
+        "kind": "plan.created",
+        "actor": "e2e",
+        "data": {
+          "follows": null,
+          "studyId": "study_e2e_ki67"
+        },
+        "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+        "hash": "3a8ef0baf36efe8d7bbb32d360eda51dfbbd6c7fa547b6e13d5824f948c852ec"
+      },
+      {
+        "v": 1,
+        "seq": 1,
+        "ts": "2026-12-28T10:00:00.000Z",
+        "kind": "plan.locked",
+        "actor": "e2e",
+        "data": {
+          "appVersion": "0.21.1",
+          "dataSha256": "423f2522659ec94a20068f60e8bdf152b1bcf3c6f919e0c87170e7e32fb6b88f",
+          "lockSha256": "5842030f14c344a6e0dfc9bbe90a8058e3ae6fc93ada30ef2e907277dfd8ea6d",
+          "planSha256": "543e521e28ca702816bcfb8b1b03f48d84ad2f67395649efd42fab6a0712affe",
+          "sameDataInOtherStudies": [],
+          "statsVersion": "tamias-stats-1",
+          "studyId": "study_e2e_ki67",
+          "version": 1
+        },
+        "prev": "3a8ef0baf36efe8d7bbb32d360eda51dfbbd6c7fa547b6e13d5824f948c852ec",
+        "hash": "d43a319c3ed44dd6b59cb824a51002aae2fb823b778f7c07109c084d23ffbc8f"
+      }
+    ]
+  }
+}

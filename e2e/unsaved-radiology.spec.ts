@@ -194,19 +194,8 @@ async function loadedSegEdit(frame: Frame, what: 'announce' | 'paint' | 'unpaint
   }, what);
 }
 
-test('measurements are asked about until downloaded (JSON or CSV), and again after a label is changed', async ({
-  page,
-}) => {
-  // A download that never comes fails within a minute and says what the page did (#274).
-  const downloads = await watchDownloads(page);
-  const leave = await answerLeave(page);
-  await page.goto('/#/radiology');
-  await waitForViewer(page);
-  await page.getByRole('button', { name: 'Show details' }).click();
-  const details = page.getByRole('complementary', { name: 'Details' });
-  const frame = await openCtAvm(page);
-
-  // One length measurement, as a reader places it.
+/** One length measurement on the open CT, placed with the mouse as a reader places it. */
+async function placeLength(page: Page, frame: Frame): Promise<void> {
   await frame.evaluate(() => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (window as any).commandsManager.runCommand('setToolActiveToolbar', { toolName: 'Length' });
@@ -224,6 +213,22 @@ test('measurements are asked about until downloaded (JSON or CSV), and again aft
   await page.mouse.down();
   await page.mouse.move(v.x + v.w * 0.55, v.y + v.h * 0.45, { steps: 6 });
   await page.mouse.up();
+}
+
+test('measurements are asked about until downloaded (JSON or CSV), and again after a label is changed', async ({
+  page,
+}) => {
+  // A download that never comes fails within a minute and says what the page did (#274).
+  const downloads = await watchDownloads(page);
+  const leave = await answerLeave(page);
+  await page.goto('/#/radiology');
+  await waitForViewer(page);
+  await page.getByRole('button', { name: 'Show details' }).click();
+  const details = page.getByRole('complementary', { name: 'Details' });
+  const frame = await openCtAvm(page);
+
+  // One length measurement, as a reader places it.
+  await placeLength(page, frame);
   const row = details.getByRole('button', { name: 'Measurements: 1' });
   await expect(row).toBeVisible();
   await expectAsked(page, leave, true);
@@ -252,4 +257,77 @@ test('measurements are asked about until downloaded (JSON or CSV), and again aft
   await page.getByRole('menuitem', { name: 'Download for spreadsheets (CSV)' }).click();
   await csv.catch((e) => downloads.explain(e, 'Download for spreadsheets (CSV)'));
   await expectAsked(page, leave, false);
+});
+
+test('a button in a section that is still opening stays where it is when scrolled to, so a press on it is a click; its menu drops over what follows (#274)', async ({
+  page,
+}) => {
+  // On CI the Download (JSON) press began on the button and ended on the row
+  // beside it: Playwright, like focus or a scroll to the button, scrolled the
+  // section's clipped box while it was still opening, and the box scrolled
+  // back as it grew, taking the button from under the pointer. No click, no
+  // download. Here the opening is held part-way, the button is scrolled to,
+  // and the opening is let go: the button must not move.
+  const downloads = await watchDownloads(page);
+  await page.goto('/#/radiology');
+  await waitForViewer(page);
+  await page.getByRole('button', { name: 'Show details' }).click();
+  const details = page.getByRole('complementary', { name: 'Details' });
+  const frame = await openCtAvm(page);
+  await placeLength(page, frame);
+  await expect(details.getByRole('button', { name: 'Measurements: 1' })).toBeVisible();
+
+  const seen = await page.evaluate(async () => {
+    const frameDone = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
+    const section = document.querySelector('[data-testid="measurements"]')!;
+    const trigger = section.querySelector<HTMLButtonElement>('button[aria-controls]')!;
+    trigger.click();
+    let content: HTMLElement | null = null;
+    let opening: Animation[] = [];
+    for (let i = 0; i < 20 && opening.length === 0; i++) {
+      await frameDone();
+      content = document.getElementById(trigger.getAttribute('aria-controls')!);
+      opening = content?.getAnimations() ?? [];
+    }
+    if (!content || opening.length === 0) throw new Error('the section did not animate its opening');
+    // Held a fifth of the way open.
+    for (const a of opening) {
+      a.pause();
+      a.currentTime = Number(a.effect?.getComputedTiming().duration ?? 120) * 0.2;
+    }
+    await frameDone();
+    const button = Array.from(content.querySelectorAll('button')).find((b) => b.textContent?.includes('Download (JSON)'))!;
+    const clipped = content.getBoundingClientRect().bottom < button.getBoundingClientRect().bottom;
+    const before = Math.round(button.getBoundingClientRect().y);
+    button.scrollIntoView({ block: 'nearest' });
+    const ys = [Math.round(button.getBoundingClientRect().y)];
+    for (const a of opening) a.play();
+    for (let i = 0; i < 30; i++) {
+      await frameDone();
+      ys.push(Math.round(button.getBoundingClientRect().y));
+    }
+    return { clipped, before, ys: [...new Set(ys)], scrolled: content.scrollTop, open: content.getAnimations().length === 0 };
+  });
+  expect(seen).toEqual({ clipped: true, before: expect.any(Number), ys: [seen.before], scrolled: 0, open: true });
+
+  // And the press itself, as long as a person's: it downloads.
+  const section = details.getByTestId('measurements');
+  const json = page.waitForEvent('download', { timeout: 60_000 });
+  await section.getByRole('button', { name: 'Download (JSON)' }).click({ delay: 120 });
+  await json.catch((e) => downloads.explain(e, 'Download (JSON)'));
+
+  // Its menu drops over what follows the open section: the section does not move to show it.
+  const table = section.getByRole('table', { name: 'Measurements' });
+  const tableAt = (await table.boundingBox())!.y;
+  await section.getByRole('button', { name: 'More measurement actions' }).click();
+  const item = page.getByRole('menuitem', { name: 'Download for spreadsheets (CSV)' });
+  await expect(item).toBeFocused();
+  expect((await table.boundingBox())!.y).toBe(tableAt);
+  expect(
+    await item.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+    }),
+    'the menu item is on top where it is drawn'
+  ).toBe(true);
 });
