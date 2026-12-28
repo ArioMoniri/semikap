@@ -58,9 +58,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   its n, unit and method on the results page, the primary cut-off first; the only verdict is the plan's
   primary endpoint at the primary cut-off. Pinned against R (irr, epiR's epi.ccc, BlandAltmanLeh, base R)
   and the exhaustive bootstrap. H1's count agreement runs on the same engine, its results unchanged.
-  A scored plan that could not give its results cannot be locked: an ordinal scale (until weighted
-  kappa comes), slides combined into cases or patients, vendor pairs, a subgroup, a site case-mix
-  standardisation, or an AUC or false-alarm endpoint are refused in the plan's lock checklist with the reason.
+  A scored plan that could not give its results cannot be locked: slides combined into cases or
+  patients, vendor pairs, a subgroup, a site case-mix standardisation, or an AUC or false-alarm endpoint
+  are refused in the plan's lock checklist with the reason.
+- Evaluate › Product evaluation: results of a scored endpoint on an ordinal scale (HER2 0 to 3+, Grade
+  Groups, lymph-node categories) (#288, E3). Such a plan can now be locked. Primary: sensitivity,
+  specificity and overall agreement at the plan's primary cut-off (for example HER2 0 against 1+ or
+  higher), then at the other cut-offs. Secondary: the confusion table over every level, exact agreement,
+  and weighted kappa with the plan's new `scale.weights` (linear or quadratic) beside unweighted kappa,
+  each with a patient bootstrap interval first and the asymptotic interval beside it, the method named.
+  Kappa moves from Monitor into `stats/kappa.ts`; Monitor's numbers are unchanged. Pinned against R
+  (irr kappa2, psych cohen.kappa, base R) and the exhaustive bootstrap.
 - Evaluate › Product evaluation: the one pre-specified subgroup comparison (#258, S4). The plan names a
   case-list column, its two groups, sensitivity or specificity, a margin and the fewest per group, with
   the fixed rule shown in words before the lock; changing it is an amendment. The results give each

@@ -2,7 +2,8 @@
  * Wording of a scored endpoint's results for the results page (#288 E2, on
  * S3's page model). Agreement at the plan's primary cut-off comes first and
  * is labelled primary; the other cut-offs and the continuous scale
- * (Bland–Altman, Lin's CCC, ICC(A,1)) follow, each labelled secondary. Every
+ * (Bland–Altman, Lin's CCC, ICC(A,1)), or an ordinal scale's confusion table
+ * and kappa (#288 E3), follow, each labelled secondary. Every
  * number goes out as a {@link Shown}: its value and unit, its interval with
  * the method named, the other interval beside it, and its n.
  *
@@ -15,7 +16,7 @@ import { count } from '../ui/format';
 import type { MethodInterval } from './detection';
 import type { BootstrapInterval, StudyResults } from './engine';
 import { ciLevel, fixed, showProportion, type Shown } from './format';
-import { sideAt, type ContinuousAgreementResult, type ContinuousStatistic, type CutoffResult, type ScoredProduct } from './scored';
+import { sideAt, type ContinuousAgreementResult, type ContinuousStatistic, type CutoffResult, type KappaStatistic, type OrdinalAgreementResult, type ScoredProduct } from './scored';
 
 export interface ScoredMeasure {
   id: string;
@@ -38,6 +39,8 @@ export interface ScoredSection {
   heading: string;
   /** What the section's numbers are about, in a sentence or two; empty when the heading says it all. */
   note: string;
+  /** An ordinal scale's confusion table (#288 E3): rows the reference's grade, columns the product's; absent elsewhere. */
+  table?: { levels: string[]; counts: number[][]; caption: string };
   analyses: ScoredAnalysis[];
 }
 
@@ -55,6 +58,7 @@ const METHOD: Record<MethodInterval['method'], string> = {
   'fisher-z-lin': 'Fisher z, Lin’s SE',
   'garwood-exact-poisson': 'Garwood exact Poisson',
   'f-mcgraw-wong': 'F-based, McGraw & Wong 1996',
+  'asymptotic-kappa': 'asymptotic, Fleiss, Cohen & Everitt 1969',
 };
 
 function bootText(b: BootstrapInterval, f: (v: number) => string): string {
@@ -157,6 +161,47 @@ function continuousSection(c: ContinuousAgreementResult, productId: string, alph
   };
 }
 
+function ordinalSection(o: OrdinalAgreementResult, productId: string, alpha: number, several: boolean): ScoredSection {
+  const n = `${count(o.n, 'slide')} with both grades, from ${count(o.clusters, 'patient')}`;
+  const c3 = (v: number) => fixed(v, 3);
+  const indep = several ? ', assumes independent slides' : '';
+  const kappaShown = (k: KappaStatistic): Shown =>
+    k.estimate === null
+      ? { value: 'Not estimable', interval: k.reason ?? 'Not estimable.', other: null, n, unit: 'kappa, −1 to 1' }
+      : {
+          value: c3(k.estimate),
+          interval: bootText(k.bootstrap, c3),
+          other: methodText(k.interval, alpha, c3, k.reason ?? 'No asymptotic interval.', `${indep}${k.interval?.note?.includes('set to ±1') ? ', bounded at ±1' : ''}`),
+          n,
+          unit: 'kappa, −1 to 1',
+        };
+  const id = (m: string) => `${productId}:ordinal:${m}`;
+  const w = o.weighted.weights === 'linear' ? 'linear' : 'quadratic';
+  const weightWords =
+    w === 'linear' ? 'linear weights (a disagreement of d levels out of k counts d / (k − 1))' : 'quadratic weights (a disagreement of d levels out of k counts (d / (k − 1))²)';
+  const left = o.leftOut > 0 ? ` ${capital(count(o.leftOut, 'slide'))} with a reference grade and no product grade ${o.leftOut === 1 ? 'is' : 'are'} left out here.` : '';
+  return {
+    role: 'secondary',
+    id: 'ordinal',
+    heading: `Secondary: agreement over all levels (${o.levels.join(', ')})`,
+    note: `Weighted kappa uses the plan’s ${weightWords}; unweighted kappa counts every disagreement the same.${left}`,
+    table: { levels: [...o.levels], counts: o.table.map((r) => [...r]), caption: 'Slides by grade: reference down, product across' },
+    analyses: [
+      {
+        role: 'primary',
+        failureRule: 'exclude',
+        title: 'Slides with both grades',
+        rule: '',
+        measures: [
+          { id: id('exact-agreement'), label: o.exactAgreement.label, shown: showProportion(o.exactAgreement, alpha) },
+          { id: id('weighted-kappa'), label: `Weighted kappa (${w})`, shown: kappaShown(o.weighted) },
+          { id: id('kappa'), label: 'Kappa (unweighted)', shown: kappaShown(o.unweighted) },
+        ],
+      },
+    ],
+  };
+}
+
 /** The page blocks of a scored endpoint, one per product; empty for a yes/no plan. */
 export function scoredPage(r: StudyResults): PageScoredProduct[] {
   const s = r.scored;
@@ -165,6 +210,11 @@ export function scoredPage(r: StudyResults): PageScoredProduct[] {
     id: `scored-${p.productId}`,
     heading: `${p.name}${p.version ? ` ${p.version}` : ''}: agreement with the reference scores`,
     failures: `No product score on ${count(p.failures, 'slide')} with a reference score.`,
-    sections: [...p.cutoffs.map((c) => cutoffSection(c, p.productId, r.alpha)), continuousSection(p.continuous, p.productId, r.alpha, r.units.severalUnitsPerCluster)],
+    sections: [
+      ...p.cutoffs.map((c) => cutoffSection(c, p.productId, r.alpha)),
+      p.continuous
+        ? continuousSection(p.continuous, p.productId, r.alpha, r.units.severalUnitsPerCluster)
+        : ordinalSection(p.ordinal!, p.productId, r.alpha, r.units.severalUnitsPerCluster),
+    ],
   }));
 }

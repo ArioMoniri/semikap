@@ -1283,7 +1283,7 @@ pathology import does not put findings on slide units yet, so a pathology item o
 for units that carry findings. Keys pressed inside the radiology viewer's frame stay with the viewer:
 click outside it, or on the bar, before J or K.
 
-## 11. Scored endpoints: agreement at the cut-off and on the continuous scale (#288 E1, E2)
+## 11. Scored endpoints: agreement at the cut-off, on the continuous scale and over ordinal levels (#288 E1, E2, E3)
 
 A locked plan can score slides instead of calling them yes or no (`scoring`, #288 E1): the reference and
 each product give a number on a continuous scale (Ki-67 as the percent of positive tumour cells, the
@@ -1339,15 +1339,35 @@ its unit (slides, percentage points, H-score points, the coefficient), its inter
 named, the other interval beside it, and its n ("1 of 3 slides at 30% or more by the reference", "6 slides
 with both scores, from 5 patients").
 
-**What a scored plan can be locked with.** `validatePlan` (and so the lock checklist and the lock
-itself) accepts a scored plan only when it can give its results in this version: a continuous scale,
-counted per slide, with sensitivity or specificity endpoints. It refuses, each with a plain message
-naming the plan field, an ordinal scale (its confusion table and weighted kappa come with #288 E3),
-combining slides into cases or patients (`aggregation`), vendor pairs, a pre-specified subgroup, the
-site case-mix standardisation (`caseMix`, #258 S5), and an AUC or false-alarm endpoint. A study can therefore never lock a scored plan that cannot produce its
-results; the engine keeps the same refusals as a guard. Yes/no plans are not affected.
+**Ordinal scales (#288 E3).** On an ordinal scale (HER2 0, 1+, 2+, 3+; Grade Groups 1 to 5; lymph-node
+categories) a grade is its level's rank, 0 for the lowest, and each cut-off is a level: its upper side is
+that level and those above ("1+ or higher" against "0"; "2 or higher" against "1" for GG1 against
+≥GG2). Agreement at the cut-offs is computed as above, the primary cut-off first and labelled primary.
+In place of the continuous scale's statistics the secondary section, on the slides with both grades,
+gives:
+- the **confusion table** over every level of the plan, the reference's grade down and the product's
+  across, a level nobody used included, so it still counts in the weights;
+- **exact agreement**, the same grade from both, with its patient bootstrap and Wilson intervals;
+- **weighted kappa** with the plan's declared weights (`scale.weights`: `linear`, a disagreement of d
+  levels out of k counts d/(k − 1), or `quadratic`, (d/(k − 1))²), and **unweighted kappa** beside it.
+  Each has a patient-cluster bootstrap interval (primary; whole patients or single slides as the plan
+  says, with its B, seed and α) and the asymptotic interval κ ± z·SE (secondary), with the
+  Fleiss, Cohen & Everitt (1969) variance as statsmodels and SAS give it, bounded at ±1 (as psych's
+  `cohen.kappa` does). The page names the method of both.
 
-Not here yet: ordinal scales (#288 E3), and a plan form for the scoring fields.
+The kappa code (`src/lib/stats/kappa.ts`) is the one Monitor uses: it moved there from
+`monitor/concordance.ts` unchanged, and `tests/monitor.kappa-pin.test.ts` pins Monitor's agreement
+outputs on `examples/monitoring/sample.ndjson` to the byte, as computed before the move.
+
+**What a scored plan can be locked with.** `validatePlan` (and so the lock checklist and the lock
+itself) accepts a scored plan only when it can give its results in this version: a continuous or ordinal
+scale, counted per slide, with sensitivity or specificity endpoints. It refuses, each with a plain message
+naming the plan field, combining slides into cases or patients (`aggregation`), vendor pairs, a
+pre-specified subgroup, the site case-mix standardisation (`caseMix`, #258 S5), and an AUC or false-alarm
+endpoint. A study can therefore never lock a scored plan that cannot produce its results; the engine
+keeps the same refusals as a guard. Yes/no plans are not affected.
+
+Not here yet: a plan form for the scoring fields.
 
 ## Verification
 
@@ -1455,6 +1475,14 @@ Reference values are hardcoded in the unit tests:
   Since #288 E2 also every interval of a scored endpoint: sensitivity, specificity and overall agreement
   at both Ki-67 cut-offs under both failure rules, and the Bland–Altman bias and limits (log scale), Lin's
   CCC and ICC(A,1), by patient (6 patients, 462 resamples) and by slide (7 slides, 1716 resamples).
+- `tests/scored-ordinal.test.ts` (#288 E3): agreement at the cut-offs, the confusion table and kappa for
+  HER2 (quadratic weights) and Grade Groups (linear), on made-up tables of grades
+  (`tests/fixtures/ordinal-agreement`), against R 4.3.3 by `scripts/stats_refs_e3.R`: kappa unweighted
+  and with linear ("equal") and quadratic ("squared") weights from irr 0.85 `kappa2`, checked against
+  psych 2.6.9 `cohen.kappa` (its R/kappa.R sourced, as psych needs mnormt and nlme, which would not
+  build here), whose `var.kappa` and `var.weighted` pin the asymptotic SE; Wilson from `prop.test`.
+  `tests/exhaustive-bootstrap.test.ts` checks every ordinal bootstrap interval (both cut-offs, both
+  failure rules, exact agreement and both kappas, by patient and by slide) against E9's reference.
 - `tests/scored-continuous.test.ts` (#288 E2): agreement at the cut-offs and on the continuous scale for
   Ki-67, the H-score and PD-L1 TPS (made-up tables of scores, `tests/fixtures/continuous-agreement`),
   against R 4.3.3 by `scripts/stats_refs_e2.R`: Bland–Altman bias and limits from base R (checked against

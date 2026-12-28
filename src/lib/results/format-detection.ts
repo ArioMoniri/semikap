@@ -35,6 +35,7 @@ const METHOD: Record<MethodInterval['method'], string> = {
   'fisher-z-lin': 'Fisher z, Lin’s SE',
   'garwood-exact-poisson': 'Garwood exact Poisson, a check',
   'f-mcgraw-wong': 'F-based, McGraw & Wong',
+  'asymptotic-kappa': 'asymptotic, Fleiss, Cohen & Everitt',
 };
 
 function method(i: MethodInterval | null, alpha: number, f: (v: number) => string, why: string): string {
