@@ -426,9 +426,8 @@ function PaletteDialog({
                         ) : (
                           <span className="shrink-0 text-body-sm text-subtle">
                             {c.shortcut ? (
-                              <span className="font-mono text-caption">
-                                {shortcutLabel(c.shortcut, IS_MAC)}
-                              </span>
+                              // A key chip, as in the footer and the top bar (#270).
+                              <Kbd>{shortcutLabel(c.shortcut, IS_MAC)}</Kbd>
                             ) : (
                               c.where
                             )}
