@@ -48,6 +48,10 @@ export interface OmeTiffOptions {
   /** Compression tag to write. The pixel data stays uncompressed unless
    *  `tileCodec` compresses it. */
   compressionTag?: number;
+  /** PhotometricInterpretation to write instead of the one `photometric`
+   *  implies, for a codec that changes the colour model itself: 6 (YCbCr)
+   *  for JFIF JPEG tiles encoded from RGB samples. */
+  photometricTag?: 2 | 6;
   /** NewSubfileType of pyramid levels below level 0 (default 1, reduced
    *  resolution; Aperio writes 0). */
   levelSubfileType?: number;
@@ -232,7 +236,7 @@ export function buildPyramidalOmeTiff(opts: OmeTiffOptions): Uint8Array {
       {
         tag: 262,
         type: SHORT,
-        values: [photometric === 'gray16' ? 1 : photometric === 'ycbcr' ? 6 : 2],
+        values: [opts.photometricTag ?? (photometric === 'gray16' ? 1 : photometric === 'ycbcr' ? 6 : 2)],
       },
       { tag: 277, type: SHORT, values: [spp] },
       { tag: 284, type: SHORT, values: [1] },
@@ -242,7 +246,7 @@ export function buildPyramidalOmeTiff(opts: OmeTiffOptions): Uint8Array {
       { tag: 325, type: LONG, values: lvl.tiles.map((t) => t.length) },
       ...extra,
     ];
-    if (photometric === 'ycbcr') e.push({ tag: 530, type: SHORT, values: [1, 1] });
+    if (photometric === 'ycbcr' || opts.photometricTag === 6) e.push({ tag: 530, type: SHORT, values: [1, 1] });
     if (opts.sampleFormat) e.push({ tag: 339, type: SHORT, values: opts.sampleFormat });
     if (opts.resolution) {
       const ds = opts.width / lvl.width;

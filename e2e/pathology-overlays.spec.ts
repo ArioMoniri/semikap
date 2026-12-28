@@ -136,8 +136,13 @@ async function anyInk(page: Page): Promise<number> {
 //# sourceURL=e2e-any-ink.js`) as Promise<number>;
 }
 
-/** Wait until a colour's markers stop moving between frames. */
-async function settledMarkers(page: Page, rgb: readonly [number, number, number], count: number): Promise<Pt[]> {
+/** Wait until a colour's markers stop moving between frames: `count` of
+ *  them, or, with `{ atLeast }`, as many as are on screen once they rest. */
+async function settledMarkers(
+  page: Page,
+  rgb: readonly [number, number, number],
+  count: number | { atLeast: number }
+): Promise<Pt[]> {
   let last = '';
   let now: Pt[] = [];
   await expect
@@ -145,7 +150,8 @@ async function settledMarkers(page: Page, rgb: readonly [number, number, number]
       async () => {
         now = await markers(page, rgb);
         const key = JSON.stringify(now.map((p) => p.map((v) => v.toFixed(2))));
-        const same = key === last && now.length === count;
+        const same =
+          key === last && (typeof count === 'number' ? now.length === count : now.length >= count.atLeast);
         last = key;
         return same;
       },
@@ -251,8 +257,9 @@ test('overlays stay on their slide pixels at three zoom levels, turned and mirro
       await page.getByRole('button', { name: 'Zoom in' }).click();
     }
     await page.mouse.move(5, 5);
-    await expect.poll(async () => (await markers(page, PRODUCT_1.rgb)).length).toBeGreaterThanOrEqual(step === 0 ? 4 : 2);
-    const found = await settledMarkers(page, PRODUCT_1.rgb, (await markers(page, PRODUCT_1.rgb)).length);
+    // How many markers stay on screen is known once the zoom has come to
+    // rest; counting them while it still moves raced the animation.
+    const found = await settledMarkers(page, PRODUCT_1.rgb, { atLeast: step === 0 ? 4 : 2 });
     // The scale from the readouts of the two markers farthest apart.
     const a = found[0]!;
     const b = found[found.length - 1]!;

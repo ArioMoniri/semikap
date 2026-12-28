@@ -105,7 +105,8 @@ class Sha256 {
 }
 
 export interface Sha256Options {
-  /** Bytes hashed between yields to the event loop. Default 4 MiB. */
+  /** Bytes hashed between yields to the event loop. Default 1 MiB, about
+   *  10 ms of work, so the page never waits on the checksum (#285). */
   chunkSize?: number;
   onProgress?(done: number, total: number): void;
   signal?: AbortSignal;
@@ -113,7 +114,7 @@ export interface Sha256Options {
 
 /** Hex SHA-256 of `bytes`, hashed in place a chunk at a time. */
 export async function sha256Streamed(bytes: Uint8Array, opts: Sha256Options = {}): Promise<string> {
-  const chunk = Math.max(64, opts.chunkSize ?? 4 * 1024 * 1024);
+  const chunk = Math.max(64, opts.chunkSize ?? 1024 * 1024);
   const hash = new Sha256();
   for (let at = 0; at < bytes.length; at += chunk) {
     if (opts.signal?.aborted) throw new DOMException('Checksum aborted.', 'AbortError');

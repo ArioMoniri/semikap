@@ -50,3 +50,33 @@ export function osdTileRegion(
     targetHeight,
   };
 }
+
+/** A view of the slide: its level-0 rectangle and how many level-0 pixels
+ *  one device pixel shows. */
+export interface SlideView {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  level0PerPx: number;
+}
+
+/** Whether a tile still belongs on screen (#285): it overlaps one of the
+ *  views (the current one or where an animation is going), widened by one
+ *  tile on each side, and it is no more than two levels finer than that
+ *  view shows. A tile that fails both is not worth decoding now. */
+export function tileWanted(tile: TileRegion, views: SlideView[]): boolean {
+  const tilePx = Math.max(tile.width / tile.targetWidth, tile.height / tile.targetHeight);
+  return views.some((v) => {
+    if (!(v.width > 0 && v.height > 0)) return false;
+    if (tilePx * 4 < v.level0PerPx) return false;
+    const mx = tile.width;
+    const my = tile.height;
+    return (
+      tile.x < v.x + v.width + mx &&
+      tile.x + tile.width > v.x - mx &&
+      tile.y < v.y + v.height + my &&
+      tile.y + tile.height > v.y - my
+    );
+  });
+}

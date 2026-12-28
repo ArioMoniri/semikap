@@ -152,14 +152,17 @@ export interface TileLoader {
   display?: SlideDisplayWindow;
   /** Read a level-0 rectangle resampled to `targetW × targetH`. The loader
    *  picks the stored pyramid level that best matches the downsample.
-   *  Parts of the rectangle outside the slide come back transparent. */
+   *  Parts of the rectangle outside the slide come back transparent.
+   *  When `read.signal` is aborted the read may stop early and reject with
+   *  an AbortError (the slide view does this for tiles that left the view). */
   readRegion(
     level0X: number,
     level0Y: number,
     level0W: number,
     level0H: number,
     targetW: number,
-    targetH: number
+    targetH: number,
+    read?: { signal?: AbortSignal }
   ): Promise<TileBitmap>;
   /** Release any GPU/CPU resources. Called when the slide is replaced
    *  or pathology mode is exited. */

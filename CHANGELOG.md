@@ -183,6 +183,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- Pathology: slide tiles are decoded in background workers, and tiles that leave the view are not
+  decoded, so zooming and panning a large slide no longer holds the page (#285).
 - Review › Segment and Pathology › SAM: "Choose model files" opens one file dialog that takes the manifest, the encoder and the decoder at once, in any order, instead of three dialogs in a row, which a browser may refuse to open without a fresh click. A missing file is named, and "Choose the missing file" asks for it from a click. Propagate no longer has a path that started straight from a preview: the panel offers it only once a mask is kept (#127).
 - Collapsible sections (Review › Details and others): a button pressed while its section was still opening
   could miss the press, so Measurements › Download (JSON) sometimes downloaded nothing; and the More menu

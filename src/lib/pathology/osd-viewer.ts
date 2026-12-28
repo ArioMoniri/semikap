@@ -3,11 +3,15 @@
 // Tiles never come from a URL: a custom tile source overrides
 // `downloadTileStart`, maps the OSD tile to a level-0 rectangle
 // (tile-geometry.ts) and paints the loader's RGBA pixels into a canvas.
-// Every byte stays in memory.
+// Every byte stays in memory. Tile reads go through a queue that cancels
+// the tiles that leave the view (tile-queue.ts, #285).
 
 import OpenSeadragon from 'openseadragon';
 import type { SlideDisplayWindow, SlideMetadata, TileLoader } from '../../types';
-import { osdMaxLevel, osdTileRegion } from './tile-geometry';
+import { drawerForRenderer, webglRendererName } from './osd-drawer';
+import { osdMaxLevel, osdTileRegion, tileWanted, type SlideView, type TileRegion } from './tile-geometry';
+import { createTileQueue, type TileQueue } from './tile-queue';
+import { isAbortError } from './tilesources/tiff-decode-pool';
 import { parseHex } from './overlay';
 import {
   ORIENTATION_KEYS,
@@ -38,6 +42,10 @@ export const BRUSH_PALETTE: ReadonlyArray<{ label: number; name: string; hex: st
 ];
 
 const TILE_SIZE = 512;
+/** A tile parked out of view is read anyway after this long, so that
+ *  OpenSeadragon's own request timeout (below) is never reached. */
+const PARKED_RESUME_MS = 60_000;
+const TILE_TIMEOUT_MS = 300_000;
 
 /** Main-thread time a frame may spend drawing vector layers (ms). */
 const VECTOR_BUDGET_MS = 8;
@@ -227,6 +235,21 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
   const { loader } = opts;
   const meta: SlideMetadata = { ...loader.meta };
 
+  // Set right after the viewer is made; tiles asked for before that are wanted.
+  let viewerRef: OpenSeadragon.Viewer | null = null;
+  const tileQueue: TileQueue = createTileQueue({
+    read: (r, signal) => loader.readRegion(r.x, r.y, r.width, r.height, r.targetWidth, r.targetHeight, { signal }),
+    wanted: (r) => (viewerRef ? tileWanted(r, currentViews(viewerRef)) : true),
+    isAbort: isAbortError,
+    resumeAfterMs: PARKED_RESUME_MS,
+    // Tiles being read, on the viewer element: lets tests wait for the view
+    // to settle without taking screenshots.
+    onChange: ({ reading }) => {
+      opts.element.dataset.tilesReading = String(reading);
+    },
+  });
+  const drawer = drawerForRenderer(webglRendererName());
+
   const viewer = OpenSeadragon({
     element: opts.element,
     showNavigationControl: false,
@@ -244,14 +267,55 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     maxZoomPixelRatio: 8,
     crossOriginPolicy: false,
     ajaxWithCredentials: false,
-    blendTime: 0.1,
+    // A new tile is drawn at once, not faded in over several frames: each
+    // fade frame redraws the whole view, which costs the most where there is
+    // no GPU (#285).
+    blendTime: 0,
     smoothTileEdgesMinZoom: Infinity,
     showFullPageControl: false,
     // A failed decode is retried before the tile is given up.
     tileRetryMax: 2,
     tileRetryDelay: 300,
-    tileSources: buildTileSource(loader, meta, 0) as unknown as OpenSeadragon.TileSourceOptions,
+    // Parked tiles (tile-queue.ts) stay open requests; see PARKED_RESUME_MS.
+    timeout: TILE_TIMEOUT_MS,
+    ...(drawer ? { drawer } : {}),
+    tileSources: buildTileSource(meta, 0, tileQueue) as unknown as OpenSeadragon.TileSourceOptions,
   } as OpenSeadragon.Options);
+  viewerRef = viewer;
+  const reviewTiles = () => tileQueue.review();
+  // While the view moves or its tiles are still arriving, the 2D canvas
+  // drawer draws without smoothing; once the view rests with every tile in,
+  // it is drawn smoothed once (#285). Where there is no GPU, smoothed drawing
+  // of a screen of scaled tiles, redone in every frame of a zoom and for
+  // every tile that arrives, was the main thread's largest cost.
+  if (drawer === 'canvas') {
+    let animating = false;
+    let loaded = false;
+    let smoothed = true;
+    const update = () => {
+      const on = !animating && loaded;
+      if (on === smoothed) return;
+      smoothed = on;
+      (viewer as unknown as { drawer?: { setImageSmoothingEnabled?(v: boolean): void } }).drawer?.setImageSmoothingEnabled?.(on);
+    };
+    viewer.addHandler('animation-start', () => {
+      animating = true;
+      update();
+    });
+    viewer.addHandler('animation-finish', () => {
+      animating = false;
+      update();
+    });
+    viewer.addHandler('fully-loaded-change', (e) => {
+      loaded = (e as unknown as { fullyLoaded: boolean }).fullyLoaded;
+      update();
+    });
+  }
+  viewer.addHandler('animation', reviewTiles);
+  viewer.addHandler('animation-finish', reviewTiles);
+  viewer.addHandler('resize', reviewTiles);
+  viewer.addHandler('rotate', reviewTiles);
+  const parkedTimer = setInterval(reviewTiles, 10_000);
   let tileGeneration = 0;
 
   // OpenSeadragon's own R (rotate), F (flip), J and K (page) keys turn or
@@ -325,7 +389,9 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
   let brushLabel = 1;
   let brushRadius = 24;
   let brushStrokeActive = false;
-  let brushCanvas: HTMLCanvasElement | null = null;
+  /** The painted brush layer; 'empty' when nothing is painted, so a repaint
+   *  (twice per animation frame) does not scan the whole buffer again. */
+  let brushCanvas: HTMLCanvasElement | 'empty' | null = null;
 
   // OSD can flush a queued draw after destroy(); repaint must then no-op.
   let destroyed = false;
@@ -358,8 +424,29 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
       orientation
     );
   };
-  const toImage = (p: OpenSeadragon.Point): [number, number] =>
-    applyAffine(invertAffine(currentTransform()), p.x, p.y);
+  /**
+   * Viewer-element pixel → level-0 pixel, in the view as it is about to be
+   * drawn. OpenSeadragon applies a new container size (Details opened, a
+   * window resize) on its next animation frame, keeping the view's centre and
+   * scale; a pointer event that arrives before that frame was converted with
+   * the old size, so the readout was off by half the change. The pending
+   * resize is accounted for here, as the shift OpenSeadragon will make.
+   */
+  const toImage = (p: OpenSeadragon.Point): [number, number] => {
+    const pending = pendingResizeShift();
+    return applyAffine(invertAffine(currentTransform()), p.x - pending.x, p.y - pending.y);
+  };
+  /** Half the change between the container's size now and the size the
+   *  viewport still has: what OpenSeadragon's next resize moves the view by. */
+  const pendingResizeShift = (): { x: number; y: number } => {
+    const el = viewer.container;
+    const w = el.clientWidth;
+    const h = el.clientHeight;
+    const auto = (viewer as unknown as { autoResize?: boolean }).autoResize !== false;
+    if (!auto || w <= 0 || h <= 0) return { x: 0, y: 0 };
+    const size = viewer.viewport.getContainerSize();
+    return { x: (w - size.x) / 2, y: (h - size.y) / 2 };
+  };
   const toElement = (x: number, y: number): { x: number; y: number } => {
     const [ex, ey] = applyAffine(currentTransform(), x, y);
     return { x: ex, y: ey };
@@ -375,24 +462,44 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     orientationListeners.forEach((fn) => fn(o));
   }
 
+  // The slide canvas's CSS size, kept by a ResizeObserver: reading it in
+  // every frame forced a style and layout pass in the middle of OSD's frame.
+  let cssSize: { w: number; h: number } | null = null;
+  const measure = () => {
+    const rect = viewer.canvas.getBoundingClientRect();
+    cssSize = { w: Math.max(1, Math.floor(rect.width)), h: Math.max(1, Math.floor(rect.height)) };
+  };
+  /** Nothing is drawn on the overlay now: it need not be cleared again. */
+  let overlayBlank = false;
   const repaint = () => {
     if (destroyed) return;
-    const rect = viewer.canvas.getBoundingClientRect();
-    const w = Math.max(1, Math.floor(rect.width));
-    const h = Math.max(1, Math.floor(rect.height));
+    if (!cssSize) measure();
+    const { w, h } = cssSize!;
     // Back the overlay with device pixels so masks and lines stay sharp on
     // HiDPI screens; drawing below is in CSS pixels.
     const dpr = Math.max(1, window.devicePixelRatio || 1);
     const bw = Math.round(w * dpr);
     const bh = Math.round(h * dpr);
-    if (overlayCanvas.width !== bw || overlayCanvas.height !== bh) {
+    // The vector layers have their own canvas (V2, #314): composed whatever
+    // the overlay below holds.
+    const m = currentTransform();
+    vectorView = { m, w, h, bw, bh };
+    composeVectors();
+    const resized = overlayCanvas.width !== bw || overlayCanvas.height !== bh;
+    if (resized) {
       overlayCanvas.width = bw;
       overlayCanvas.height = bh;
     }
+    // An empty overlay that is already clear is left alone: a canvas touched
+    // in a frame is copied to the compositor in that frame (#285).
+    const empty = !overlays.model && !overlays.sam && !measureLine && brushIsEmpty();
+    if (empty && overlayBlank && !resized) return;
+    overlayBlank = empty;
     const ctx = overlayCanvas.getContext('2d');
     if (!ctx) return;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, bw, bh);
+    if (empty) return;
     const sx = bw / w;
     const sy = bh / h;
     ctx.setTransform(sx, 0, 0, sy, 0, 0);
@@ -400,7 +507,6 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     // setTransform per layer); vectors are mapped point by point through
     // the same transform and stroked in screen pixels, so lines and labels
     // keep their size and read upright.
-    const m = currentTransform();
     const toDevice = (): void =>
       ctx.setTransform(sx * m.a, sy * m.b, sx * m.c, sy * m.d, sx * m.e, sy * m.f);
     for (const layer of ['model', 'sam'] as const) {
@@ -410,8 +516,6 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     drawBrush(ctx, toDevice);
     ctx.setTransform(sx, 0, 0, sy, 0, 0);
     if (measureLine) drawMeasurement(ctx, measureLine[0], measureLine[1]);
-    vectorView = { m, w, h, bw, bh };
-    composeVectors();
   };
 
   /**
@@ -424,17 +528,28 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
    * VECTOR_BUDGET_MS a frame for all layers together, and its bitmap is
    * swapped in when the job ends. No main-thread task draws a whole layer.
    */
+  /** The vector canvas holds nothing now: it need not be cleared again. */
+  let vectorBlank = false;
   const composeVectors = () => {
     const v = vectorView;
     if (!v || destroyed) return;
-    if (vectorCanvas.width !== v.bw || vectorCanvas.height !== v.bh) {
+    const resized = vectorCanvas.width !== v.bw || vectorCanvas.height !== v.bh;
+    if (resized) {
       vectorCanvas.width = v.bw;
       vectorCanvas.height = v.bh;
     }
+    // No shapes to show and the canvas already clear: leave it untouched, as
+    // the empty overlay is (#285); a canvas touched in a frame is copied to
+    // the compositor in that frame.
+    let shown = false;
+    for (const layer of vectors.values()) if (layer.visible && layer.shapes.packed.count > 0) shown = true;
+    if (!shown && vectorBlank && !resized) return;
+    vectorBlank = !shown;
     const ctx = vectorContext(vectorCanvas);
     if (!ctx) return;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, v.bw, v.bh);
+    if (!shown) return;
     let stale = false;
     for (const layer of vectors.values()) {
       if (!layer.visible || layer.shapes.packed.count === 0) continue;
@@ -552,12 +667,32 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     return done;
   }
 
-  viewer.addHandler('animation', repaint);
-  viewer.addHandler('update-viewport', repaint);
+
+  // OSD raises both events in the same frame while it animates: paint once.
+  let viewPainted = false;
+  const repaintView = () => {
+    if (viewPainted) return;
+    viewPainted = true;
+    requestAnimationFrame(() => {
+      viewPainted = false;
+    });
+    repaint();
+  };
+  const sizeWatch = new ResizeObserver(() => {
+    measure();
+    repaint();
+  });
+  sizeWatch.observe(viewer.canvas);
+  viewer.addHandler('animation', repaintView);
+  viewer.addHandler('update-viewport', repaintView);
   viewer.addHandler('open', repaint);
   viewer.addHandler('rotate', repaint);
   viewer.addHandler('flip', repaint);
-  window.addEventListener('resize', repaint);
+  const onWindowResize = () => {
+    measure();
+    repaint();
+  };
+  window.addEventListener('resize', onWindowResize);
 
   // The app keeps Pathology mounted under a `hidden` wrapper while another
   // view is on screen. A hidden container measures 0×0, which OSD's
@@ -748,8 +883,9 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     refreshTiles() {
       // New tile URLs, so OSD's tile cache cannot serve the old pixels.
       tileGeneration++;
+      tileQueue.clear();
       viewer.addTiledImage({
-        tileSource: buildTileSource(loader, meta, tileGeneration),
+        tileSource: buildTileSource(meta, tileGeneration, tileQueue),
         index: 0,
         replace: true,
       } as unknown as Parameters<OpenSeadragon.Viewer['addTiledImage']>[0]);
@@ -849,11 +985,14 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     },
     destroy() {
       destroyed = true;
+      clearInterval(parkedTimer);
+      tileQueue.clear();
       if (vectorFrame) cancelAnimationFrame(vectorFrame);
       vectors.clear();
       orientationListeners.clear();
       hiddenWatch.disconnect();
-      window.removeEventListener('resize', repaint);
+      window.removeEventListener('resize', onWindowResize);
+      sizeWatch.disconnect();
       viewer.element.removeEventListener('contextmenu', suppressContextMenu);
       tracker.destroy();
       try {
@@ -908,6 +1047,22 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     while (brushUndoStack.length > BRUSH_UNDO_LIMIT) brushUndoStack.shift();
   }
 
+  function brushIsEmpty(): boolean {
+    if (brushCanvas === null) {
+      // Not built since the last change: build it (or find it empty) now.
+      let any = false;
+      for (let i = 0; i < brushBuffer.length; i++) {
+        if (brushBuffer[i]) {
+          any = true;
+          break;
+        }
+      }
+      if (!any) brushCanvas = 'empty';
+      return !any;
+    }
+    return brushCanvas === 'empty';
+  }
+
   function drawBrush(ctx: CanvasRenderingContext2D, toDevice: () => void): void {
     if (!brushCanvas) {
       const rgba = new Uint8ClampedArray(brushW * brushH * 4);
@@ -922,9 +1077,9 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
         rgba[i * 4 + 2] = rgb[2];
         rgba[i * 4 + 3] = 220;
       }
-      if (!any) return;
-      brushCanvas = rgbaToCanvas({ rgba, width: brushW, height: brushH });
+      brushCanvas = any ? rgbaToCanvas({ rgba, width: brushW, height: brushH }) : 'empty';
     }
+    if (brushCanvas === 'empty') return;
     drawImageOverSlide(
       ctx,
       toDevice,
@@ -975,9 +1130,9 @@ export function formatLength(m: Pick<DistanceMeasurement, 'microns' | 'pixels'>)
 }
 
 function buildTileSource(
-  loader: TileLoader,
   meta: SlideMetadata,
-  generation: number
+  generation: number,
+  tiles: TileQueue
 ): OpenSeadragon.TileSource {
   const source = new OpenSeadragon.TileSource({
     width: meta.width,
@@ -992,33 +1147,48 @@ function buildTileSource(
 
   source.downloadTileStart = (job) => {
     const m = /^tile:\/\/\d+\/(\d+)\/(\d+)\/(\d+)$/.exec(String(job.src));
-    const region = m
+    const region: TileRegion | null = m
       ? osdTileRegion(Number(m[1]), Number(m[2]), Number(m[3]), TILE_SIZE, meta.width, meta.height)
       : null;
     if (!region) {
       job.fail('Tile outside the slide', null);
       return;
     }
-    loader
-      .readRegion(
-        region.x,
-        region.y,
-        region.width,
-        region.height,
-        region.targetWidth,
-        region.targetHeight
-      )
-      .then((bm) => {
+    tiles.start(
+      {
         // OSD's "context2d" cache type is a CanvasRenderingContext2D, not a
         // canvas: its destructor clears ctx.canvas when tiles are evicted
         // or the viewer is destroyed.
-        job.finish(rgbaToCanvas(bm).getContext('2d'), null, 'context2d');
-      })
-      .catch((e: Error) => job.fail(e.message, null));
+        finish: (bm) => job.finish(rgbaToCanvas(bm).getContext('2d'), null, 'context2d'),
+        fail: (message) => job.fail(message, null),
+        // A replaced tile set or a closed viewer: stop OSD's timer so the
+        // request is not reported as failed later.
+        drop: () => {
+          const id = (job as unknown as { jobId?: number | null }).jobId;
+          if (id) window.clearTimeout(id);
+        },
+      },
+      region
+    );
   };
-  // In-flight reads cannot be cancelled; OSD discards late results.
+  // OSD only aborts on its own timeout; the tile queue cancels reads itself.
   source.downloadTileAbort = () => undefined;
   return source;
+}
+
+/** The view now and where an animation is heading, in level-0 pixels. */
+function currentViews(viewer: OpenSeadragon.Viewer): SlideView[] {
+  const vp = viewer.viewport;
+  const dpr = Math.max(1, window.devicePixelRatio || 1);
+  const views: SlideView[] = [];
+  for (const current of [true, false]) {
+    // Axis-aligned in the slide, whatever the view's rotation (#297).
+    const r = vp.viewportToImageRectangle(vp.getBounds(current)).getBoundingBox();
+    const imageZoom = vp.viewportToImageZoom(vp.getZoom(current));
+    if (!(imageZoom > 0)) continue;
+    views.push({ x: r.x, y: r.y, width: r.width, height: r.height, level0PerPx: 1 / (imageZoom * dpr) });
+  }
+  return views;
 }
 
 function rgbaToCanvas(img: {
@@ -1031,8 +1201,11 @@ function rgbaToCanvas(img: {
   canvas.height = img.height;
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Could not acquire a 2D canvas context.');
-  const data = new Uint8ClampedArray(img.rgba.length);
-  data.set(img.rgba);
+  // The tile's own pixels, without a copy, unless they live in shared memory.
+  const data =
+    img.rgba.buffer instanceof ArrayBuffer
+      ? (img.rgba as Uint8ClampedArray<ArrayBuffer>)
+      : new Uint8ClampedArray(img.rgba);
   ctx.putImageData(new ImageData(data, img.width, img.height), 0, 0);
   return canvas;
 }
