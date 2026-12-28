@@ -1,0 +1,4313 @@
+[
+ {
+  "unitId": "slide-001",
+  "clusterId": "patient-01",
+  "level": "slide",
+  "strata": {},
+  "reference": {
+   "positive": false,
+   "findings": []
+  },
+  "scores": {
+   "A": 0.809
+  },
+  "findings": {
+   "A": [
+    {
+     "id": "slide-001-p0",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-001",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 9200.0,
+      "y": 55200.0
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 0
+     },
+     "score": 0.708
+    },
+    {
+     "id": "slide-001-p1",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-001",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 18000.0,
+      "y": 39200.0
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 1
+     },
+     "score": 0.396
+    },
+    {
+     "id": "slide-001-p2",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-001",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 4400.0,
+      "y": 48800.0
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 2
+     },
+     "score": 0.653
+    },
+    {
+     "id": "slide-001-p3",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-001",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 11600.0,
+      "y": 4000.0
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 3
+     },
+     "score": 0.809
+    }
+   ]
+  },
+  "tissue": {
+   "maskPixels": 200100,
+   "mpp": {
+    "x": 0.5,
+    "y": 0.25,
+    "source": "file"
+   },
+   "downsample": {
+    "x": 16,
+    "y": 16
+   },
+   "source": "tissue-model",
+   "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "threshold": 0.5
+  }
+ },
+ {
+  "unitId": "slide-002",
+  "clusterId": "patient-01",
+  "level": "slide",
+  "strata": {},
+  "reference": {
+   "positive": false,
+   "findings": []
+  },
+  "scores": {
+   "A": 0.364
+  },
+  "findings": {
+   "A": [
+    {
+     "id": "slide-002-p0",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-002",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 21200.0,
+      "y": 5600.0
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 0
+     },
+     "score": 0.107
+    },
+    {
+     "id": "slide-002-p1",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-002",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 10800.0,
+      "y": 23200.0
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 1
+     },
+     "score": 0.364
+    }
+   ]
+  },
+  "tissue": {
+   "maskPixels": 110731,
+   "mpp": {
+    "x": 0.5,
+    "y": 0.25,
+    "source": "file"
+   },
+   "downsample": {
+    "x": 16,
+    "y": 16
+   },
+   "source": "tissue-model",
+   "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "threshold": 0.5
+  }
+ },
+ {
+  "unitId": "slide-003",
+  "clusterId": "patient-02",
+  "level": "slide",
+  "strata": {},
+  "reference": {
+   "positive": true,
+   "findings": [
+    {
+     "id": "slide-003-r0",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-003",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 24000.0,
+      "y": 49600.0
+     },
+     "product": "reference",
+     "version": "reference",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "index": 0
+     }
+    },
+    {
+     "id": "slide-003-r1",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-003",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 4000.0,
+      "y": 4800.0
+     },
+     "product": "reference",
+     "version": "reference",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "index": 1
+     }
+    },
+    {
+     "id": "slide-003-r2",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-003",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 20000.0,
+      "y": 59200.0
+     },
+     "product": "reference",
+     "version": "reference",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "index": 2
+     }
+    }
+   ]
+  },
+  "scores": {
+   "A": 0.876
+  },
+  "findings": {
+   "A": [
+    {
+     "id": "slide-003-p0",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-003",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 23997.494,
+      "y": 49596.886
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 0
+     },
+     "score": 0.876
+    },
+    {
+     "id": "slide-003-p1",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-003",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 3995.835,
+      "y": 4809.684
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 1
+     },
+     "score": 0.629
+    },
+    {
+     "id": "slide-003-p2",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-003",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 3996.65,
+      "y": 4799.121
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 2
+     },
+     "score": 0.38
+    },
+    {
+     "id": "slide-003-p3",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-003",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 19999.613,
+      "y": 59194.915
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 3
+     },
+     "score": 0.409
+    },
+    {
+     "id": "slide-003-p4",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-003",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 7600.0,
+      "y": 34400.0
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 4
+     },
+     "score": 0.401
+    }
+   ]
+  },
+  "tissue": {
+   "maskPixels": 75421,
+   "mpp": {
+    "x": 0.5,
+    "y": 0.25,
+    "source": "file"
+   },
+   "downsample": {
+    "x": 16,
+    "y": 16
+   },
+   "source": "tissue-model",
+   "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "threshold": 0.5
+  }
+ },
+ {
+  "unitId": "slide-004",
+  "clusterId": "patient-03",
+  "level": "slide",
+  "strata": {},
+  "reference": {
+   "positive": true,
+   "findings": [
+    {
+     "id": "slide-004-r0",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-004",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 2400.0,
+      "y": 54400.0
+     },
+     "product": "reference",
+     "version": "reference",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "index": 0
+     }
+    },
+    {
+     "id": "slide-004-r1",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-004",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 5600.0,
+      "y": 59200.0
+     },
+     "product": "reference",
+     "version": "reference",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "index": 1
+     }
+    },
+    {
+     "id": "slide-004-r2",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-004",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 4800.0,
+      "y": 22400.0
+     },
+     "product": "reference",
+     "version": "reference",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "index": 2
+     }
+    },
+    {
+     "id": "slide-004-r3",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-004",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 20800.0,
+      "y": 20800.0
+     },
+     "product": "reference",
+     "version": "reference",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "index": 3
+     }
+    },
+    {
+     "id": "slide-004-r4",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-004",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 14400.0,
+      "y": 43200.0
+     },
+     "product": "reference",
+     "version": "reference",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "index": 4
+     }
+    }
+   ]
+  },
+  "scores": {
+   "A": 0.982
+  },
+  "findings": {
+   "A": [
+    {
+     "id": "slide-004-p0",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-004",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 2402.266,
+      "y": 54409.828
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 0
+     },
+     "score": 0.982
+    },
+    {
+     "id": "slide-004-p1",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-004",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 20803.335,
+      "y": 20800.436
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 1
+     },
+     "score": 0.258
+    },
+    {
+     "id": "slide-004-p2",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-004",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 14399.469,
+      "y": 43191.305
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 2
+     },
+     "score": 0.525
+    },
+    {
+     "id": "slide-004-p3",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-004",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 23600.0,
+      "y": 21600.0
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 3
+     },
+     "score": 0.44
+    },
+    {
+     "id": "slide-004-p4",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-004",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 27600.0,
+      "y": 55200.0
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 4
+     },
+     "score": 0.211
+    },
+    {
+     "id": "slide-004-p5",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-004",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 22000.0,
+      "y": 5600.0
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 5
+     },
+     "score": 0.337
+    },
+    {
+     "id": "slide-004-p6",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-004",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 20400.0,
+      "y": 50400.0
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 6
+     },
+     "score": 0.591
+    }
+   ]
+  },
+  "tissue": {
+   "maskPixels": 185316,
+   "mpp": {
+    "x": 0.5,
+    "y": 0.25,
+    "source": "file"
+   },
+   "downsample": {
+    "x": 16,
+    "y": 16
+   },
+   "source": "tissue-model",
+   "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "threshold": 0.5
+  }
+ },
+ {
+  "unitId": "slide-005",
+  "clusterId": "patient-03",
+  "level": "slide",
+  "strata": {},
+  "reference": {
+   "positive": true,
+   "findings": [
+    {
+     "id": "slide-005-r0",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-005",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 8800.0,
+      "y": 56000.0
+     },
+     "product": "reference",
+     "version": "reference",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "index": 0
+     }
+    },
+    {
+     "id": "slide-005-r1",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-005",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 31200.0,
+      "y": 8000.0
+     },
+     "product": "reference",
+     "version": "reference",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "index": 1
+     }
+    },
+    {
+     "id": "slide-005-r2",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-005",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 21600.0,
+      "y": 19200.0
+     },
+     "product": "reference",
+     "version": "reference",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "index": 2
+     }
+    }
+   ]
+  },
+  "scores": {
+   "A": null
+  },
+  "findings": {},
+  "tissue": {
+   "maskPixels": 76297,
+   "mpp": {
+    "x": 0.5,
+    "y": 0.25,
+    "source": "file"
+   },
+   "downsample": {
+    "x": 16,
+    "y": 16
+   },
+   "source": "tissue-model",
+   "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "threshold": 0.5
+  }
+ },
+ {
+  "unitId": "slide-006",
+  "clusterId": "patient-04",
+  "level": "slide",
+  "strata": {},
+  "reference": {
+   "positive": false,
+   "findings": [
+    {
+     "id": "slide-006-r0",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-006",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 1600.0,
+      "y": 57600.0
+     },
+     "product": "reference",
+     "version": "reference",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "index": 0
+     },
+     "label": "uncertain"
+    }
+   ]
+  },
+  "scores": {
+   "A": 0.824
+  },
+  "findings": {
+   "A": [
+    {
+     "id": "slide-006-p0",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-006",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 1602.0,
+      "y": 57596.0
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 0
+     },
+     "score": 0.521
+    },
+    {
+     "id": "slide-006-p1",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-006",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 23600.0,
+      "y": 24800.0
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 1
+     },
+     "score": 0.824
+    }
+   ]
+  },
+  "tissue": {
+   "maskPixels": 129147,
+   "mpp": {
+    "x": 0.5,
+    "y": 0.25,
+    "source": "file"
+   },
+   "downsample": {
+    "x": 16,
+    "y": 16
+   },
+   "source": "tissue-model",
+   "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "threshold": 0.5
+  }
+ },
+ {
+  "unitId": "slide-007",
+  "clusterId": "patient-05",
+  "level": "slide",
+  "strata": {},
+  "reference": {
+   "positive": true,
+   "findings": [
+    {
+     "id": "slide-007-r0",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-007",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 20000.0,
+      "y": 56000.0
+     },
+     "product": "reference",
+     "version": "reference",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "index": 0
+     }
+    }
+   ]
+  },
+  "scores": {
+   "A": 0.43
+  },
+  "findings": {
+   "A": [
+    {
+     "id": "slide-007-p0",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-007",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 19998.435,
+      "y": 56005.277
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 0
+     },
+     "score": 0.43
+    },
+    {
+     "id": "slide-007-p1",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-007",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 20000.799,
+      "y": 55998.073
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 1
+     },
+     "score": 0.384
+    }
+   ]
+  },
+  "tissue": {
+   "maskPixels": 61573,
+   "mpp": {
+    "x": 0.5,
+    "y": 0.25,
+    "source": "file"
+   },
+   "downsample": {
+    "x": 16,
+    "y": 16
+   },
+   "source": "tissue-model",
+   "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "threshold": 0.5
+  }
+ },
+ {
+  "unitId": "slide-008",
+  "clusterId": "patient-05",
+  "level": "slide",
+  "strata": {},
+  "reference": {
+   "positive": null,
+   "findings": [
+    {
+     "id": "slide-008-r0",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-008",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 29600.0,
+      "y": 9600.0
+     },
+     "product": "reference",
+     "version": "reference",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "index": 0
+     }
+    }
+   ]
+  },
+  "scores": {
+   "A": 0.176
+  },
+  "findings": {
+   "A": [
+    {
+     "id": "slide-008-p0",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-008",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 27600.0,
+      "y": 2400.0
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 0
+     },
+     "score": 0.176
+    }
+   ]
+  },
+  "tissue": {
+   "maskPixels": 85367,
+   "mpp": {
+    "x": 0.5,
+    "y": 0.25,
+    "source": "file"
+   },
+   "downsample": {
+    "x": 16,
+    "y": 16
+   },
+   "source": "tissue-model",
+   "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "threshold": 0.5
+  }
+ },
+ {
+  "unitId": "slide-009",
+  "clusterId": "patient-05",
+  "level": "slide",
+  "strata": {},
+  "reference": {
+   "positive": true,
+   "findings": [
+    {
+     "id": "slide-009-r0",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-009",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 2400.0,
+      "y": 27200.0
+     },
+     "product": "reference",
+     "version": "reference",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "index": 0
+     }
+    },
+    {
+     "id": "slide-009-r1",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-009",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 16800.0,
+      "y": 28800.0
+     },
+     "product": "reference",
+     "version": "reference",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "index": 1
+     }
+    },
+    {
+     "id": "slide-009-r2",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-009",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 18400.0,
+      "y": 11200.0
+     },
+     "product": "reference",
+     "version": "reference",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "index": 2
+     }
+    }
+   ]
+  },
+  "scores": {
+   "A": 0.944
+  },
+  "findings": {
+   "A": [
+    {
+     "id": "slide-009-p0",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-009",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 2399.648,
+      "y": 27207.48
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 0
+     },
+     "score": 0.944
+    },
+    {
+     "id": "slide-009-p1",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-009",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 16804.24,
+      "y": 28799.429
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 1
+     },
+     "score": 0.748
+    },
+    {
+     "id": "slide-009-p2",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-009",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 4400.0,
+      "y": 18400.0
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 2
+     },
+     "score": 0.583
+    }
+   ]
+  },
+  "tissue": {
+   "maskPixels": 79633,
+   "mpp": {
+    "x": 0.5,
+    "y": 0.25,
+    "source": "file"
+   },
+   "downsample": {
+    "x": 16,
+    "y": 16
+   },
+   "source": "tissue-model",
+   "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "threshold": 0.5
+  }
+ },
+ {
+  "unitId": "slide-010",
+  "clusterId": "patient-06",
+  "level": "slide",
+  "strata": {},
+  "reference": {
+   "positive": true,
+   "findings": [
+    {
+     "id": "slide-010-r0",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-010",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 19200.0,
+      "y": 59200.0
+     },
+     "product": "reference",
+     "version": "reference",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "index": 0
+     }
+    },
+    {
+     "id": "slide-010-r1",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-010",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 3200.0,
+      "y": 49600.0
+     },
+     "product": "reference",
+     "version": "reference",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "index": 1
+     },
+     "label": "uncertain"
+    }
+   ]
+  },
+  "scores": {
+   "A": 0.869
+  },
+  "findings": {
+   "A": [
+    {
+     "id": "slide-010-p0",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-010",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 19198.128,
+      "y": 59195.776
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 0
+     },
+     "score": 0.843
+    },
+    {
+     "id": "slide-010-p1",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-010",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 3202.0,
+      "y": 49596.0
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 1
+     },
+     "score": 0.869
+    },
+    {
+     "id": "slide-010-p2",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-010",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 5200.0,
+      "y": 44000.0
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 2
+     },
+     "score": 0.214
+    },
+    {
+     "id": "slide-010-p3",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-010",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 2800.0,
+      "y": 5600.0
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 3
+     },
+     "score": 0.483
+    }
+   ]
+  },
+  "tissue": {
+   "maskPixels": 186881,
+   "mpp": {
+    "x": 0.5,
+    "y": 0.25,
+    "source": "file"
+   },
+   "downsample": {
+    "x": 16,
+    "y": 16
+   },
+   "source": "tissue-model",
+   "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "threshold": 0.5
+  }
+ },
+ {
+  "unitId": "slide-011",
+  "clusterId": "patient-06",
+  "level": "slide",
+  "strata": {},
+  "reference": {
+   "positive": true,
+   "findings": [
+    {
+     "id": "slide-011-r0",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-011",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 1600.0,
+      "y": 1600.0
+     },
+     "product": "reference",
+     "version": "reference",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "index": 0
+     }
+    },
+    {
+     "id": "slide-011-r1",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-011",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 10400.0,
+      "y": 6400.0
+     },
+     "product": "reference",
+     "version": "reference",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "index": 1
+     }
+    },
+    {
+     "id": "slide-011-r2",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-011",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 28000.0,
+      "y": 52800.0
+     },
+     "product": "reference",
+     "version": "reference",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "index": 2
+     }
+    },
+    {
+     "id": "slide-011-r3",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-011",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 13600.0,
+      "y": 51200.0
+     },
+     "product": "reference",
+     "version": "reference",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "index": 3
+     }
+    }
+   ]
+  },
+  "scores": {
+   "A": 0.687
+  },
+  "findings": {
+   "A": [
+    {
+     "id": "slide-011-p0",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-011",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 1602.362,
+      "y": 1608.517
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 0
+     },
+     "score": 0.242
+    },
+    {
+     "id": "slide-011-p1",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-011",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 27999.742,
+      "y": 52802.975
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 1
+     },
+     "score": 0.2
+    },
+    {
+     "id": "slide-011-p2",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-011",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 13597.033,
+      "y": 51195.806
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 2
+     },
+     "score": 0.22
+    },
+    {
+     "id": "slide-011-p3",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-011",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 18000.0,
+      "y": 37600.0
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 3
+     },
+     "score": 0.687
+    },
+    {
+     "id": "slide-011-p4",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-011",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 28400.0,
+      "y": 21600.0
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 4
+     },
+     "score": 0.42
+    }
+   ]
+  },
+  "tissue": {
+   "maskPixels": 205076,
+   "mpp": {
+    "x": 0.5,
+    "y": 0.25,
+    "source": "file"
+   },
+   "downsample": {
+    "x": 16,
+    "y": 16
+   },
+   "source": "tissue-model",
+   "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "threshold": 0.5
+  }
+ },
+ {
+  "unitId": "slide-012",
+  "clusterId": "patient-06",
+  "level": "slide",
+  "strata": {},
+  "reference": {
+   "positive": false,
+   "findings": [
+    {
+     "id": "slide-012-r0",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-012",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 18400.0,
+      "y": 6400.0
+     },
+     "product": "reference",
+     "version": "reference",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "index": 0
+     },
+     "label": "uncertain"
+    }
+   ]
+  },
+  "scores": {
+   "A": 0.85
+  },
+  "findings": {
+   "A": [
+    {
+     "id": "slide-012-p0",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-012",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 18402.0,
+      "y": 6396.0
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 0
+     },
+     "score": 0.569
+    },
+    {
+     "id": "slide-012-p1",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-012",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 5200.0,
+      "y": 58400.0
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 1
+     },
+     "score": 0.145
+    },
+    {
+     "id": "slide-012-p2",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-012",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 23600.0,
+      "y": 5600.0
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 2
+     },
+     "score": 0.85
+    },
+    {
+     "id": "slide-012-p3",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-012",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 21200.0,
+      "y": 12000.0
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 3
+     },
+     "score": 0.606
+    },
+    {
+     "id": "slide-012-p4",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-012",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 22000.0,
+      "y": 53600.0
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 4
+     },
+     "score": 0.718
+    }
+   ]
+  },
+  "tissue": {
+   "maskPixels": 203632,
+   "mpp": {
+    "x": 0.5,
+    "y": 0.25,
+    "source": "file"
+   },
+   "downsample": {
+    "x": 16,
+    "y": 16
+   },
+   "source": "tissue-model",
+   "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "threshold": 0.5
+  }
+ },
+ {
+  "unitId": "slide-013",
+  "clusterId": "patient-07",
+  "level": "slide",
+  "strata": {},
+  "reference": {
+   "positive": true,
+   "findings": [
+    {
+     "id": "slide-013-r0",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-013",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 31200.0,
+      "y": 52800.0
+     },
+     "product": "reference",
+     "version": "reference",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "index": 0
+     }
+    },
+    {
+     "id": "slide-013-r1",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-013",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 20000.0,
+      "y": 27200.0
+     },
+     "product": "reference",
+     "version": "reference",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "index": 1
+     }
+    },
+    {
+     "id": "slide-013-r2",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-013",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 8000.0,
+      "y": 57600.0
+     },
+     "product": "reference",
+     "version": "reference",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "index": 2
+     }
+    },
+    {
+     "id": "slide-013-r3",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-013",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 11200.0,
+      "y": 27200.0
+     },
+     "product": "reference",
+     "version": "reference",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "index": 3
+     }
+    },
+    {
+     "id": "slide-013-r4",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-013",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 11200.0,
+      "y": 46400.0
+     },
+     "product": "reference",
+     "version": "reference",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "index": 4
+     }
+    },
+    {
+     "id": "slide-013-r5",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-013",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 30400.0,
+      "y": 33600.0
+     },
+     "product": "reference",
+     "version": "reference",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "index": 5
+     },
+     "label": "uncertain"
+    }
+   ]
+  },
+  "scores": {
+   "A": 0.836
+  },
+  "findings": {
+   "A": [
+    {
+     "id": "slide-013-p0",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-013",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 31199.564,
+      "y": 52804.742
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 0
+     },
+     "score": 0.786
+    },
+    {
+     "id": "slide-013-p1",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-013",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 31196.698,
+      "y": 52801.771
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 1
+     },
+     "score": 0.338
+    },
+    {
+     "id": "slide-013-p2",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-013",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 19995.688,
+      "y": 27193.127
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 2
+     },
+     "score": 0.602
+    },
+    {
+     "id": "slide-013-p3",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-013",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 20000.041,
+      "y": 27206.557
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 3
+     },
+     "score": 0.351
+    },
+    {
+     "id": "slide-013-p4",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-013",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 11198.78,
+      "y": 27200.983
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 4
+     },
+     "score": 0.233
+    },
+    {
+     "id": "slide-013-p5",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-013",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 11203.148,
+      "y": 46394.781
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 5
+     },
+     "score": 0.836
+    },
+    {
+     "id": "slide-013-p6",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-013",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 30402.0,
+      "y": 33596.0
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 6
+     },
+     "score": 0.736
+    },
+    {
+     "id": "slide-013-p7",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-013",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 30000.0,
+      "y": 53600.0
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 7
+     },
+     "score": 0.402
+    }
+   ]
+  },
+  "tissue": {
+   "maskPixels": 182136,
+   "mpp": {
+    "x": 0.5,
+    "y": 0.25,
+    "source": "file"
+   },
+   "downsample": {
+    "x": 16,
+    "y": 16
+   },
+   "source": "tissue-model",
+   "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "threshold": 0.5
+  }
+ },
+ {
+  "unitId": "slide-014",
+  "clusterId": "patient-08",
+  "level": "slide",
+  "strata": {},
+  "reference": {
+   "positive": true,
+   "findings": [
+    {
+     "id": "slide-014-r0",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-014",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 24000.0,
+      "y": 25600.0
+     },
+     "product": "reference",
+     "version": "reference",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "index": 0
+     }
+    },
+    {
+     "id": "slide-014-r1",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-014",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 29600.0,
+      "y": 46400.0
+     },
+     "product": "reference",
+     "version": "reference",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "index": 1
+     }
+    }
+   ]
+  },
+  "scores": {
+   "A": 0.852
+  },
+  "findings": {
+   "A": [
+    {
+     "id": "slide-014-p0",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-014",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 24003.688,
+      "y": 25603.12
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 0
+     },
+     "score": 0.852
+    },
+    {
+     "id": "slide-014-p1",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-014",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 23998.061,
+      "y": 25600.264
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 1
+     },
+     "score": 0.203
+    },
+    {
+     "id": "slide-014-p2",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-014",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 30800.0,
+      "y": 40800.0
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 2
+     },
+     "score": 0.57
+    },
+    {
+     "id": "slide-014-p3",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-014",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 14800.0,
+      "y": 53600.0
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 3
+     },
+     "score": 0.586
+    }
+   ]
+  },
+  "tissue": {
+   "maskPixels": 45899,
+   "mpp": {
+    "x": 0.5,
+    "y": 0.25,
+    "source": "file"
+   },
+   "downsample": {
+    "x": 16,
+    "y": 16
+   },
+   "source": "tissue-model",
+   "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "threshold": 0.5
+  }
+ },
+ {
+  "unitId": "slide-015",
+  "clusterId": "patient-08",
+  "level": "slide",
+  "strata": {},
+  "reference": {
+   "positive": true,
+   "findings": [
+    {
+     "id": "slide-015-r0",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-015",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 12800.0,
+      "y": 62400.0
+     },
+     "product": "reference",
+     "version": "reference",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "index": 0
+     }
+    },
+    {
+     "id": "slide-015-r1",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-015",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 15200.0,
+      "y": 59200.0
+     },
+     "product": "reference",
+     "version": "reference",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "index": 1
+     }
+    },
+    {
+     "id": "slide-015-r2",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-015",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 5600.0,
+      "y": 52800.0
+     },
+     "product": "reference",
+     "version": "reference",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "index": 2
+     }
+    },
+    {
+     "id": "slide-015-r3",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-015",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 20000.0,
+      "y": 36800.0
+     },
+     "product": "reference",
+     "version": "reference",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "index": 3
+     }
+    },
+    {
+     "id": "slide-015-r4",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-015",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 14400.0,
+      "y": 62400.0
+     },
+     "product": "reference",
+     "version": "reference",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "index": 4
+     }
+    },
+    {
+     "id": "slide-015-r5",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-015",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 6400.0,
+      "y": 16000.0
+     },
+     "product": "reference",
+     "version": "reference",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "index": 5
+     }
+    }
+   ]
+  },
+  "scores": {
+   "A": 0.877
+  },
+  "findings": {
+   "A": [
+    {
+     "id": "slide-015-p0",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-015",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 12804.409,
+      "y": 62407.694
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 0
+     },
+     "score": 0.823
+    },
+    {
+     "id": "slide-015-p1",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-015",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 12798.892,
+      "y": 62395.912
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 1
+     },
+     "score": 0.282
+    },
+    {
+     "id": "slide-015-p2",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-015",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 15203.213,
+      "y": 59205.156
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 2
+     },
+     "score": 0.877
+    },
+    {
+     "id": "slide-015-p3",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-015",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 6395.958,
+      "y": 15992.828
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 3
+     },
+     "score": 0.842
+    },
+    {
+     "id": "slide-015-p4",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-015",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 6401.29,
+      "y": 15997.293
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 4
+     },
+     "score": 0.694
+    },
+    {
+     "id": "slide-015-p5",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-015",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 5200.0,
+      "y": 39200.0
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 5
+     },
+     "score": 0.245
+    },
+    {
+     "id": "slide-015-p6",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-015",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 1200.0,
+      "y": 13600.0
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 6
+     },
+     "score": 0.77
+    },
+    {
+     "id": "slide-015-p7",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-015",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 4400.0,
+      "y": 4000.0
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 7
+     },
+     "score": 0.587
+    },
+    {
+     "id": "slide-015-p8",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-015",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 22000.0,
+      "y": 2400.0
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 8
+     },
+     "score": 0.619
+    }
+   ]
+  },
+  "tissue": {
+   "maskPixels": 93023,
+   "mpp": {
+    "x": 0.5,
+    "y": 0.25,
+    "source": "file"
+   },
+   "downsample": {
+    "x": 16,
+    "y": 16
+   },
+   "source": "tissue-model",
+   "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "threshold": 0.5
+  }
+ },
+ {
+  "unitId": "slide-016",
+  "clusterId": "patient-09",
+  "level": "slide",
+  "strata": {},
+  "reference": {
+   "positive": false,
+   "findings": []
+  },
+  "scores": {
+   "A": 0.0
+  },
+  "findings": {
+   "A": []
+  },
+  "tissue": {
+   "maskPixels": 197526,
+   "mpp": {
+    "x": 0.5,
+    "y": 0.25,
+    "source": "file"
+   },
+   "downsample": {
+    "x": 16,
+    "y": 16
+   },
+   "source": "tissue-model",
+   "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "threshold": 0.5
+  }
+ },
+ {
+  "unitId": "slide-017",
+  "clusterId": "patient-09",
+  "level": "slide",
+  "strata": {},
+  "reference": {
+   "positive": false,
+   "findings": [
+    {
+     "id": "slide-017-r0",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-017",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 17600.0,
+      "y": 22400.0
+     },
+     "product": "reference",
+     "version": "reference",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "index": 0
+     },
+     "label": "uncertain"
+    }
+   ]
+  },
+  "scores": {
+   "A": 0.913
+  },
+  "findings": {
+   "A": [
+    {
+     "id": "slide-017-p0",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-017",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 17602.0,
+      "y": 22396.0
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 0
+     },
+     "score": 0.913
+    },
+    {
+     "id": "slide-017-p1",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-017",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 6000.0,
+      "y": 61600.0
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 1
+     },
+     "score": 0.737
+    },
+    {
+     "id": "slide-017-p2",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-017",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 18800.0,
+      "y": 21600.0
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 2
+     },
+     "score": 0.153
+    },
+    {
+     "id": "slide-017-p3",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-017",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 30000.0,
+      "y": 47200.0
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 3
+     },
+     "score": 0.581
+    },
+    {
+     "id": "slide-017-p4",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-017",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 18000.0,
+      "y": 32800.0
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 4
+     },
+     "score": 0.552
+    }
+   ]
+  },
+  "tissue": {
+   "maskPixels": 167277,
+   "mpp": {
+    "x": 0.5,
+    "y": 0.25,
+    "source": "file"
+   },
+   "downsample": {
+    "x": 16,
+    "y": 16
+   },
+   "source": "tissue-model",
+   "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "threshold": 0.5
+  }
+ },
+ {
+  "unitId": "slide-018",
+  "clusterId": "patient-09",
+  "level": "slide",
+  "strata": {},
+  "reference": {
+   "positive": true,
+   "findings": [
+    {
+     "id": "slide-018-r0",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-018",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 12800.0,
+      "y": 49600.0
+     },
+     "product": "reference",
+     "version": "reference",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "index": 0
+     }
+    }
+   ]
+  },
+  "scores": {
+   "A": 0.0
+  },
+  "findings": {
+   "A": []
+  },
+  "tissue": {
+   "maskPixels": 205067,
+   "mpp": {
+    "x": 0.5,
+    "y": 0.25,
+    "source": "file"
+   },
+   "downsample": {
+    "x": 16,
+    "y": 16
+   },
+   "source": "tissue-model",
+   "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "threshold": 0.5
+  }
+ },
+ {
+  "unitId": "slide-019",
+  "clusterId": "patient-10",
+  "level": "slide",
+  "strata": {},
+  "reference": {
+   "positive": true,
+   "findings": [
+    {
+     "id": "slide-019-r0",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-019",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 28800.0,
+      "y": 51200.0
+     },
+     "product": "reference",
+     "version": "reference",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "index": 0
+     }
+    },
+    {
+     "id": "slide-019-r1",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-019",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 17600.0,
+      "y": 38400.0
+     },
+     "product": "reference",
+     "version": "reference",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "index": 1
+     }
+    },
+    {
+     "id": "slide-019-r2",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-019",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 20000.0,
+      "y": 12800.0
+     },
+     "product": "reference",
+     "version": "reference",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "index": 2
+     }
+    },
+    {
+     "id": "slide-019-r3",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-019",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 12000.0,
+      "y": 8000.0
+     },
+     "product": "reference",
+     "version": "reference",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "index": 3
+     }
+    }
+   ]
+  },
+  "scores": {
+   "A": 0.783
+  },
+  "findings": {
+   "A": [
+    {
+     "id": "slide-019-p0",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-019",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 17596.334,
+      "y": 38408.078
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 0
+     },
+     "score": 0.502
+    },
+    {
+     "id": "slide-019-p1",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-019",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 8400.0,
+      "y": 47200.0
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 1
+     },
+     "score": 0.783
+    }
+   ]
+  },
+  "tissue": {
+   "maskPixels": 200099,
+   "mpp": {
+    "x": 0.5,
+    "y": 0.25,
+    "source": "file"
+   },
+   "downsample": {
+    "x": 16,
+    "y": 16
+   },
+   "source": "tissue-model",
+   "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "threshold": 0.5
+  }
+ },
+ {
+  "unitId": "slide-020",
+  "clusterId": "patient-11",
+  "level": "slide",
+  "strata": {},
+  "reference": {
+   "positive": false,
+   "findings": []
+  },
+  "scores": {
+   "A": 0.27
+  },
+  "findings": {
+   "A": [
+    {
+     "id": "slide-020-p0",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-020",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 2800.0,
+      "y": 40800.0
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 0
+     },
+     "score": 0.195
+    },
+    {
+     "id": "slide-020-p1",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-020",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 30000.0,
+      "y": 26400.0
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 1
+     },
+     "score": 0.27
+    },
+    {
+     "id": "slide-020-p2",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-020",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 8400.0,
+      "y": 58400.0
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 2
+     },
+     "score": 0.188
+    }
+   ]
+  },
+  "tissue": {
+   "maskPixels": 151590,
+   "mpp": {
+    "x": 0.5,
+    "y": 0.25,
+    "source": "file"
+   },
+   "downsample": {
+    "x": 16,
+    "y": 16
+   },
+   "source": "tissue-model",
+   "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "threshold": 0.5
+  }
+ },
+ {
+  "unitId": "slide-021",
+  "clusterId": "patient-12",
+  "level": "slide",
+  "strata": {},
+  "reference": {
+   "positive": true,
+   "findings": [
+    {
+     "id": "slide-021-r0",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-021",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 22400.0,
+      "y": 14400.0
+     },
+     "product": "reference",
+     "version": "reference",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "index": 0
+     }
+    },
+    {
+     "id": "slide-021-r1",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-021",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 12000.0,
+      "y": 6400.0
+     },
+     "product": "reference",
+     "version": "reference",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "index": 1
+     }
+    },
+    {
+     "id": "slide-021-r2",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-021",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 24800.0,
+      "y": 14400.0
+     },
+     "product": "reference",
+     "version": "reference",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "index": 2
+     }
+    }
+   ]
+  },
+  "scores": {
+   "A": 0.978
+  },
+  "findings": {
+   "A": [
+    {
+     "id": "slide-021-p0",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-021",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 12003.753,
+      "y": 6407.907
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 0
+     },
+     "score": 0.978
+    },
+    {
+     "id": "slide-021-p1",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-021",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 11997.827,
+      "y": 6398.999
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 1
+     },
+     "score": 0.392
+    },
+    {
+     "id": "slide-021-p2",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-021",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 24797.039,
+      "y": 14390.155
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 2
+     },
+     "score": 0.393
+    }
+   ]
+  },
+  "tissue": {
+   "maskPixels": 146675,
+   "mpp": {
+    "x": 0.5,
+    "y": 0.25,
+    "source": "file"
+   },
+   "downsample": {
+    "x": 16,
+    "y": 16
+   },
+   "source": "tissue-model",
+   "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "threshold": 0.5
+  }
+ },
+ {
+  "unitId": "slide-022",
+  "clusterId": "patient-12",
+  "level": "slide",
+  "strata": {},
+  "reference": {
+   "positive": true,
+   "findings": [
+    {
+     "id": "slide-022-r0",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-022",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 14400.0,
+      "y": 6400.0
+     },
+     "product": "reference",
+     "version": "reference",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "index": 0
+     }
+    },
+    {
+     "id": "slide-022-r1",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-022",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 1600.0,
+      "y": 1600.0
+     },
+     "product": "reference",
+     "version": "reference",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "index": 1
+     }
+    },
+    {
+     "id": "slide-022-r2",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-022",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 28000.0,
+      "y": 1600.0
+     },
+     "product": "reference",
+     "version": "reference",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "index": 2
+     }
+    },
+    {
+     "id": "slide-022-r3",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-022",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 19200.0,
+      "y": 60800.0
+     },
+     "product": "reference",
+     "version": "reference",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "index": 3
+     }
+    }
+   ]
+  },
+  "scores": {
+   "A": 0.708
+  },
+  "findings": {
+   "A": [
+    {
+     "id": "slide-022-p0",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-022",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 14403.575,
+      "y": 6406.752
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 0
+     },
+     "score": 0.424
+    },
+    {
+     "id": "slide-022-p1",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-022",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 14397.457,
+      "y": 6401.625
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 1
+     },
+     "score": 0.21
+    },
+    {
+     "id": "slide-022-p2",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-022",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 27998.957,
+      "y": 1595.005
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 2
+     },
+     "score": 0.374
+    },
+    {
+     "id": "slide-022-p3",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-022",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 19204.058,
+      "y": 60791.192
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 3
+     },
+     "score": 0.404
+    },
+    {
+     "id": "slide-022-p4",
+     "image": {
+      "kind": "slide-level0",
+      "slideKey": "slide-022",
+      "dims": [
+       40000,
+       80000
+      ],
+      "mppX": 0.5,
+      "mppY": 0.25,
+      "mppSource": "file",
+      "reader": "tamias"
+     },
+     "shape": {
+      "kind": "point",
+      "x": 19201.515,
+      "y": 60809.16
+     },
+     "product": "A",
+     "version": "1",
+     "source": {
+      "format": "tamias-json",
+      "fileSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "index": 4
+     },
+     "score": 0.708
+    }
+   ]
+  },
+  "tissue": {
+   "maskPixels": 117217,
+   "mpp": {
+    "x": 0.5,
+    "y": 0.25,
+    "source": "file"
+   },
+   "downsample": {
+    "x": 16,
+    "y": 16
+   },
+   "source": "tissue-model",
+   "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "threshold": 0.5
+  }
+ }
+]

@@ -22,6 +22,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   for the primary endpoint and the DeLong minimum per class; pathology plans can combine slides into
   cases or patients.
 - Pathology: turn the slide 90° left or right and mirror it, with buttons and the `[`, `]` and `M` keys on the focused slide. Every layer (model mask, outlines, heatmaps, SAM, brush, ruler, cursor readout) is drawn through one view transform, so it stays on the tissue (#287, PV1).
+- Evaluate › Product evaluation, results engine: detection metrics on pathology slides (#258, H1).
+  False positives per slide and per mm² (or per 2 mm²) of analysed tissue, measured from each slide's
+  µm per pixel along x and y with the tissue source locked in the plan (a mask from another tissue model
+  or threshold is refused); the FROC curve against false positives per slide or per area, read at the
+  plan's rates with the linear or step reader, with a CAMELYON16-style preset; and count agreement per
+  slide (Bland-Altman bias and limits with their intervals, Lin's CCC with its Fisher-z interval). Each
+  comes with its unit, n and a patient-cluster bootstrap interval from the plan's seed; false positives
+  per area also with the Garwood exact Poisson interval as a check. Shown on the results page as a
+  detection block per product; there is no plan form for these settings yet.
 - Box detectors (RF-DETR, Deformable DETR, DETR) from local files, in Review and Pathology: boxes drawn locked in the viewer and saved as box JSON for Evaluate › Detection.
 - Instance segmentation (SOLO, Decoupled SOLO, SOLOv2) from local files, in Review and Pathology: one segment per instance in the viewer, outlines on slides.
 - Evaluate › Product evaluation: load a case list, reference labels and the exam-level outputs of
