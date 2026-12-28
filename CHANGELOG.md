@@ -60,6 +60,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - A slice map under the viewer: on which slices each label is drawn, its gaps and the slice on screen.
   Click a slice, or press Enter on it, to go there; "Show as table" lists first, last, count, gaps and
   origin per label. Closed until you open it, remembered per profile (#129).
+- Read-only overlays of a reference and up to three products in the radiology viewer (#258, V1): boxes,
+  polygon and mask outlines, opened at the image they are on. The reference is a solid yellow line and
+  each product has its own colour and dash, told apart with red-green colour blindness; a key names
+  them "Reference", "Product 1", … and never by product name. Also for a single DX or MG image. Overlays
+  are not measurements, so they are not unsaved work; a box model's boxes in Review are drawn the same
+  way. No screen shows reference and products yet (the review queue will).
 
 ### Changed
 
