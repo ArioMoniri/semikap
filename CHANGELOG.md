@@ -8,6 +8,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- Evaluate › Product evaluation: the review queue under a locked study's results (#258, Q1). It holds
+  every miss and false alarm the locked result counts, per product at its operating point under the
+  plan's primary failure rule (and, with detection metrics, every missed reference object and unmatched
+  finding), plus 10 % of the concordant units as controls, chosen by the lock hash; random order fixed by
+  the lock hash, or by exam or slide, never by score. Products are "Product 1, 2…". Blind first look hides
+  an item's kind and marks until a first impression is recorded; J and K move, 1 to 9 record a category
+  (the medical reviews' miss and false-alarm categories). Each decision is a `review.decided` record in
+  the study's audit chain, apart from the locked result, which does not change; an "after review
+  (secondary, not pre-specified)" table counts them.
+- Opening a queue item in the viewer (#258, Q2): in Radiology on the exam's images at the slice of its
+  first box (a box file's `z`, now kept on the image) with the reference and product outlines of V1; in
+  Pathology on the slide shown when its SHA-256 is the item's in the locked slide list, at the item's
+  region (at least 0.5 mm across, the whole slide when the study has none) with the findings as V2's
+  layers. A bar over the viewer has the item, J/K (each opens the next item at once), the categories and
+  "Back to the review queue".
 - Evaluate › Product evaluation: the one pre-specified subgroup comparison (#258, S4). The plan names a
   case-list column, its two groups, sensitivity or specificity, a margin and the fewest per group, with
   the fixed rule shown in words before the lock; changing it is an amendment. The results give each

@@ -372,9 +372,7 @@ export const FIRST_LOOK: readonly ReviewCategory[] = [
 // Dispositions, from the study's audit chain
 // ---------------------------------------------------------------------------
 
-/** What a `review.decided` record says. `decision` is one of these; `category` a key. */
-export type ReviewDecision = 'first-look' | 'category';
-
+/** A `review.decided` record's `decision` is `first-look` or `category`; its `category` is a key. */
 export interface Disposition {
   /** The latest first look, in blind mode. */
   firstLook: string | null;
