@@ -25,7 +25,7 @@ import { test, type BrowserContext, type Frame, type Page, type Request } from '
 const MAX_EVENTS = 200;
 
 /** An address as a path of this origin, or a scheme / host for anything else; identifiers replaced. */
-export function safePath(u: string | undefined): string {
+function safePath(u: string | undefined): string {
   if (!u) return '?';
   if (/^(blob|data|about):/.test(u)) return u.split(':')[0]! + ':';
   try {
@@ -138,7 +138,7 @@ export function recordViewerStart(page: Page): void {
 }
 
 /** Everything recorded on `page`, and its state now, as text for a report. */
-export async function viewerStartReport(page: Page): Promise<string> {
+async function viewerStartReport(page: Page): Promise<string> {
   const r = recorders.get(page);
   const out: string[] = [];
   const log = await page
