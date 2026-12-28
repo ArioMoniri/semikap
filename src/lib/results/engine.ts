@@ -52,7 +52,6 @@
  */
 import { byCodePoint, canonicalV2 } from '../plan/canonical';
 import { sha256Text } from '../plan/fingerprint';
-import { ORDINAL_NOT_COMPUTED } from '../plan/scoring';
 import type {
   AnalysisPlan,
   DeclaredPrevalence,
@@ -1516,13 +1515,10 @@ export function computeResults(
       { app: b.app, stats: b.stats }
     );
   const plan = analysis.plan;
-  // A scored endpoint (#288): a continuous scale is computed in scored.ts
-  // (E2); an ordinal one is locked and its files are checked, but its
-  // statistics (weighted kappa) are a later slice (E3). `in`, not a read: a
-  // yes/no plan has no `scoring` key, and the strict plan view throws on a
-  // read of a key it lacks.
+  // A scored endpoint (#288 E2, E3), continuous or ordinal, is computed in
+  // scored.ts. `in`, not a read: a yes/no plan has no `scoring` key, and the
+  // strict plan view throws on a read of a key it lacks.
   if ('scoring' in plan) {
-    if (plan.scoring!.scale.kind === 'ordinal') throw new ResultsInputError(ORDINAL_NOT_COMPUTED);
     let parts: ReturnType<typeof scoredResults>;
     try {
       parts = scoredResults(plan, units);

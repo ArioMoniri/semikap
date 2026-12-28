@@ -63,6 +63,12 @@ export interface OrdinalScale {
    * In ascending order, each once.
    */
   cutoffs: string[];
+  /**
+   * The disagreement weights of the secondary weighted kappa (#288 E3):
+   * `linear`, d / (k − 1), or `quadratic`, (d / (k − 1))², for a disagreement
+   * of d levels on a scale of k. Unweighted kappa is always shown beside it.
+   */
+  weights: 'linear' | 'quadratic';
 }
 
 export type ScoreScale = ContinuousScale | OrdinalScale;
@@ -98,14 +104,6 @@ export interface ScoringPlan {
   primaryCutoff: number;
   region: ScoringRegion;
 }
-
-/**
- * Why an ordinal plan's results are not computed: its statistics (the
- * confusion table, weighted kappa) come in a later slice of #288 (E3). A
- * continuous scale is computed (E2, `results/scored.ts`).
- */
-export const ORDINAL_NOT_COMPUTED =
-  'This plan has an ordinal scored endpoint. TAMIAS does not compute its statistics yet; the plan and its data stay locked.';
 
 // ---------------------------------------------------------------------------
 // The closed lists
@@ -443,7 +441,12 @@ export function scoringWords(s: ScoringPlan): { label: string; text: string }[] 
     { label: 'Guideline', text: s.guideline ? GUIDELINES[s.guideline.id].words(s.guideline.year) : 'None named' },
     { label: 'Scale', text: capital(scale) },
     { label: 'Cut-offs', text: cutoffWords(s) },
-    ...(sc.kind === 'continuous' ? [{ label: 'Bland–Altman differences', text: differencesWords(sc) }] : []),
+    sc.kind === 'continuous'
+      ? { label: 'Bland–Altman differences', text: differencesWords(sc) }
+      : {
+          label: 'Weighted kappa',
+          text: `${sc.weights === 'linear' ? 'Linear weights: a disagreement of d levels out of k counts d / (k − 1)' : 'Quadratic weights: a disagreement of d levels out of k counts (d / (k − 1))²'}; unweighted kappa beside it`,
+        },
     {
       label: 'Scoring region',
       text: s.region.source === 'whole-slide' ? 'Whole slide' : `Annotated region “${s.region.label ?? ''}”, annotation file SHA-256 ${s.region.annotationSha256 ?? ''}`,

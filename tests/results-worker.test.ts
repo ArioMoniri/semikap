@@ -12,6 +12,8 @@
  *   primary, one with no verdict);
  * - a scored Ki-67 study on a continuous scale (#288 E2): agreement at the
  *   cut-offs and on the continuous scale (tests/fixtures/pathology-ki67);
+ * - a HER2 study on an ordinal scale (#288 E3): the cut-offs, the confusion
+ *   table and kappa (tests/fixtures/pathology-her2);
  * - the site case-mix standardisation (#258 S5) on its Simpson fixture
  *   (tests/fixtures/casemix);
  * - PPV and NPV at the plan's declared prevalences (#288 E10), yes/no and
@@ -199,6 +201,36 @@ async function ki67Rows(): Promise<{ plan: AnalysisPlan; rows: Rows; fingerprint
   return { plan: p, rows: { units: s.units, slides: s.slides }, fingerprint: s.fingerprint! };
 }
 
+/** E3's made-up HER2 tables, read on the plan's ordinal scale. */
+async function her2Rows(): Promise<{ plan: AnalysisPlan; rows: Rows; fingerprint: NonNullable<ReturnType<typeof joinSlideStudy>['fingerprint']> }> {
+  const { plan: ki67 } = await ki67Rows();
+  const DIR = 'tests/fixtures/pathology-her2';
+  const SALT = 'fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210';
+  const pick = (f: string) => ({ name: f, bytes: new Uint8Array(readFileSync(`${DIR}/${f}`)) });
+  const p: AnalysisPlan = {
+    ...ki67,
+    title: 'HER2 in breast biopsies, local check',
+    scoring: {
+      ...ki67.scoring!,
+      marker: 'her2',
+      antibody: { clone: '4B5' },
+      guideline: { id: 'asco-cap-her2', year: 2018 },
+      scale: { kind: 'ordinal', levels: ['0', '1+', '2+', '3+'], cutoffs: ['1+', '3+'], weights: 'quadratic' },
+      primaryCutoff: 0,
+    },
+  };
+  const scale = p.scoring!.scale;
+  const s = joinSlideStudy(
+    {
+      manifest: await parseSlideManifest(pick('slides.csv'), SALT, p.slideIds!),
+      reference: await parseSlideReference(pick('reference.csv'), SALT, scale),
+      outputs: [await parseSlideScores(pick('product-a.csv'), SALT, 'A', scale)],
+    },
+    p,
+  );
+  return { plan: p, rows: { units: s.units, slides: s.slides }, fingerprint: s.fingerprint! };
+}
+
 describe('the worker computes the in-page engine’s results, to the byte', () => {
   it('the engine fixture: the same digest as in the page, and still the engine’s pinned digest', async () => {
     expect(PINNED_DIGEST).toMatch(/^[0-9a-f]{64}$/);
@@ -262,6 +294,17 @@ describe('the worker computes the in-page engine’s results, to the byte', () =
     expect(sw!.results.scored!.products[0]!.cutoffs[0]!.analyses[0]!.predictive!.declared).toHaveLength(2);
     expect(sw!.digest).toBe(sPage.digests[0]);
     expect(JSON.stringify(sw!.results)).toBe(sPage.json[0]);
+  });
+
+  it('a HER2 study on an ordinal scale: cut-offs, the confusion table and kappa, the same to the byte (#288 E3)', async () => {
+    const { plan: p, rows, fingerprint } = await her2Rows();
+    const study = await lockStudy(await createStudy(p, { ...ctx, id: 'study_e2e_her2' }), fingerprint, ctx);
+    const page = await inPage(study, rows, [1]);
+    const [w] = await inWorker(page.study, rows, [1]);
+    expect(w!.results.scored!.kind).toBe('ordinal');
+    expect(w!.results.scored!.products[0]!.ordinal!.weighted.weights).toBe('quadratic');
+    expect(w!.digest).toBe(page.digests[0]);
+    expect(JSON.stringify(w!.results)).toBe(page.json[0]);
   });
 
   it('a study amended after its results were opened: both versions, in the page’s order', async () => {

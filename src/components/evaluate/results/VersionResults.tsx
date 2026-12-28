@@ -119,6 +119,43 @@ function ProductBlock({ p }: { p: PageProduct }) {
   );
 }
 
+/** An ordinal scale's confusion table (#288 E3): the reference's grade down, the product's across. */
+function ConfusionTable({ table }: { table: NonNullable<PageScoredProduct['sections'][number]['table']> }) {
+  return (
+    <div className="overflow-x-auto">
+      <table className="text-body-sm tabular-nums" data-result="confusion" aria-label={table.caption}>
+        <caption className="pb-1 text-left text-caption text-subtle">{table.caption}</caption>
+        <thead>
+          <tr>
+            <th scope="col" className="px-2 py-0.5 text-left font-normal text-muted">
+              Reference \ Product
+            </th>
+            {table.levels.map((l) => (
+              <th key={l} scope="col" className="px-2 py-0.5 text-right font-medium text-fg">
+                {l}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {table.counts.map((row, i) => (
+            <tr key={table.levels[i]} className="border-t border-line">
+              <th scope="row" className="px-2 py-0.5 text-left font-medium text-fg">
+                {table.levels[i]}
+              </th>
+              {row.map((v, j) => (
+                <td key={table.levels[j]} className={i === j ? 'px-2 py-0.5 text-right font-medium text-fg' : 'px-2 py-0.5 text-right text-muted'} data-cell={`${i}-${j}`}>
+                  {v}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 /** A scored endpoint's agreement for one product: the primary cut-off first, then the secondary sections. */
 function ScoredBlock({ p }: { p: PageScoredProduct }) {
   return (
@@ -135,6 +172,7 @@ function ScoredBlock({ p }: { p: PageScoredProduct }) {
         >
           <h5 className={s.role === 'primary' ? 'text-body font-semibold text-fg' : 'text-body-sm font-medium text-muted'}>{s.heading}</h5>
           {s.note && <p className="text-caption text-subtle">{s.note}</p>}
+          {s.table && <ConfusionTable table={s.table} />}
           {s.analyses.map((a) => (
             <AnalysisBlock key={a.failureRule + a.title} a={a} />
           ))}

@@ -52,8 +52,8 @@ const KI67: ScoringPlan = {
   primaryCutoff: 1,
   region: { source: 'whole-slide', label: null, annotationSha256: null },
 };
-const HER2: OrdinalScale = { kind: 'ordinal', levels: ['0', '1+', '2+', '3+'], cutoffs: ['1+', '3+'] };
-const GRADE_GROUPS: OrdinalScale = { kind: 'ordinal', levels: ['1', '2', '3', '4', '5'], cutoffs: ['2'] };
+const HER2: OrdinalScale = { kind: 'ordinal', levels: ['0', '1+', '2+', '3+'], cutoffs: ['1+', '3+'], weights: 'quadratic' as const };
+const GRADE_GROUPS: OrdinalScale = { kind: 'ordinal', levels: ['1', '2', '3', '4', '5'], cutoffs: ['2'], weights: 'quadratic' as const };
 
 function plan(): AnalysisPlan {
   return {

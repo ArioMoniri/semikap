@@ -27,7 +27,7 @@ import { iccA1, ICC_A1_FORM, limitsOfAgreement, linCccInterval } from '../src/li
 import { buildDataFingerprint, type FileFingerprint } from '../src/lib/plan/fingerprint';
 import { planSha256 } from '../src/lib/plan/lock';
 import { draftPlan, validatePlan, type AnalysisPlan } from '../src/lib/plan/plan';
-import { ORDINAL_NOT_COMPUTED, scoringWords, type ContinuousScale, type ScoringPlan } from '../src/lib/plan/scoring';
+import { scoringWords, type ContinuousScale, type ScoringPlan } from '../src/lib/plan/scoring';
 import { preLockChecklist } from '../src/lib/plan/gate';
 import { createStudy, lockStudy, type StudyContext } from '../src/lib/plan/study';
 import { computeStudyResults, ResultsInputError, resultsDigest, type ProportionMeasure, type StudyResults } from '../src/lib/results/engine';
@@ -346,7 +346,6 @@ describe('scored results in the engine: Ki-67, H-score and TPS', () => {
     );
     const off = units('ki67').map((u) => (u.unitId === 'S01' ? { ...u, scores: { A: 140 } } : u));
     await expect(results(plan(SCORING.ki67), off)).rejects.toThrow(new ResultsInputError('A product score is not a number on the plan’s scale.'));
-    expect(ORDINAL_NOT_COMPUTED).toMatch(/ordinal/);
   });
 });
 
@@ -378,10 +377,9 @@ describe('the plan field: how the Bland–Altman differences are taken', () => {
 });
 
 describe('a scored plan that could not produce its results cannot be locked', () => {
-  // E2 computes a continuous scale per slide, sensitivity or specificity at the primary cut-off. Anything
+  // A scored endpoint is computed per slide, sensitivity or specificity at the primary cut-off (E2, E3). Anything
   // else on a scored plan would lock and then be refused at results time, so the plan refuses it first.
   const two = { products: [{ id: 'A', name: 'Product A', version: '1.0' }, { id: 'B', name: 'Product B', version: '1.0' }] };
-  const ordinal: ScoringPlan = { ...BASE, marker: 'her2', antibody: { clone: '4B5' }, guideline: { id: 'asco-cap-her2', year: 2018 }, scale: { kind: 'ordinal', levels: ['0', '1+', '2+', '3+'], cutoffs: ['1+'] }, primaryCutoff: 0 };
   const REFUSALS: [string, AnalysisPlan, string][] = [
     ['slides combined into patients', plan(SCORING.ki67, { aggregation: { to: 'patient', rule: 'max' } }), 'aggregation: combining slides into cases or patients is for yes/no endpoints at a threshold; set it to null for a scored endpoint'],
     ['slides combined into cases', plan(SCORING.ki67, { aggregation: { to: 'case', rule: 'mean' } }), 'aggregation: combining slides into cases or patients is for yes/no endpoints at a threshold; set it to null for a scored endpoint'],
@@ -407,7 +405,6 @@ describe('a scored plan that could not produce its results cannot be locked', ()
       plan(SCORING.ki67, { endpoints: { primary: { id: 'primary', metric: 'sensitivity', productId: 'A', target: null }, secondary: [{ id: 'auc', metric: 'auc', productId: 'A', target: null }] } }),
       'endpoints: auc is for yes/no endpoints at a threshold; use sensitivity or specificity for a scored endpoint',
     ],
-    ['an ordinal scale', plan(ordinal), 'scoring.scale: results on an ordinal scale (weighted kappa) come in a later version; use a continuous scale for now'],
   ];
   for (const [name, p, message] of REFUSALS) {
     it(`refuses ${name}, in the plan and in the lock checklist, and the lock refuses it`, async () => {
