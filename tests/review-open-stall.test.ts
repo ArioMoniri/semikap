@@ -39,6 +39,17 @@ const item = (n: number): ReviewItem => ({
 });
 const unit = (n: number): EvalUnit => ({ unitId: `case-${n}`, clusterId: `patient-${n}`, level: 'exam', strata: {}, reference: { positive: true }, scores: { A: 0.2 } });
 
+// pseudonym() hashes the viewer's image ids with Web Crypto, which settles on the
+// real clock, not the faked one. Wait (in real time) until the viewer has been
+// asked to show the item before moving the fake clock, so the test does not race it.
+const realSetTimeout = globalThis.setTimeout;
+async function untilShowFindingsCalled(times: number): Promise<void> {
+  for (let i = 0; i < 2000 && bridge.showFindings.mock.calls.length < times; i++) {
+    await new Promise((r) => realSetTimeout(r, 1));
+  }
+  expect(bridge.showFindings).toHaveBeenCalledTimes(times);
+}
+
 afterEach(() => {
   vi.useRealTimers();
   useReviewSession.getState().clear();
@@ -65,6 +76,7 @@ describe('an open that never finishes', () => {
     s.setBlind(false);
     s.requestOpen(0);
     void openRadiologyItem(useReviewSession.getState().openRequest!);
+    await untilShowFindingsCalled(1);
     await vi.advanceTimersByTimeAsync(OPEN_TIMEOUT_MS - 1);
     expect(useReviewSession.getState().opened).toBeNull();
     await vi.advanceTimersByTimeAsync(1);
@@ -73,6 +85,7 @@ describe('an open that never finishes', () => {
     useReviewSession.getState().requestOpen(1);
     expect(useReviewSession.getState().index).toBe(1);
     void openRadiologyItem(useReviewSession.getState().openRequest!);
+    await untilShowFindingsCalled(2);
     await vi.advanceTimersByTimeAsync(OPEN_TIMEOUT_MS);
     expect(useReviewSession.getState().opened).toMatchObject({ index: 1, ok: false });
     expect(bridge.showFindings).toHaveBeenCalledTimes(2);
