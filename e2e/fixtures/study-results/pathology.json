@@ -4,6 +4,7 @@
     "headline": "No target was set in the plan, so no verdict is given",
     "detail": null
   },
+  "subgroup": null,
   "measures": {
     "A:intention-to-diagnose:sensitivity": {
       "label": "Sensitivity",

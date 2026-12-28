@@ -1,0 +1,341 @@
+/**
+ * S3 follow-up: the results engine runs in the results worker
+ * (src/workers/results.worker.ts), off the page. What the worker computes
+ * must be the in-page engine's results to the byte: same plan, same data,
+ * same seed, same digest. Both sides are run here and their JSON digests
+ * compared, through a structured clone each way as postMessage makes, on
+ *
+ * - the results engine's own fixture (tests/fixtures/results-engine), whose
+ *   digest must still be the PINNED_DIGEST of tests/results-engine.test.ts;
+ * - D2's slides combined into patients (the pathology e2e study);
+ * - a study amended after its results were opened (two versions, one
+ *   primary, one with no verdict).
+ *
+ * Also: the progress hook leaves every number as it is; what crosses to the
+ * worker carries no file name and no profile name; the runner's cancel,
+ * error and no-worker paths.
+ */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { parseSlideManifest } from '../src/lib/pathology/eval/slide-manifest';
+import { parseSlideReference, parseSlideScores } from '../src/lib/pathology/eval/slide-scores';
+import { joinSlideStudy } from '../src/lib/pathology/eval/slide-study';
+import { buildDataFingerprint, type FileFingerprint } from '../src/lib/plan/fingerprint';
+import { draftPlan, type AnalysisPlan } from '../src/lib/plan/plan';
+import { amendStudy, createStudy, lockedAnalysis, lockStudy, openResults, type Study, type StudyContext } from '../src/lib/plan/study';
+import { computeResults, computeStudyResults, resultsDigest } from '../src/lib/results/engine';
+import { jobErrorMessage, resultsJob, runResultsJob, type ComputedVersion, type ResultsJob, type ResultsMessage, type ResultsProgress } from '../src/lib/results/results-job';
+import { ResultsCancelled, runResults } from '../src/lib/results/results-runner';
+import { withBootstrapProgress } from '../src/lib/stats/cluster-bootstrap';
+import { STATS_MODULE_VERSION } from '../src/lib/stats/version';
+import type { EvalUnit } from '../src/lib/study/eval-unit';
+
+const FIX = join(__dirname, 'fixtures', 'results-engine');
+const UNITS = JSON.parse(readFileSync(join(FIX, 'units.json'), 'utf8')) as EvalUnit[];
+const REFS = JSON.parse(readFileSync(join(FIX, 'refs.json'), 'utf8')) as { alpha: number; seed: number; resamples: number };
+/** The engine's pin, read from its test so the two can never drift apart. */
+const PINNED_DIGEST = /const PINNED_DIGEST = '([0-9a-f]{64})'/.exec(readFileSync(join(__dirname, 'results-engine.test.ts'), 'utf8'))![1]!;
+
+// The engine test's plan, data and context, so the digest is its pinned one.
+const ctx: StudyContext = { actor: 'Dr A', now: '2026-12-01T10:00:00.000Z', appVersion: '0.22.0', statsVersion: STATS_MODULE_VERSION };
+const file = (role: FileFingerprint['role'], c: string, productId: string | null = null): FileFingerprint => ({
+  role,
+  productId,
+  format: 'csv',
+  size: 100,
+  bytesSha256: c.repeat(64),
+  contentSha256: c.repeat(64),
+});
+const DATA = buildDataFingerprint([file('cases', 'a'), file('reference', 'b'), file('output', 'c', 'A'), file('output', 'd', 'B')]);
+
+function plan(): AnalysisPlan {
+  const p = draftPlan({
+    title: 'Chest X-ray triage, 2026 cohort',
+    domain: 'radiology',
+    intendedUse: 'Flag adult chest radiographs with a suspected nodule for priority reading.',
+    population: { description: 'Adults, consecutive outpatient exams', sites: ['site-1', 'site-2'] },
+    products: [
+      { id: 'A', name: 'Product A', version: '3.1' },
+      { id: 'B', name: 'Product B', version: '1.0' },
+    ],
+    productUnderTest: 'A',
+  });
+  return {
+    ...p,
+    endpoints: {
+      primary: { id: 'primary', metric: 'sensitivity', productId: 'A', target: null },
+      secondary: [
+        { id: 'spec', metric: 'specificity', productId: 'A', target: null },
+        { id: 'fa', metric: 'false-alarm-rate', productId: 'A', target: null },
+        { id: 'fa100', metric: 'false-alarms-per-100', productId: 'A', target: null },
+        { id: 'auc-a', metric: 'auc', productId: 'A', target: null },
+        { id: 'auc-b', metric: 'auc', productId: 'B', target: null },
+        { id: 'sens-b', metric: 'sensitivity', productId: 'B', target: null },
+        { id: 'boxes', metric: 'finding-sensitivity', productId: 'A', target: null },
+      ],
+    },
+    thresholds: [
+      { productId: 'A', threshold: 0.5, positiveWhen: 'score>=threshold' },
+      { productId: 'B', threshold: 0.4, positiveWhen: 'score>=threshold' },
+    ],
+    vendorPairs: [{ a: 'A', b: 'B', tests: ['mcnemar-exact', 'delong-paired'] }],
+    bootstrap: { resamples: REFS.resamples, seed: REFS.seed, cluster: 'patient' },
+    alpha: REFS.alpha,
+  };
+}
+
+const lockedStudy = async (p = plan()) => lockStudy(await createStudy(p, { ...ctx, id: 'study_1' }), DATA, ctx);
+
+type Rows = { units: EvalUnit[]; slides: Parameters<typeof resultsJob>[1]['slides'] };
+
+/** What the results page did before the worker: open each version, run the engine in the page, digest. */
+async function inPage(study: Study, rows: Rows, versions: number[]): Promise<{ study: Study; digests: string[]; json: string[] }> {
+  let s = study;
+  const digests: string[] = [];
+  const json: string[] = [];
+  for (const version of versions) {
+    const opened = await openResults(s, { ...ctx, version });
+    s = opened.study;
+    const r = computeResults(opened.analysis, rows.units, { slides: rows.slides ?? undefined });
+    digests.push(await resultsDigest(r));
+    json.push(JSON.stringify(r));
+  }
+  return { study: s, digests, json };
+}
+
+/** The same through the worker's code path, with a structured clone each way. */
+async function inWorker(study: Study, rows: Rows, versions: number[], onProgress?: (p: ResultsProgress) => void): Promise<ComputedVersion[]> {
+  const job = structuredClone(resultsJob(study, rows, { appVersion: ctx.appVersion, statsVersion: ctx.statsVersion, versions, acceptBuildChange: false }));
+  return structuredClone(await runResultsJob(job, onProgress));
+}
+
+async function pathologyRows(): Promise<{ plan: AnalysisPlan; rows: Rows; fingerprint: NonNullable<ReturnType<typeof joinSlideStudy>['fingerprint']> }> {
+  const D2 = 'tests/fixtures/pathology-eval';
+  const SALT = 'fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210';
+  const pick = (f: string) => ({ name: f, bytes: new Uint8Array(readFileSync(`${D2}/${f}`)) });
+  const base = draftPlan({
+    title: 'Colon biopsy triage, made-up cohort',
+    domain: 'pathology',
+    intendedUse: 'Flag H&E colon slides with suspected adenocarcinoma for priority review.',
+    population: { description: 'Made-up slides', sites: ['site-1', 'site-2'] },
+    products: [
+      { id: 'A', name: 'Product A', version: '1.0' },
+      { id: 'B', name: 'Product B', version: '2.0' },
+    ],
+    productUnderTest: 'A',
+  });
+  const p: AnalysisPlan = {
+    ...base,
+    thresholds: [
+      { productId: 'A', threshold: 0.5, positiveWhen: 'score>=threshold' },
+      { productId: 'B', threshold: 0.5, positiveWhen: 'score>=threshold' },
+    ],
+    vendorPairs: [{ a: 'A', b: 'B', tests: ['mcnemar-exact', 'delong-paired'] }],
+    aggregation: { to: 'patient', rule: 'max' },
+  };
+  const s = joinSlideStudy(
+    {
+      manifest: await parseSlideManifest(pick('slides.csv'), SALT, p.slideIds!),
+      reference: await parseSlideReference(pick('reference.csv'), SALT),
+      outputs: [await parseSlideScores(pick('product-a.csv'), SALT, 'A'), await parseSlideScores(pick('product-b.tsv'), SALT, 'B')],
+    },
+    p,
+  );
+  return { plan: p, rows: { units: s.units, slides: s.slides }, fingerprint: s.fingerprint! };
+}
+
+describe('the worker computes the in-page engine’s results, to the byte', () => {
+  it('the engine fixture: the same digest as in the page, and still the engine’s pinned digest', async () => {
+    expect(PINNED_DIGEST).toMatch(/^[0-9a-f]{64}$/);
+    const study = await lockedStudy();
+    // Not opened: exactly the engine test's call.
+    const direct = computeStudyResults(study, UNITS, ctx);
+    expect(await resultsDigest(direct)).toBe(PINNED_DIGEST);
+    const [w] = await inWorker(study, { units: UNITS, slides: null }, [1]);
+    expect(w!.digest).toBe(PINNED_DIGEST);
+    expect(await resultsDigest(w!.results)).toBe(PINNED_DIGEST);
+    expect(JSON.stringify(w!.results)).toBe(JSON.stringify(direct));
+
+    // Opened through the gate, as the page does it.
+    const page = await inPage(study, { units: UNITS, slides: null }, [1]);
+    const [w2] = await inWorker(page.study, { units: UNITS, slides: null }, [1]);
+    expect(w2!.digest).toBe(page.digests[0]);
+    expect(JSON.stringify(w2!.results)).toBe(page.json[0]);
+  });
+
+  it('slides combined into patients (the pathology e2e study)', async () => {
+    const { plan: p, rows, fingerprint } = await pathologyRows();
+    const study = await lockStudy(await createStudy(p, { ...ctx, id: 'study_e2e_pathology_s3' }), fingerprint, ctx);
+    const page = await inPage(study, rows, [1]);
+    const [w] = await inWorker(page.study, rows, [1]);
+    expect(w!.results.unitLevel).toBe('patient');
+    expect(w!.digest).toBe(page.digests[0]);
+    expect(JSON.stringify(w!.results)).toBe(page.json[0]);
+  });
+
+  it('a study amended after its results were opened: both versions, in the page’s order', async () => {
+    const opened = await openResults(await lockedStudy(), ctx);
+    const amended = await amendStudy(
+      opened.study,
+      { plan: { ...opened.study.versions[0]!.plan, thresholds: [{ productId: 'A', threshold: 0.4, positiveWhen: 'score>=threshold' }, { productId: 'B', threshold: 0.4, positiveWhen: 'score>=threshold' }] }, reason: 'The protocol names 0.40 as the operating point.' },
+      ctx,
+    );
+    const page = await inPage(amended, { units: UNITS, slides: null }, [1, 2]);
+    const w = await inWorker(page.study, { units: UNITS, slides: null }, [1, 2]);
+    expect(w.map((c) => c.digest)).toEqual(page.digests);
+    expect(w.map((c) => c.results.status.primary)).toEqual([true, false]);
+    expect(page.digests[0]).not.toBe(page.digests[1]);
+  });
+
+  it('the real worker file, given the job by message, posts the same results', async () => {
+    const study = (await inPage(await lockedStudy(), { units: UNITS, slides: null }, [1])).study;
+    const job = resultsJob(study, { units: UNITS, slides: null }, { appVersion: ctx.appVersion, statsVersion: ctx.statsVersion, versions: [1], acceptBuildChange: false });
+    const posted: ResultsMessage[] = [];
+    const scope: { onmessage: ((e: MessageEvent<ResultsJob>) => void) | null; postMessage(m: ResultsMessage): void } = {
+      onmessage: null,
+      postMessage: (m) => posted.push(structuredClone(m)),
+    };
+    vi.stubGlobal('self', scope);
+    await import('../src/workers/results.worker');
+    scope.onmessage!({ data: structuredClone(job) } as MessageEvent<ResultsJob>);
+    await vi.waitFor(() => expect(posted.at(-1)?.type).toBe('done'), { timeout: 20_000 });
+    const done = posted.at(-1) as Extract<ResultsMessage, { type: 'done' }>;
+    const [expected] = await inWorker(study, { units: UNITS, slides: null }, [1]);
+    expect(done.computed[0]!.digest).toBe(expected!.digest);
+    // Every bootstrap ends with a message saying so.
+    const progress = posted.filter((m): m is Extract<ResultsMessage, { type: 'progress' }> => m.type === 'progress');
+    expect(progress.length).toBeGreaterThan(0);
+    expect(progress.filter((m) => m.done === m.total).length).toBe(Math.max(...progress.map((m) => m.interval)));
+  });
+});
+
+describe('progress', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('hearing the draws changes no number', async () => {
+    const study = await lockedStudy();
+    const heard: [number, number][] = [];
+    const r = withBootstrapProgress((d, t) => heard.push([d, t]), () => computeStudyResults(study, UNITS, ctx));
+    expect(await resultsDigest(r)).toBe(PINNED_DIGEST);
+    expect(heard.length).toBeGreaterThan(0);
+    // Outside the hook nothing is reported.
+    const before = heard.length;
+    computeStudyResults(study, UNITS, ctx);
+    expect(heard.length).toBe(before);
+  });
+
+  it('each bootstrap counts from 0 to B, with the interval number', async () => {
+    const study = await lockedStudy();
+    const seen: ResultsProgress[] = [];
+    await inWorker(study, { units: UNITS, slides: null }, [1], (p) => seen.push(p));
+    const B = REFS.resamples;
+    expect(seen.every((p) => p.total === B && p.version === 1 && p.versions === 1)).toBe(true);
+    for (let k = 1; k <= Math.max(...seen.map((p) => p.interval)); k++) {
+      const ds = seen.filter((p) => p.interval === k).map((p) => p.done);
+      expect(ds[0]).toBe(0);
+      expect(ds.at(-1)).toBe(B);
+      expect(ds).toEqual([...ds].sort((a, b) => a - b));
+    }
+  });
+});
+
+describe('what crosses to the worker', () => {
+  it('no file name, no profile name, no other audit record, and only the unit fields the engine reads', async () => {
+    const { plan: p, rows, fingerprint } = await pathologyRows();
+    const study = (await inPage(await lockStudy(await createStudy(p, { ...ctx, id: 'study_x' }), fingerprint, ctx), rows, [1])).study;
+    const units = rows.units.map((u) => ({ ...u, sourceFile: 'scores-from-hospital.csv' }) as EvalUnit);
+    const job = resultsJob(study, { units, slides: rows.slides }, { appVersion: ctx.appVersion, statsVersion: ctx.statsVersion, versions: [1], acceptBuildChange: false });
+    const text = JSON.stringify(job);
+    for (const name of ['slides.csv', 'reference.csv', 'product-a.csv', 'product-b.tsv', 'scores-from-hospital.csv', 'Dr A']) expect(text, name).not.toContain(name);
+    expect(job.study.audit.map((r) => r.kind)).toEqual(['results.opened']);
+    expect(Object.keys(job.study.audit[0]!.data)).toEqual(['headLockSha256']);
+    const allowed = new Set(['unitId', 'clusterId', 'level', 'strata', 'reference', 'scores', 'findings', 'tissue']);
+    for (const u of job.units) for (const k of Object.keys(u)) expect(allowed.has(k), k).toBe(true);
+    for (const s of job.slides!) expect(Object.keys(s).sort()).toEqual(['partKey', 'slideKey']);
+  });
+
+  it('an error that is not the engine’s is told by its kind only', () => {
+    expect(jobErrorMessage(new TypeError('Cannot read properties of undefined (reading "EX-01000")'))).toBe('The results could not be computed (TypeError).');
+    expect(jobErrorMessage('PT-001')).toBe('The results could not be computed (Error).');
+  });
+});
+
+/** A worker that runs the job in this thread on the next tick, as results.worker.ts does. */
+class FakeWorker {
+  listeners: Record<string, Array<(e: unknown) => void>> = {};
+  terminated = false;
+  constructor(private readonly behave: 'run' | 'fail-to-load' | 'post-error' = 'run') {}
+  addEventListener(type: string, fn: (e: unknown) => void) {
+    (this.listeners[type] ??= []).push(fn);
+  }
+  emit(type: string, e: unknown) {
+    if (!this.terminated) for (const fn of this.listeners[type] ?? []) fn(e);
+  }
+  postMessage(job: ResultsJob) {
+    setTimeout(() => {
+      if (this.behave === 'fail-to-load') return this.emit('error', { message: 'could not load' });
+      const send = (m: ResultsMessage) => this.emit('message', { data: structuredClone(m) });
+      if (this.behave === 'post-error') return send({ type: 'error', message: 'The results could not be computed (TypeError).' });
+      void runResultsJob(structuredClone(job), (p) => send({ type: 'progress', ...p })).then((computed) => send({ type: 'done', computed }));
+    }, 0);
+  }
+  terminate() {
+    this.terminated = true;
+  }
+}
+
+describe('runResults', () => {
+  const job = async () => resultsJob(await lockedStudy(), { units: UNITS, slides: null }, { appVersion: ctx.appVersion, statsVersion: ctx.statsVersion, versions: [1], acceptBuildChange: false });
+
+  it('in a worker: progress, the pinned digest, and the worker is let go', async () => {
+    const w = new FakeWorker();
+    const seen: ResultsProgress[] = [];
+    const r = await runResults(await job(), { makeWorker: () => w as unknown as Worker, onProgress: (p) => seen.push(p) }).result;
+    expect(r[0]!.digest).toBe(PINNED_DIGEST);
+    expect(seen.length).toBeGreaterThan(0);
+    expect(w.terminated).toBe(true);
+  });
+
+  it('without a worker (node), runs in the page, says so, and gives the same digest', async () => {
+    expect(typeof Worker).toBe('undefined');
+    let said = false;
+    const r = await runResults(await job(), { onInPage: () => (said = true) }).result;
+    expect(said).toBe(true);
+    expect(r[0]!.digest).toBe(PINNED_DIGEST);
+  });
+
+  it('a worker that cannot load: the job runs in the page instead', async () => {
+    const w = new FakeWorker('fail-to-load');
+    let said = false;
+    const r = await runResults(await job(), { makeWorker: () => w as unknown as Worker, onInPage: () => (said = true) }).result;
+    expect(said).toBe(true);
+    expect(r[0]!.digest).toBe(PINNED_DIGEST);
+  });
+
+  it('cancel stops the worker and no result arrives', async () => {
+    const w = new FakeWorker();
+    const run = runResults(await job(), { makeWorker: () => w as unknown as Worker });
+    run.cancel();
+    await expect(run.result).rejects.toBeInstanceOf(ResultsCancelled);
+    expect(w.terminated).toBe(true);
+  });
+
+  it('a cancelled in-page run never delivers', async () => {
+    const run = runResults(await job(), { makeWorker: () => null });
+    run.cancel();
+    await expect(run.result).rejects.toBeInstanceOf(ResultsCancelled);
+  });
+
+  it('an error from the worker is shown as sent', async () => {
+    const w = new FakeWorker('post-error');
+    await expect(runResults(await job(), { makeWorker: () => w as unknown as Worker }).result).rejects.toThrow('The results could not be computed (TypeError).');
+  });
+
+  it('the gate still runs in the worker: a study with no lock is refused', async () => {
+    const unlocked = await createStudy(plan(), { ...ctx, id: 'study_2' });
+    const j = resultsJob(unlocked, { units: UNITS, slides: null }, { appVersion: ctx.appVersion, statsVersion: ctx.statsVersion, versions: [1], acceptBuildChange: false });
+    await expect(runResultsJob(j)).rejects.toThrow();
+    expect(() => lockedAnalysis(unlocked, ctx)).toThrow();
+  });
+});

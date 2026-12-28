@@ -7,7 +7,7 @@
  *
  * Every component here carries `data-result` (strict review T2).
  */
-import type { PageAnalysis, PageMeasure, PagePair, PageProduct, PageVersion } from '../../../lib/results/page';
+import type { PageAnalysis, PageMeasure, PagePair, PageProduct, PageSubgroup, PageVersion } from '../../../lib/results/page';
 import type { Verdict } from '../../../lib/results/format';
 import { InlineMessage } from '../../ui/Panel';
 import { HashLine } from '../HashLine';
@@ -86,6 +86,37 @@ function PairBlock({ p }: { p: PagePair }) {
   );
 }
 
+/** The plan's pre-specified subgroup: its verdict, the rule it was decided by, and its numbers. */
+function SubgroupBlock({ s }: { s: PageSubgroup }) {
+  const [intro, ...rest] = s.rule;
+  const steps = rest.slice(0, -1);
+  const tail = rest[rest.length - 1];
+  return (
+    <section className="space-y-2" data-result="subgroup" aria-label={s.heading}>
+      <h4 className="text-body font-medium text-fg">{s.heading}</h4>
+      <div className="space-y-0.5 rounded-sm border border-line-strong bg-raised p-2" data-result="subgroup-verdict" data-verdict={s.verdict.kind}>
+        <p className="text-body font-semibold text-fg" data-testid="subgroup-verdict-headline">
+          {s.verdict.headline}
+        </p>
+        {s.verdict.detail && <p className="text-body-sm text-muted">{s.verdict.detail}</p>}
+        {s.verdict.note && <p className="text-body-sm text-muted">{s.verdict.note}</p>}
+      </div>
+      <div className="space-y-0.5 text-caption text-subtle" data-result="subgroup-rule">
+        <p>{intro}</p>
+        <ol className="list-decimal space-y-0.5 pl-5">
+          {steps.map((t) => (
+            <li key={t}>{t}</li>
+          ))}
+        </ol>
+        {tail && <p>{tail}</p>}
+      </div>
+      {s.analyses.map((a) => (
+        <AnalysisBlock key={a.failureRule} a={a} />
+      ))}
+    </section>
+  );
+}
+
 function VerdictBox({ verdict, endpoint }: { verdict: Verdict; endpoint: string }) {
   return (
     <div className="space-y-0.5 rounded-sm border border-line-strong bg-raised p-2" data-result="verdict" data-verdict={verdict.kind}>
@@ -141,6 +172,7 @@ export function VersionResults({ page, digest }: { page: PageVersion; digest: st
       {page.pairs.map((p) => (
         <PairBlock key={p.id} p={p} />
       ))}
+      {page.subgroup && <SubgroupBlock s={page.subgroup} />}
       {page.detection.map((p) => (
         <ProductBlock key={p.id} p={p} />
       ))}

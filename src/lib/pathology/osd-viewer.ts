@@ -17,6 +17,7 @@ import {
   ORIENTATION_KEYS,
   UPRIGHT,
   applyAffine,
+  composeAffine,
   invertAffine,
   mirror,
   osdRotation,
@@ -25,6 +26,8 @@ import {
   type Affine,
   type Orientation,
 } from './view-transform';
+import { ShapeDraw, ShapeIndex, paddedRegion, type Marker, type PackedShapes } from './vector-layer';
+import type { BoxGridParts } from '../geometry/grid';
 
 export type DragMode = 'pan' | 'distance' | 'brush' | 'eraser';
 
@@ -43,6 +46,44 @@ const TILE_SIZE = 512;
  *  OpenSeadragon's own request timeout (below) is never reached. */
 const PARKED_RESUME_MS = 60_000;
 const TILE_TIMEOUT_MS = 300_000;
+
+/** Main-thread time a frame may spend drawing vector layers (ms). */
+const VECTOR_BUDGET_MS = 8;
+
+/** A view of the vector canvas: the level-0 → CSS px transform and the canvas size in CSS and device pixels. */
+interface VectorView {
+  m: Affine;
+  w: number;
+  h: number;
+  bw: number;
+  bh: number;
+}
+
+/** A layer being drawn for one view, in steps. */
+interface VectorJob {
+  canvas: HTMLCanvasElement;
+  view: VectorView;
+  draw: ShapeDraw;
+}
+
+interface VectorLayer {
+  shapes: VectorShapes;
+  index: ShapeIndex;
+  style: VectorStyle;
+  visible: boolean;
+  /** The layer drawn for `view`. */
+  cache: { canvas: HTMLCanvasElement; view: VectorView } | null;
+  job: VectorJob | null;
+  /** A canvas to draw the next job into. */
+  spare: HTMLCanvasElement | null;
+}
+
+const sameView = (a: VectorView, b: VectorView): boolean =>
+  a.w === b.w &&
+  a.h === b.h &&
+  a.bw === b.bw &&
+  a.bh === b.bh &&
+  (['a', 'b', 'c', 'd', 'e', 'f'] as const).every((k) => Math.abs(a.m[k] - b.m[k]) <= 1e-9 * Math.max(1, Math.abs(b.m[k])));
 
 export interface DistanceMeasurement {
   /** Length in microns (null when MPP unknown). */
@@ -80,6 +121,22 @@ export interface MaskOverlay {
 /** Overlay layers, drawn in this order (model result below SAM). */
 export type OverlayLayer = 'model' | 'sam';
 
+/** How a vector layer is drawn: an outline colour, a dash and a point marker (lib/overlays/styles.ts). */
+export interface VectorStyle {
+  /** "#rrggbb". */
+  color: string;
+  /** Dash lengths in screen pixels, "8,4"; "" for a solid line. */
+  lineDash: string;
+  lineWidth: number;
+  marker: Marker;
+}
+
+/** A packed layer and its grid, as the vector worker hands them over (vector-load.ts). */
+export interface VectorShapes {
+  packed: PackedShapes;
+  grid: BoxGridParts;
+}
+
 export interface BrushBuffer {
   buffer: Uint8Array;
   width: number;
@@ -116,6 +173,15 @@ export interface OsdViewer {
   /** The current view (slide + overlays) as PNG. */
   screenshot(): Promise<Blob | null>;
   setOverlay(layer: OverlayLayer, overlay: MaskOverlay | null): void;
+  /**
+   * Read-only vector shapes (reference and products, #258 V2), drawn as
+   * outlines above every other layer in the order they were first set. Null
+   * takes the layer away. The viewer is not rebuilt.
+   */
+  setShapes(key: string, shapes: VectorShapes | null, style?: VectorStyle): void;
+  setShapesVisible(key: string, visible: boolean): void;
+  /** Fit a level-0 region in the view, with `padding` of its size around it on each side. */
+  goToRegion(rect: LevelRect, padding?: number): void;
   setBrushLabel(label: number): void;
   /** Brush radius in level-0 pixels. */
   setBrushRadius(radius: number): void;
@@ -284,6 +350,14 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
   });
   overlayCanvas.dataset.testid = 'pathology-overlay-canvas';
   viewer.canvas.appendChild(overlayCanvas);
+  // The vector layer: its own canvas above the masks, the brush and the ruler.
+  const vectorCanvas = overlayCanvas.cloneNode() as HTMLCanvasElement;
+  vectorCanvas.dataset.testid = 'pathology-vector-canvas';
+  viewer.canvas.appendChild(vectorCanvas);
+  const vectors = new Map<string, VectorLayer>();
+  /** The view the vector canvas was last composed for. */
+  let vectorView: VectorView | null = null;
+  let vectorFrame = 0;
   // OpenSeadragon's canvas takes focus (arrow keys pan, + and - zoom): name it.
   viewer.canvas.setAttribute('role', 'img');
   viewer.canvas.setAttribute('aria-label', 'Slide');
@@ -373,6 +447,11 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     const dpr = Math.max(1, window.devicePixelRatio || 1);
     const bw = Math.round(w * dpr);
     const bh = Math.round(h * dpr);
+    // The vector layers have their own canvas (V2, #314): composed whatever
+    // the overlay below holds.
+    const m = currentTransform();
+    vectorView = { m, w, h, bw, bh };
+    composeVectors();
     const resized = overlayCanvas.width !== bw || overlayCanvas.height !== bh;
     if (resized) {
       overlayCanvas.width = bw;
@@ -395,7 +474,6 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     // setTransform per layer); vectors are mapped point by point through
     // the same transform and stroked in screen pixels, so lines and labels
     // keep their size and read upright.
-    const m = currentTransform();
     const toDevice = (): void =>
       ctx.setTransform(sx * m.a, sy * m.b, sx * m.c, sy * m.d, sx * m.e, sy * m.f);
     for (const layer of ['model', 'sam'] as const) {
@@ -406,6 +484,141 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     ctx.setTransform(sx, 0, 0, sy, 0, 0);
     if (measureLine) drawMeasurement(ctx, measureLine[0], measureLine[1]);
   };
+
+  /**
+   * The vector layers. Each layer keeps a bitmap of its shapes as drawn for
+   * one view transform. Composing the canvas is then one blit per layer,
+   * through the change from that transform to the view's (a turn, mirror,
+   * pan or zoom is a similarity, so the blit stays registered); a repaint
+   * never draws shapes. When the view has changed, the layer is drawn again
+   * for the new view by a {@link ShapeDraw} job on animation frames, at most
+   * VECTOR_BUDGET_MS a frame for all layers together, and its bitmap is
+   * swapped in when the job ends. No main-thread task draws a whole layer.
+   */
+  /** The vector canvas holds nothing now: it need not be cleared again. */
+  let vectorBlank = false;
+  const composeVectors = () => {
+    const v = vectorView;
+    if (!v || destroyed) return;
+    const resized = vectorCanvas.width !== v.bw || vectorCanvas.height !== v.bh;
+    if (resized) {
+      vectorCanvas.width = v.bw;
+      vectorCanvas.height = v.bh;
+    }
+    // No shapes to show and the canvas already clear: leave it untouched, as
+    // the empty overlay is (#285); a canvas touched in a frame is copied to
+    // the compositor in that frame.
+    let shown = false;
+    for (const layer of vectors.values()) if (layer.visible && layer.shapes.packed.count > 0) shown = true;
+    if (!shown && vectorBlank && !resized) return;
+    vectorBlank = !shown;
+    const ctx = vectorCanvas.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, v.bw, v.bh);
+    if (!shown) return;
+    let stale = false;
+    for (const layer of vectors.values()) {
+      if (!layer.visible || layer.shapes.packed.count === 0) continue;
+      const c = layer.cache;
+      if (c) {
+        // Level-0 → cache CSS px is c.view.m; to the view now: m ∘ c.view.m⁻¹.
+        const d = composeAffine(v.m, invertAffine(c.view.m));
+        const sx = v.bw / v.w;
+        const sy = v.bh / v.h;
+        ctx.setTransform(sx * d.a, sy * d.b, sx * d.c, sy * d.d, sx * d.e, sy * d.f);
+        ctx.drawImage(c.canvas, 0, 0, c.view.w, c.view.h);
+      }
+      if (!c || !sameView(c.view, v)) stale = true;
+    }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    if (stale && !vectorFrame) vectorFrame = requestAnimationFrame(drawVectorJobs);
+  };
+
+  /** One frame's share of drawing: start or carry on each stale layer's job, within the budget. */
+  const drawVectorJobs = () => {
+    vectorFrame = 0;
+    const v = vectorView;
+    if (!v || destroyed) return;
+    const deadline = performance.now() + VECTOR_BUDGET_MS;
+    const more = () => performance.now() < deadline;
+    let swapped = false;
+    let pending = false;
+    for (const layer of vectors.values()) {
+      if (!layer.visible || layer.shapes.packed.count === 0) continue;
+      if (!layer.job) {
+        if (layer.cache && sameView(layer.cache.view, v)) continue;
+        if (!more()) {
+          pending = true;
+          continue;
+        }
+        layer.job = startJob(layer, v);
+      }
+      const job = layer.job;
+      if (more() && drawJobStep(layer, job, more)) {
+        // The old bitmap's canvas is reused for the next job.
+        const old = layer.cache?.canvas;
+        layer.cache = { canvas: job.canvas, view: job.view };
+        layer.spare = old ?? null;
+        layer.job = null;
+        swapped = true;
+        if (!sameView(job.view, v)) pending = true;
+      } else {
+        pending = true;
+      }
+    }
+    if (swapped) composeVectors();
+    if (pending && !vectorFrame) vectorFrame = requestAnimationFrame(drawVectorJobs);
+  };
+
+  function startJob(layer: VectorLayer, v: VectorView): VectorJob {
+    const canvas = layer.spare ?? document.createElement('canvas');
+    layer.spare = null;
+    canvas.width = v.bw;
+    canvas.height = v.bh;
+    const draw = new ShapeDraw(layer.shapes.packed, layer.index, v.m, { width: v.w, height: v.h }, layer.style.marker);
+    return { canvas, view: v, draw };
+  }
+
+  /**
+   * Draw the next part of a job into its canvas; true when it is complete.
+   * One batch of shapes at a time, each stroked before the budget is checked
+   * again, so the raster work counts against the budget as well as the
+   * JavaScript that builds the paths.
+   */
+  function drawJobStep(layer: VectorLayer, job: VectorJob, more: () => boolean): boolean {
+    const ctx = job.canvas.getContext('2d');
+    if (!ctx) return true;
+    const { color, lineDash, lineWidth } = layer.style;
+    const dash = lineDash ? lineDash.split(',').map(Number) : [];
+    ctx.setTransform(job.view.bw / job.view.w, 0, 0, job.view.bh / job.view.h, 0, 0);
+    ctx.lineJoin = 'round';
+    let done = false;
+    do {
+      const stroke = new Path2D();
+      const fill = new Path2D();
+      const marker = new Path2D();
+      // One batch: the step stops at its first check.
+      done = job.draw.step({ stroke, fill, marker }, () => false);
+      ctx.setLineDash([]);
+      ctx.lineWidth = lineWidth + 2;
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.6)';
+      ctx.stroke(stroke);
+      ctx.stroke(marker);
+      ctx.setLineDash(dash);
+      ctx.lineWidth = lineWidth;
+      ctx.strokeStyle = color;
+      ctx.stroke(stroke);
+      ctx.setLineDash([]);
+      ctx.stroke(marker);
+      ctx.globalAlpha = job.draw.mode === 'density' ? 0.55 : 1;
+      ctx.fillStyle = color;
+      ctx.fill(fill);
+      ctx.globalAlpha = 1;
+    } while (!done && more());
+    return done;
+  }
+
 
   // OSD raises both events in the same frame while it animates: paint once.
   let viewPainted = false;
@@ -609,6 +822,7 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
       if (!ctx) return null;
       ctx.drawImage(tileCanvas, 0, 0);
       ctx.drawImage(overlayCanvas, 0, 0, out.width, out.height);
+      ctx.drawImage(vectorCanvas, 0, 0, out.width, out.height);
       return new Promise<Blob | null>((res) => out.toBlob((b) => res(b), 'image/png'));
     },
     probeAt(canvasX, canvasY) {
@@ -631,6 +845,30 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     setOverlay(layer, overlay) {
       overlays[layer] = overlay ? { overlay, canvas: rgbaToCanvas(overlay) } : null;
       repaint();
+    },
+    setShapes(key, shapes, style) {
+      if (!shapes) {
+        vectors.delete(key);
+      } else {
+        const prev = vectors.get(key);
+        const s = style ?? prev?.style;
+        if (!s) throw new Error('A new vector layer needs a style.');
+        // New shapes: no bitmap yet; it is drawn in steps from the next frame.
+        vectors.set(key, { shapes, index: new ShapeIndex(shapes.packed, shapes.grid), style: s, visible: prev?.visible ?? true, cache: null, job: null, spare: null });
+      }
+      composeVectors();
+    },
+    setShapesVisible(key, visible) {
+      const layer = vectors.get(key);
+      if (!layer || layer.visible === visible) return;
+      layer.visible = visible;
+      // A blit of the layer's bitmap, or a job started if the view moved while it was hidden.
+      composeVectors();
+    },
+    goToRegion(rect, padding = 0.25) {
+      // At least 64 level-0 px across, so a point does not zoom in without end.
+      const r = paddedRegion(rect, padding, 64);
+      viewer.viewport.fitBounds(viewer.viewport.imageToViewportRectangle(r.x, r.y, r.width, r.height), false);
     },
     setBrushLabel(label) {
       brushLabel = Math.max(1, Math.min(BRUSH_PALETTE.length, Math.round(label)));
@@ -701,6 +939,8 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
       destroyed = true;
       clearInterval(parkedTimer);
       tileQueue.clear();
+      if (vectorFrame) cancelAnimationFrame(vectorFrame);
+      vectors.clear();
       orientationListeners.clear();
       hiddenWatch.disconnect();
       window.removeEventListener('resize', onWindowResize);

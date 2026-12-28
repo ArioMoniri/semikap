@@ -114,13 +114,14 @@ export default {
           from: { transform: 'translateX(-100%)' },
           to: { transform: 'translateX(300%)' },
         },
+        // Clipped while it moves (clip-path, not overflow: a clipped box cannot be scrolled, #274).
         'accordion-down': {
-          from: { height: '0' },
-          to: { height: 'var(--radix-collapsible-content-height)' },
+          from: { height: '0', clipPath: 'inset(0)' },
+          to: { height: 'var(--radix-collapsible-content-height)', clipPath: 'inset(0)' },
         },
         'accordion-up': {
-          from: { height: 'var(--radix-collapsible-content-height)' },
-          to: { height: '0' },
+          from: { height: 'var(--radix-collapsible-content-height)', clipPath: 'inset(0)' },
+          to: { height: '0', clipPath: 'inset(0)' },
         },
       },
       animation: {
