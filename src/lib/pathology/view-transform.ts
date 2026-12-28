@@ -19,6 +19,13 @@ export type QuarterTurn = 0 | 90 | 180 | 270;
 export interface Orientation {
   rotation: QuarterTurn;
   mirrored: boolean;
+  /**
+   * Wording only: the mirror was the last step taken. A mirrored, turned view
+   * is the same pixels whichever came first (mirror-then-turn r is
+   * turn-(−r)-then-mirror); the label says it in the order the person acted.
+   * The transform and the readout read `rotation` and `mirrored` alone.
+   */
+  mirroredLast?: boolean;
 }
 
 /**
@@ -74,18 +81,29 @@ export function osdRotation(o: Orientation): QuarterTurn {
 
 /** A quarter turn clockwise (1) or anticlockwise (-1) on screen. */
 export function turn(o: Orientation, step: 1 | -1): Orientation {
-  return { rotation: quarter(o.rotation + step * 90), mirrored: o.mirrored };
+  return { rotation: quarter(o.rotation + step * 90), mirrored: o.mirrored, mirroredLast: false };
 }
 
 /** Mirror the view left to right, as it is on screen now. */
 export function mirror(o: Orientation): Orientation {
-  return { rotation: quarter(-o.rotation), mirrored: !o.mirrored };
+  return { rotation: quarter(-o.rotation), mirrored: !o.mirrored, mirroredLast: !o.mirrored };
 }
 
-/** "Upright", "Turned 90°", "Mirrored", "Turned 270°, mirrored". */
+/** A quarter turn clockwise on screen, in words with its direction. */
+const turnWords = (r: QuarterTurn): string => (r === 90 ? '90° clockwise' : r === 180 ? '180°' : '90° anticlockwise');
+
+/**
+ * The view in words, in the order the steps were taken, with the direction
+ * of the turn: "Upright", "Turned 90° clockwise", "Turned 90° clockwise, then
+ * mirrored", "Mirrored, then turned 90° anticlockwise". Replaying the words
+ * from upright gives exactly this view.
+ */
 export function orientationText(o: Orientation): string {
-  if (o.rotation === 0) return o.mirrored ? 'Mirrored' : 'Upright';
-  return `Turned ${o.rotation}°${o.mirrored ? ', mirrored' : ''}`;
+  if (!o.mirrored) return o.rotation === 0 ? 'Upright' : `Turned ${turnWords(o.rotation)}`;
+  if (o.rotation === 0) return 'Mirrored';
+  // Stored as mirror-then-turn r; mirrored last, that is turn −r then mirror.
+  if (o.mirroredLast) return `Turned ${turnWords(quarter(-o.rotation))}, then mirrored`;
+  return `Mirrored, then turned ${turnWords(o.rotation)}`;
 }
 
 /** Level-0 pixel → viewer-element CSS pixel. */

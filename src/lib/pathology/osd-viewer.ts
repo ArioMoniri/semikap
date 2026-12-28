@@ -485,11 +485,34 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     return { x: ex, y: ey };
   };
 
+  /** Every corner of the slide is inside the viewer (to within a pixel), in the view now. */
+  const wholeSlideInView = (): boolean => {
+    const m = currentTransform();
+    const size = viewer.viewport.getContainerSize();
+    return (
+      [
+        [0, 0],
+        [meta.width, 0],
+        [0, meta.height],
+        [meta.width, meta.height],
+      ] as const
+    ).every(([x, y]) => {
+      const [sx, sy] = applyAffine(m, x, y);
+      return sx >= -1 && sy >= -1 && sx <= size.x + 1 && sy <= size.y + 1;
+    });
+  };
+
   function setOrientation(o: Orientation): void {
+    // A turn swaps the slide's width and height on screen. If all of the
+    // slide was in view, fit it again when it no longer fits (UI test round 2,
+    // finding 8). Zoomed in, the view keeps its centre and zoom: OpenSeadragon
+    // turns about the viewport's centre. A mirror changes neither.
+    const wasWhole = o.rotation !== orientation.rotation && wholeSlideInView();
     orientation = o;
     // OpenSeadragon draws the tiles; it turns first, then mirrors.
     viewer.viewport.setFlip(o.mirrored);
     viewer.viewport.setRotation(osdRotation(o), true);
+    if (wasWhole && !wholeSlideInView()) viewer.viewport.goHome(true);
     viewer.forceRedraw();
     repaint();
     orientationListeners.forEach((fn) => fn(o));

@@ -222,7 +222,7 @@ test('turn 90°, 180°, 270° and mirror: the mask stays on the tissue; the read
     mirrored: boolean;
     status: string;
   }> = [
-    { name: 'Turn right button', act: () => page.getByRole('button', { name: 'Turn right' }).click(), rotation: 90, mirrored: false, status: 'Turned 90°' },
+    { name: 'Turn right button', act: () => page.getByRole('button', { name: 'Turn right' }).click(), rotation: 90, mirrored: false, status: 'Turned 90° clockwise' },
     {
       name: '] key',
       act: async () => {
@@ -233,7 +233,7 @@ test('turn 90°, 180°, 270° and mirror: the mask stays on the tissue; the read
       mirrored: false,
       status: 'Turned 180°',
     },
-    { name: 'Turn right button again', act: () => page.getByRole('button', { name: 'Turn right' }).click(), rotation: 270, mirrored: false, status: 'Turned 270°' },
+    { name: 'Turn right button again', act: () => page.getByRole('button', { name: 'Turn right' }).click(), rotation: 270, mirrored: false, status: 'Turned 90° anticlockwise' },
     {
       name: 'Turn right and Mirror',
       act: async () => {
@@ -252,7 +252,7 @@ test('turn 90°, 180°, 270° and mirror: the mask stays on the tissue; the read
       },
       rotation: 270,
       mirrored: true,
-      status: 'Turned 270°, mirrored',
+      status: 'Mirrored, then turned 90° anticlockwise',
     },
     {
       name: 'M key',
@@ -263,7 +263,7 @@ test('turn 90°, 180°, 270° and mirror: the mask stays on the tissue; the read
       // Mirroring a view turned 270° shows it turned 90°, unmirrored.
       rotation: 90,
       mirrored: false,
-      status: 'Turned 90°',
+      status: 'Turned 90° clockwise',
     },
   ];
 
@@ -339,6 +339,11 @@ test('non-square pixels: a ruler reads the same length after a turn and a mirror
   await panel.getByRole('button', { name: 'Open slide' }).click();
   await (await chooser).setFiles('tests/fixtures/pathology/colon_aniso_4x8.tif');
   await expect(page.getByRole('status', { name: 'Slide metadata' })).toContainText('4.000 × 8.000 µm/px');
+  // Small enough to fit at every quarter turn, so a turn is a pure turn about
+  // the centre: from a fitted view a turn fits the slide again (UI round 2, 8).
+  await page.getByRole('button', { name: 'Zoom out' }).click();
+  await page.getByRole('button', { name: 'Zoom out' }).click();
+  await expect(viewer(page)).toHaveAttribute('data-view', 'settled');
 
   const box = (await viewer(page).boundingBox())!;
   const centre: [number, number] = [box.x + box.width / 2, box.y + box.height / 2];
@@ -361,7 +366,7 @@ test('non-square pixels: a ruler reads the same length after a turn and a mirror
   ] as Array<[() => Promise<void>, number, boolean]>) {
     await act();
     await page.mouse.move(box.x + 2, box.y + 2);
-    await page.waitForTimeout(300);
+    await expect(viewer(page)).toHaveAttribute('data-view', 'settled');
     const a2 = moved(a, centre, rotation, mirrored);
     const b2 = moved(b, centre, rotation, mirrored);
     const qa = await readout(page, ...a2);

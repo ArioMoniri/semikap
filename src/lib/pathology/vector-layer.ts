@@ -46,7 +46,7 @@ export interface Mpp {
 
 const checkMpp = (mpp: Mpp) => {
   if (!(Number.isFinite(mpp.x) && mpp.x > 0 && Number.isFinite(mpp.y) && mpp.y > 0)) {
-    throw new Error('Coordinates in µm need the slide’s µm per pixel. Enter it under Run first.');
+    throw new Error('Coordinates in µm need the slide’s µm per pixel, which is not known. Enter it in Run › Resolution, or read the file in pixels.');
   }
 };
 

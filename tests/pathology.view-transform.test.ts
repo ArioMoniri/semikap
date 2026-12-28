@@ -174,9 +174,11 @@ describe('the view transform', () => {
         expect(got[0] + 0, orientationText(o)).toBe(want[0] + 0);
         expect(got[1] + 0, orientationText(o)).toBe(want[1] + 0);
       }
-      expect(turn(turn(o, 1), -1)).toEqual(o);
-      expect(turn(turn(turn(turn(o, 1), 1), 1), 1)).toEqual(o);
-      expect(mirror(mirror(o))).toEqual(o);
+      // The view state (the label's wording hint aside).
+      const state = (x: Orientation) => ({ rotation: x.rotation, mirrored: x.mirrored });
+      expect(state(turn(turn(o, 1), -1))).toEqual(state(o));
+      expect(state(turn(turn(turn(turn(o, 1), 1), 1), 1))).toEqual(state(o));
+      expect(state(mirror(mirror(o)))).toEqual(state(o));
     }
   });
 
@@ -203,8 +205,9 @@ describe('the view transform', () => {
 
   it('says the state in plain words', () => {
     expect(orientationText(UPRIGHT)).toBe('Upright');
-    expect(orientationText({ rotation: 90, mirrored: false })).toBe('Turned 90°');
-    expect(orientationText({ rotation: 270, mirrored: true })).toBe('Turned 270°, mirrored');
+    expect(orientationText({ rotation: 90, mirrored: false })).toBe('Turned 90° clockwise');
+    expect(orientationText({ rotation: 270, mirrored: true })).toBe('Mirrored, then turned 90° anticlockwise');
+    expect(orientationText({ rotation: 270, mirrored: true, mirroredLast: true })).toBe('Turned 90° clockwise, then mirrored');
     expect(orientationText({ rotation: 0, mirrored: true })).toBe('Mirrored');
   });
 });
