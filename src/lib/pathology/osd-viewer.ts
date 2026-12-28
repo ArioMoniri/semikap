@@ -576,13 +576,13 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     // the compositor in that frame.
     let shown = false;
     for (const layer of vectors.values()) if (layer.visible && layer.shapes.packed.count > 0) shown = true;
-    if (!shown && vectorBlank && !resized) return;
+    if (!shown && vectorBlank && !resized) return showViewState();
     vectorBlank = !shown;
     const ctx = vectorContext(vectorCanvas);
     if (!ctx) return;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, v.bw, v.bh);
-    if (!shown) return;
+    if (!shown) return showViewState();
     let stale = false;
     for (const layer of vectors.values()) {
       if (!layer.visible || layer.shapes.packed.count === 0) continue;
@@ -603,7 +603,53 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     if (stale && !vectorFrame) vectorFrame = requestAnimationFrame(drawVectorJobs);
+    showViewState();
   };
+
+  /**
+   * Whether the view on screen is final, as `data-view` on the viewer element:
+   * "moving" while OpenSeadragon animates a zoom or pan, "drawing" while the
+   * vector layers are still being drawn for the view now, "settled" when the
+   * tiles' view has come to rest and every shown layer is drawn for exactly
+   * that view. Pixels that have not changed for a while do not say this: when
+   * frames come late (a busy runner), a frame from the middle of a zoom can
+   * stay on screen while the zoom itself goes on.
+   */
+  let viewMoving = false;
+  /** The viewport has not reached the zoom and centre it is going to: a zoom or pan was asked for and is under way. */
+  const viewHeading = (): boolean => {
+    const vp = viewer.viewport;
+    if (!vp) return false;
+    const z = vp.getZoom(true);
+    const zt = vp.getZoom(false);
+    const c = vp.getCenter(true);
+    const ct = vp.getCenter(false);
+    const eps = 1e-9 * Math.max(1, Math.abs(zt));
+    return Math.abs(z - zt) > eps || Math.abs(c.x - ct.x) > 1e-9 || Math.abs(c.y - ct.y) > 1e-9;
+  };
+  function showViewState(): void {
+    const v = vectorView;
+    let drawing = vectorFrame !== 0;
+    for (const layer of vectors.values()) {
+      if (!layer.visible || layer.shapes.packed.count === 0) continue;
+      if (layer.job || !layer.cache || !v || !sameView(layer.cache.view, v)) drawing = true;
+    }
+    const state = viewMoving || viewHeading() ? 'moving' : drawing ? 'drawing' : 'settled';
+    if (opts.element.dataset.view !== state) opts.element.dataset.view = state;
+  }
+  viewer.addHandler('animation-start', () => {
+    viewMoving = true;
+    showViewState();
+  });
+  // Raised at once when a zoom or pan is asked for, before its first frame.
+  viewer.addHandler('zoom', () => showViewState());
+  viewer.addHandler('pan', () => showViewState());
+  viewer.addHandler('animation-finish', () => {
+    viewMoving = false;
+    // Paint the view it came to rest at, whatever the frame's earlier events did.
+    repaint();
+    showViewState();
+  });
 
   /** One frame's share of drawing: start or carry on each stale layer's job, within the budget. */
   const drawVectorJobs = () => {
@@ -639,6 +685,7 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     }
     if (swapped) composeVectors();
     if (pending && !vectorFrame) vectorFrame = requestAnimationFrame(drawVectorJobs);
+    showViewState();
   };
 
   function startJob(layer: VectorLayer, v: VectorView): VectorJob {
