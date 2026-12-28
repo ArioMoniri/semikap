@@ -80,11 +80,11 @@ export function relativeTime(v: string | number | Date | undefined | null, now: 
   if (!d) return 'Unknown';
   const ms = now - d.getTime();
   if (ms < 60_000) return 'just now';
+  const min = Math.floor(ms / 60_000);
+  // Under an hour, minutes say it best even across midnight ("5 min ago", not "yesterday").
+  if (min < 60) return `${min} min ago`;
   const days = calendarDays(d, new Date(now));
-  if (days === 0) {
-    const min = Math.floor(ms / 60_000);
-    return min < 60 ? `${min} min ago` : `${Math.floor(min / 60)} h ago`;
-  }
+  if (days === 0) return `${Math.floor(min / 60)} h ago`;
   if (days === 1) return 'yesterday';
   if (days < 7) return `${days} days ago`;
   return localIsoDate(d);

@@ -117,6 +117,14 @@ describe('relative time (recent files on Home)', () => {
     expect(relativeTime(at(5, 9), now)).toBe('3 days ago');
   });
 
+  it('says minutes, not "yesterday", for something a few minutes before midnight', () => {
+    const justAfter = new Date(2026, 11, 8, 0, 3).getTime();
+    expect(relativeTime(at(7, 23, 58), justAfter)).toBe('5 min ago');
+    expect(relativeTime(at(7, 23, 4), justAfter)).toBe('59 min ago');
+    // An hour or more: the calendar day says it better than "1 h ago" across midnight.
+    expect(relativeTime(at(7, 23, 3), justAfter)).toBe('yesterday');
+  });
+
   it('shows the local date past a week, and nothing odd for the future or bad input', () => {
     expect(relativeTime(at(1, 9), now)).toBe('2026-12-01');
     expect(relativeTime(new Date(now + 60_000).toISOString(), now)).toBe('just now');

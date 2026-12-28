@@ -52,7 +52,7 @@ import { comparisonProblem, MAX_NAME, type CaseSource } from '../../lib/benchmar
 import { addExampleDataset, shortVersion } from '../../lib/datasets/store';
 import { deleteReads, readsLabel, type ReadsTable } from '../../lib/benchmark/reads';
 import { ReadsImport } from './ReadsImport';
-import { addExampleDatasetResults, addExampleResults } from '../../lib/benchmark/example-import';
+import { EXAMPLE_RESULT_SET, addExampleDatasetResults, addExampleResults } from '../../lib/benchmark/example-import';
 import { IMAGE_EXAMPLE, IMAGE_EXAMPLE_NOTE, prepareImageExample } from '../../lib/benchmark/image-example';
 import { pairImagesAndMasks } from '../../lib/benchmark/batch';
 import type { BatchProgress } from '../../lib/benchmark/batch-runner';
@@ -350,11 +350,16 @@ export function NewComparison({
   /** A starting choice that would replace a setup in progress waits for a yes. */
   const [replacing, setReplacing] = useState<{ apply(): void } | null>(null);
   useEffect(() => {
+    // Once the address is tidied, the same starting choice can come again (Home's example link twice).
+    if (!pendingQuery) applied.current = null;
     if (!ready || !pendingQuery || applied.current === queryKey) return;
     const example = query.example === 'segmentation';
     const imageExample = query.example === IMAGE_EXAMPLE;
     const current = draftRef.current;
-    const needsYes = current.type !== null && (example || imageExample || applyQuery(current, query) !== current);
+    // The 24-case example is already the setup: opening it again replaces nothing, so it does not ask (#270).
+    const sameExample =
+      example && current.type === 'segmentation' && current.source === 'import' && current.dataset === EXAMPLE_RESULT_SET;
+    const needsYes = current.type !== null && !sameExample && (example || imageExample || applyQuery(current, query) !== current);
     // Never ask over another view: the question waits until Evaluate is shown.
     if (needsYes && hidden) return;
     applied.current = queryKey;
@@ -1292,7 +1297,7 @@ export function NewComparison({
       {replacing && (
         <ConfirmDialog
           title="Replace the comparison you were setting up?"
-          description="Your choices so far are cleared. Keep them to carry on where you left off."
+          description="Opening this clears the choices you have made so far. Keep them to carry on where you left off."
           confirmLabel="Replace it"
           cancelLabel="Keep my choices"
           onClose={() => {
