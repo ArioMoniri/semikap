@@ -7,7 +7,8 @@
  * in results/detection.ts), so it holds exactly the errors the locked result
  * counts:
  * - every false negative ("miss") and false positive ("false alarm") of each
- *   product the plan gives an operating point, per counted unit (exam, slide,
+ *   product the plan gives an operating point (a threshold, or for a scored
+ *   plan its primary cut-off, #288), per counted unit (exam, slide,
  *   case or patient), under the plan's primary failure rule (a unit with no
  *   output is a miss or a false alarm under intention-to-diagnose, and is not
  *   in the queue when failures are left out);
@@ -73,6 +74,9 @@ export interface ReviewItem {
   noOutput: boolean;
   /** The finding of a finding-level item: a reference object (miss) or a product finding (false alarm). */
   findingId: string | null;
+  /** A scored plan (#288): the product's score and the primary cut-off in words, in place of the threshold; absent otherwise. */
+  scoreText?: string;
+  cutoffText?: string;
 }
 
 export interface ProductQueueCounts {
@@ -159,6 +163,7 @@ export async function buildReviewQueue(analysis: LockedAnalysis, units: readonly
         threshold: p.threshold.value,
         noOutput: c.score === null,
         findingId: null,
+        ...(p.cutoffText !== undefined ? { cutoffText: p.cutoffText, ...(c.scoreText !== undefined ? { scoreText: c.scoreText } : {}) } : {}),
       });
     }
     counts.push({ productId: p.productId, productIndex, misses, falseAlarms, findingMisses: null, findingFalseAlarms: null });
@@ -287,9 +292,11 @@ export function itemFacts(q: ReviewQueue, i: ReviewItem, shown: boolean): string
       ? null
       : i.noOutput
         ? 'no output (counted against it)'
-        : i.score !== null && i.threshold !== null
-          ? `score ${num(i.score)}, threshold ${num(i.threshold)}`
-          : null;
+        : i.cutoffText !== undefined
+          ? `score ${i.scoreText ?? (i.score === null ? '—' : num(i.score))}, cut-off ${i.cutoffText}`
+          : i.score !== null && i.threshold !== null
+            ? `score ${num(i.score)}, threshold ${num(i.threshold)}`
+            : null;
   return [unit, `${kindLabel(i)}: ${who}`, score].filter(Boolean).join(' · ');
 }
 

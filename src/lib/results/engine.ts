@@ -92,7 +92,7 @@ import {
 import { DetectionInputError, detectionResults, type DetectionResults } from './detection';
 import { bootInterval } from './boot-interval';
 import { slideQcResults, type SlideQcResults } from './slide-qc';
-import { ScoredInputError, scoredResults, type ScoredResults } from './scored';
+import { ScoredInputError, scoredResults, scoredUnitCalls, type ScoredResults } from './scored';
 import { predictiveValues, type PredictiveValues } from './predictive';
 import { STATS_MODULE_VERSION } from '../stats/version';
 import type { EvalUnit, EvalUnitLevel } from '../study/eval-unit';
@@ -1776,11 +1776,15 @@ export interface UnitCall {
   call: boolean;
   /** The slide units of a case or patient made from slides; null for a unit that is not combined. */
   slideIds: string[] | null;
+  /** A scored plan's score in words ("29.5%", "1+"); absent for a yes/no plan (#288). */
+  scoreText?: string;
 }
 
 export interface ProductCalls {
   productId: string;
   threshold: { value: number; positiveWhen: ThresholdRule['positiveWhen'] };
+  /** A scored plan's primary cut-off in words ("30% (30% or more)"), in place of a threshold (#288). */
+  cutoffText?: string;
   /** In the engine's order (by NFC unit id). Under exclusion, units without an output are left out, as in the table. */
   calls: UnitCall[];
 }
@@ -1800,6 +1804,26 @@ export function unitCalls(
 ): { unit: ResultUnit; noReference: number; products: ProductCalls[] } {
   if (!isLockedAnalysis(analysis)) throw new NotLockedError();
   const plan = analysis.plan;
+  // A scored plan (#288): the calls at its primary cut-off, from the scored engine's own rows. `in`, not a read.
+  if ('scoring' in plan) {
+    let sc: ReturnType<typeof scoredUnitCalls>;
+    try {
+      sc = scoredUnitCalls(plan, units);
+    } catch (e) {
+      if (e instanceof ScoredInputError) throw new ResultsInputError(e.message);
+      throw e;
+    }
+    return {
+      unit: 'slide',
+      noReference: sc.noReference,
+      products: sc.products.map((p) => ({
+        productId: p.productId,
+        threshold: { value: p.cutoff.value, positiveWhen: p.cutoff.equalGoes === 'upper' ? 'score>=threshold' : 'score>threshold' },
+        cutoffText: p.cutoffText,
+        calls: p.calls.map((c) => ({ unitId: c.unitId, clusterId: c.clusterId, positive: c.positive, score: c.score, call: c.call, slideIds: null, ...(c.scoreText !== null ? { scoreText: c.scoreText } : {}) })),
+      })),
+    };
+  }
   const { counted, unit } = countedUnits(plan, units, opts);
   const thresholds = new Map<string, ThresholdRule>();
   for (const t of plan.thresholds) thresholds.set(t.productId, t);
