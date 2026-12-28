@@ -1,7 +1,16 @@
 /**
- * Results of a scored endpoint on a continuous scale (#288 E2): Ki-67 %,
- * the H-score, PD-L1 TPS (or CPS), one score per slide from the reference
- * and from each product.
+ * Results of a scored endpoint (#288 E2, E3): one score per slide from the
+ * reference and from each product, on a continuous scale (Ki-67 %, the
+ * H-score, PD-L1 TPS or CPS) or an ordinal one (HER2 0 to 3+, Grade Groups,
+ * lymph-node categories; a grade is its level's rank, 0 for the lowest).
+ *
+ * An ordinal cut-off is a level: the upper side is that level and the ones
+ * above it ("1+ or higher" against "0"). Instead of the continuous scale's
+ * statistics, an ordinal scale gets, as secondary, the confusion table over
+ * all its levels, exact agreement, and weighted kappa with the plan's weights
+ * (`scale.weights`) beside unweighted kappa, each with a cluster bootstrap
+ * interval (primary) and the asymptotic interval (`stats/kappa.ts`,
+ * Fleiss, Cohen & Everitt 1969; secondary).
  *
  * Primary, at the plan's primary cut-off (then, as secondary, at each other
  * cut-off), per failure rule: the 2 × 2 table of the reference's side of the
@@ -44,7 +53,10 @@
 import { continuousAgreement, ICC_A1_FORM } from '../agreement/continuous';
 import { byCodePoint } from '../plan/canonical';
 import type { AnalysisPlan, Endpoint } from '../plan/plan';
-import { scoreUnit, type ContinuousCutoff, type ContinuousScale, type ScoreDifferences } from '../plan/scoring';
+import { scoreUnit, type ContinuousCutoff, type ContinuousScale, type OrdinalScale, type ScoreDifferences } from '../plan/scoring';
+import { clusterRowsBootstrap } from '../stats/cluster-bootstrap';
+import { cohenKappa, weightedKappa } from '../stats/kappa';
+import { normalQuantile } from '../stats/normal';
 import { clusterRatioBootstrap } from '../stats/cluster-bootstrap';
 import { wilson } from '../stats/proportions';
 import type { EvalUnit } from '../study/eval-unit';
@@ -88,9 +100,10 @@ export interface CutoffResult {
   index: number;
   /** The plan's primary cut-off: its agreement is the primary result. */
   primary: boolean;
+  /** The cut-off value, or on an ordinal scale its level's rank (with `equalGoes` upper). */
   value: number;
   equalGoes: ContinuousCutoff['equalGoes'];
-  /** The cut-off and its sides in words: "30%", "30% or more", "below 30%". */
+  /** The cut-off and its sides in words: "30%", "30% or more", "below 30%"; "1+", "1+ or higher", "0". */
   text: string;
   upper: string;
   lower: string;
@@ -133,6 +146,38 @@ export interface ContinuousAgreementResult {
   reason: string | null;
 }
 
+/** Kappa with its two intervals: the cluster bootstrap (primary) and the asymptotic one (secondary). */
+export interface KappaStatistic {
+  /** The disagreement weights; `none` for Cohen's unweighted kappa. */
+  weights: 'linear' | 'quadratic' | 'none';
+  estimate: number | null;
+  /** Asymptotic standard error (Fleiss, Cohen & Everitt 1969). */
+  se: number | null;
+  interval: MethodInterval | null;
+  bootstrap: BootstrapInterval;
+  primaryInterval: 'cluster-bootstrap';
+  reason: string | null;
+}
+
+export interface OrdinalAgreementResult {
+  /** Secondary to the cut-off agreement, always. */
+  role: 'secondary';
+  /** Slides with both grades, and their patients. */
+  n: number;
+  clusters: number;
+  /** Slides with a reference grade and no product grade, left out here. */
+  leftOut: number;
+  /** The plan's levels, lowest first. */
+  levels: string[];
+  /** Counts of slides: rows the reference's grade, columns the product's, both in the order of `levels`. */
+  table: number[][];
+  /** The same grade from both, of the slides with both grades. */
+  exactAgreement: ProportionMeasure;
+  /** Kappa with the plan's weights. */
+  weighted: KappaStatistic;
+  unweighted: KappaStatistic;
+}
+
 export interface ScoredProduct {
   productId: string;
   name: string;
@@ -141,16 +186,27 @@ export interface ScoredProduct {
   failures: number;
   /** The primary cut-off first, then the others in the plan's order. */
   cutoffs: CutoffResult[];
-  continuous: ContinuousAgreementResult;
+  /** A continuous scale's agreement (#288 E2); absent on an ordinal scale. */
+  continuous?: ContinuousAgreementResult;
+  /** An ordinal scale's agreement over all its levels (#288 E3); absent on a continuous scale. */
+  ordinal?: OrdinalAgreementResult;
 }
 
-export interface ScoredResults {
-  kind: 'continuous';
-  measure: ContinuousScale['measure'];
-  /** Index of the primary cut-off in the plan's `scale.cutoffs`. */
-  primaryCutoff: number;
-  products: ScoredProduct[];
-}
+export type ScoredResults =
+  | {
+      kind: 'continuous';
+      measure: ContinuousScale['measure'];
+      /** Index of the primary cut-off in the plan's `scale.cutoffs`. */
+      primaryCutoff: number;
+      products: ScoredProduct[];
+    }
+  | {
+      kind: 'ordinal';
+      levels: string[];
+      weights: OrdinalScale['weights'];
+      primaryCutoff: number;
+      products: ScoredProduct[];
+    };
 
 interface Row {
   id: string;
@@ -336,6 +392,64 @@ function continuousResult(c: Ctx, all: readonly Row[], pid: string, sc: Continuo
   };
 }
 
+/** The k × k table of the rows' grades: rows the reference, columns the product. */
+function gradeTable(rows: readonly Row[], pid: string, k: number): number[][] {
+  const t = Array.from({ length: k }, () => new Array<number>(k).fill(0));
+  for (const r of rows) t[r.ref]![r.scores[pid]!]!++;
+  return t;
+}
+
+function kappaOf(t: readonly (readonly number[])[], w: KappaStatistic['weights']) {
+  return w === 'none' ? cohenKappa(t) : weightedKappa(t, w);
+}
+
+function ordinalResult(c: Ctx, all: readonly Row[], pid: string, sc: OrdinalScale): OrdinalAgreementResult {
+  const rows = all.filter((r) => r.scores[pid] !== null);
+  const k = sc.levels.length;
+  const table = gradeTable(rows, pid, k);
+  const z = normalQuantile(1 - c.alpha / 2);
+  const n = rows.length;
+  const kappa = (w: KappaStatistic['weights']): KappaStatistic => {
+    const e = kappaOf(table, w);
+    const boot = clusterRowsBootstrap(rows, (draw) => kappaOf(gradeTable(draw, pid, k), w).kappa, {
+      clusterOf: c.clusterOf,
+      unitKey: (r) => r.id,
+      B: c.B,
+      seed: c.seed,
+      alpha: c.alpha,
+    });
+    const est = finite(e.kappa);
+    const se = finite(e.se);
+    return {
+      weights: w,
+      estimate: est,
+      se,
+      interval: est !== null && se !== null ? { method: 'asymptotic-kappa', low: est - z * se, high: est + z * se, note: 'Asymptotic: kappa ± z·SE, Fleiss, Cohen & Everitt (1969).' } : null,
+      bootstrap: bootInterval(boot, c.resampled),
+      primaryInterval: 'cluster-bootstrap',
+      reason:
+        n === 0
+          ? 'Not estimable: no slides with both grades.'
+          : est === null
+            ? 'Not estimable: kappa needs grades that vary; these slides give one cell of the table only.'
+            : se === null
+              ? 'No asymptotic interval for these grades.'
+              : null,
+    };
+  };
+  return {
+    role: 'secondary',
+    n,
+    clusters: new Set(rows.map((r) => r.cluster)).size,
+    leftOut: all.length - n,
+    levels: [...sc.levels],
+    table,
+    exactAgreement: proportion(c, rows, 'overall-agreement', 'Exact agreement (the same grade)', `${c.unit}s with both grades`, (r) => (r.ref === r.scores[pid] ? 1 : 0), () => 1),
+    weighted: kappa(sc.weights),
+    unweighted: kappa('none'),
+  };
+}
+
 /** Which key of `EvalUnit.scores` holds a product: its plan id (the slide import), or its name. */
 function scoreKey(id: string, name: string, units: readonly EvalUnit[]): string | null {
   const seen = (k: string) => units.some((u) => Object.prototype.hasOwnProperty.call(u.scores, k));
@@ -359,13 +473,15 @@ export interface ScoredStudyParts {
 export function scoredResults(plan: AnalysisPlan, units: readonly EvalUnit[]): ScoredStudyParts {
   const s = plan.scoring!;
   const sc = s.scale;
-  if (sc.kind !== 'continuous') throw new ScoredInputError('Only a continuous scale is computed here.');
   if (plan.aggregation !== null) throw new ScoredInputError('Combining slides into cases or patients is not computed for a scored endpoint yet. Amend the plan to count slides.');
   if (plan.vendorPairs.length > 0) throw new ScoredInputError('Vendor pairs are not computed for a scored endpoint yet. Amend the plan to leave them out.');
   if (plan.subgroup !== null) throw new ScoredInputError('A subgroup is not computed for a scored endpoint yet. Amend the plan to leave it out.');
   if (plan.caseMix !== null) throw new ScoredInputError('The site case-mix standardisation is not computed for a scored endpoint. Amend the plan to leave it out.');
   if (plan.unitLevel !== 'slide') throw new ScoredInputError('A scored endpoint is per slide.');
 
+  // A continuous score is a number in the scale's range; an ordinal one is a level's rank, 0 for the lowest.
+  const onScale = (v: unknown): v is number =>
+    typeof v === 'number' && Number.isFinite(v) && (sc.kind === 'ordinal' ? Number.isInteger(v) && v >= 0 && v < sc.levels.length : v >= sc.min && v <= sc.max);
   const keys = new Map<string, string | null>();
   for (const p of plan.products) {
     const k = scoreKey(p.id, p.name, units);
@@ -385,7 +501,7 @@ export function scoredResults(plan: AnalysisPlan, units: readonly EvalUnit[]): S
     const scores: Record<string, number | null> = {};
     for (const [pid, k] of keys) {
       const v = k === null ? null : (u.scores[k] ?? null);
-      if (v !== null && (typeof v !== 'number' || !Number.isFinite(v) || v < sc.min || v > sc.max)) throw new ScoredInputError('A product score is not a number on the plan’s scale.');
+      if (v !== null && !onScale(v)) throw new ScoredInputError(sc.kind === 'ordinal' ? 'A product score is not a level of the plan’s scale.' : 'A product score is not a number on the plan’s scale.');
       scores[pid] = v;
     }
     const ref = u.reference.score;
@@ -393,7 +509,7 @@ export function scoredResults(plan: AnalysisPlan, units: readonly EvalUnit[]): S
       noReference++;
       continue;
     }
-    if (typeof ref !== 'number' || !Number.isFinite(ref) || ref < sc.min || ref > sc.max) throw new ScoredInputError('A reference score is not a number on the plan’s scale.');
+    if (!onScale(ref)) throw new ScoredInputError(sc.kind === 'ordinal' ? 'A reference score is not a level of the plan’s scale.' : 'A reference score is not a number on the plan’s scale.');
     rows.push({ id, cluster: u.clusterId.normalize('NFC'), ref, scores });
   }
   rows.sort((a, b) => byCodePoint(a.id, b.id));
@@ -412,7 +528,18 @@ export function scoredResults(plan: AnalysisPlan, units: readonly EvalUnit[]): S
     unit: 'slide',
   };
   const runs = runsOf(plan);
-  const u = scoreUnit(sc.measure).value;
+  // Each cut-off as a value with its side for a tie, and in words.
+  const cuts: { cut: ContinuousCutoff; words: { value: string; upper: string; lower: string } }[] =
+    sc.kind === 'continuous'
+      ? sc.cutoffs.map((cut) => ({ cut, words: sideWords(cut, scoreUnit(sc.measure).value) }))
+      : sc.cutoffs.map((level) => {
+          const r = sc.levels.findIndex((l) => l.normalize('NFC').replace(/\s+/g, '').toLowerCase() === level.normalize('NFC').replace(/\s+/g, '').toLowerCase());
+          const top = sc.levels.length - 1;
+          return {
+            cut: { value: r, equalGoes: 'upper' as const },
+            words: { value: sc.levels[r]!, upper: r === top ? sc.levels[r]! : `${sc.levels[r]!} or higher`, lower: r === 1 ? sc.levels[0]! : `${sc.levels[r - 1]!} or lower` },
+          };
+        });
   const order = [s.primaryCutoff, ...sc.cutoffs.map((_, i) => i).filter((i) => i !== s.primaryCutoff)];
 
   const products: ScoredProduct[] = plan.products.map((p) => ({
@@ -421,8 +548,7 @@ export function scoredResults(plan: AnalysisPlan, units: readonly EvalUnit[]): S
     version: p.version,
     failures: rows.filter((r) => r.scores[p.id] === null).length,
     cutoffs: order.map((i) => {
-      const cut = sc.cutoffs[i]!;
-      const words = sideWords(cut, u);
+      const { cut, words } = cuts[i]!;
       return {
         index: i,
         primary: i === s.primaryCutoff,
@@ -434,7 +560,7 @@ export function scoredResults(plan: AnalysisPlan, units: readonly EvalUnit[]): S
         analyses: runs.map((x) => cutoffAnalysis(c, rows, p.id, cut, words, x.failureRule, x.role)),
       };
     }),
-    continuous: continuousResult(c, rows, p.id, sc),
+    ...(sc.kind === 'continuous' ? { continuous: continuousResult(c, rows, p.id, sc) } : { ordinal: ordinalResult(c, rows, p.id, sc) }),
   }));
 
   const endpoints = [{ e: plan.endpoints.primary, primary: true }, ...plan.endpoints.secondary.map((e) => ({ e, primary: false }))].map(({ e, primary }) => {
@@ -458,7 +584,7 @@ export function scoredResults(plan: AnalysisPlan, units: readonly EvalUnit[]): S
     };
   });
 
-  const primaryCut = sc.cutoffs[s.primaryCutoff]!;
+  const primaryCut = cuts[s.primaryCutoff]!.cut;
   const positive = rows.filter((r) => onUpper(r.ref, primaryCut)).length;
   const intervalNote =
     resampled === 'unit'
@@ -467,7 +593,10 @@ export function scoredResults(plan: AnalysisPlan, units: readonly EvalUnit[]): S
         ? 'The cut-off agreement shows the patient bootstrap interval first, because some patients have more than one slide; the Wilson interval beside it assumes independent slides.'
         : 'The cut-off agreement shows the patient bootstrap interval first and the Wilson interval beside it (one slide per patient).';
   return {
-    scored: { kind: 'continuous', measure: sc.measure, primaryCutoff: s.primaryCutoff, products },
+    scored:
+      sc.kind === 'continuous'
+        ? { kind: 'continuous', measure: sc.measure, primaryCutoff: s.primaryCutoff, products }
+        : { kind: 'ordinal', levels: [...sc.levels], weights: sc.weights, primaryCutoff: s.primaryCutoff, products },
     endpoints,
     units: { total: units.length, noReference, withReference: rows.length, positive, negative: rows.length - positive, clusters: perCluster.size, severalUnitsPerCluster: several },
     intervalNote,

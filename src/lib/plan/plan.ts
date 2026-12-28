@@ -372,6 +372,7 @@ const scoringSpec = obj({
         kind: inner(en('ordinal')),
         levels: inner({ t: 'array', of: str(), min: 2, max: 20 }),
         ...scaleCommon(str()),
+        weights: inner(en('linear', 'quadratic')),
       },
     },
   }),
@@ -687,11 +688,10 @@ export function validatePlan(plan: unknown, opts: { locked?: boolean } = {}): st
     if (p.thresholds.length > 0) out.push('thresholds: a scored endpoint uses its cut-offs; set no thresholds');
     if (p.matching) out.push('matching: a scored endpoint has no box matching; set it to null');
     if (endpoints.some((e) => FINDING_LEVEL.has(e.metric))) out.push('endpoints: finding-level endpoints do not apply to a scored endpoint');
-    // What the results engine computes for a scored endpoint in this version (#288 E2): a continuous
-    // scale, per slide, sensitivity and specificity at the primary cut-off. A plan asking for more could
-    // be locked and then never give its results, so it is refused here, before the lock. S5 standardises
-    // a yes/no measure at the product's threshold, which a scored endpoint has none of.
-    if (sc.scale.kind === 'ordinal') out.push('scoring.scale: results on an ordinal scale (weighted kappa) come in a later version; use a continuous scale for now');
+    // What the results engine computes for a scored endpoint (#288 E2, E3): per slide, sensitivity and
+    // specificity at the primary cut-off. A plan asking for more could be locked and then never give its
+    // results, so it is refused here, before the lock. S5 standardises a yes/no measure at the product's
+    // threshold, which a scored endpoint has none of.
     if (p.aggregation) out.push('aggregation: combining slides into cases or patients is for yes/no endpoints at a threshold; set it to null for a scored endpoint');
     if (p.vendorPairs.length > 0) out.push('vendorPairs: paired tests are for yes/no endpoints at a threshold; leave them out for a scored endpoint');
     if (p.subgroup) out.push('subgroup: the pre-specified subgroup comparison is for yes/no endpoints at a threshold; set it to null for a scored endpoint');

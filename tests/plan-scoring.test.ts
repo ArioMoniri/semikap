@@ -80,7 +80,7 @@ const KI67: ScoringPlan = {
   region: { source: 'whole-slide', label: null, annotationSha256: null },
 };
 
-const HER2_ORDINAL = { kind: 'ordinal' as const, levels: ['0', '1+', '2+', '3+'], cutoffs: ['1+', '3+'] };
+const HER2_ORDINAL = { kind: 'ordinal' as const, levels: ['0', '1+', '2+', '3+'], cutoffs: ['1+', '3+'], weights: 'quadratic' as const };
 const HER2: ScoringPlan = { ...KI67, marker: 'her2', antibody: { clone: 'clone-h' }, guideline: { id: 'asco-cap-her2', year: 2018 }, scale: HER2_ORDINAL, primaryCutoff: 1 };
 const GLEASON: ScoringPlan = {
   ...KI67,
@@ -88,7 +88,7 @@ const GLEASON: ScoringPlan = {
   antibody: null,
   tissue: 'Prostate, needle biopsy',
   guideline: { id: 'isup-gleason', year: 2014 },
-  scale: { kind: 'ordinal', levels: ['1', '2', '3', '4', '5'], cutoffs: ['2'] },
+  scale: { kind: 'ordinal', levels: ['1', '2', '3', '4', '5'], cutoffs: ['2'], weights: 'quadratic' as const },
   primaryCutoff: 0,
 };
 const NODE: ScoringPlan = {
@@ -97,7 +97,7 @@ const NODE: ScoringPlan = {
   antibody: null,
   tissue: 'Axillary sentinel lymph node',
   guideline: { id: 'ajcc-8-lymph-node', year: 2017 },
-  scale: { kind: 'ordinal', levels: ['negative', 'ITC', 'micrometastasis', 'macrometastasis'], cutoffs: ['micrometastasis', 'macrometastasis'] },
+  scale: { kind: 'ordinal', levels: ['negative', 'ITC', 'micrometastasis', 'macrometastasis'], cutoffs: ['micrometastasis', 'macrometastasis'], weights: 'quadratic' as const },
   primaryCutoff: 0,
 };
 const ER: ScoringPlan = {
@@ -129,12 +129,12 @@ describe('every guideline and scale in the closed list is accepted', () => {
     ['Ki-67, IKWG 2021, hot spot, 30 % only', { ...KI67, method: 'hotspot', scale: { ...KI67.scale, cutoffs: [{ value: 30, equalGoes: 'upper' }] } as ScoringPlan['scale'], primaryCutoff: 0 }],
     ['ER, ASCO/CAP 2020, 1 % and 10 % (ER low positive)', ER],
     ['PR, ASCO/CAP 2020, 1 %', { ...ER, marker: 'pr', scale: { ...ER.scale, cutoffs: [{ value: 1, equalGoes: 'upper' }] } as ScoringPlan['scale'] }],
-    ['ER, ASCO/CAP 2020, as categories', { ...ER, scale: { kind: 'ordinal', levels: ['negative', 'low positive', 'positive'], cutoffs: ['low positive', 'positive'] } }],
+    ['ER, ASCO/CAP 2020, as categories', { ...ER, scale: { kind: 'ordinal', levels: ['negative', 'low positive', 'positive'], cutoffs: ['low positive', 'positive'], weights: 'quadratic' as const } }],
     ['HER2, ASCO/CAP 2018, 0/1+/2+/3+', HER2],
     ['HER2, ASCO/CAP 2023 update, 0/1+/2+/3+', { ...HER2, guideline: { id: 'asco-cap-her2', year: 2023 } }],
     [
       'HER2, ASCO/CAP 2023 update, with ultralow (HER2-low and ultralow cut-offs)',
-      { ...HER2, guideline: { id: 'asco-cap-her2', year: 2023 }, scale: { kind: 'ordinal', levels: ['0', 'ultralow', '1+', '2+', '3+'], cutoffs: ['ultralow', '1+', '3+'] }, primaryCutoff: 1 },
+      { ...HER2, guideline: { id: 'asco-cap-her2', year: 2023 }, scale: { kind: 'ordinal', levels: ['0', 'ultralow', '1+', '2+', '3+'], cutoffs: ['ultralow', '1+', '3+'], weights: 'quadratic' as const }, primaryCutoff: 1 },
     ],
     ['Gleason, ISUP 2014, Grade Groups', GLEASON],
     ['Gleason, ISUP 2019, Grade Groups', { ...GLEASON, guideline: { id: 'isup-gleason', year: 2019 } }],
@@ -144,14 +144,11 @@ describe('every guideline and scale in the closed list is accepted', () => {
     ['PD-L1 CPS, no guideline, 10', { ...KI67, marker: 'pd-l1', antibody: { clone: 'clone-p' }, guideline: null, scale: { kind: 'continuous', measure: 'cps', min: 0, max: 100, cutoffs: [{ value: 10, equalGoes: 'upper' }], differences: { kind: 'absolute' as const, logOffset: null } }, primaryCutoff: 0 }],
     ['ER H-score, no guideline, 100', { ...ER, guideline: null, scale: { kind: 'continuous', measure: 'h-score', min: 0, max: 300, cutoffs: [{ value: 100, equalGoes: 'upper' }], differences: { kind: 'absolute' as const, logOffset: null } } }],
     ['an annotated scoring region', { ...KI67, region: { source: 'annotated-region', label: 'invasive tumour', annotationSha256: h('e') } }],
-    ['another marker on its own ordinal scale', { ...KI67, marker: 'other', antibody: null, guideline: null, scale: { kind: 'ordinal', levels: ['low', 'high'], cutoffs: ['high'] }, primaryCutoff: 0 }],
+    ['another marker on its own ordinal scale', { ...KI67, marker: 'other', antibody: null, guideline: null, scale: { kind: 'ordinal', levels: ['low', 'high'], cutoffs: ['high'], weights: 'quadratic' as const }, primaryCutoff: 0 }],
   ];
-  // E2 computes continuous scales only, so an ordinal plan is refused until E3, with this one message:
-  // its guideline, levels and cut-offs are accepted.
-  const ORDINAL_LATER = 'scoring.scale: results on an ordinal scale (weighted kappa) come in a later version; use a continuous scale for now';
   for (const [what, s] of ok) {
     it(what, () => {
-      expect(problems(s)).toEqual(s.scale.kind === 'ordinal' ? [ORDINAL_LATER] : []);
+      expect(problems(s)).toEqual([]);
     });
   }
 
@@ -176,16 +173,16 @@ describe('a guideline, a scale or a cut-off that does not fit is refused, by fie
     ['an AJCC year', { ...NODE, guideline: { id: 'ajcc-8-lymph-node', year: 2010 } }, {}, 'scoring.guideline: AJCC 8th edition has the year 2017'],
     ['a guideline not in the list', { ...KI67, guideline: { id: 'who-2019' as never, year: 2019 } }, {}, 'scoring.guideline.id must be one of asco-cap-her2, asco-cap-er-pr, ikwg-ki67, isup-gleason, gups-gleason, ajcc-8-lymph-node'],
     ['a guideline for another marker', { ...HER2, guideline: { id: 'ikwg-ki67', year: 2021 } }, {}, 'scoring.guideline: IKWG Ki-67 is for Ki-67, not HER2'],
-    ['ultralow under the 2018 guideline', { ...HER2, scale: { kind: 'ordinal', levels: ['0', 'ultralow', '1+', '2+', '3+'], cutoffs: ['1+'] }, primaryCutoff: 0 }, {}, 'scoring.scale: ASCO/CAP HER2 2018 scores HER2 as 0, 1+, 2+, 3+'],
+    ['ultralow under the 2018 guideline', { ...HER2, scale: { kind: 'ordinal', levels: ['0', 'ultralow', '1+', '2+', '3+'], cutoffs: ['1+'], weights: 'quadratic' as const }, primaryCutoff: 0 }, {}, 'scoring.scale: ASCO/CAP HER2 2018 scores HER2 as 0, 1+, 2+, 3+'],
     ['HER2 on a continuous scale', { ...HER2, scale: KI67.scale }, {}, 'scoring.scale: ASCO/CAP HER2 2018 scores HER2 as 0, 1+, 2+, 3+'],
-    ['HER2 2023 levels in another order', { ...HER2, guideline: { id: 'asco-cap-her2', year: 2023 }, scale: { kind: 'ordinal', levels: ['0', '1+', 'ultralow', '2+', '3+'], cutoffs: ['1+'] }, primaryCutoff: 0 }, {}, 'scoring.scale: ASCO/CAP HER2 2023 scores HER2 as 0, 1+, 2+, 3+, or 0, ultralow, 1+, 2+, 3+'],
+    ['HER2 2023 levels in another order', { ...HER2, guideline: { id: 'asco-cap-her2', year: 2023 }, scale: { kind: 'ordinal', levels: ['0', '1+', 'ultralow', '2+', '3+'], cutoffs: ['1+'], weights: 'quadratic' as const }, primaryCutoff: 0 }, {}, 'scoring.scale: ASCO/CAP HER2 2023 scores HER2 as 0, 1+, 2+, 3+, or 0, ultralow, 1+, 2+, 3+'],
     ['an ER cut-off the guideline does not have', scale(ER, { cutoffs: [{ value: 5, equalGoes: 'upper' }] }), {}, 'scoring.scale.cutoffs: ASCO/CAP ER/PR 2020 has the cut-offs 1% (1% or more) and 10% (10% or less is ER low positive)'],
     ['the ER 1 % cut-off on the wrong side', scale(ER, { cutoffs: [{ value: 1, equalGoes: 'lower' }] }), {}, 'scoring.scale.cutoffs: ASCO/CAP ER/PR 2020 has the cut-offs 1% (1% or more) and 10% (10% or less is ER low positive)'],
-    ['ER categories with other names', { ...ER, scale: { kind: 'ordinal', levels: ['neg', 'pos'], cutoffs: ['pos'] } }, {}, 'scoring.scale: ASCO/CAP ER/PR 2020 scores ER as the percent of positive tumour cells, 0 to 100, or as negative, low positive, positive'],
+    ['ER categories with other names', { ...ER, scale: { kind: 'ordinal', levels: ['neg', 'pos'], cutoffs: ['pos'], weights: 'quadratic' as const } }, {}, 'scoring.scale: ASCO/CAP ER/PR 2020 scores ER as the percent of positive tumour cells, 0 to 100, or as negative, low positive, positive'],
     ['a Ki-67 cut-off IKWG does not have', scale(KI67, { cutoffs: [{ value: 20, equalGoes: 'upper' }] }), { }, 'scoring.scale.cutoffs: IKWG Ki-67 2021 has the cut-offs 5% (5% or less) and 30% (30% or more)'],
     ['Ki-67 as an H-score under IKWG', { ...KI67, scale: { kind: 'continuous', measure: 'h-score', min: 0, max: 300, cutoffs: [{ value: 30, equalGoes: 'upper' }], differences: { kind: 'absolute' as const, logOffset: null } } }, {}, 'scoring.scale: IKWG Ki-67 2021 scores Ki-67 as the percent of positive tumour cells, 0 to 100'],
-    ['Gleason patterns instead of Grade Groups', { ...GLEASON, scale: { kind: 'ordinal', levels: ['3+3', '3+4', '4+3'], cutoffs: ['3+4'] } }, {}, 'scoring.scale: ISUP Gleason grading 2014 scores Grade Groups 1, 2, 3, 4, 5'],
-    ['lymph-node categories with other names', { ...NODE, scale: { kind: 'ordinal', levels: ['N0', 'N1'], cutoffs: ['N1'] } }, {}, 'scoring.scale: AJCC 8th edition 2017 scores lymph-node metastasis as negative, ITC, micrometastasis, macrometastasis'],
+    ['Gleason patterns instead of Grade Groups', { ...GLEASON, scale: { kind: 'ordinal', levels: ['3+3', '3+4', '4+3'], cutoffs: ['3+4'], weights: 'quadratic' as const } }, {}, 'scoring.scale: ISUP Gleason grading 2014 scores Grade Groups 1, 2, 3, 4, 5'],
+    ['lymph-node categories with other names', { ...NODE, scale: { kind: 'ordinal', levels: ['N0', 'N1'], cutoffs: ['N1'], weights: 'quadratic' as const } }, {}, 'scoring.scale: AJCC 8th edition 2017 scores lymph-node metastasis as negative, ITC, micrometastasis, macrometastasis'],
     ['cut-offs out of order', scale(KI67, { cutoffs: [{ value: 30, equalGoes: 'upper' }, { value: 5, equalGoes: 'lower' }] }), {}, 'scoring.scale.cutoffs must be in ascending order, each once'],
     ['a cut-off twice', { ...KI67, guideline: null, scale: { ...KI67.scale, cutoffs: [{ value: 30, equalGoes: 'upper' }, { value: 30, equalGoes: 'lower' }] } as ScoringPlan['scale'] }, {}, 'scoring.scale.cutoffs must be in ascending order, each once'],
     ['a cut-off outside the scale', { ...KI67, guideline: null, scale: { ...KI67.scale, cutoffs: [{ value: 120, equalGoes: 'upper' }] } as ScoringPlan['scale'], primaryCutoff: 0 }, {}, 'scoring.scale.cutoffs[0]: 120 is outside the scale, 0 to 100'],
@@ -196,8 +193,8 @@ describe('a guideline, a scale or a cut-off that does not fit is refused, by fie
     ['an ordinal cut-off that is not a level', { ...HER2, scale: { ...HER2_ORDINAL, cutoffs: ['4+'] }, primaryCutoff: 0 }, {}, 'scoring.scale.cutoffs: "4+" is not one of the levels'],
     ['an ordinal cut-off at the lowest level', { ...HER2, scale: { ...HER2_ORDINAL, cutoffs: ['0'] }, primaryCutoff: 0 }, {}, 'scoring.scale.cutoffs: the lowest level "0" splits nothing; a cut-off names the level the upper side starts at'],
     ['ordinal cut-offs out of order', { ...HER2, scale: { ...HER2_ORDINAL, cutoffs: ['3+', '1+'] } }, {}, 'scoring.scale.cutoffs must be in ascending order, each once'],
-    ['a level twice', { ...KI67, marker: 'other', antibody: null, guideline: null, scale: { kind: 'ordinal', levels: ['low', 'Low', 'high'], cutoffs: ['high'] }, primaryCutoff: 0 }, {}, 'scoring.scale.levels lists a level twice'],
-    ['one level only', { ...KI67, marker: 'other', antibody: null, guideline: null, scale: { kind: 'ordinal', levels: ['all'], cutoffs: [] }, primaryCutoff: 0 }, {}, 'scoring.scale.levels needs at least 2 items'],
+    ['a level twice', { ...KI67, marker: 'other', antibody: null, guideline: null, scale: { kind: 'ordinal', levels: ['low', 'Low', 'high'], cutoffs: ['high'], weights: 'quadratic' as const }, primaryCutoff: 0 }, {}, 'scoring.scale.levels lists a level twice'],
+    ['one level only', { ...KI67, marker: 'other', antibody: null, guideline: null, scale: { kind: 'ordinal', levels: ['all'], cutoffs: [], weights: 'quadratic' as const }, primaryCutoff: 0 }, {}, 'scoring.scale.levels needs at least 2 items'],
     ['a primary cut-off that is not one of them', { ...KI67, primaryCutoff: 2 }, {}, 'scoring.primaryCutoff must name one of the cut-offs (0 to 1)'],
     ['an immunostain with no antibody', { ...KI67, antibody: null }, {}, 'scoring.antibody: an immunostain needs its antibody clone'],
     ['an empty antibody clone', { ...KI67, antibody: { clone: ' ' } }, {}, 'scoring.antibody.clone must not be empty'],
@@ -361,7 +358,7 @@ describe('the plan form words the scoring fields before the lock', () => {
 
   it('HER2 2023 with ultralow, Gleason, lymph nodes and ER: the guideline and the ordinal cut-offs in words', () => {
     const w = (s: ScoringPlan) => Object.fromEntries(scoringWords(s).map((x) => [x.label, x.text]));
-    const her2 = w({ ...HER2, guideline: { id: 'asco-cap-her2', year: 2023 }, scale: { kind: 'ordinal', levels: ['0', 'ultralow', '1+', '2+', '3+'], cutoffs: ['ultralow', '1+', '3+'] }, primaryCutoff: 1 });
+    const her2 = w({ ...HER2, guideline: { id: 'asco-cap-her2', year: 2023 }, scale: { kind: 'ordinal', levels: ['0', 'ultralow', '1+', '2+', '3+'], cutoffs: ['ultralow', '1+', '3+'], weights: 'quadratic' as const }, primaryCutoff: 1 });
     expect(her2.Guideline).toBe('ASCO/CAP 2023 update (HER2-low and ultralow)');
     expect(her2.Scale).toBe('Ordinal, lowest to highest: 0, ultralow, 1+, 2+, 3+');
     expect(her2['Cut-offs']).toBe('ultralow: 0 against ultralow or higher; 1+ (primary): ultralow or lower against 1+ or higher; 3+: 2+ or lower against 3+');
