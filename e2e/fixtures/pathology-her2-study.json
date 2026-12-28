@@ -59,6 +59,9 @@
         "patientIdScope": "global",
         "slidesWithoutPatient": "refuse"
       },
+      "slideDisplay": {
+        "colourProfile": "not-applied"
+      },
       "bootstrap": {
         "resamples": 2000,
         "seed": 20261227,
@@ -140,7 +143,7 @@
         "changedFields": [],
         "lockedAt": "2026-12-28T10:00:00.000Z",
         "sameDataInOtherStudies": [],
-        "planSha256": "e7376b978694064ae14b7bff23306c7894cf7f1f37076432a351e1a5aa3b7a64",
+        "planSha256": "fa5393667649aedb1fa69600c1e6244b69c029307f41fd19e8629f4e8e759a4e",
         "plan": {
           "schema": "tamias.plan.v1",
           "title": "HER2 in breast biopsies, local check",
@@ -194,6 +197,9 @@
           "slideIds": {
             "patientIdScope": "global",
             "slidesWithoutPatient": "refuse"
+          },
+          "slideDisplay": {
+            "colourProfile": "not-applied"
           },
           "bootstrap": {
             "resamples": 2000,
@@ -270,7 +276,7 @@
           "slides": [],
           "slideBytes": "manifest-hashes"
         },
-        "lockSha256": "b636e873071a9feb843f2229c92adbc9facb5862e0ed1dd60565da21104318a6"
+        "lockSha256": "09e6d81924b45d47376963b662b441a7d8bc4fb4d3634e58026d1bea5d0e31f2"
       }
     ],
     "supersededBy": null,
@@ -298,15 +304,15 @@
         "data": {
           "appVersion": "0.21.1",
           "dataSha256": "1d53b414f450ba4cc8df7dccd76fe963cba8fe3af6b987a13ae0c42fa1ab8b73",
-          "lockSha256": "b636e873071a9feb843f2229c92adbc9facb5862e0ed1dd60565da21104318a6",
-          "planSha256": "e7376b978694064ae14b7bff23306c7894cf7f1f37076432a351e1a5aa3b7a64",
+          "lockSha256": "09e6d81924b45d47376963b662b441a7d8bc4fb4d3634e58026d1bea5d0e31f2",
+          "planSha256": "fa5393667649aedb1fa69600c1e6244b69c029307f41fd19e8629f4e8e759a4e",
           "sameDataInOtherStudies": [],
           "statsVersion": "tamias-stats-1",
           "studyId": "study_e2e_her2",
           "version": 1
         },
         "prev": "52f174753f372a53487ab1d51771071682908f7ae5347f1bfd53ccdbe57fa7e5",
-        "hash": "21afbf40300e703320f311027e5cc853d3868b4585ed7c50ae6d33eef87212e4"
+        "hash": "1d9ffbedabdf7da86708a3854694b34c25caf271e1b11800d2afc9c2b235f72e"
       }
     ]
   }
