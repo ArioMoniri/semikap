@@ -158,6 +158,39 @@ export interface MatchingPlan {
 }
 
 /**
+ * Finding-level detection metrics on pathology slides (#258 slice H1;
+ * sprint-patho-eval §4.3 to §4.5, strict review T5): false positives per
+ * area of analysed tissue, the FROC curve and count agreement. They use the
+ * plan's `matching` rule; null when the plan asks for none.
+ */
+export interface DetectionPlan {
+  /**
+   * Where the analysed tissue area of each slide comes from (strict review
+   * T5: the denominator is locked). `reference-annotation`: tissue or ROI
+   * masks given with the reference. `tissue-model`: a tissue model named by
+   * its SHA-256 and threshold; a slide whose mask was made by another model
+   * or threshold is refused. `none`: no area, so false positives are given
+   * per slide only.
+   */
+  tissue: { source: 'reference-annotation' | 'tissue-model' | 'none'; modelSha256: string | null; modelThreshold: number | null };
+  /** False positives (and counts) are given per this many mm², for example 1, or 2 for mitotic counts. Never an HPF. */
+  areaMm2: number;
+  /**
+   * The FROC curve: sensitivity against false positives per slide or per
+   * `areaMm2` mm² of tissue, read at the pre-specified rates (ascending) with
+   * the linear (CAMELYON16, `np.interp`) or the step reader. Null for none.
+   */
+  froc: { fpAxis: 'per-slide' | 'per-area'; rates: number[]; reader: 'linear' | 'step' } | null;
+  /**
+   * Count agreement per slide (reference objects against product findings
+   * at the operating point): Bland-Altman on the counts (`linear`) or on
+   * log(count + 0.5) (`log`, a ratio when back-transformed), and Lin's CCC.
+   * `per-area` divides each count by the slide's tissue area first. Null for none.
+   */
+  counts: { scale: 'linear' | 'log'; normalise: 'count' | 'per-area' } | null;
+}
+
+/**
  * How slide results make one result per case (part) or per patient
  * (pathology). Null in the plan when the analysis stays at slide level.
  */
@@ -222,6 +255,7 @@ export interface AnalysisPlan {
   caseMix: CaseMixPlan | null;
   vendorPairs: VendorPair[];
   matching: MatchingPlan | null;
+  detection: DetectionPlan | null;
   aggregation: AggregationPlan | null;
   slideIds: SlideIdPlan | null;
   bootstrap: BootstrapPlan;
@@ -359,6 +393,31 @@ export const PLAN_SCHEMA_TABLE: Readonly<Record<keyof AnalysisPlan, Field>> = {
           t: 'nullable',
           of: obj({ minFindings: inner({ t: 'number', int: true, min: 1 }), minImages: inner({ t: 'number', int: true, min: 1 }) }),
         }),
+      }),
+    },
+    'amendment',
+  ),
+  detection: f(
+    {
+      t: 'nullable',
+      of: obj({
+        tissue: inner(
+          obj({
+            source: inner(en('reference-annotation', 'tissue-model', 'none')),
+            modelSha256: inner({ t: 'nullable', of: { t: 'sha256' } }),
+            modelThreshold: inner({ t: 'nullable', of: { t: 'number' } }),
+          }),
+        ),
+        areaMm2: inner({ t: 'number', above: 0 }),
+        froc: inner({
+          t: 'nullable',
+          of: obj({
+            fpAxis: inner(en('per-slide', 'per-area')),
+            rates: inner({ t: 'array', of: { t: 'number', above: 0 }, min: 1, max: 20 }),
+            reader: inner(en('linear', 'step')),
+          }),
+        }),
+        counts: inner({ t: 'nullable', of: obj({ scale: inner(en('linear', 'log')), normalise: inner(en('count', 'per-area')) }) }),
       }),
     },
     'amendment',
@@ -532,6 +591,20 @@ export function validatePlan(plan: unknown, opts: { locked?: boolean } = {}): st
     if (dupes(m.ignoreLabels).length) out.push('matching.ignoreLabels lists a label twice');
     if (m.unitFromFindings && m.unitFromFindings.minFindings < m.unitFromFindings.minImages) out.push('matching.unitFromFindings: minFindings must be at least minImages');
   }
+  const d = p.detection;
+  if (d) {
+    if (p.domain !== 'pathology') out.push('detection is for pathology slides; set it to null');
+    if (!m) out.push('detection needs a matching rule (matching)');
+    const model = d.tissue.source === 'tissue-model';
+    if (model !== (d.tissue.modelSha256 !== null) || model !== (d.tissue.modelThreshold !== null)) {
+      out.push('detection.tissue: a tissue model needs its SHA-256 and threshold, and only a tissue model has them');
+    }
+    const area = d.tissue.source !== 'none';
+    if (d.froc?.fpAxis === 'per-area' && !area) out.push('detection.froc: false positives per area need a tissue source');
+    if (d.counts?.normalise === 'per-area' && !area) out.push('detection.counts: counts per area need a tissue source');
+    if (d.froc && d.froc.rates.some((r, i) => i > 0 && !(r > d.froc!.rates[i - 1]!))) out.push('detection.froc.rates must be in ascending order, each once');
+    if (d.froc && m && m.assignment !== 'greedy-score') out.push('detection.froc needs greedy matching by score (matching.assignment greedy-score), so the curve nests');
+  }
   if (p.domain === 'pathology' && p.unitLevel !== 'slide') out.push('unitLevel must be slide for pathology');
   if (p.domain === 'radiology' && p.unitLevel !== 'exam') out.push('unitLevel must be exam for radiology');
   if (p.domain === 'radiology' && p.aggregation) out.push('aggregation is for pathology; set it to null');
@@ -581,6 +654,7 @@ export function draftPlan(init: Pick<AnalysisPlan, 'title' | 'domain' | 'intende
     caseMix: null,
     vendorPairs: [],
     matching: null,
+    detection: null,
     aggregation: null,
     slideIds: init.domain === 'pathology' ? { patientIdScope: 'global', slidesWithoutPatient: 'refuse' } : null,
     bootstrap: { resamples: 2000, seed: 20261227, cluster: 'patient' },

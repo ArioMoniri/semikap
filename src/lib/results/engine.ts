@@ -69,6 +69,7 @@ import {
 import { mcNemarMidP, mcNemarSensSpec } from '../stats/paired-tests';
 import { newcombePairedDiff, wilson } from '../stats/proportions';
 import { deLongTest } from '../stats/roc-compare';
+import { DetectionInputError, detectionResults, type DetectionResults } from './detection';
 import { STATS_MODULE_VERSION } from '../stats/version';
 import type { EvalUnit, EvalUnitLevel } from '../study/eval-unit';
 import { aggregateSlides } from '../pathology/eval/slide-study';
@@ -322,6 +323,12 @@ export interface StudyResults {
   products: ProductResults[];
   endpoints: EndpointResult[];
   vendorPairs: PairResults[];
+  /**
+   * Finding-level detection metrics on slides (#258 H1: false positives per
+   * slide and per area of tissue, FROC, count agreement); null when the plan
+   * has no `detection` settings.
+   */
+  detection: DetectionResults | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -992,6 +999,14 @@ export function computeResults(
     };
   });
 
+  let detection: DetectionResults | null;
+  try {
+    detection = detectionResults(plan, units);
+  } catch (e) {
+    if (e instanceof DetectionInputError) throw new ResultsInputError(e.message);
+    throw e;
+  }
+
   const positive = rows.filter((r) => r.positive).length;
   const u = plural(unit);
   const intervalNote =
@@ -1033,6 +1048,7 @@ export function computeResults(
     products,
     endpoints: endpointResults,
     vendorPairs,
+    detection,
   };
 }
 

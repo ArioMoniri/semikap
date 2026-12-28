@@ -48,3 +48,17 @@ export function mppIgnoredText(m: MppIgnored): string {
       return `The file says ${fmt(m.x)} µm/px. Slide scanners give 0.05 to 20 µm/px, so it is not used.`;
   }
 }
+
+/**
+ * Area in mm² of `pixels` mask pixels on a slide of level-0 resolution
+ * `mpp` (µm per pixel along x and y), with the mask `downsample` times
+ * coarser than level 0 along each axis: pixels × (mpp.x × downsample.x) ×
+ * (mpp.y × downsample.y) × 10⁻⁶. Pixels that are not square are measured as
+ * they are, never from one mean mpp (sprint-patho-eval §4.3). NaN when an
+ * input is not a positive finite number (or the count is negative).
+ */
+export function maskAreaMm2(pixels: number, mpp: { x: number; y: number }, downsample: { x: number; y: number } = { x: 1, y: 1 }): number {
+  const ok = (v: number) => Number.isFinite(v) && v > 0;
+  if (!(Number.isFinite(pixels) && pixels >= 0) || !ok(mpp.x) || !ok(mpp.y) || !ok(downsample.x) || !ok(downsample.y)) return NaN;
+  return pixels * (mpp.x * downsample.x) * (mpp.y * downsample.y) * 1e-6;
+}
