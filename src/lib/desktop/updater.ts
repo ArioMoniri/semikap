@@ -39,8 +39,13 @@ export interface DesktopUpdateInfo {
   notes?: string;
   /** Release-time ISO timestamp (server-supplied). */
   pubDate?: string;
-  /** Imperative: download + install + restart the app. */
-  apply?: () => Promise<void>;
+  /** The version running now, as the updater sees it. */
+  currentVersion?: string;
+  /**
+   * Imperative: download + install + restart the app. `onProgress` hears the
+   * bytes downloaded so far and the size, once the server has said it.
+   */
+  apply?: (onProgress?: (downloaded: number, total: number | null) => void) => Promise<void>;
   /** Set when no check was made: debug builds never offer updates. */
   skipped?: 'debug-build';
 }
@@ -66,8 +71,15 @@ export async function checkDesktopUpdate(): Promise<DesktopUpdateInfo> {
     const update = await updaterMod.check();
     if (!update?.available) return { available: false };
 
-    const apply = async () => {
-      await update.downloadAndInstall();
+    const apply = async (onProgress?: (downloaded: number, total: number | null) => void) => {
+      let downloaded = 0;
+      let total: number | null = null;
+      await update.downloadAndInstall((event) => {
+        if (event.event === 'Started') total = event.data.contentLength ?? null;
+        else if (event.event === 'Progress') downloaded += event.data.chunkLength;
+        else if (total) downloaded = total;
+        onProgress?.(downloaded, total);
+      });
       await processMod.relaunch();
     };
 
@@ -75,6 +87,7 @@ export async function checkDesktopUpdate(): Promise<DesktopUpdateInfo> {
       available: true,
       apply,
       ...(update.version ? { version: update.version } : {}),
+      ...(update.currentVersion ? { currentVersion: update.currentVersion } : {}),
       ...(update.body ? { notes: update.body } : {}),
       ...(update.date ? { pubDate: update.date } : {}),
     };
