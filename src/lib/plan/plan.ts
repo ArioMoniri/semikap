@@ -4,10 +4,11 @@
  * Every parameter a result depends on is a field here, and the whole plan is
  * hashed with {@link canonicalV2}, so a parameter cannot change without the
  * hash changing. A field that does not apply is `null`, never missing, and a
- * key the schema does not know is refused. The one exception is `scoring`
+ * key the schema does not know is refused. The exceptions are `scoring`
  * (#288 E1): a scored endpoint's scale and immunostain fields, left out of a
- * yes/no plan altogether so that every yes/no plan hashes as it did before.
- * The
+ * yes/no plan altogether so that every yes/no plan hashes as it did before;
+ * and `prevalences` (#288 E10), left out of a plan that declares none, so
+ * those plans hash as before too. The
  * results engine only ever sees a locked plan through `gate.ts`, which throws
  * when a results function reads a field that is not in the plan.
  *
@@ -254,6 +255,21 @@ export interface SlideIdPlan {
 }
 
 /**
+ * A prevalence declared in the plan (#288 E10), for example "screening" at
+ * 0.005 from a cancer registry. PPV and NPV are reported at it, from the
+ * study's sensitivity and specificity, as secondary results. It is never
+ * estimated from the study.
+ */
+export interface DeclaredPrevalence {
+  /** A short name, for example `screening` or `referral clinic`. */
+  label: string;
+  /** The prevalence, a proportion strictly between 0 and 1 (0.005 is 0.5%). */
+  value: number;
+  /** Where the value comes from, in free text: a registry, a paper, the department's own audit. */
+  source: string;
+}
+
+/**
  * How slides are shown to readers during the study (pathology, #286): with
  * the slide's embedded colour profile applied or not. Display only: model
  * input and every export are the stored pixels either way. Slides opened from
@@ -320,6 +336,12 @@ export interface AnalysisPlan {
    * operating points and the plan has no thresholds.
    */
   scoring?: ScoringPlan;
+  /**
+   * Prevalences declared before the lock (#288 E10), at which PPV and NPV are
+   * reported beside the study's own. Left out (never null or empty) when the
+   * plan declares none, so such a plan hashes as before.
+   */
+  prevalences?: DeclaredPrevalence[];
 }
 
 // ---------------------------------------------------------------------------
@@ -341,9 +363,16 @@ type Spec =
 interface Field {
   spec: Spec;
   change: ChangeClass;
-  /** The key may be left out (only `scoring`; null is refused). */
+  /** The key may be left out (only `scoring` and `prevalences`; null is refused). */
   optional?: true;
+  /** What to do instead of null, for an optional field. */
+  absent?: string;
 }
+
+/** At most this many declared prevalences, each with a label and a source note of at most these lengths (#288 E10). */
+const MAX_PREVALENCES = 5;
+const MAX_PREVALENCE_LABEL = 40;
+const MAX_PREVALENCE_SOURCE = 300;
 
 const str = (nonEmpty = true): Spec => ({ t: 'string', nonEmpty });
 const en = (...values: string[]): Spec => ({ t: 'enum', values });
@@ -537,7 +566,18 @@ export const PLAN_SCHEMA_TABLE: Readonly<Record<keyof AnalysisPlan, Field>> = {
   appVersion: f({ t: 'nullable', of: str() }, 'amendment'),
   statsVersion: f({ t: 'nullable', of: str() }, 'amendment'),
   dataSha256: f({ t: 'nullable', of: { t: 'sha256' } }, 'new-study'),
-  scoring: { spec: scoringSpec, change: 'amendment', optional: true },
+  scoring: { spec: scoringSpec, change: 'amendment', optional: true, absent: 'leave it out for a yes/no endpoint' },
+  prevalences: {
+    spec: {
+      t: 'array',
+      of: obj({ label: inner(str()), value: inner({ t: 'number', above: 0, below: 1 }), source: inner(str()) }),
+      min: 1,
+      max: MAX_PREVALENCES,
+    },
+    change: 'amendment',
+    optional: true,
+    absent: 'leave it out when the plan declares no prevalence',
+  },
 };
 
 /** Top-level plan fields that may be left out: absent in a yes/no plan. */
@@ -654,7 +694,7 @@ function checkSpec(spec: Spec, v: unknown, path: string, out: string[]): void {
       for (const [k, fl] of Object.entries(spec.fields)) {
         const p = path ? `${path}.${k}` : k;
         if (fl.optional && (!(k in o) || o[k] === undefined)) continue;
-        if (fl.optional && o[k] === null) out.push(`${p}: leave it out for a yes/no endpoint`);
+        if (fl.optional && o[k] === null) out.push(`${p}: ${fl.absent ?? 'leave it out'}`);
         else if (!(k in o) || o[k] === undefined) out.push(`${p} is missing (use null when it does not apply)`);
         else checkSpec(fl.spec, o[k], p, out);
       }
@@ -761,6 +801,7 @@ export function validatePlan(plan: unknown, opts: { locked?: boolean } = {}): st
     if (d.froc && d.froc.rates.some((r, i) => i > 0 && !(r > d.froc!.rates[i - 1]!))) out.push('detection.froc.rates must be in ascending order, each once');
     if (d.froc && m && m.assignment !== 'greedy-score') out.push('detection.froc needs greedy matching by score (matching.assignment greedy-score), so the curve nests');
   }
+  if (p.prevalences) out.push(...prevalenceProblems(p, thresholdIds));
   if (p.domain === 'pathology' && p.unitLevel !== 'slide') out.push('unitLevel must be slide for pathology');
   if (p.domain === 'radiology' && p.unitLevel !== 'exam') out.push('unitLevel must be exam for radiology');
   if (p.domain === 'radiology' && p.aggregation) out.push('aggregation is for pathology; set it to null');
@@ -773,6 +814,19 @@ export function validatePlan(plan: unknown, opts: { locked?: boolean } = {}): st
     if (p.statsVersion === null) out.push('statsVersion is set when the plan is locked');
     if (p.dataSha256 === null) out.push('dataSha256 is set when the plan is locked');
   }
+  return out;
+}
+
+/** Problems with the plan's declared prevalences (#288 E10), in plain words. */
+function prevalenceProblems(p: AnalysisPlan, thresholdIds: readonly string[]): string[] {
+  const out: string[] = [];
+  const list = p.prevalences ?? [];
+  list.forEach((d, i) => {
+    if (d.label.trim().length > MAX_PREVALENCE_LABEL) out.push(`prevalences[${i}].label: keep the label short, ${MAX_PREVALENCE_LABEL} characters at most`);
+    if (d.source.trim().length > MAX_PREVALENCE_SOURCE) out.push(`prevalences[${i}].source: ${MAX_PREVALENCE_SOURCE} characters at most`);
+  });
+  for (const d of new Set(dupes(list.map((d) => d.label.trim().normalize('NFC'))))) out.push(`prevalences: the label ${JSON.stringify(d)} is used twice`);
+  if (!p.scoring && thresholdIds.length === 0) out.push('prevalences: PPV and NPV at a declared prevalence need a product with a threshold; set one, or leave prevalences out');
   return out;
 }
 

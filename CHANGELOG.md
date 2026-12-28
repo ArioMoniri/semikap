@@ -61,6 +61,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   A scored plan that could not give its results cannot be locked: slides combined into cases or
   patients, vendor pairs, a subgroup, a site case-mix standardisation, or an AUC or false-alarm endpoint
   are refused in the plan's lock checklist with the reason.
+- Evaluate › Product evaluation: PPV and NPV at prevalences declared in the plan (#288, E10). Up to five, each with a label, a value and its source, set before the lock (an amendment after it); next to the study's own PPV and NPV, labelled secondary, with a patient bootstrap of sensitivity and specificity first and the Mercaldo, Lau & Zhou (2007) logit interval beside it, pinned to R's bdpv. A plan that declares none hashes and computes as before.
 - Evaluate › Product evaluation: results of a scored endpoint on an ordinal scale (HER2 0 to 3+, Grade
   Groups, lymph-node categories) (#288, E3). Such a plan can now be locked. Primary: sensitivity,
   specificity and overall agreement at the plan's primary cut-off (for example HER2 0 against 1+ or

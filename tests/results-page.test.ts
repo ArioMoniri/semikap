@@ -7,7 +7,7 @@
  *   target, the AUC, Product A paired with Product B, and the pre-specified
  *   subgroup site-b against site-a, #258 S4, and the site case-mix
  *   standardisation of specificity over care setting, site-a minus site-b,
- *   #258 S5);
+ *   #258 S5, and PPV and NPV at two declared prevalences, 2% and 8%, #288 E10);
  * - pathology: D2's nine slides (tests/fixtures/pathology-eval), combined
  *   into patients by the highest slide score, with the same pair.
  *
@@ -40,14 +40,21 @@ const OUT = 'e2e/fixtures/study-results';
 /** What the e2e test compares with the screen: every measure's four parts, and the verdict. */
 function pinned(page: PageVersion) {
   const measures: Record<string, { label: string; value: string; interval: string; other: string | null; n: string }> = {};
+  const predictive: { id: string; heading: string; studyNote: string; declaredHeading: string; declaredNote: string; sources: string[] }[] = [];
   for (const block of [...page.products, ...page.pairs, ...(page.subgroup ? [page.subgroup] : []), ...(page.caseMix ? [page.caseMix] : [])]) {
-    for (const a of block.analyses) for (const m of a.measures) measures[m.id] = { label: m.label, ...m.shown, unit: undefined } as never;
+    for (const a of block.analyses) {
+      const pv = 'predictive' in a ? a.predictive : undefined;
+      for (const m of [...a.measures, ...(pv ? [...pv.study, ...pv.declared] : [])]) measures[m.id] = { label: m.label, ...m.shown, unit: undefined } as never;
+      if (pv) predictive.push({ id: pv.id, heading: pv.heading, studyNote: pv.studyNote, declaredHeading: pv.declaredHeading, declaredNote: pv.declaredNote, sources: pv.sources });
+    }
   }
   for (const k of Object.keys(measures)) delete (measures[k] as { unit?: string }).unit;
   return {
     verdict: page.verdict,
     subgroup: page.subgroup ? { heading: page.subgroup.heading, verdict: page.subgroup.verdict, rule: page.subgroup.rule } : null,
     caseMix: page.caseMix ? { heading: page.caseMix.heading, caution: page.caseMix.caution, plan: page.caseMix.plan, notes: page.caseMix.analyses.map((a) => a.notes) } : null,
+    // PPV and NPV at the plan's declared prevalences (#288 E10); left out of a page that has none.
+    ...(predictive.length > 0 ? { predictive } : {}),
     measures,
   };
 }
@@ -57,6 +64,12 @@ function pin(name: string, value: unknown) {
   if (process.env.UPDATE_E2E_FIXTURE === '1') writeFileSync(`${OUT}/${name}`, json);
   expect(readFileSync(`${OUT}/${name}`, 'utf8')).toBe(json);
 }
+
+/** The declared prevalences of the radiology plan (#288 E10). */
+const RADIOLOGY_PREVALENCES = [
+  { label: 'outpatient', value: 0.02, source: 'Department audit of 2025 head CT reports' },
+  { label: 'emergency department', value: 0.08, source: 'Published emergency department cohort cited in the protocol' },
+];
 
 async function radiology() {
   const read = (f: string) => new Uint8Array(readFileSync(`${D1}/${f}`));
@@ -109,6 +122,8 @@ async function radiology() {
       comparison: { a: 'site-a', b: 'site-b' },
       crossCheck: 'mantel-haenszel',
     },
+    // PPV and NPV at two declared prevalences (#288 E10), as the e2e test types them in.
+    prevalences: RADIOLOGY_PREVALENCES,
   };
   const study = await lockStudy(await createStudy(plan, ctx), importFingerprint(studyDataFiles(input), plan.products), ctx);
   const opened = await openResults(study, ctx);

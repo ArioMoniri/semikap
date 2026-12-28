@@ -17,7 +17,8 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
  * against site-a, sensitivity, a 10-point margin, at least 4 per group; and
  * the site case-mix standardisation (#258 S5): specificity over care setting,
  * to the pooled case mix, site-a minus site-b with the Mantel-Haenszel
- * cross-check.
+ * cross-check; and two declared prevalences (#288 E10), 2% and 8%, at which
+ * PPV and NPV are given beside the study's own.
  */
 const D1 = 'e2e/fixtures/study-import';
 const D2 = 'tests/fixtures/pathology-eval';
@@ -32,6 +33,7 @@ type Pinned = {
   verdict: { kind: string; headline: string; detail: string | null };
   subgroup: { heading: string; verdict: { kind: string; headline: string; detail: string | null; note: string | null }; rule: string[] } | null;
   caseMix: { heading: string; caution: string; plan: string[]; notes: string[][] } | null;
+  predictive?: { id: string; heading: string; studyNote: string; declaredHeading: string; declaredNote: string; sources: string[] }[];
   measures: Record<string, { label: string; value: string; interval: string; other: string | null; n: string }>;
 };
 const RADIOLOGY = JSON.parse(readFileSync('e2e/fixtures/study-results/radiology.json', 'utf8')) as Pinned;
@@ -78,6 +80,23 @@ async function expectPinned(version: Locator, pinned: Pinned) {
     const notes = cm.locator('[data-result="casemix-notes"]');
     await expect(notes).toHaveCount(pinned.caseMix.notes.filter((n) => n.length > 0).length);
     for (const n of pinned.caseMix.notes.flat()) await expect(cm).toContainText(n);
+  }
+  // PPV and NPV at the plan's declared prevalences (#288 E10): under the study's own, labelled secondary, said to come from the plan.
+  const pv = version.locator('[data-result="predictive"]');
+  await expect(pv).toHaveCount(pinned.predictive?.length ?? 0);
+  for (const p of pinned.predictive ?? []) {
+    const block = version.locator(`[data-predictive="${p.id}"]`);
+    await expect(block.getByRole('heading', { name: p.heading, exact: true })).toBeVisible();
+    await expect(block.locator('[data-result="predictive-study-note"]')).toHaveText(p.studyNote);
+    const declared = block.locator('[data-result="predictive-declared"]');
+    await expect(declared).toHaveAttribute('data-role', 'secondary');
+    await expect(declared.getByRole('heading', { name: p.declaredHeading })).toBeVisible();
+    await expect(declared.locator('[data-result="predictive-declared-note"]')).toHaveText(p.declaredNote);
+    await expect(declared.locator('[data-result="predictive-sources"] li')).toHaveText(p.sources);
+    // The study's own PPV and NPV come first, the declared rows after them.
+    const ids = await block.locator('[data-measure]').evaluateAll((els) => els.map((e) => e.getAttribute('data-measure')!));
+    expect(ids.slice(0, 2)).toEqual([`${p.id}:ppv`, `${p.id}:npv`]);
+    expect(ids.slice(2).every((x) => x.includes(':declared-'))).toBe(true);
   }
   for (const [id, m] of Object.entries(pinned.measures)) {
     const row = version.locator(`[data-measure="${id}"]`);
@@ -134,6 +153,17 @@ async function planAndLock(page: Page) {
   await expect(plan.getByLabel('Mantel-Haenszel cross-check (Sato variance)')).toBeChecked();
   await expect(plan.getByTestId('plan-casemix-text')).toContainText(RADIOLOGY.caseMix!.plan[0]!);
   await expect(plan.getByTestId('plan-casemix-text')).toContainText('Compared: site = site-a minus site = site-b, with the Mantel-Haenszel risk difference (Sato variance) as a cross-check');
+  // Two declared prevalences (#288 E10): PPV and NPV are also given at each, as secondary results.
+  const prevalences = [
+    ['outpatient', '2', 'Department audit of 2025 head CT reports'],
+    ['emergency department', '8', 'Published emergency department cohort cited in the protocol'],
+  ];
+  for (const [i, [label, value, source]] of prevalences.entries()) {
+    await plan.getByRole('button', { name: 'Add a declared prevalence' }).click();
+    await plan.getByLabel(`Prevalence ${i + 1}: label`).fill(label!);
+    await plan.getByLabel(`Prevalence ${i + 1} in percent`).fill(value!);
+    await plan.getByLabel(`Prevalence ${i + 1}: source`).fill(source!);
+  }
   await expect(page.getByTestId('lock-checklist')).toHaveCount(0);
   await expectNoResults(page);
   await page.getByRole('button', { name: 'Lock the plan' }).click();

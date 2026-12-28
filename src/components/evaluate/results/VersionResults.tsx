@@ -12,6 +12,7 @@
 import type { PageAnalysis, PageCaseMix, PageMeasure, PagePair, PageProduct, PageSubgroup, PageVersion } from '../../../lib/results/page';
 import type { Verdict } from '../../../lib/results/format';
 import type { PageScoredProduct } from '../../../lib/results/format-scored';
+import type { PagePredictive } from '../../../lib/results/format-predictive';
 import { InlineMessage } from '../../ui/Panel';
 import { HashLine } from '../HashLine';
 
@@ -47,6 +48,45 @@ function MeasureRow({ m }: { m: PageMeasure }) {
   );
 }
 
+/**
+ * PPV and NPV of one analysis (#288 E10): the study's own first, then the
+ * values at the plan's declared prevalences, labelled secondary, with the
+ * statement that those prevalences come from the plan and their sources.
+ */
+function PredictiveBlock({ p }: { p: PagePredictive }) {
+  return (
+    <div className="space-y-1" data-result="predictive" data-predictive={p.id}>
+      <h6 className="text-body-sm font-medium text-fg">{p.heading}</h6>
+      <p className="text-caption text-subtle" data-result="predictive-study-note">
+        {p.studyNote}
+      </p>
+      <div className="rounded-sm border border-line px-2">
+        {p.study.map((m) => (
+          <MeasureRow key={m.id} m={m} />
+        ))}
+      </div>
+      <div className="space-y-1 pt-1" data-result="predictive-declared" data-role="secondary">
+        <h6 className="text-body-sm font-medium text-muted">{p.declaredHeading}</h6>
+        <p className="text-caption text-subtle" data-result="predictive-declared-note">
+          {p.declaredNote}
+        </p>
+        <ul className="list-disc space-y-0.5 pl-5 text-caption text-subtle" data-result="predictive-sources">
+          {p.sources.map((t) => (
+            <li key={t} className="break-words">
+              {t}
+            </li>
+          ))}
+        </ul>
+        <div className="rounded-sm border border-line px-2">
+          {p.declared.map((m) => (
+            <MeasureRow key={m.id} m={m} />
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /** One analysis (primary, or the labelled sensitivity analysis) of a product or a pair. */
 function AnalysisBlock({ a, extra }: { a: PageAnalysis; extra?: string }) {
   return (
@@ -60,6 +100,7 @@ function AnalysisBlock({ a, extra }: { a: PageAnalysis; extra?: string }) {
           <p className="py-1.5 text-body-sm text-muted">Nothing to compute: the plan gives no threshold and no AUC endpoint here.</p>
         )}
       </div>
+      {a.predictive && <PredictiveBlock p={a.predictive} />}
     </div>
   );
 }

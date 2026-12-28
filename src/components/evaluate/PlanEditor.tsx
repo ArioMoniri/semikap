@@ -12,7 +12,8 @@
  * field of the case list, its two groups, the measure, the margin, the
  * fewest units per group and the interval, with the fixed rule shown in
  * words before the lock. Only the stratum values are listed, never counts.
- * So is the site case-mix standardisation (#258 S5), with the plan in words.
+ * So is the site case-mix standardisation (#258 S5), with the plan in words,
+ * and any prevalences at which PPV and NPV are also given (#288 E10).
  */
 import { useState } from 'react';
 import type { SubgroupField } from '../../lib/plan/from-import';
@@ -22,6 +23,7 @@ import { subgroupRuleText } from '../../lib/results/format-subgroup';
 import { Button } from '../ui/Button';
 import { Checkbox, Field, Input, Select } from '../ui/Input';
 import { ScoringSummary } from './ScoringSummary';
+import { PrevalenceInput } from './PrevalenceInput';
 
 const METRICS: { value: EndpointMetric; label: string }[] = [
   { value: 'sensitivity', label: 'Sensitivity (exam level)' },
@@ -553,6 +555,7 @@ export function PlanEditor({
           </div>
           <SubgroupInput plan={plan} fields={subgroupFields} onChange={onChange} />
           <CaseMixInput plan={plan} fields={subgroupFields} onChange={onChange} />
+          <PrevalenceInput plan={plan} onChange={onChange} />
           <Field label="Notes" className="md:col-span-4" help="Free text. Never patient identifiers.">
             <Input value={plan.notes} maxLength={500} onChange={(e) => set({ notes: e.target.value })} />
           </Field>
