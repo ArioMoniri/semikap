@@ -15,6 +15,7 @@ import { count } from '../ui/format';
 import type { MethodInterval } from './detection';
 import type { BootstrapInterval, StudyResults } from './engine';
 import { ciLevel, fixed, showProportion, type Shown } from './format';
+import { predictivePage, type PagePredictive } from './format-predictive';
 import { sideAt, type ContinuousAgreementResult, type ContinuousStatistic, type CutoffResult, type ScoredProduct } from './scored';
 
 export interface ScoredMeasure {
@@ -29,6 +30,8 @@ export interface ScoredAnalysis {
   title: string;
   rule: string;
   measures: ScoredMeasure[];
+  /** PPV and NPV at this cut-off, in the study and at the plan's declared prevalences (#288 E10); absent when the plan declares none. */
+  predictive?: PagePredictive;
 }
 
 export interface ScoredSection {
@@ -100,6 +103,7 @@ function cutoffSection(c: CutoffResult, productId: string, alpha: number): Score
           { id: id('specificity'), label: a.specificity.label, shown: showProportion(a.specificity, alpha) },
           { id: id('overall-agreement'), label: a.overallAgreement.label, shown: showProportion(a.overallAgreement, alpha) },
         ],
+        ...(a.predictive ? { predictive: predictivePage(a.predictive, `${productId}:cutoff-${c.index}:${a.failureRule}`, alpha, ` at the ${c.text} cut-off`) } : {}),
       };
     }),
   };

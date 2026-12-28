@@ -119,14 +119,20 @@ export function classifyChange(prev: { plan: AnalysisPlan; data: DataFingerprint
     if (key === 'dataSha256' || key === 'appVersion' || key === 'statsVersion' || key === 'schema') continue;
     const a = prev.plan[key];
     const b = next.plan[key];
-    if (PLAN_SCHEMA_TABLE[key].optional && (a === undefined) !== (b === undefined)) {
-      // Only `scoring`: a yes/no endpoint became a scored one, or the other way round.
+    if (key === 'scoring' && (a === undefined) !== (b === undefined)) {
+      // A yes/no endpoint became a scored one, or the other way round.
       changed.push(key);
       bump('new-study');
-      because.push(NEW_STUDY_WORDS[key] ?? `${key} was added or removed`);
+      because.push(NEW_STUDY_WORDS[key]!);
       continue;
     }
     if (a === undefined && b === undefined) continue;
+    if ((a === undefined) !== (b === undefined)) {
+      // Another optional field (`prevalences`, #288 E10) added or removed: by its class, an amendment.
+      changed.push(key);
+      bump(changeClassOfPath([key]) as ChangeKind);
+      continue;
+    }
     if (same(a, b)) continue;
     if (key === 'products') {
       const before = new Map(prev.plan.products.map((p) => [p.id, p]));
