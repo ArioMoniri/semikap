@@ -28,6 +28,8 @@ import { planSha256 } from '../src/lib/plan/lock';
 import { draftPlan, validatePlan, type AnalysisPlan, type SlideQcPlan } from '../src/lib/plan/plan';
 import { createStudy, lockedAnalysis, lockStudy, type StudyContext } from '../src/lib/plan/study';
 import { computeResults, resultsDigest } from '../src/lib/results/engine';
+import { verdictFor } from '../src/lib/results/format';
+import { pageVersion } from '../src/lib/results/page';
 import { wilson } from '../src/lib/stats/proportions';
 import { STATS_MODULE_VERSION } from '../src/lib/stats/version';
 import type { EvalUnit, QcAssessed } from '../src/lib/study/eval-unit';
@@ -299,6 +301,37 @@ describe('slide-QC results, worked by hand (#288 E7)', () => {
     const r = (await engine({ ...qcPlan(), bootstrap: { resamples: 100, seed: 1, cluster: 'patient' } }))(all);
     const v = r.slideQc!.mainEndpoint.views[1]!;
     expect([v.slides, v.endpoint, v.reason]).toEqual([0, null, 'Not computed: the QC reference flags every slide, so none is left.']);
+  });
+});
+
+describe('the page: the verdict is read from the view the plan names primary (#288 E7)', () => {
+  const status = { version: 1, primary: true, label: 'Version 1', banner: null, verdictAllowed: true, lockedAt: ctx.now };
+  const withTarget = (primary: SlideQcPlan['mainEndpoint']['primary']): AnalysisPlan => {
+    const p = { ...qcPlan({ mainEndpoint: { primary } }), bootstrap: { resamples: 200, seed: 5, cluster: 'patient' as const } };
+    return { ...p, endpoints: { ...p.endpoints, primary: { ...p.endpoints.primary, target: 0.4 } } };
+  };
+
+  it('without the flagged slides when the plan says so, and the endpoint line says on which slides', async () => {
+    for (const primary of ['all-slides', 'without-flagged'] as const) {
+      const p = withTarget(primary);
+      const r = (await engine(p))(SMALL);
+      const page = pageVersion(r, p, status, 1);
+      const view = r.slideQc!.mainEndpoint.views.find((v) => v.view === primary)!;
+      expect(page.verdict).toEqual(verdictFor(view.endpoint!.analyses[0]!.measure, p.endpoints.primary, { allowed: true, alpha: p.alpha }));
+      expect(page.endpoint.endsWith(', on the slides the QC reference does not flag.')).toBe(primary === 'without-flagged');
+      expect(page.slideQc!.main.views.map((v) => [v.view, v.primary])).toEqual([
+        ['all-slides', primary === 'all-slides'],
+        ['without-flagged', primary === 'without-flagged'],
+      ]);
+    }
+  });
+
+  it('no verdict when the primary view has no slide left', async () => {
+    const p = withTarget('without-flagged');
+    const all = SMALL.map((u) => ({ ...u, slideQc: { reference: [T(0, 0, 'blur')], products: { Q: [T(0, 0)] } } }));
+    const page = pageVersion((await engine(p))(all), p, status, 1);
+    expect(page.verdict).toEqual({ kind: 'not-estimable', headline: 'No verdict: the primary endpoint could not be estimated', detail: 'Not computed: the QC reference flags every slide, so none is left.' });
+    expect(page.slideQc!.main.views[1]).toMatchObject({ measure: null, reason: 'Not computed: the QC reference flags every slide, so none is left.' });
   });
 });
 
