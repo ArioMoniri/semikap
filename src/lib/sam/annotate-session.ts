@@ -765,14 +765,14 @@ export class SamAnnotateSession {
       this.set({ kept: true });
       this.markToCheck({ segmentationId, segmentIndex: spec.index, axis: origin.axis, origin: origin.index, slices: planes.map((p) => p.plane.index) });
     }
-    const what = `${n} ${n === 1 ? 'slice' : 'slices'} written to ${spec.label}`;
+    const what = `${n} ${n === 1 ? 'slice' : 'slices'} kept in ${spec.label}`;
     const drawn = result.directions.reduce((k, d) => k + d.drawn.length, 0);
     const extra =
       (drawn ? ` ${drawn} ${drawn === 1 ? 'slice' : 'slices'} that already held ${spec.label} ${drawn === 1 ? 'was' : 'were'} left as drawn.` : '') +
       (skipped ? ` ${skipped} voxels of another label were left as they are.` : '');
     if (failed) this.deps.pushError(`Carrying the mask stopped: ${failed}`);
     const ways = result.directions.map((d) => directionText(d, { count, radius, areaFactor })).join(' ');
-    this.set({ note: run.cancelled ? `Cancelled: ${what}.${extra}` : `${what}. ${ways}${extra}` });
+    this.set({ note: run.cancelled ? `Stopped after ${result.done} of ${result.total} slices. ${what}.${extra}` : `${what}. ${ways}${extra}` });
     this.deps.audit(`SAM mask carried to ${n} slices`);
     this.endRun(run);
   }

@@ -1088,7 +1088,7 @@ export function PropagateControls({
  * "Remove from this slice on" takes the label off the ones from the slice
  * shown outward.
  */
-export function ToCheckControls({ count, onAcceptAll, onRemoveFromHere }: { count: number; onAcceptAll: () => void; onRemoveFromHere: () => void }) {
+function ToCheckControls({ count, onAcceptAll, onRemoveFromHere }: { count: number; onAcceptAll: () => void; onRemoveFromHere: () => void }) {
   return (
     <div className="min-w-0 space-y-1.5 border-t border-line pt-1.5" role="group" aria-label="Slices to check">
       <div className="text-caption font-medium">

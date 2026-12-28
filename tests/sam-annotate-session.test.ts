@@ -615,7 +615,7 @@ describe('propagation you can trust (#130)', () => {
     t.worker.emptyOn.add(Z + 3);
     await t.session.propagate(5);
     expect(t.session.getState().note).toBe(
-      `7 slices written to Structure 1. Towards slice 41: stopped at slice ${Z + 4}: nothing found. Towards slice 1: stopped at slice ${Z - 4}, 5 slices out.`
+      `7 slices kept in Structure 1. Towards slice 41: stopped at slice ${Z + 4}: nothing found. Towards slice 1: stopped at slice ${Z - 4}, 5 slices out.`
     );
   });
 
@@ -623,7 +623,7 @@ describe('propagation you can trust (#130)', () => {
     await kept();
     // A smaller factor than any change is never met: with 1, the same area still goes on.
     await t.session.propagate(1, { areaFactor: 1 });
-    expect(t.session.getState().note).toMatch(/^2 slices written/);
+    expect(t.session.getState().note).toMatch(/^2 slices kept in/);
   });
 
   it('item 4: Cancel stops within the slice under way; what was written stays, and the panel says how many', async () => {
@@ -645,7 +645,7 @@ describe('propagation you can trust (#130)', () => {
     expect(countOn(w, Z + 1)).toBe(21 * 21);
     expect(countOn(w, Z - 1)).toBe(21 * 21);
     expect(countOn(w, Z + 2)).toBe(0);
-    expect(t.session.getState().note).toBe('Cancelled: 2 slices written to Structure 1.');
+    expect(t.session.getState().note).toBe('Stopped after 2 of 10 slices. 2 slices kept in Structure 1.');
     expect(useAppStore.getState().sam.busy).toBeNull();
   });
 

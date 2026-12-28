@@ -500,7 +500,7 @@ test.describe('Propagation you can trust, with the stand-in model on the chest C
 
     await panel.getByRole('button', { name: '±5 slices' }).click();
     // Item 3: where and why each way stopped, in slice numbers as the panel shows them (from 1).
-    const note = panel.getByText(/^10 slices written to /);
+    const note = panel.getByText(/^10 slices kept in /);
     await expect(note).toBeVisible({ timeout: 60_000 });
     await expect(note).toContainText(`Towards slice ${N}: stopped at slice ${origin + 6}, 5 slices out.`);
     await expect(note).toContainText(`Towards slice 1: stopped at slice ${origin - 4}, 5 slices out.`);
@@ -543,9 +543,9 @@ test.describe('Propagation you can trust, with the stand-in model on the chest C
     await panel.getByRole('button', { name: 'Whole volume' }).click();
     await expect(page.getByText(/[1-9]\d* of \d+ slices done/)).toBeVisible({ timeout: 30_000 });
     await page.getByRole('button', { name: 'Cancel' }).click();
-    const note = panel.getByText(/^Cancelled: \d+ slices? written to /);
+    const note = panel.getByText(/^Stopped after \d+ of \d+ slices\. \d+ slices? kept in /);
     await expect(note).toBeVisible({ timeout: 10_000 });
-    const n = Number(/^Cancelled: (\d+)/.exec((await note.textContent())!)![1]);
+    const n = Number(/slices\. (\d+) slices? kept in/.exec((await note.textContent())!)![1]);
     expect(n).toBeGreaterThan(0);
     expect(n).toBeLessThan(EXAMPLE_CT.dims[2] - 1);
     let filled = 0;
@@ -571,7 +571,7 @@ test.describe('Propagation you can trust, with the stand-in model on the chest C
     await expect(panel.getByText(/^Kept in /)).toBeVisible();
 
     await panel.getByRole('button', { name: '±5 slices' }).click();
-    const note = panel.getByText(/slices? written to /);
+    const note = panel.getByText(/slices? kept in .*Towards/);
     await expect(note).toBeVisible({ timeout: 60_000 });
     await expect(note).toContainText('1 slice that already held');
     await expect(note).toContainText('was left as drawn.');
