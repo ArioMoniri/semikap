@@ -62,6 +62,7 @@ const METHOD: Record<MethodInterval['method'], string> = {
   'garwood-exact-poisson': 'Garwood exact Poisson',
   'f-mcgraw-wong': 'F-based, McGraw & Wong 1996',
   'asymptotic-kappa': 'asymptotic, Fleiss, Cohen & Everitt 1969',
+  wilson: 'Wilson',
 };
 
 function bootText(b: BootstrapInterval, f: (v: number) => string): string {
@@ -114,32 +115,7 @@ function cutoffSection(c: CutoffResult, productId: string, alpha: number): Score
 }
 
 function continuousSection(c: ContinuousAgreementResult, productId: string, alpha: number, several: boolean): ScoredSection {
-  const n = `${count(c.n, 'slide')} with both scores, from ${count(c.clusters, 'patient')}`;
   const log = c.differences.kind === 'log';
-  const d = (v: number) => fixed(v, log ? 3 : 2);
-  const c3 = (v: number) => fixed(v, 3);
-  const indep = several ? ', assumes independent slides' : '';
-  const diffShown = (s: ContinuousStatistic, why: string): Shown =>
-    s.estimate === null
-      ? { value: 'Not estimable', interval: s.reason ?? c.reason ?? why, other: null, n, unit: c.differenceUnit }
-      : {
-          value: `${d(s.estimate)} ${c.differenceUnit}${c.ratio ? ` (ratio ${fixed(Math.exp(s.estimate), 3)})` : ''}`,
-          interval: methodText(s.interval, alpha, d, s.reason ?? why, indep),
-          other: bootText(s.bootstrap, d),
-          n,
-          unit: c.differenceUnit,
-        };
-  const coef = (s: ContinuousStatistic, unit: string, why: string): Shown =>
-    s.estimate === null
-      ? { value: 'Not estimable', interval: s.reason ?? c.reason ?? why, other: null, n, unit }
-      : {
-          value: c3(s.estimate),
-          interval: methodText(s.interval, alpha, c3, s.reason ?? why, indep),
-          other: bootText(s.bootstrap, c3),
-          n,
-          unit,
-        };
-  const id = (m: string) => `${productId}:continuous:${m}`;
   const left = c.leftOut > 0 ? ` ${capital(count(c.leftOut, 'slide'))} with a reference score and no product score ${c.leftOut === 1 ? 'is' : 'are'} left out here.` : '';
   const how = log ? `Differences are log(score + ${c.differences.logOffset}), product − reference; the ratio is exp of the difference.` : `Differences are product − reference, in ${c.differenceUnit}.`;
   return {
@@ -153,16 +129,50 @@ function continuousSection(c: ContinuousAgreementResult, productId: string, alph
         failureRule: 'exclude',
         title: 'Slides with both scores',
         rule: '',
-        measures: [
-          { id: id('bias'), label: 'Bias (product − reference)', shown: diffShown(c.bias, 'Not estimable.') },
-          { id: id('loa-low'), label: 'Lower limit of agreement', shown: diffShown(c.loaLow, 'Not estimable.') },
-          { id: id('loa-high'), label: 'Upper limit of agreement', shown: diffShown(c.loaHigh, 'Not estimable.') },
-          { id: id('ccc'), label: 'Lin’s concordance (CCC)', shown: coef(c.ccc, 'concordance coefficient, −1 to 1', 'No Fisher-z interval.') },
-          { id: id('icc'), label: 'ICC(A,1)', shown: coef(c.icc, 'intraclass correlation, absolute agreement', 'No F-based interval.') },
-        ],
+        measures: continuousMeasures(c, `${productId}:continuous`, alpha, several, `${count(c.n, 'slide')} with both scores, from ${count(c.clusters, 'patient')}`),
       },
     ],
   };
+}
+
+/**
+ * The Bland–Altman, CCC and ICC rows of a continuous agreement, ids
+ * `<prefix>:bias` and so on, each with its n. Shared by a scored endpoint
+ * (#288 E2) and the cell-class index (#288 E5). With `bootFirst` the
+ * cluster bootstrap is the interval shown first and the analytic one beside it.
+ */
+export function continuousMeasures(c: ContinuousAgreementResult, prefix: string, alpha: number, several: boolean, n: string, bootFirst = false): ScoredMeasure[] {
+  const log = c.differences.kind === 'log';
+  const d = (v: number) => fixed(v, log ? 3 : 2);
+  const c3 = (v: number) => fixed(v, 3);
+  const indep = several ? ', assumes independent slides' : '';
+  const order = (analytic: string, boot: string) => (bootFirst ? { interval: boot, other: analytic } : { interval: analytic, other: boot });
+  const diffShown = (s: ContinuousStatistic, why: string): Shown =>
+    s.estimate === null
+      ? { value: 'Not estimable', interval: s.reason ?? c.reason ?? why, other: null, n, unit: c.differenceUnit }
+      : {
+          value: `${d(s.estimate)} ${c.differenceUnit}${c.ratio ? ` (ratio ${fixed(Math.exp(s.estimate), 3)})` : ''}`,
+          ...order(methodText(s.interval, alpha, d, s.reason ?? why, indep), bootText(s.bootstrap, d)),
+          n,
+          unit: c.differenceUnit,
+        };
+  const coef = (s: ContinuousStatistic, unit: string, why: string): Shown =>
+    s.estimate === null
+      ? { value: 'Not estimable', interval: s.reason ?? c.reason ?? why, other: null, n, unit }
+      : {
+          value: c3(s.estimate),
+          ...order(methodText(s.interval, alpha, c3, s.reason ?? why, indep), bootText(s.bootstrap, c3)),
+          n,
+          unit,
+        };
+  const id = (m: string) => `${prefix}:${m}`;
+  return [
+    { id: id('bias'), label: 'Bias (product − reference)', shown: diffShown(c.bias, 'Not estimable.') },
+    { id: id('loa-low'), label: 'Lower limit of agreement', shown: diffShown(c.loaLow, 'Not estimable.') },
+    { id: id('loa-high'), label: 'Upper limit of agreement', shown: diffShown(c.loaHigh, 'Not estimable.') },
+    { id: id('ccc'), label: 'Lin’s concordance (CCC)', shown: coef(c.ccc, 'concordance coefficient, −1 to 1', 'No Fisher-z interval.') },
+    { id: id('icc'), label: 'ICC(A,1)', shown: coef(c.icc, 'intraclass correlation, absolute agreement', 'No F-based interval.') },
+  ];
 }
 
 function ordinalSection(o: OrdinalAgreementResult, productId: string, alpha: number, several: boolean): ScoredSection {

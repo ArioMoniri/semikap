@@ -39,6 +39,9 @@ export const FINGERPRINT_SCHEMA = 'tamias.data-fingerprint.v1' as const;
  * A plan that evaluates a slide-QC product (#288 E7) adds the
  * study's QC reference file (`qc-reference`) and each QC product's flags
  * (`qc-output`).
+ * An immunostain detection plan with cell classes (#288 E5) adds the
+ * reference's cell points (`reference-cells`) and each product's
+ * (`output-cells`).
  */
 export type FileRole =
   | 'cases'
@@ -52,10 +55,12 @@ export type FileRole =
   | 'reference-positions'
   | 'output-positions'
   | 'qc-reference'
-  | 'qc-output';
+  | 'qc-output'
+  | 'reference-cells'
+  | 'output-cells';
 
 /** Roles whose files belong to one product (for `qc-output`, a slide-QC product of the plan's `slideQc`). */
-export const PRODUCT_ROLES: ReadonlySet<FileRole> = new Set(['output', 'output-boxes', 'output-positions', 'qc-output']);
+export const PRODUCT_ROLES: ReadonlySet<FileRole> = new Set(['output', 'output-boxes', 'output-positions', 'qc-output', 'output-cells']);
 
 /**
  * How the content hash is formed. `csv` and `tsv` are tables, `json` any JSON
@@ -241,6 +246,9 @@ const ROLE_ORDER: Record<FileRole, number> = {
   'output-positions': 9,
   'qc-reference': 20,
   'qc-output': 21,
+  // #288 E5, after E7's roles (no merged role is renumbered).
+  'reference-cells': 22,
+  'output-cells': 23,
 };
 const SHA256 = /^[0-9a-f]{64}$/;
 

@@ -21,6 +21,7 @@
 import type { EvalUnitLevel } from '../study/eval-unit';
 import type { ToleranceUnit } from '../geometry/types';
 import { GUIDELINE_IDS, validateScoring, type ScoringPlan } from './scoring';
+import { validateCellClasses, type CellClassPlan } from './cell-classes';
 
 export const PLAN_SCHEMA = 'tamias.plan.v1' as const;
 
@@ -217,6 +218,14 @@ export interface DetectionPlan {
    * `per-area` divides each count by the slide's tissue area first. Null for none.
    */
   counts: { scale: 'linear' | 'log'; normalise: 'count' | 'per-area' } | null;
+  /**
+   * Cell classes of an immunostain (#288 E5): each point is a positive,
+   * negative or excluded cell, read from the point files as the plan says,
+   * with per-class detection, class agreement and the per-slide index. Left
+   * out (never null) when the points have no class, so such a plan hashes
+   * as before.
+   */
+  cellClasses?: CellClassPlan;
 }
 
 /**
@@ -404,7 +413,7 @@ type Spec =
 interface Field {
   spec: Spec;
   change: ChangeClass;
-  /** The key may be left out (only `scoring`, `prevalences`, `scoring.region.outside` and `slideQc`; null is refused). */
+  /** The key may be left out (only `scoring`, `prevalences`, `scoring.region.outside`, `slideQc` and `detection.cellClasses`; null is refused). */
   optional?: true;
   /** What to do instead of null, for an optional field. */
   absent?: string;
@@ -592,6 +601,25 @@ export const PLAN_SCHEMA_TABLE: Readonly<Record<keyof AnalysisPlan, Field>> = {
           }),
         }),
         counts: inner({ t: 'nullable', of: obj({ scale: inner(en('linear', 'log')), normalise: inner(en('count', 'per-area')) }) }),
+        // #288 E5: left out when the points have no class, so older plans hash as before.
+        cellClasses: {
+          spec: obj({
+            property: inner(str()),
+            values: inner(
+              obj({
+                positive: inner({ t: 'array', of: str(), max: 20 }),
+                negative: inner({ t: 'array', of: str(), max: 20 }),
+                excluded: inner({ t: 'array', of: str(), max: 20 }),
+              }),
+            ),
+            matching: inner(en('class-blind', 'same-class')),
+            index: inner(en('positive-of-positive-and-negative')),
+            primary: inner(en('index-agreement', 'class-agreement', 'detection-by-class')),
+          }),
+          change: 'amendment',
+          optional: true,
+          absent: 'leave it out when the points have no class',
+        },
       }),
     },
     'amendment',
@@ -862,6 +890,7 @@ export function validatePlan(plan: unknown, opts: { locked?: boolean } = {}): st
     if (d.counts?.normalise === 'per-area' && !area) out.push('detection.counts: counts per area need a tissue source');
     if (d.froc && d.froc.rates.some((r, i) => i > 0 && !(r > d.froc!.rates[i - 1]!))) out.push('detection.froc.rates must be in ascending order, each once');
     if (d.froc && m && m.assignment !== 'greedy-score') out.push('detection.froc needs greedy matching by score (matching.assignment greedy-score), so the curve nests');
+    if (d.cellClasses) out.push(...validateCellClasses(d.cellClasses, m?.ignoreLabels ?? []));
   }
   if (p.prevalences) out.push(...prevalenceProblems(p, thresholdIds));
   if (p.slideQc) out.push(...slideQcProblems(p));

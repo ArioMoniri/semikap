@@ -12,7 +12,8 @@
 import type { PageAnalysis, PageCaseMix, PageMeasure, PagePair, PageProduct, PageSubgroup, PageVersion } from '../../../lib/results/page';
 import type { Verdict } from '../../../lib/results/format';
 import type { PageRegionCheck } from '../../../lib/results/format-region';
-import type { PageScoredProduct } from '../../../lib/results/format-scored';
+import type { PageScoredProduct, ScoredSection } from '../../../lib/results/format-scored';
+import type { PageCellClassProduct } from '../../../lib/results/format-cell-classes';
 import type { PagePredictive } from '../../../lib/results/format-predictive';
 import type { PageSlideQc } from '../../../lib/results/format-slide-qc';
 import { InlineMessage } from '../../ui/Panel';
@@ -212,6 +213,20 @@ function ConfusionTable({ table }: { table: NonNullable<PageScoredProduct['secti
   );
 }
 
+/** One section of a scored or a cell-class block: framed when primary, with its note, table and analyses. */
+function SectionBlock({ s, kind }: { s: ScoredSection; kind: 'scored-section' | 'cell-class-section' }) {
+  return (
+    <div className={s.role === 'primary' ? 'space-y-2 rounded-sm border border-line-strong p-2' : 'space-y-2'} data-result={kind} data-role={s.role} data-section={s.id}>
+      <h5 className={s.role === 'primary' ? 'text-body font-semibold text-fg' : 'text-body-sm font-medium text-muted'}>{s.heading}</h5>
+      {s.note && <p className="text-caption text-subtle">{s.note}</p>}
+      {s.table && <ConfusionTable table={s.table} />}
+      {s.analyses.map((a) => (
+        <AnalysisBlock key={a.failureRule + a.title} a={a} />
+      ))}
+    </div>
+  );
+}
+
 /** A scored endpoint's agreement for one product: the primary cut-off first, then the secondary sections. */
 function ScoredBlock({ p }: { p: PageScoredProduct }) {
   return (
@@ -219,20 +234,25 @@ function ScoredBlock({ p }: { p: PageScoredProduct }) {
       <h4 className="text-body font-medium text-fg">{p.heading}</h4>
       <p className="text-body-sm text-muted">{p.failures}</p>
       {p.sections.map((s) => (
-        <div
-          key={s.id}
-          className={s.role === 'primary' ? 'space-y-2 rounded-sm border border-line-strong p-2' : 'space-y-2'}
-          data-result="scored-section"
-          data-role={s.role}
-          data-section={s.id}
-        >
-          <h5 className={s.role === 'primary' ? 'text-body font-semibold text-fg' : 'text-body-sm font-medium text-muted'}>{s.heading}</h5>
-          {s.note && <p className="text-caption text-subtle">{s.note}</p>}
-          {s.table && <ConfusionTable table={s.table} />}
-          {s.analyses.map((a) => (
-            <AnalysisBlock key={a.failureRule + a.title} a={a} />
-          ))}
-        </div>
+        <SectionBlock key={s.id} s={s} kind="scored-section" />
+      ))}
+    </section>
+  );
+}
+
+/** By cell class (#288 E5), for one product: the plan's class rule, then the primary part first and the others labelled secondary. */
+function CellClassBlock({ p }: { p: PageCellClassProduct }) {
+  return (
+    <section className="space-y-3" data-result="cell-class" data-product={p.id} aria-label={`Results of ${p.heading}`}>
+      <h4 className="text-body font-medium text-fg">{p.heading}</h4>
+      <div className="space-y-0.5 text-caption text-subtle" data-result="cell-class-plan">
+        {p.plan.map((t) => (
+          <p key={t}>{t}</p>
+        ))}
+      </div>
+      <p className="text-body-sm text-muted">{p.failures}</p>
+      {p.sections.map((s) => (
+        <SectionBlock key={s.id} s={s} kind="cell-class-section" />
       ))}
     </section>
   );
@@ -362,6 +382,16 @@ function QcMainEndpoint({ main }: { main: PageSlideQc['main'] }) {
               {v.slides}
             </p>
             {v.measure ? <MeasureRow m={v.measure} /> : <p className="text-body-sm text-muted">{v.reason}</p>}
+            {v.cellClasses?.map((c) => (
+              <div key={c.heading} className="space-y-1" data-result="qc-view-cells">
+                <p className="text-caption text-subtle">{c.heading}</p>
+                <div className="rounded-sm border border-line px-2">
+                  {c.measures.map((m) => (
+                    <MeasureRow key={m.id} m={m} />
+                  ))}
+                </div>
+              </div>
+            ))}
           </div>
         ))}
       </div>
@@ -442,6 +472,9 @@ export function VersionResults({ page, digest }: { page: PageVersion; digest: st
       {page.caseMix && <CaseMixBlock c={page.caseMix} />}
       {page.detection.map((p) => (
         <ProductBlock key={p.id} p={p} />
+      ))}
+      {page.cellClasses?.map((p) => (
+        <CellClassBlock key={p.id} p={p} />
       ))}
       {page.slideQc && <SlideQcBlock q={page.slideQc} />}
       {(page.tolerance || page.notComputed.length > 0) && (

@@ -12,6 +12,7 @@ import { count, formatLocalMinute } from '../ui/format';
 import type { AnalysisRole, FailureRule, ProductAnalysis, ResultUnit, StudyResults } from './engine';
 import { detectionMeasures } from './format-detection';
 import { regionPage, type PageRegionCheck } from './format-region';
+import { cellClassPage, type PageCellClassProduct } from './format-cell-classes';
 import { scoredPage, type PageScoredProduct } from './format-scored';
 import { slideQcPage, type PageSlideQc } from './format-slide-qc';
 import { predictivePage, type PagePredictive } from './format-predictive';
@@ -110,6 +111,12 @@ export interface PageVersion {
    * reference flags. Null when the plan evaluates no slide-QC product.
    */
   slideQc: PageSlideQc | null;
+  /**
+   * By cell class (#288 E5), per product with cell points: the plan's primary
+   * part first, then the others, labelled secondary. The key is absent when
+   * the plan has no cell classes.
+   */
+  cellClasses?: PageCellClassProduct[];
   /** The plan's matching rule in words; null when the plan matches no findings. */
   tolerance: string | null;
   /** The plan's pre-specified subgroup; null when the plan declares none (no other subgroup gets a verdict). */
@@ -326,6 +333,8 @@ export function pageVersion(
     };
   }
 
+  const cellClasses = cellClassPage(r);
+
   const notComputed = r.endpoints.flatMap((e) => {
     const m = e.analyses[0]!.measure;
     return m.kind === 'not-computed' ? [`${capital(metricWords(e.metric, u))} of ${name(e.productId)}: ${m.reason}`] : [];
@@ -346,6 +355,7 @@ export function pageVersion(
     scored: scoredPage(r),
     regionCheck: r.scored ? regionPage(r.scored.regionCheck) : null,
     slideQc: r.slideQc ? slideQcPage(r.slideQc, r.alpha) : null,
+    ...(cellClasses.length > 0 ? { cellClasses } : {}),
     subgroup,
     caseMix,
     tolerance: plan.matching ? toleranceText(plan.matching) : null,

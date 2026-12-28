@@ -26,8 +26,9 @@ import { buildDataFingerprint } from '../../plan/fingerprint';
 import type { AggregationPlan, AnalysisPlan } from '../../plan/plan';
 import { byCodePoint } from '../../plan/canonical';
 import { maxOf } from '../../stats/extent';
-import type { Point2D } from '../../geometry/types';
+import type { Finding, ImageRef, Point2D } from '../../geometry/types';
 import type { EvalUnit, EvalReference, QcAssessed } from '../../study/eval-unit';
+import type { ParsedCellPoints } from './cell-points';
 import type { ParsedExclusions, ParsedSlideManifest, SlideRecord } from './slide-manifest';
 import type { ParsedScoredPositions, ParsedScoringRegion } from './scored-positions';
 import { sameScale } from '../../plan/scoring';
@@ -50,6 +51,8 @@ export interface SlideStudyInput {
   qcReference?: ParsedQcFlags | null;
   /** One flag file per QC product of the plan's `slideQc` (#288 E7). */
   qcOutputs?: ParsedQcFlags[];
+  /** The reference's and the products' cell points (#288 E5), on a plan with cell classes. */
+  cells?: ParsedCellPoints[];
 }
 
 /** Counts per product. No score, call or result. */
@@ -135,7 +138,10 @@ const groupRows = <T>(items: readonly T[], key: (x: T) => string | null, row: (x
  * slide id rules; the manifest, reference and scores must have been read
  * with the same profile salt.
  */
-export function joinSlideStudy(input: SlideStudyInput, plan: Pick<AnalysisPlan, 'products' | 'slideIds' | 'scoring' | 'slideQc'>): SlideStudy {
+export function joinSlideStudy(
+  input: SlideStudyInput,
+  plan: Pick<AnalysisPlan, 'products' | 'slideIds' | 'scoring' | 'slideQc'> & Partial<Pick<AnalysisPlan, 'detection' | 'matching'>>,
+): SlideStudy {
   if (!plan.slideIds) throw new Error('A pathology plan needs its slide id rules (slideIds).');
   const problems: string[] = [];
   const notes: string[] = [];
@@ -254,6 +260,50 @@ export function joinSlideStudy(input: SlideStudyInput, plan: Pick<AnalysisPlan, 
   }
   products.sort((a, b) => byCodePoint(a.productId, b.productId));
 
+  // Cell points (#288 E5): the reference's cells and each product's, on a plan with cell classes.
+  const d = plan.detection ?? null;
+  const cellPlan = d && 'cellClasses' in d ? d.cellClasses! : null;
+  const cellFiles = input.cells ?? [];
+  const refCells = cellFiles.find((c) => c.productId === null) ?? null;
+  if (cellPlan && !refCells) problems.push('Reference cells: the plan reads the class of each cell; load the reference’s cell file.');
+  if (!cellPlan && cellFiles.length > 0) problems.push('Cell files: the plan has no cell classes, so it takes no cell files.');
+  const seenCells = new Set<string>();
+  for (const cf of cellFiles) {
+    const who = cf.productId === null ? 'the reference' : JSON.stringify(cf.productId);
+    if (cf.productId !== null && !productIds.has(cf.productId)) problems.push(`Cell file for ${who}: the plan has no such product.`);
+    if (seenCells.has(cf.productId ?? '')) problems.push(`Two cell files are for ${who}. Give one file each.`);
+    seenCells.add(cf.productId ?? '');
+    const outside = [...cf.cells.keys()].filter((k) => !allKeys.has(k)).length;
+    if (outside > 0) notes.push(`Cell file for ${who}: ${outside} slide(s) are not in the slide list and are not used.`);
+  }
+  if (cellPlan && plan.matching?.unit === 'um') {
+    const noMpp = kept.filter((s) => s.mpp === null);
+    if (noMpp.length > 0) problems.push(`Slide list: ${rowList(noMpp.map((s) => s.row))} have no µm per pixel. The plan matches cells within a distance in µm; give each slide its µm per pixel.`);
+  }
+  const productOf = new Map(plan.products.map((p) => [p.id, p]));
+  const cellsOn = (s: SlideRecord, cf: ParsedCellPoints): Finding[] => {
+    // The slide list gives no level-0 size, and the matcher needs none: the frame is the slide's, unbounded.
+    const image: ImageRef = { kind: 'slide-level0', slideKey: s.slideKey, dims: [Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER], mppX: s.mpp?.x ?? 1, mppY: s.mpp?.y ?? 1, mppSource: 'sidecar', reader: 'tamias' };
+    const who = cf.productId ?? 'reference';
+    const version = cf.productId === null ? '' : (productOf.get(cf.productId)?.version ?? '');
+    return (cf.cells.get(s.slideKey) ?? []).map((c) => ({
+      id: `${who}:${c.id}`,
+      image,
+      shape: { kind: 'point', x: c.x, y: c.y },
+      label: c.label,
+      ...(c.score !== undefined ? { score: c.score } : {}),
+      product: who,
+      version,
+      source: { format: 'geojson', fileSha256: cf.file.bytesSha256, index: Number(c.id.split('.')[0]) - 1 },
+    }));
+  };
+  const cellsOf = (s: SlideRecord): Pick<EvalUnit, 'findings'> => {
+    if (!cellPlan) return {};
+    const findings: Record<string, Finding[]> = {};
+    for (const cf of cellFiles) if (cf.productId !== null && productIds.has(cf.productId)) findings[cf.productId] = cellsOn(s, cf);
+    return { findings };
+  };
+
   // Where the slides were scored (#288 E6): the locked region file and the positions files.
   const region = plan.scoring?.region ?? null;
   const regionFile = input.scoringRegion ?? null;
@@ -321,7 +371,19 @@ export function joinSlideStudy(input: SlideStudyInput, plan: Pick<AnalysisPlan, 
       const dup = o.duplicates.some((d) => d.slideKey === s.slideKey);
       scores[o.productId] = dup ? null : (o.values.get(s.slideKey)?.value ?? null);
     }
-    return { unitId: s.slideKey, clusterId: s.clusterKey, level: 'slide', strata: strataOf(s), reference: referenceOf(s.slideKey), scores, ...regionOf(s), ...positionsOf(s), ...qcOf(s) };
+    const reference = referenceOf(s.slideKey);
+    return {
+      unitId: s.slideKey,
+      clusterId: s.clusterKey,
+      level: 'slide',
+      strata: strataOf(s),
+      reference: cellPlan && refCells ? { ...reference, findings: cellsOn(s, refCells) } : reference,
+      scores,
+      ...regionOf(s),
+      ...positionsOf(s),
+      ...qcOf(s),
+      ...cellsOf(s),
+    };
   });
 
   const fileFps = [
@@ -333,6 +395,7 @@ export function joinSlideStudy(input: SlideStudyInput, plan: Pick<AnalysisPlan, 
     ...positions.map((p) => p.file),
     ...(qcRef ? [qcRef.file] : []),
     ...qcOut.map((o) => o.file),
+    ...cellFiles.map((c) => c.file),
   ];
   let fingerprint: DataFingerprint | null = null;
   if (problems.length === 0) {

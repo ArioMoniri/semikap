@@ -375,21 +375,56 @@ const BA_NOTE = 'Approximate: SE ≈ SD·√(1/n + z²/(2(n − 1))), with t on 
 
 function continuousResult(c: Ctx, all: readonly Row[], pid: string, sc: ContinuousScale): ContinuousAgreementResult {
   const rows = all.filter((r) => r.scores[pid] !== null);
-  const d = sc.differences;
+  return continuousAgreementResult(
+    c,
+    rows.map((r) => ({ id: r.id, cluster: r.cluster, ref: r.ref, prod: r.scores[pid]! })),
+    all.length - rows.length,
+    sc.differences,
+    scoreUnit(sc.measure),
+    SCORE_WORDS,
+  );
+}
+
+/** How {@link continuousAgreementResult} names the values in its reasons: a scored endpoint's scores, or (#288 E5) the per-slide index. */
+export interface AgreementWords {
+  /** "slides with both scores". */
+  both: string;
+  /** "scores", in "the reference and the product scores". */
+  values: string;
+  /** "score", in "log of (score + 1)". */
+  value: string;
+}
+
+const SCORE_WORDS: AgreementWords = { both: 'slides with both scores', values: 'scores', value: 'score' };
+
+/**
+ * Agreement on a continuous scale of the given pairs, one per slide with
+ * both values: Bland–Altman, Lin's CCC and ICC(A,1) from the continuous
+ * agreement engine (`agreement/continuous.ts`), each with its analytic
+ * interval and the cluster bootstrap. A scored endpoint (#288 E2) and the
+ * cell-class index (#288 E5) both read it from here.
+ */
+export function continuousAgreementResult(
+  c: Pick<Ctx, 'alpha' | 'B' | 'seed' | 'resampled' | 'clusterOf'>,
+  rows: readonly { id: string; cluster: string; ref: number; prod: number }[],
+  leftOut: number,
+  d: ScoreDifferences,
+  su: { value: '%' | ''; difference: string },
+  words: AgreementWords,
+): ContinuousAgreementResult {
   const a = continuousAgreement(rows, {
     ref: (r) => r.ref,
-    prod: (r) => r.scores[pid]!,
+    prod: (r) => r.prod,
     differences: d.kind === 'log' ? { scale: 'log', offset: d.logOffset! } : { scale: 'linear' },
     alpha: c.alpha,
     bootstrap: { clusterOf: c.clusterOf, unitKey: (r) => r.id, B: c.B, seed: c.seed },
     icc: true,
   });
   const n = rows.length;
-  const su = scoreUnit(sc.measure);
   const ba = a.limits;
   const ci = (method: MethodInterval['method'], v: [number, number] | null, note: string | null = null): MethodInterval | null =>
     v ? { method, low: finite(v[0]), high: finite(v[1]), note } : null;
-  const few = (k: number, what: string) => (n < k ? `${what} needs at least ${k} slides with both scores.` : null);
+  const few = (k: number, what: string) => (n < k ? `${what} needs at least ${k} ${words.both}.` : null);
   const stat = (estimate: number, interval: MethodInterval | null, boot: BootstrapInterval, reason: string | null): ContinuousStatistic => ({
     estimate: finite(estimate),
     interval,
@@ -399,24 +434,24 @@ function continuousResult(c: Ctx, all: readonly Row[], pid: string, sc: Continuo
   const cc = a.ccc;
   const cccReason =
     n < 3
-      ? 'Lin’s Fisher-z interval needs at least 3 slides with both scores.'
+      ? `Lin’s Fisher-z interval needs at least 3 ${words.both}.`
       : !Number.isFinite(cc.estimate)
-        ? 'Not estimable: the reference and the product scores are one same constant.'
+        ? `Not estimable: the reference and the product ${words.values} are one same constant.`
         : !Number.isFinite(cc.pearson)
-          ? 'The reference or the product scores do not vary, so the Pearson correlation in Lin’s standard error is undefined: no Fisher-z interval.'
+          ? `The reference or the product ${words.values} do not vary, so the Pearson correlation in Lin’s standard error is undefined: no Fisher-z interval.`
           : Math.abs(cc.estimate) >= 1
             ? 'Perfect agreement: the Fisher-z interval is not defined at ±1.'
             : null;
   const icc = a.icc!;
   const iccInterval: MethodInterval | null = Number.isFinite(icc.low) && Number.isFinite(icc.high) ? { method: 'f-mcgraw-wong', low: icc.low, high: icc.high, note: null } : null;
-  const iccReason = n < 2 ? 'The ICC needs at least 2 slides with both scores.' : (icc.note ?? (Number.isFinite(icc.estimate) ? null : 'Not estimable for these scores.'));
+  const iccReason = n < 2 ? `The ICC needs at least 2 ${words.both}.` : (icc.note ?? (Number.isFinite(icc.estimate) ? null : `Not estimable for these ${words.values}.`));
   return {
     role: 'secondary',
     n,
     clusters: new Set(rows.map((r) => r.cluster)).size,
-    leftOut: all.length - n,
+    leftOut,
     scoreUnit: su.value,
-    differenceUnit: d.kind === 'absolute' ? su.difference : `log of (score + ${d.logOffset})`,
+    differenceUnit: d.kind === 'absolute' ? su.difference : `log of (${words.value} + ${d.logOffset})`,
     differences: { kind: d.kind, logOffset: d.logOffset },
     bias: stat(ba.bias, ci('student-t', ba.biasCi), bootInterval(a.boot.bias, c.resampled), few(2, 'The bias interval')),
     sd: finite(ba.sd),
@@ -429,7 +464,7 @@ function continuousResult(c: Ctx, all: readonly Row[], pid: string, sc: Continuo
       pearson: finite(cc.pearson),
     },
     icc: { ...stat(icc.estimate, iccInterval, bootInterval(a.boot.icc!, c.resampled), iccReason), form: 'A,1', formText: ICC_A1_FORM },
-    reason: n < 2 ? 'Not estimable: agreement on the continuous scale needs at least 2 slides with both scores.' : null,
+    reason: n < 2 ? `Not estimable: agreement on the continuous scale needs at least 2 ${words.both}.` : null,
   };
 }
 

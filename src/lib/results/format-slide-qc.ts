@@ -14,6 +14,7 @@ import type { SlideQcPlan } from '../plan/plan';
 import { count } from '../ui/format';
 import type { AucMeasure, NotComputedMeasure, ProportionMeasure } from './engine';
 import { showAuc, showProportion, type Shown } from './format';
+import { cellPrimaryMeasures } from './format-cell-classes';
 import type { QcLevelResult, SlideQcResults } from './slide-qc';
 
 export interface PageQcMeasure {
@@ -44,6 +45,8 @@ export interface PageQcView {
   /** "8 slides", "4 slides (4 the QC reference flags left out)". */
   slides: string;
   measure: PageQcMeasure | null;
+  /** The plan's primary part by cell class (#288 E5), per product, on these slides; absent without cell classes. */
+  cellClasses?: { heading: string; measures: PageQcMeasure[] }[];
   reason: string | null;
 }
 
@@ -141,6 +144,14 @@ export function slideQcPage(q: SlideQcResults, alpha: number): PageSlideQc {
       primary: v.primary,
       slides: v.view === 'all-slides' ? count(v.slides, 'slide') : `${count(v.slides, 'slide')} (${q.mainEndpoint.flaggedSlides} flagged by the QC reference left out)`,
       measure: a ? { id: `qc:main:${v.view}`, label: a.measure.kind === 'not-computed' ? a.measure.metric : a.measure.label, shown: showEndpoint(a.measure, alpha) } : null,
+      ...(v.cellClasses
+        ? {
+            cellClasses: v.cellClasses.map((x) => {
+              const m = cellPrimaryMeasures(x.classes, `qc:main:${v.view}:cells:${x.productId}`, alpha, v.units.severalUnitsPerCluster);
+              return { heading: `By cell class, ${m.part} (the plan’s primary part), ${x.name}${x.version ? ` ${x.version}` : ''}`, measures: m.measures };
+            }),
+          }
+        : {}),
       reason: v.reason,
     };
   });

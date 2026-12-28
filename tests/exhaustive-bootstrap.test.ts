@@ -859,6 +859,80 @@ describe('H1 detection metrics against the exhaustive reference', () => {
 });
 
 // ---------------------------------------------------------------------------
+// Cell classes of an immunostain (#288 E5, src/lib/results/cell-classes.ts)
+// ---------------------------------------------------------------------------
+
+/** The made-up fixture of tests/fixtures/cell-classes: 7 slides of 5 patients, one with no product output. */
+const CELL_UNITS = JSON.parse(readFileSync(join(__dirname, 'fixtures', 'cell-classes', 'units.json'), 'utf8')) as EvalUnit[];
+
+function cellPlan(B: number, seed: number, cluster: 'patient' | 'unit'): AnalysisPlan {
+  const p = detectionPlan(B, seed, cluster);
+  return {
+    ...p,
+    matching: { ...p.matching!, threshold: 4, mpp: { x: 0.5, y: 0.5, source: 'file' }, ignoreLabels: [] },
+    detection: {
+      ...p.detection!,
+      froc: null,
+      counts: null,
+      cellClasses: {
+        property: 'classification.name',
+        values: { positive: ['Positive', 'Tumor: Positive'], negative: ['Negative'], excluded: ['Stroma', 'Lymphocyte'] },
+        matching: 'class-blind',
+        index: 'positive-of-positive-and-negative',
+        primary: 'index-agreement',
+      },
+    },
+  };
+}
+
+type CellStat = { name: string; index: boolean; read: (a: DetectionAnalysis) => { estimate: number | null; boot: BootstrapInterval } };
+const CELL_STATS: CellStat[] = [
+  ...[0, 1, 2].flatMap((k) =>
+    (['sensitivity', 'ppv', 'falsePositives'] as const).map((m) => ({
+      name: `${m} of class ${k}`,
+      index: false,
+      read: (a: DetectionAnalysis) => ({ estimate: a.classes!.byClass[k]![m].estimate, boot: a.classes!.byClass[k]![m].bootstrap }),
+    })),
+  ),
+  { name: 'class agreement', index: false, read: (a) => ({ estimate: a.classes!.classAgreement!.estimate, boot: a.classes!.classAgreement!.bootstrap }) },
+  ...(['bias', 'loaLow', 'loaHigh', 'ccc', 'icc'] as const).map((k) => ({
+    name: `index ${k}`,
+    index: true,
+    read: (a: DetectionAnalysis) => ({ estimate: a.classes!.index.agreement[k].estimate, boot: a.classes!.index.agreement[k].bootstrap }),
+  })),
+];
+
+describe('cell classes (E5) against the exhaustive reference', () => {
+  for (const cluster of ['patient', 'unit'] as const) {
+    it(`per-class detection, class agreement and the index agreement, both failure rules, resampling by ${cluster}`, () => {
+      // 5 patients (126 multisets), or 7 slides (1716); the index resamples only the 6 slides with both indices.
+      const B = 20_000;
+      const big = detectionResults(cellPlan(B, 288, cluster), CELL_UNITS)!.products[0]!;
+      const onePlan = cellPlan(1, 1, cluster);
+      const key = cluster === 'patient' ? (u: EvalUnit) => u.clusterId : (u: EvalUnit) => u.unitId;
+      const both = CELL_UNITS.filter((u) => u.scores['A'] !== null);
+      for (const [i, rule] of (['intention-to-diagnose', 'exclude'] as const).entries()) {
+        const analysis = big.analyses[i]!;
+        expect(analysis.failureRule).toBe(rule);
+        const kept = rule === 'exclude' ? both : CELL_UNITS;
+        const stats = (draw: EvalUnit[]) => {
+          const a = detectionResults(onePlan, draw)!.products[0]!.analyses[i];
+          return CELL_STATS.map((s) => (a ? num(s.read(a).estimate) : NaN));
+        };
+        const exactKept = plugIn(kept, key, stats);
+        const exactBoth = plugIn(both, key, stats);
+        CELL_STATS.forEach((s, j) => {
+          const got = s.read(analysis);
+          expect(got.boot.resampled, s.name).toBe(cluster);
+          expect(got.boot.clusters, s.name).toBe(groups(s.index ? both : kept, key).length);
+          expectBoot((s.index ? exactBoth : exactKept)[j]!, got.boot);
+        });
+      }
+    }, 120_000);
+  }
+});
+
+// ---------------------------------------------------------------------------
 // Scored endpoints on a continuous scale (#288 E2, src/lib/results/scored.ts)
 // ---------------------------------------------------------------------------
 

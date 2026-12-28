@@ -27,7 +27,8 @@
  * The main endpoint is computed by the results engine itself, twice: on every
  * slide, and on the slides the QC reference does not flag (with any class, on
  * any tile). The plan's `slideQc.mainEndpoint.primary` names which is primary;
- * the verdict is read from that one.
+ * the verdict is read from that one. A plan with cell classes (#288 E5) gets
+ * its results by cell class in each view as well, from the same engine run.
  *
  * Pure: no DOM, no storage, no network.
  */
@@ -37,6 +38,7 @@ import { clusterRatioBootstrap } from '../stats/cluster-bootstrap';
 import { wilson } from '../stats/proportions';
 import type { EvalUnit, QcAssessed } from '../study/eval-unit';
 import { bootInterval } from './boot-interval';
+import type { CellClassResults } from './cell-classes';
 import type { EndpointResult, ProportionMeasure, StudyResults } from './engine';
 
 /** Sensitivity, specificity and PPV of one QC product's flags for one class (null: any flag). */
@@ -82,6 +84,13 @@ export interface QcMainEndpointView {
   units: StudyResults['units'];
   /** The plan's primary endpoint, as the engine computes it on these slides; null when no slide is left. */
   endpoint: EndpointResult | null;
+  /**
+   * With cell classes (#288 E5): each product's results by cell class on
+   * these slides, from the primary analysis, so the plan's primary class
+   * result is reported with and without the flagged slides too. Absent when
+   * the plan has no cell classes.
+   */
+  cellClasses?: { productId: string; name: string; version: string; classes: CellClassResults }[];
   reason: string | null;
 }
 
@@ -264,7 +273,19 @@ export function slideQcResults(plan: AnalysisPlan, units: readonly EvalUnit[], a
       };
     }
     const r = given ?? engine(slides);
-    return { view: v, primary: primary === v, slides: slides.length, units: r.units, endpoint: r.endpoints.find((e) => e.primary) ?? null, reason: null };
+    const cells = (r.detection?.products ?? []).flatMap((p) => {
+      const a = p.analyses.find((x) => x.role === 'primary');
+      return a?.classes ? [{ productId: p.productId, name: p.name, version: p.version, classes: a.classes }] : [];
+    });
+    return {
+      view: v,
+      primary: primary === v,
+      slides: slides.length,
+      units: r.units,
+      endpoint: r.endpoints.find((e) => e.primary) ?? null,
+      ...(cells.length > 0 ? { cellClasses: cells } : {}),
+      reason: null,
+    };
   };
 
   return {
