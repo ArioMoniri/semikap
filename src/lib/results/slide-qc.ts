@@ -191,7 +191,7 @@ function level(c: Ctx, rows: readonly QcRow[], noOutput: number, classes: readon
 }
 
 /** True when the QC reference flags the slide with any class, on the slide or on any tile. */
-export function referenceFlagsSlide(u: Pick<EvalUnit, 'slideQc'>): boolean {
+function referenceFlagsSlide(u: Pick<EvalUnit, 'slideQc'>): boolean {
   return (u.slideQc?.reference ?? []).some((a) => a.flags.length > 0);
 }
 

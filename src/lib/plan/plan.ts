@@ -419,7 +419,7 @@ const MAX_PREVALENCE_SOURCE = 300;
 const MAX_QC_PRODUCTS = 5;
 const MAX_QC_CLASSES = 12;
 /** A flag class: lower-case words joined by hyphens, as `blur` or `pen-mark`. */
-export const QC_CLASS = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+const QC_CLASS = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 
 const str = (nonEmpty = true): Spec => ({ t: 'string', nonEmpty });
 const en = (...values: string[]): Spec => ({ t: 'enum', values });

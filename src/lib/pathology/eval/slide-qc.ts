@@ -49,7 +49,7 @@ export interface ParsedQcFlags {
 }
 
 /** A flag cell as the plan's class: trimmed, lower case, spaces and underscores as hyphens. */
-export function qcClassOf(cell: string): string {
+function qcClassOf(cell: string): string {
   return cell.trim().normalize('NFC').toLowerCase().replace(/[\s_]+/g, '-');
 }
 

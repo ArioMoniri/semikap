@@ -27,7 +27,7 @@ export const QC_SOURCE = 'examples/pathology/colon_he_cptac_coad.jpg';
 export const QC_TILE = 256;
 export const QC_SIGMA = 4;
 export const QC_WINDOW = { w: 1280, h: 768 } as const;
-export const QC_QUALITY = 90;
+const QC_QUALITY = 90;
 
 /** One slide of the QC study: its window of the example section and the tiles blurred on it (column, row of the window's tile grid). */
 export interface QcSlideSpec {
@@ -82,7 +82,7 @@ export function gaussianKernel(sigma: number): Float64Array {
 }
 
 /** Blur the rectangle `x0..x0+w, y0..y0+h` of `img` in place: a 2-D Gaussian of the unblurred image there, computed separably (edges clamped). */
-export function blurRect(img: Rgba, x0: number, y0: number, w: number, h: number, sigma: number): void {
+function blurRect(img: Rgba, x0: number, y0: number, w: number, h: number, sigma: number): void {
   const k = gaussianKernel(sigma);
   const r = (k.length - 1) / 2;
   const W = img.width;

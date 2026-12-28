@@ -23,6 +23,7 @@ import { subgroupRuleText } from '../../lib/results/format-subgroup';
 import { Button } from '../ui/Button';
 import { Checkbox, Field, Input, Select } from '../ui/Input';
 import { ScoringSummary } from './ScoringSummary';
+import { SlideQcSummary } from './SlideQcSummary';
 import { PrevalenceInput } from './PrevalenceInput';
 
 const METRICS: { value: EndpointMetric; label: string }[] = [
@@ -427,6 +428,7 @@ export function PlanEditor({
         )}
       </div>
       {plan.scoring && <ScoringSummary scoring={plan.scoring} testId={`${idPrefix}-scoring`} />}
+      {plan.slideQc && <SlideQcSummary qc={plan.slideQc} testId={`${idPrefix}-slide-qc`} />}
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         {plan.products.length > 1 && (
           <Field label="Product under test">
