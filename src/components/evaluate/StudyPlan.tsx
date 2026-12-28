@@ -65,8 +65,12 @@ function context(profileId: string): StudyContext {
   return { actor: getProfile(profileId)?.name ?? 'Local profile', appVersion: __APP_VERSION__, statsVersion: STATS_MODULE_VERSION };
 }
 
-/** The data checks as saved: counts only. */
-function ChecksSummary({ report, checkedAt, live }: { report: SameExamsReport; checkedAt: string; live: boolean }) {
+/**
+ * The data checks as saved: counts only. `when` says where they come from:
+ * the files on screen, the checks saved with a draft whose files were not
+ * loaded again, or the checks the lock recorded (UI test 2, finding 18).
+ */
+function ChecksSummary({ report, checkedAt, when }: { report: SameExamsReport; checkedAt: string; when: 'live' | 'saved' | 'locked' }) {
   return (
     <dl className="grid gap-x-6 gap-y-1 text-body-sm sm:grid-cols-[auto_1fr]" data-testid="plan-integrity">
       <dt className="text-muted">Data</dt>
@@ -78,7 +82,9 @@ function ChecksSummary({ report, checkedAt, live }: { report: SameExamsReport; c
         {report.reference.positive} positive, {report.reference.negative} negative, {report.reference.notKnown} not known
       </dd>
       <dt className="text-muted">Checked</dt>
-      <dd className="text-fg">{live ? 'Now, from the files above' : `${formatLocalMinute(checkedAt)}, files not loaded again`}</dd>
+      <dd className="text-fg">
+        {when === 'live' ? 'Now, from the files above' : when === 'locked' ? `${formatLocalMinute(checkedAt)}, the checks this lock records` : `${formatLocalMinute(checkedAt)}, files not loaded again`}
+      </dd>
     </dl>
   );
 }
@@ -138,7 +144,8 @@ function Versions({ study }: { study: Study }) {
             </div>
             {v.reason && <p className="text-muted">Reason: {v.reason}</p>}
             {v.changedFields.length > 0 && <p className="text-subtle">Changed: {v.changedFields.join(', ')}</p>}
-            <p className="break-all font-mono text-caption text-subtle">Lock {v.lockSha256}</p>
+            {/* The head version's lock hash is the "Lock hash" line below, with its copy button; not shown twice. */}
+            {i < study.versions.length - 1 && <p className="break-all font-mono text-caption text-subtle">Lock {v.lockSha256}</p>}
           </li>
         );
       })}
@@ -413,7 +420,7 @@ function Draft({ study, profileId, live, onStudy }: { study: Study; profileId: s
       <PlanEditor plan={plan} onChange={change} subgroupFields={fields} />
       <div className="space-y-2 border-t border-line pt-3" data-testid="pre-lock">
         <h3 className="text-body font-medium text-fg">Before the lock</h3>
-        {checks && <ChecksSummary report={checks.report} checkedAt={checks.checkedAt} live={!!live} />}
+        {checks && <ChecksSummary report={checks.report} checkedAt={checks.checkedAt} when={live ? 'live' : 'saved'} />}
         {fingerprint && 'sha' in fingerprint && <HashLine label="Data fingerprint" hash={fingerprint.sha} testId="data-sha" />}
         {todo.length > 0 ? (
           <ul className="list-disc space-y-0.5 pl-5 text-body-sm text-muted" data-testid="lock-checklist">
@@ -439,6 +446,7 @@ function Draft({ study, profileId, live, onStudy }: { study: Study; profileId: s
           title="Lock the analysis plan?"
           description="Version 1 is recorded with its data fingerprint. Later changes are amendments with a written reason."
           confirmLabel="Lock plan"
+          confirmVariant="primary"
           onConfirm={() => void lock()}
           onClose={() => setConfirm(false)}
           questionId="lock-plan"
@@ -493,7 +501,7 @@ function Locked({ study, profileId, live, onStudy }: { study: Study; profileId: 
         <HashLine label="Lock hash" hash={head.lockSha256} testId="lock-sha" />
         {auditHead && <HashLine label="Audit head" hash={auditHead.hash} testId="audit-head" />}
         <p className="text-body-sm text-muted">Record these hashes outside TAMIAS, for example in the protocol. A later change to this study can then be detected.</p>
-        {checks && <ChecksSummary report={checks.report} checkedAt={checks.checkedAt} live={false} />}
+        {checks && <ChecksSummary report={checks.report} checkedAt={checks.checkedAt} when="locked" />}
         {buildChanged && (
           <div className="space-y-1">
             <InlineMessage tone="warning">{buildChanged}</InlineMessage>

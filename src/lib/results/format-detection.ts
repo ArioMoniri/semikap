@@ -7,7 +7,7 @@
  */
 import type { CountAgreement, DetectionAnalysis, DetectionRate, FrocResult, MethodInterval } from './detection';
 import type { BootstrapInterval } from './engine';
-import type { Shown } from './format';
+import { noSpread, type Shown } from './format';
 
 const MINUS = '\u2212';
 
@@ -26,7 +26,7 @@ const resampledWords = (b: BootstrapInterval) => (b.resampled === 'patient' ? 'p
 
 function boot(b: BootstrapInterval, f: (v: number) => string): string {
   if (!b.estimable || b.low === null || b.high === null) return `Bootstrap not estimable: ${b.reason ?? 'too few resamples could be used.'}`;
-  return `${level(b.alpha)} CI ${f(b.low)} to ${f(b.high)} (${resampledWords(b)}, B = ${b.B}, seed ${b.seed})`;
+  return `${level(b.alpha)} CI ${f(b.low)} to ${f(b.high)} (${resampledWords(b)}, B = ${b.B}, seed ${b.seed}${noSpread(b)})`;
 }
 
 const METHOD: Record<MethodInterval['method'], string> = {

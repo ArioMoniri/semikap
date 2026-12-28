@@ -125,7 +125,7 @@ async function planAndLock(page: Page) {
   await plan.getByLabel('Title').fill('Head CT triage, local check');
   await plan.getByLabel('Intended use').fill('Flag non-contrast head CT with suspected haemorrhage for priority reading.');
   await plan.getByLabel('Population').fill('Adults seen in the emergency department');
-  await plan.getByLabel('Sites').fill('site-a');
+  await plan.getByLabel('Sites').fill('site-a, site-b');
   await plan.getByLabel('Threshold for Product A').fill('0.5');
   await plan.getByLabel('Threshold for Product B').fill('0.5');
   const versionB = plan.getByLabel('Version of Product B');
@@ -186,16 +186,29 @@ test('radiology: import to rendered results, equal to the engine; an amendment a
   const v1 = page.locator('[data-result="version"][data-version="1"]');
   await expect(v1).toBeVisible();
   await expectPinned(v1, RADIOLOGY);
-  await expect(v1.getByTestId('v1-scope')).toContainText('Adults seen in the emergency department, at site-a. 24 exams; 23 with a usable reference, from 17 patients');
+  await expect(v1.getByTestId('v1-scope')).toContainText('Adults seen in the emergency department, at site-a, site-b. 24 exams; 23 with a usable reference, from 17 patients');
   await expect(v1.getByTestId('v1-scope')).toContainText('Plan version 1 of 1');
   // The intention-to-diagnose analysis is primary; exclusion is the labelled sensitivity analysis.
   const a = v1.locator('[data-result="product"][data-product="A"]');
   await expect(a.locator('[data-result="analysis"]').first()).toHaveAttribute('data-rule', 'intention-to-diagnose');
   await expect(a.locator('[data-result="analysis"][data-role="sensitivity-analysis"] h5')).toHaveText('Sensitivity analysis: exams with no output left out');
+  // Its 2 × 2 is a table, reference down and the product's call across (UI test 2, finding 16): 7 found, 1 missed, 1 false alarm.
+  const tbl = a.locator('[data-result="analysis"][data-role="primary"] [data-result="two-by-two"]');
+  await expect(tbl.locator('caption')).toHaveText('Exams by reference and product call: reference down, product across');
+  await expect(tbl.locator('td').nth(0)).toHaveText('7');
+  await expect(tbl.locator('td').nth(1)).toHaveText('1');
+  await expect(tbl.locator('td').nth(2)).toHaveText('1');
   // Hashes with copy buttons.
   await expect(v1.getByTestId('v1-lock-hash')).toHaveText(await page.getByTestId('lock-sha').innerText());
   await expect(v1.getByTestId('v1-results-digest')).toHaveText(/^[0-9a-f]{64}$/);
   await expect(v1.getByRole('button', { name: 'Copy results digest' })).toBeVisible();
+  // A refused clipboard says so, and how to copy by hand (UI test 2, finding 17).
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: () => Promise.reject(new DOMException('denied', 'NotAllowedError')) } });
+  });
+  await v1.getByRole('button', { name: 'Copy results digest' }).click();
+  await expect(v1.getByTestId('v1-results-digest-copy-status')).toHaveText('Could not copy: the browser refused the clipboard. Select the hash and copy it by hand.');
+  await expect(v1.getByRole('button', { name: 'Copy results digest' })).toHaveText('Copy');
 
   // Amend after results were seen.
   await page.getByRole('button', { name: 'Amend the plan' }).click();

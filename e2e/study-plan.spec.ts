@@ -44,6 +44,9 @@ async function lock(page: Page) {
   await expect(dialog).toBeVisible();
   // The confirm button arms itself after a moment (ui/modal.ts).
   const confirm = dialog.getByRole('button', { name: 'Lock plan' });
+  // Locking records; it does not discard: the primary style, not the danger one (UI test 2, finding 18).
+  await expect(confirm).toHaveClass(/bg-accent-fill/);
+  await expect(confirm).not.toHaveClass(/text-danger/);
   await expect(confirm).not.toHaveAttribute('aria-disabled', 'true');
   await confirm.click();
   await expect(page.getByTestId('plan-versions')).toBeVisible();
@@ -77,6 +80,11 @@ test('no result before the lock; lock, open results, amend after: red banner, v1
   await expectNoResults(page);
   const lockSha = await page.getByTestId('lock-sha').innerText();
   expect(lockSha).toMatch(/^[0-9a-f]{64}$/);
+  // Right after the lock: the checks are the ones the lock records, and the lock hash is shown once (UI test 2, finding 18).
+  await expect(page.getByTestId('plan-integrity')).toContainText('the checks this lock records');
+  await expect(page.getByTestId('plan-integrity')).not.toContainText('files not loaded again');
+  await expect(versions).not.toContainText(lockSha);
+  await expect(page.getByText(lockSha, { exact: true })).toHaveCount(1);
 
   await page.getByRole('button', { name: 'Open results' }).click();
   const results = page.getByTestId('study-results');

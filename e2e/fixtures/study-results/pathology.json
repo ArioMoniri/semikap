@@ -11,56 +11,56 @@
       "label": "Sensitivity",
       "value": "100.0%",
       "interval": "95% CI 34.2% to 100.0% (Wilson)",
-      "other": "95% CI 100.0% to 100.0% (patient bootstrap)",
+      "other": "95% CI 100.0% to 100.0% (patient bootstrap; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
       "n": "2 of 2 reference-positive patients"
     },
     "A:intention-to-diagnose:specificity": {
       "label": "Specificity",
       "value": "100.0%",
       "interval": "95% CI 43.9% to 100.0% (Wilson)",
-      "other": "95% CI 100.0% to 100.0% (patient bootstrap)",
+      "other": "95% CI 100.0% to 100.0% (patient bootstrap; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
       "n": "3 of 3 reference-negative patients"
     },
     "A:intention-to-diagnose:false-alarm-rate": {
       "label": "False alarms per negative patient",
       "value": "0.000 per negative patient",
       "interval": "95% CI 0.000 to 0.561 (Wilson)",
-      "other": "95% CI 0.000 to 0.000 (patient bootstrap)",
+      "other": "95% CI 0.000 to 0.000 (patient bootstrap; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
       "n": "0 of 3 reference-negative patients"
     },
     "A:intention-to-diagnose:false-alarms-per-100": {
       "label": "False alarms per 100 patients",
       "value": "0.0 per 100 patients",
       "interval": "95% CI 0.0 to 43.4 per 100 patients (Wilson)",
-      "other": "95% CI 0.0 to 0.0 per 100 patients (patient bootstrap)",
+      "other": "95% CI 0.0 to 0.0 per 100 patients (patient bootstrap; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
       "n": "0 of 5 patients"
     },
     "A:exclude:sensitivity": {
       "label": "Sensitivity",
       "value": "100.0%",
       "interval": "95% CI 34.2% to 100.0% (Wilson)",
-      "other": "95% CI 100.0% to 100.0% (patient bootstrap)",
+      "other": "95% CI 100.0% to 100.0% (patient bootstrap; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
       "n": "2 of 2 reference-positive patients"
     },
     "A:exclude:specificity": {
       "label": "Specificity",
       "value": "100.0%",
       "interval": "95% CI 43.9% to 100.0% (Wilson)",
-      "other": "95% CI 100.0% to 100.0% (patient bootstrap)",
+      "other": "95% CI 100.0% to 100.0% (patient bootstrap; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
       "n": "3 of 3 reference-negative patients"
     },
     "A:exclude:false-alarm-rate": {
       "label": "False alarms per negative patient",
       "value": "0.000 per negative patient",
       "interval": "95% CI 0.000 to 0.561 (Wilson)",
-      "other": "95% CI 0.000 to 0.000 (patient bootstrap)",
+      "other": "95% CI 0.000 to 0.000 (patient bootstrap; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
       "n": "0 of 3 reference-negative patients"
     },
     "A:exclude:false-alarms-per-100": {
       "label": "False alarms per 100 patients",
       "value": "0.0 per 100 patients",
       "interval": "95% CI 0.0 to 43.4 per 100 patients (Wilson)",
-      "other": "95% CI 0.0 to 0.0 per 100 patients (patient bootstrap)",
+      "other": "95% CI 0.0 to 0.0 per 100 patients (patient bootstrap; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
       "n": "0 of 5 patients"
     },
     "B:intention-to-diagnose:sensitivity": {
@@ -74,49 +74,49 @@
       "label": "Specificity",
       "value": "100.0%",
       "interval": "95% CI 43.9% to 100.0% (Wilson)",
-      "other": "95% CI 100.0% to 100.0% (patient bootstrap)",
+      "other": "95% CI 100.0% to 100.0% (patient bootstrap; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
       "n": "3 of 3 reference-negative patients"
     },
     "B:intention-to-diagnose:false-alarm-rate": {
       "label": "False alarms per negative patient",
       "value": "0.000 per negative patient",
       "interval": "95% CI 0.000 to 0.561 (Wilson)",
-      "other": "95% CI 0.000 to 0.000 (patient bootstrap)",
+      "other": "95% CI 0.000 to 0.000 (patient bootstrap; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
       "n": "0 of 3 reference-negative patients"
     },
     "B:intention-to-diagnose:false-alarms-per-100": {
       "label": "False alarms per 100 patients",
       "value": "0.0 per 100 patients",
       "interval": "95% CI 0.0 to 43.4 per 100 patients (Wilson)",
-      "other": "95% CI 0.0 to 0.0 per 100 patients (patient bootstrap)",
+      "other": "95% CI 0.0 to 0.0 per 100 patients (patient bootstrap; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
       "n": "0 of 5 patients"
     },
     "B:exclude:sensitivity": {
       "label": "Sensitivity",
       "value": "100.0%",
       "interval": "95% CI 20.7% to 100.0% (Wilson)",
-      "other": "95% CI 100.0% to 100.0% (patient bootstrap)",
-      "n": "1 of 1 reference-positive patients"
+      "other": "95% CI 100.0% to 100.0% (patient bootstrap; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
+      "n": "1 of 1 reference-positive patient"
     },
     "B:exclude:specificity": {
       "label": "Specificity",
       "value": "100.0%",
       "interval": "95% CI 43.9% to 100.0% (Wilson)",
-      "other": "95% CI 100.0% to 100.0% (patient bootstrap)",
+      "other": "95% CI 100.0% to 100.0% (patient bootstrap; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
       "n": "3 of 3 reference-negative patients"
     },
     "B:exclude:false-alarm-rate": {
       "label": "False alarms per negative patient",
       "value": "0.000 per negative patient",
       "interval": "95% CI 0.000 to 0.561 (Wilson)",
-      "other": "95% CI 0.000 to 0.000 (patient bootstrap)",
+      "other": "95% CI 0.000 to 0.000 (patient bootstrap; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
       "n": "0 of 3 reference-negative patients"
     },
     "B:exclude:false-alarms-per-100": {
       "label": "False alarms per 100 patients",
       "value": "0.0 per 100 patients",
       "interval": "95% CI 0.0 to 49.0 per 100 patients (Wilson)",
-      "other": "95% CI 0.0 to 0.0 per 100 patients (patient bootstrap)",
+      "other": "95% CI 0.0 to 0.0 per 100 patients (patient bootstrap; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
       "n": "0 of 4 patients"
     },
     "A-B:intention-to-diagnose:mcnemar-positives": {
@@ -145,7 +145,7 @@
       "value": "exact McNemar p = 1.000",
       "interval": "Difference Product A − Product B 0.0%, 95% CI −79.3% to +79.3% (Newcombe, paired)",
       "other": "No discordant pairs: the two products made the same call on every reference-positive patient, so the test cannot show a difference. Mid-p 1.000.",
-      "n": "1 reference-positive patients: only Product A right on 0, only Product B right on 0"
+      "n": "1 reference-positive patient: only Product A right on 0, only Product B right on 0"
     },
     "A-B:exclude:mcnemar-negatives": {
       "label": "Specificity, paired",
@@ -157,7 +157,7 @@
     "A-B:exclude:delta-auc": {
       "label": "AUC difference (Product A − Product B)",
       "value": "0.000 (1.000 − 1.000)",
-      "interval": "95% CI 0.000 to 0.000, p = 1.000 (patient bootstrap)",
+      "interval": "95% CI 0.000 to 0.000, p = 1.000 (patient bootstrap; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
       "other": "Paired DeLong not tested: DeLong needs at least 10 reference-positive and 10 reference-negative patients; this has 1 and 3.",
       "n": "1 reference-positive and 3 reference-negative patients"
     }

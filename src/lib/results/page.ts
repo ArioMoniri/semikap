@@ -18,7 +18,7 @@ import { scoredPage, type PageScoredProduct } from './format-scored';
 import { slideQcPage, type PageSlideQc } from './format-slide-qc';
 import { predictivePage, type PagePredictive } from './format-predictive';
 import { sideAt } from './scored';
-import { showAuc, showDeltaAuc, showMcNemar, showProportion, toleranceText, verdictFor, type Shown, type Verdict } from './format';
+import { showAuc, showDeltaAuc, showMcNemar, showProportion, toleranceText, verdictFor, type PageTable, type Shown, type Verdict } from './format';
 import {
   caseMixCaution,
   caseMixHeading,
@@ -47,6 +47,8 @@ export interface PageAnalysis {
   /** What the rule does, in a sentence; empty when the title says it all. */
   rule: string;
   measures: PageMeasure[];
+  /** The product's 2 × 2 table, reference down, product across (UI test 2, finding 16); absent without a threshold. */
+  table?: PageTable;
   /** PPV and NPV in the study and at the plan's declared prevalences (#288 E10); absent when the plan declares none. */
   predictive?: PagePredictive;
 }
@@ -148,6 +150,19 @@ function metricWords(metric: string, u: ResultUnit): string {
 
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
+/** A product's 2 × 2 table: reference down, the product's call across (UI test 2, finding 16). */
+function twoByTwo(t: NonNullable<ProductAnalysis['table']>, u: ResultUnit): PageTable {
+  return {
+    caption: `${capital(plural(u))} by reference and product call: reference down, product across`,
+    rows: ['Positive', 'Negative'],
+    cols: ['Positive', 'Negative'],
+    counts: [
+      [t.tp, t.fn],
+      [t.fp, t.tn],
+    ],
+  };
+}
+
 const RULE_WORDS = { max: 'highest slide score', mean: 'mean slide score', 'any-positive': 'any positive slide' } as const;
 
 /** The engine's rule label without the heading the title already says ("Primary analysis, intention-to-diagnose: "). */
@@ -221,6 +236,7 @@ export function pageVersion(
       failureRule: a.failureRule,
       title: analysisTitle(a.role, a.failureRule, u),
       rule: ruleSentence(a.label),
+      ...(a.table ? { table: twoByTwo(a.table, u) } : {}),
       measures: productMeasures(a, p.productId, r.alpha),
       ...(a.predictive ? { predictive: predictivePage(a.predictive, `${p.productId}:${a.failureRule}`, r.alpha) } : {}),
     })),

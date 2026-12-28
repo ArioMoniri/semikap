@@ -580,7 +580,12 @@ export interface ScoredStudyParts {
  * The scored results of a continuous scale, and the plan's endpoints read at
  * its primary cut-off. `plan.scoring.scale` must be continuous.
  */
-export function scoredResults(plan: AnalysisPlan, units: readonly EvalUnit[]): ScoredStudyParts {
+/**
+ * The rows of a scored plan (one per slide with a reference score, by NFC id), its cut-offs in
+ * words, and the slides the region rule leaves out of each product: what the results and the
+ * review queue (`unitCalls`) both read, so they count the same calls.
+ */
+function prepareScored(plan: AnalysisPlan, units: readonly EvalUnit[]) {
   const s = plan.scoring!;
   const sc = s.scale;
   if (plan.aggregation !== null) throw new ScoredInputError('Combining slides into cases or patients is not computed for a scored endpoint yet. Amend the plan to count slides.');
@@ -632,6 +637,68 @@ export function scoredResults(plan: AnalysisPlan, units: readonly EvalUnit[]): S
   }
   rows.sort((a, b) => byCodePoint(a.id, b.id));
   const all: readonly Row[] = rows;
+  // Each cut-off as a value with its side for a tie, and in words.
+  const cuts: { cut: ContinuousCutoff; words: { value: string; upper: string; lower: string } }[] =
+    sc.kind === 'continuous'
+      ? sc.cutoffs.map((cut) => ({ cut, words: sideWords(cut, scoreUnit(sc.measure).value) }))
+      : sc.cutoffs.map((level) => {
+          const r = sc.levels.findIndex((l) => l.normalize('NFC').replace(/\s+/g, '').toLowerCase() === level.normalize('NFC').replace(/\s+/g, '').toLowerCase());
+          const top = sc.levels.length - 1;
+          return {
+            cut: { value: r, equalGoes: 'upper' as const },
+            words: { value: sc.levels[r]!, upper: r === top ? sc.levels[r]! : `${sc.levels[r]!} or higher`, lower: r === 1 ? sc.levels[0]! : `${sc.levels[r - 1]!} or lower` },
+          };
+        });
+  // The region check (#288 E6). Only a plan that says `exclude-slide` leaves a slide out, of that product's results alone.
+  const region = regionCheck(plan, units);
+  const leftOut = new Map(region.sources.flatMap((x) => (x.source === 'reference' ? [] : [[x.source.productId, new Set(x.excludedFromResults)] as const])));
+  return { s, sc, readerPlan, declaredReaders, rows, all, noReference, cuts, region, leftOut };
+}
+
+/** One product's calls at a scored plan's primary cut-off, for the review queue. */
+export interface ScoredProductCalls {
+  productId: string;
+  /** The primary cut-off as the plan's side for a tie: a value (a level's rank on an ordinal scale) and `equalGoes`. */
+  cutoff: ContinuousCutoff;
+  /** The cut-off in words: "30% (30% or more)", "1+ (1+ or higher)". */
+  cutoffText: string;
+  calls: { unitId: string; clusterId: string; positive: boolean; score: number | null; scoreText: string | null; call: boolean }[];
+}
+
+/**
+ * The calls behind each product's primary 2 × 2 table at the plan's primary
+ * cut-off, under its primary failure rule, on the slides its results use (the
+ * region rule's `exclude-slide` included): so the review queue holds exactly
+ * the misses and false alarms the primary analysis counts (#288; UI test 2, #1).
+ */
+export function scoredUnitCalls(plan: AnalysisPlan, units: readonly EvalUnit[]): { noReference: number; products: ScoredProductCalls[] } {
+  const { s, sc, all, noReference, cuts, leftOut } = prepareScored(plan, units);
+  const { cut, words } = cuts[s.primaryCutoff]!;
+  const unit = sc.kind === 'continuous' ? scoreUnit(sc.measure).value : '';
+  const scoreText = (v: number) => (sc.kind === 'ordinal' ? sc.levels[v]! : `${v}${unit}`);
+  const rule = plan.failureHandling.primary;
+  return {
+    noReference,
+    products: plan.products.map((p) => {
+      const out = leftOut.get(p.id);
+      const rows = all.filter((r) => !out?.has(r.id) && (rule === 'intention-to-diagnose' || r.scores[p.id] !== null));
+      return {
+        productId: p.id,
+        cutoff: { value: cut.value, equalGoes: cut.equalGoes },
+        cutoffText: `${words.value} (${words.upper})`,
+        calls: rows.map((r) => {
+          const positive = onUpper(r.ref, cut);
+          const v = r.scores[p.id] ?? null;
+          // A slide with no product score is the wrong side under intention-to-diagnose, as in the table.
+          return { unitId: r.id, clusterId: r.cluster, positive, score: v, scoreText: v === null ? null : scoreText(v), call: v === null ? !positive : onUpper(v, cut) };
+        }),
+      };
+    }),
+  };
+}
+
+export function scoredResults(plan: AnalysisPlan, units: readonly EvalUnit[]): ScoredStudyParts {
+  const { s, sc, readerPlan, declaredReaders, rows, all, noReference, cuts, region, leftOut } = prepareScored(plan, units);
 
   const perCluster = new Map<string, number>();
   for (const r of rows) perCluster.set(r.cluster, (perCluster.get(r.cluster) ?? 0) + 1);
@@ -649,23 +716,8 @@ export function scoredResults(plan: AnalysisPlan, units: readonly EvalUnit[]): S
     prevalences: 'prevalences' in plan ? plan.prevalences! : null,
   };
   const runs = runsOf(plan);
-  // Each cut-off as a value with its side for a tie, and in words.
-  const cuts: { cut: ContinuousCutoff; words: { value: string; upper: string; lower: string } }[] =
-    sc.kind === 'continuous'
-      ? sc.cutoffs.map((cut) => ({ cut, words: sideWords(cut, scoreUnit(sc.measure).value) }))
-      : sc.cutoffs.map((level) => {
-          const r = sc.levels.findIndex((l) => l.normalize('NFC').replace(/\s+/g, '').toLowerCase() === level.normalize('NFC').replace(/\s+/g, '').toLowerCase());
-          const top = sc.levels.length - 1;
-          return {
-            cut: { value: r, equalGoes: 'upper' as const },
-            words: { value: sc.levels[r]!, upper: r === top ? sc.levels[r]! : `${sc.levels[r]!} or higher`, lower: r === 1 ? sc.levels[0]! : `${sc.levels[r - 1]!} or lower` },
-          };
-        });
   const order = [s.primaryCutoff, ...sc.cutoffs.map((_, i) => i).filter((i) => i !== s.primaryCutoff)];
 
-  // The region check (#288 E6). Only a plan that says `exclude-slide` leaves a slide out, of that product's results alone.
-  const region = regionCheck(plan, units);
-  const leftOut = new Map(region.sources.flatMap((x) => (x.source === 'reference' ? [] : [[x.source.productId, new Set(x.excludedFromResults)] as const])));
   const products: ScoredProduct[] = plan.products.map((p) => scoredProduct(p, leftOut.get(p.id)));
   function scoredProduct(p: AnalysisPlan['products'][number], out: ReadonlySet<string> | undefined): ScoredProduct {
     const rows = out && out.size > 0 ? all.filter((r) => !out.has(r.id)) : all;
@@ -754,10 +806,10 @@ export function scoredResults(plan: AnalysisPlan, units: readonly EvalUnit[]): S
   const positive = rows.filter((r) => onUpper(r.ref, primaryCut)).length;
   const intervalNote =
     resampled === 'unit'
-      ? 'The cut-off agreement shows the slide bootstrap interval first (the plan resamples single slides) and the Wilson interval beside it.'
+      ? 'Every interval on this block shows the slide bootstrap first (the plan resamples single slides): the Wilson interval beside it at the cut-offs, the analytic one (Student t, Fisher z, F-based) on the continuous scale.'
       : several
-        ? 'The cut-off agreement shows the patient bootstrap interval first, because some patients have more than one slide; the Wilson interval beside it assumes independent slides.'
-        : 'The cut-off agreement shows the patient bootstrap interval first and the Wilson interval beside it (one slide per patient).';
+        ? 'Every interval on this block shows the patient bootstrap first, because some patients have more than one slide: the Wilson interval beside it at the cut-offs and the analytic one on the continuous scale assume independent slides.'
+        : 'Every interval on this block shows the patient bootstrap first: the Wilson interval beside it at the cut-offs, the analytic one (Student t, Fisher z, F-based) on the continuous scale (one slide per patient).';
   return {
     scored:
       sc.kind === 'continuous'

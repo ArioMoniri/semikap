@@ -84,7 +84,7 @@ async function radiology() {
     title: 'Head CT triage, local check',
     domain: 'radiology',
     intendedUse: 'Flag non-contrast head CT with suspected haemorrhage for priority reading.',
-    population: { description: 'Adults seen in the emergency department', sites: ['site-a'] },
+    population: { description: 'Adults seen in the emergency department', sites: ['site-a', 'site-b'] },
     products,
     productUnderTest: 'A',
   });
@@ -180,10 +180,30 @@ describe('radiology: D1’s 24 exams', () => {
     ]);
   });
 
+  it('each product’s 2 × 2 table is on the page, reference down and the product’s call across (UI test 2, finding 16)', async () => {
+    const { page, results } = await radiology();
+    for (const [i, p] of results.products.entries())
+      for (const [j, a] of p.analyses.entries()) {
+        const t = a.table!;
+        expect(page.products[i]!.analyses[j]!.table).toEqual({
+          caption: 'Exams by reference and product call: reference down, product across',
+          rows: ['Positive', 'Negative'],
+          cols: ['Positive', 'Negative'],
+          counts: [
+            [t.tp, t.fn],
+            [t.fp, t.tn],
+          ],
+        });
+      }
+    // Product A, intention-to-diagnose: 7 found, 1 missed (EX-01105), 1 false alarm (EX-01049).
+    expect(page.products[0]!.analyses[0]!.table!.counts[0]).toEqual([7, 1]);
+    expect(page.products[0]!.analyses[0]!.table!.counts[1]![0]).toBe(1);
+  });
+
   it('the page model: verdict, scope, and every measure with its interval, n and unit', async () => {
     const { page } = await radiology();
     expect(page.verdict.kind).toBe('inconclusive');
-    expect(page.scope).toContain('Adults seen in the emergency department, at site-a. 24 exams; 23 with a usable reference, from 17 patients');
+    expect(page.scope).toContain('Adults seen in the emergency department, at site-a, site-b. 24 exams; 23 with a usable reference, from 17 patients');
     expect(page.scope).toMatch(/lock hash [0-9a-f]{16}\.$/);
     expect(page.products[0]!.analyses[1]!.title).toBe('Sensitivity analysis: exams with no output left out');
     const pair = page.pairs[0]!.analyses[0]!.measures.find((m) => m.id === 'A-B:intention-to-diagnose:delta-auc')!;

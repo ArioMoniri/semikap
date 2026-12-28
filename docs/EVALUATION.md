@@ -971,7 +971,14 @@ plan can be locked without loading the files again.
 **Before the lock** the page shows data-integrity facts only: exams, patients, the reference's
 positive, negative and not-known counts, exams every product has, and the data fingerprint. A
 checklist names what is still missing; the lock button shows only when nothing is. No result
-component renders before the lock.
+component renders before the lock. A problem with a box the form shows is named by that box's label and
+in the unit typed there ("Prevalence 1 in percent: enter a value above 0 and below 100 %", "Target in
+percent: enter a value from 0 to 100 %"; `src/lib/plan/form-words.ts`); any other problem is shown as
+the validator states it, by the schema's path, which is also what a plan file or an import is refused
+with. The checklist also asks for the sites the pre-specified subgroup (when it is by the site column)
+or the site case mix compares or standardises to to be in Sites, which the results' scope line names. A
+product's threshold box is marked optional when nothing in the plan reads that product at a threshold
+(`productsNeedingThreshold` in `plan.ts`).
 
 **Products.** The import names a product by the name typed for it; the plan and its fingerprint by a
 short plan id (A, B, …). `planProductsFromImport` keeps a product's id while its name is unchanged and
@@ -1231,7 +1238,13 @@ it holds exactly the errors the locked result counts:
   operating point, per counted unit (exam, slide, case or patient), under the plan's primary failure
   rule. A unit with no output is a miss or a false alarm under intention-to-diagnose, marked "no
   output"; when the plan leaves failures out, it is not in the queue. The counts equal the primary
-  table's FN and FP (`tests/review-queue.test.ts` checks this on D1's exams and D2's slides);
+  table's FN and FP (`tests/review-queue.test.ts` checks this on D1's exams and D2's slides). On a
+  scored plan (section 11) the operating point is the primary cut-off: a miss is a slide the reference
+  puts on its upper side and the product does not, a false alarm the reverse, on the slides the primary
+  analysis counts (the region rule's `exclude-slide` included, section 13). The item shows the
+  product's score in the scale's words ("29.5%", "1+") and the cut-off ("30% (30% or more)"). The counts
+  equal the primary 2 × 2 table (`tests/review-queue-scored.test.ts`, on the Ki-67, HER2 and region
+  studies);
 - with detection metrics in the plan (pathology), every reference object no finding matched and every
   product finding that matched nothing, by the plan's matching rule; these equal the detection
   totals' FN and FP;
@@ -1319,6 +1332,22 @@ plan, so those results are unchanged to the byte):
   Each also has a cluster bootstrap interval. The CCC and the ICC read the scores as they are, whatever
   `scale.differences` says.
 
+**Which interval comes first.** One rule for the whole scored block: the cluster bootstrap interval is
+shown first, as the block's note says, at every cut-off (Wilson beside it), on the continuous scale
+(Student t, Bland & Altman 1999, Fisher z or F-based beside it), for the weighted kappa, for the cell
+index (section 14) and for readers against the product (section 16). The yes/no results of section 8
+state their own rule in the scope note (the patient bootstrap when some patients have more than one
+unit, otherwise Wilson and DeLong); a slide-QC view without the flagged slides keeps the whole study's
+choice (section 15). `tests/results-interval-order.test.ts` checks both.
+
+**A bootstrap interval of zero width.** When the bootstrap's two limits are the same value (every
+resample finds 7 of 7, say), it shows no spread, so it says nothing about the uncertainty. It is not
+swapped for another method: the plan's primary interval keeps its place, and the page adds, inside the
+method's brackets, "zero width: the resamples give no spread, so this interval does not show the
+uncertainty". The interval beside it (Wilson, say) is unchanged and is the one to read. The same words
+are used on every block that shows a bootstrap interval (`noSpread` in `results/format.ts`, pinned in
+`tests/results-format.test.ts`).
+
 **The plan's endpoints and the verdict.** The plan's endpoints (sensitivity or specificity of a product)
 are read at the primary cut-off, so the verdict on the results page comes from the plan's primary
 endpoint and its target, by the rule of section 8, and from nothing else. No verdict is given on the
@@ -1367,7 +1396,15 @@ pre-specified subgroup, the site case-mix standardisation (`caseMix`, #258 S5), 
 endpoint. A study can therefore never lock a scored plan that cannot produce its results; the engine
 keeps the same refusals as a guard. Yes/no plans are not affected.
 
-Not here yet: a plan form for the scoring fields.
+**The plan form and the scored fields (decided; UI test 2, finding 26).** In this version the scored
+endpoint (marker, scale, cut-offs and the primary one, the kappa weights, the differences, the scoring
+region and its outside rule, the readers) is read-only in the plan form: `ScoringSummary` shows it in
+words, with a note that the form cannot change it, so it can be checked before the lock. The plan's
+other fields (title, population, products and versions, endpoints and targets, failure rule, bootstrap,
+prevalences) are edited as for a yes/no plan. A scored plan therefore comes into a study already made
+(the e2e and unit fixtures make theirs in code); there is no form to build one, and no plan-file import,
+yet. A form for these fields is the follow-up; until then, an amendment cannot change them in the app
+either.
 
 ## 12. PPV and NPV at a declared prevalence (#288 E10)
 
@@ -1603,7 +1640,10 @@ analysis: once on every slide (the study's own results), and once on the slides 
 not flag with any class on any tile. There is no second copy of the engine. Both views of the plan's
 primary endpoint, primary analysis, are shown side by side, and the plan's primary is named. The verdict
 is read from that view. If the reference flags every slide, the second view says so and gives no
-numbers.
+numbers. Both views use the whole study's primary interval: when some patients have more than one slide
+the patient bootstrap is primary on every slide, and stays primary without the flagged slides even if
+those leave one slide per patient, so the two cards show their intervals in the same order (and the
+reverse for a study with one slide per patient).
 
 **The blur test on the example slide** (`tests/fixtures/pathology-qc`, `e2e/fixtures/qc-blur.ts`). Eight
 slides are 1280 × 768 px windows of `examples/pathology/colon_he_cptac_coad.jpg` (CPTAC-COAD via NCI IDC,

@@ -8,9 +8,9 @@
  *
  * Pure module.
  */
-import { count } from '../ui/format';
+import { count, ofCount } from '../ui/format';
 import type { BootstrapInterval, ResultUnit } from './engine';
-import { ciLevel, fixed, showProportion, type Shown } from './format';
+import { ciLevel, fixed, noSpread, showProportion, type Shown } from './format';
 import type { DeclaredPredictiveValue, DeclaredPrevalenceResult, LogitInterval, PredictiveValues } from './predictive';
 
 export interface PredictiveMeasure {
@@ -69,7 +69,7 @@ function bootName(b: BootstrapInterval, unit: ResultUnit): string {
 
 function bootText(b: BootstrapInterval, unit: ResultUnit, alpha: number, d: number): string {
   if (!b.estimable || b.low === null || b.high === null) return `${capital(bootName(b, unit))} not estimable: ${b.reason ?? 'too few resamples could be used.'}`;
-  return `${ciLevel(alpha)} CI ${pct(b.low, d)} to ${pct(b.high, d)} (${bootName(b, unit)} of sensitivity and specificity, transformed)`;
+  return `${ciLevel(alpha)} CI ${pct(b.low, d)} to ${pct(b.high, d)} (${bootName(b, unit)} of sensitivity and specificity, transformed${noSpread(b)})`;
 }
 
 function logitText(l: LogitInterval, unit: ResultUnit, alpha: number, d: number): string {
@@ -81,7 +81,7 @@ function logitText(l: LogitInterval, unit: ResultUnit, alpha: number, d: number)
 function declaredShown(v: DeclaredPredictiveValue, pv: PredictiveValues, alpha: number): Shown {
   const se = pv.sensitivity;
   const sp = pv.specificity;
-  const n = `Sensitivity ${se.numerator} of ${se.denominator} ${se.denominatorLabel}; specificity ${sp.numerator} of ${sp.denominator} ${sp.denominatorLabel}`;
+  const n = `Sensitivity ${ofCount(se.numerator, se.denominator, se.denominatorLabel)}; specificity ${ofCount(sp.numerator, sp.denominator, sp.denominatorLabel)}`;
   if (v.estimate === null) return { value: 'Not estimable', interval: v.reason ?? 'Not estimable.', other: null, n, unit: pv.unit };
   const d = percentDigits([v.estimate, v.bootstrap.low, v.bootstrap.high, v.logit.low, v.logit.high]);
   return {

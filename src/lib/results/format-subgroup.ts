@@ -23,9 +23,9 @@
  * Pure module: no DOM, no storage.
  */
 import type { SubgroupPlan } from '../plan/plan';
-import { count } from '../ui/format';
+import { count, ofCount } from '../ui/format';
 import type { ResultUnit, SubgroupAnalysis, SubgroupGroupResult, SubgroupResults } from './engine';
-import { ciLevel, fixed, VERDICT_HEADLINES, type Shown } from './format';
+import { ciLevel, fixed, noSpread, VERDICT_HEADLINES, type Shown } from './format';
 
 export type SubgroupVerdictKind = 'not-enough-data' | 'lower' | 'no-shortfall' | 'inconclusive' | 'not-estimable' | 'withheld';
 
@@ -138,7 +138,7 @@ function differenceIntervals(s: SubgroupResults, a: SubgroupAnalysis, alpha: num
   const bootstrap =
     !b.estimable || b.low === null || b.high === null
       ? `${bootMethod.charAt(0).toUpperCase()}${bootMethod.slice(1)} not estimable: ${b.reason ?? 'too few resamples could be used.'}`
-      : `${ciLevel(alpha)} CI ${bounds(b.low, b.high)} (${bootMethod})`;
+      : `${ciLevel(alpha)} CI ${bounds(b.low, b.high)} (${bootMethod}${noSpread(b)})`;
   return { newcombe, bootstrap };
 }
 
@@ -193,7 +193,7 @@ export function subgroupVerdict(s: SubgroupResults, opts: { allowed: boolean; al
 /** The measure in one group: its value, its Wilson interval, and its n. */
 export function showSubgroupGroup(s: SubgroupResults, g: SubgroupGroupResult, alpha: number): Shown {
   const name = groupName(s.field, g.value);
-  const n = `${g.numerator} of ${g.denominator} ${s.denominatorLabel} in ${name}; the group has ${count(g.units, s.unit)} from ${count(g.clusters, 'patient')}`;
+  const n = `${ofCount(g.numerator, g.denominator, s.denominatorLabel)} in ${name}; the group has ${count(g.units, s.unit)} from ${count(g.clusters, 'patient')}`;
   if (g.estimate === null || g.wilson.low === null || g.wilson.high === null) {
     return { value: 'Not estimable', interval: `Not estimable: no ${s.denominatorLabel} in ${name}.`, other: null, n, unit: s.unit };
   }

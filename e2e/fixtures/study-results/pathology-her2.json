@@ -115,9 +115,9 @@
     "A:cutoff-1:intention-to-diagnose:sensitivity": {
       "label": "Sensitivity at the 3+ cut-off",
       "value": "100.0%",
-      "interval": "95% CI 100.0% to 100.0% (patient bootstrap)",
+      "interval": "95% CI 100.0% to 100.0% (patient bootstrap; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
       "other": "95% CI 20.7% to 100.0% (Wilson, assumes independent slides)",
-      "n": "1 of 1 slides at 3+ by the reference",
+      "n": "1 of 1 slide at 3+ by the reference",
       "unit": "slide"
     },
     "A:cutoff-1:intention-to-diagnose:specificity": {
@@ -139,15 +139,15 @@
     "A:cutoff-1:exclude:sensitivity": {
       "label": "Sensitivity at the 3+ cut-off",
       "value": "100.0%",
-      "interval": "95% CI 100.0% to 100.0% (patient bootstrap)",
+      "interval": "95% CI 100.0% to 100.0% (patient bootstrap; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
       "other": "95% CI 20.7% to 100.0% (Wilson, assumes independent slides)",
-      "n": "1 of 1 slides at 3+ by the reference",
+      "n": "1 of 1 slide at 3+ by the reference",
       "unit": "slide"
     },
     "A:cutoff-1:exclude:specificity": {
       "label": "Specificity at the 3+ cut-off",
       "value": "100.0%",
-      "interval": "95% CI 100.0% to 100.0% (patient bootstrap)",
+      "interval": "95% CI 100.0% to 100.0% (patient bootstrap; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
       "other": "95% CI 56.6% to 100.0% (Wilson, assumes independent slides)",
       "n": "5 of 5 slides at 2+ or lower by the reference",
       "unit": "slide"
@@ -155,7 +155,7 @@
     "A:cutoff-1:exclude:overall-agreement": {
       "label": "Overall agreement at the 3+ cut-off",
       "value": "100.0%",
-      "interval": "95% CI 100.0% to 100.0% (patient bootstrap)",
+      "interval": "95% CI 100.0% to 100.0% (patient bootstrap; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
       "other": "95% CI 61.0% to 100.0% (Wilson, assumes independent slides)",
       "n": "6 of 6 slides with a reference score",
       "unit": "slide"

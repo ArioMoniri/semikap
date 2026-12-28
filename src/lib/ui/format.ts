@@ -10,6 +10,30 @@ export function count(n: number, singular: string, plural = `${singular}s`): str
   return `${NUMBER.format(n)} ${n === 1 ? singular : plural}`;
 }
 
+/** The counted nouns {@link ofCount} reads, plural to singular. */
+const COUNTED: Record<string, string> = {
+  exams: 'exam',
+  slides: 'slide',
+  patients: 'patient',
+  cases: 'case',
+  tiles: 'tile',
+  cells: 'cell',
+  units: 'unit',
+  pairs: 'pair',
+  objects: 'object',
+  findings: 'finding',
+};
+
+/**
+ * "7 of 8 reference-positive slides", "1 of 1 reference-positive slide", "0
+ * of 1 slide the product flags": the first counted noun of a plural label is
+ * made singular when the denominator is 1. A label with none is kept.
+ */
+export function ofCount(numerator: number, denominator: number, label: string): string {
+  const words = denominator === 1 ? label.replace(/\b(exams|slides|patients|cases|tiles|cells|units|pairs|objects|findings)\b/, (w) => COUNTED[w]!) : label;
+  return `${numerator} of ${denominator} ${words}`;
+}
+
 /** Options for {@link formatP}. */
 export interface FormatPOptions {
   /** Decimals, and the floor below which "< 0.0…1" is shown. Default 3. */

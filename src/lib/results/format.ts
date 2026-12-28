@@ -16,7 +16,7 @@
  */
 import type { EndpointMetric, MatchingPlan } from '../plan/plan';
 import { normalQuantile } from '../stats/normal';
-import { formatP, pClause, pDigitsFor } from '../ui/format';
+import { formatP, ofCount, pClause, pDigitsFor } from '../ui/format';
 import type {
   AucMeasure,
   BootstrapInterval,
@@ -28,6 +28,20 @@ import type {
 } from './engine';
 
 /** One number as the page shows it. */
+/**
+ * A table of counts, the reference down and the product across (UI test 2,
+ * finding 16): a yes/no study's or a cut-off's 2 × 2, as the ordinal
+ * confusion table is shown. The diagonal is agreement.
+ */
+export interface PageTable {
+  caption: string;
+  /** The reference's classes, down. */
+  rows: string[];
+  /** The product's, across, in the same order. */
+  cols: string[];
+  counts: number[][];
+}
+
 export interface Shown {
   /** The point value with its unit, for example "87.5%" or "17.4 per 100 exams". */
   value: string;
@@ -91,14 +105,25 @@ function wilsonText(m: ProportionMeasure, alpha: number): string {
   return `${ciLevel(alpha)} CI ${bounds(w.low, w.high)} (Wilson${w.note ? `, assumes independent ${plural(m.unit)}` : ''})`;
 }
 
+/**
+ * A bootstrap interval of zero width (UI test 2, finding 2): when its two
+ * limits are the same value (for example every resample finds 7 of 7), it
+ * shows no spread, so it says nothing about the uncertainty. It keeps its
+ * place (the plan's primary method stays first), and says so, inside its
+ * method's brackets. Empty for an interval with width.
+ */
+export function noSpread(b: Pick<BootstrapInterval, 'low' | 'high'>): string {
+  return b.low !== null && b.high !== null && b.low === b.high ? '; zero width: the resamples give no spread, so this interval does not show the uncertainty' : '';
+}
+
 function bootText(b: BootstrapInterval, unit: ResultUnit, alpha: number, bounds: (lo: number, hi: number) => string, p?: string): string {
   if (!b.estimable || b.low === null || b.high === null) return `${capital(bootName(b, unit))} not estimable: ${b.reason ?? 'too few resamples could be used.'}`;
-  return `${ciLevel(alpha)} CI ${bounds(b.low, b.high)}${p ? `, ${p}` : ''} (${bootName(b, unit)})`;
+  return `${ciLevel(alpha)} CI ${bounds(b.low, b.high)}${p ? `, ${p}` : ''} (${bootName(b, unit)}${noSpread(b)})`;
 }
 
 /** Sensitivity, specificity, false alarms per negative unit or per 100 units. */
 export function showProportion(m: ProportionMeasure, alpha: number): Shown {
-  const n = `${m.numerator} of ${m.denominator} ${m.denominatorLabel}`;
+  const n = ofCount(m.numerator, m.denominator, m.denominatorLabel);
   if (m.estimate === null) return { value: 'Not estimable', interval: m.reason ?? 'Not estimable.', other: null, n, unit: m.unit };
   const { value, bounds } = proportionParts(m);
   const wilson = wilsonText(m, alpha);
@@ -157,7 +182,7 @@ export function showMcNemar(s: McNemarSide, alpha: number, unit: ResultUnit, nam
     value: `exact McNemar ${pText(s.pExact, alpha)}`,
     interval: diff,
     other: s.note ? `${s.note} ${mid}` : mid,
-    n: `${s.n} ${s.population} ${plural(unit)}: only ${names.a} right on ${s.onlyA}, only ${names.b} right on ${s.onlyB}`,
+    n: `${s.n} ${s.population} ${s.n === 1 ? unit : plural(unit)}: only ${names.a} right on ${s.onlyA}, only ${names.b} right on ${s.onlyB}`,
     unit,
   };
 }

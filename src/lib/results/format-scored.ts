@@ -15,9 +15,9 @@
 import { count } from '../ui/format';
 import type { MethodInterval } from './detection';
 import type { BootstrapInterval, StudyResults } from './engine';
-import { ciLevel, fixed, showProportion, type Shown } from './format';
+import { ciLevel, fixed, noSpread, showProportion, type PageTable, type Shown } from './format';
 import { predictivePage, type PagePredictive } from './format-predictive';
-import { sideAt, type ContinuousAgreementResult, type ContinuousStatistic, type CutoffResult, type KappaStatistic, type OrdinalAgreementResult, type ScoredProduct } from './scored';
+import { type ContinuousAgreementResult, type ContinuousStatistic, type CutoffResult, type KappaStatistic, type OrdinalAgreementResult, type ScoredProduct } from './scored';
 
 export interface ScoredMeasure {
   id: string;
@@ -31,6 +31,8 @@ export interface ScoredAnalysis {
   title: string;
   rule: string;
   measures: ScoredMeasure[];
+  /** A cut-off's 2 × 2 table, reference down, product across; absent elsewhere. */
+  table?: PageTable;
   /** PPV and NPV at this cut-off, in the study and at the plan's declared prevalences (#288 E10); absent when the plan declares none. */
   predictive?: PagePredictive;
 }
@@ -69,7 +71,7 @@ const METHOD: Record<MethodInterval['method'], string> = {
 function bootText(b: BootstrapInterval, f: (v: number) => string): string {
   const name = b.resampled === 'patient' ? 'patient bootstrap' : 'slide bootstrap';
   if (!b.estimable || b.low === null || b.high === null) return `${name.charAt(0).toUpperCase()}${name.slice(1)} not estimable: ${b.reason ?? 'too few resamples could be used.'}`;
-  return `${ciLevel(b.alpha)} CI ${f(b.low)} to ${f(b.high)} (${name}, B = ${b.B}, seed ${b.seed})`;
+  return `${ciLevel(b.alpha)} CI ${f(b.low)} to ${f(b.high)} (${name}, B = ${b.B}, seed ${b.seed}${noSpread(b)})`;
 }
 
 function methodText(i: MethodInterval | null, alpha: number, f: (v: number) => string, why: string, extra = ''): string {
@@ -103,7 +105,16 @@ function cutoffSection(c: CutoffResult, productId: string, alpha: number): Score
         role: a.role,
         failureRule: a.failureRule,
         title: titleOf(a.role, a.failureRule),
-        rule: `${ruleSentence(a.label)} Slides by reference and product: both ${sideAt(c.upper)}, ${t.upperUpper}; reference ${sideAt(c.upper)} and product ${sideAt(c.lower)}, ${t.upperLower}; reference ${sideAt(c.lower)} and product ${sideAt(c.upper)}, ${t.lowerUpper}; both ${sideAt(c.lower)}, ${t.lowerLower}.`,
+        rule: ruleSentence(a.label),
+        table: {
+          caption: `Slides by side of the ${c.text} cut-off: reference down, product across`,
+          rows: [c.upper, c.lower],
+          cols: [c.upper, c.lower],
+          counts: [
+            [t.upperUpper, t.upperLower],
+            [t.lowerUpper, t.lowerLower],
+          ],
+        },
         measures: [
           { id: id('sensitivity'), label: a.sensitivity.label, shown: showProportion(a.sensitivity, alpha) },
           { id: id('specificity'), label: a.specificity.label, shown: showProportion(a.specificity, alpha) },
@@ -139,15 +150,17 @@ function continuousSection(c: ContinuousAgreementResult, productId: string, alph
 /**
  * The Bland–Altman, CCC and ICC rows of a continuous agreement, ids
  * `<prefix>:bias` and so on, each with its n. Shared by a scored endpoint
- * (#288 E2) and the cell-class index (#288 E5). With `bootFirst` the
- * cluster bootstrap is the interval shown first and the analytic one beside it.
+ * (#288 E2) and the cell-class index (#288 E5). The cluster bootstrap is the
+ * interval shown first, as at the cut-offs, and the analytic one (Student t,
+ * Bland & Altman 1999, Fisher z, F-based) beside it: one order on the whole
+ * page (UI test 2, finding 3).
  */
-export function continuousMeasures(c: ContinuousAgreementResult, prefix: string, alpha: number, several: boolean, n: string, bootFirst = false): ScoredMeasure[] {
+export function continuousMeasures(c: ContinuousAgreementResult, prefix: string, alpha: number, several: boolean, n: string): ScoredMeasure[] {
   const log = c.differences.kind === 'log';
   const d = (v: number) => fixed(v, log ? 3 : 2);
   const c3 = (v: number) => fixed(v, 3);
   const indep = several ? ', assumes independent slides' : '';
-  const order = (analytic: string, boot: string) => (bootFirst ? { interval: boot, other: analytic } : { interval: analytic, other: boot });
+  const order = (analytic: string, boot: string) => ({ interval: boot, other: analytic });
   const diffShown = (s: ContinuousStatistic, why: string): Shown =>
     s.estimate === null
       ? { value: 'Not estimable', interval: s.reason ?? c.reason ?? why, other: null, n, unit: c.differenceUnit }

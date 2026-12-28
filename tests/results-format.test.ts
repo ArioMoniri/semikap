@@ -361,3 +361,20 @@ describe('loading a locked study’s files again (#258 S3)', () => {
     expect(fingerprintProblem(fp, null)).toMatch(/cannot be joined/);
   });
 });
+
+describe('a bootstrap interval of zero width (UI test 2, finding 2)', () => {
+  // 7 of 7 found in every resample: the bootstrap's limits are equal. It stays primary when the plan says so,
+  // but says that it shows no spread; the Wilson interval beside it is unchanged.
+  const ZERO = 'zero width: the resamples give no spread, so this interval does not show the uncertainty';
+  it('says so on the primary line and keeps the plan’s primary method first', () => {
+    const m = prop({ numerator: 7, denominator: 7, estimate: 1, primaryInterval: 'cluster-bootstrap', bootstrap: boot({ low: 1, high: 1 }), wilson: { method: 'wilson', low: 0.646, high: 1, note: null } });
+    const s = showProportion(m, 0.05);
+    expect(s.interval).toBe(`95% CI 100.0% to 100.0% (patient bootstrap; ${ZERO})`);
+    expect(s.other).toBe('95% CI 64.6% to 100.0% (Wilson)');
+  });
+  it('as the other line too, and not for an interval with width', () => {
+    const m = prop({ primaryInterval: 'wilson', bootstrap: boot({ low: 0, high: 0 }) });
+    expect(showProportion(m, 0.05).other).toBe(`95% CI 0.0% to 0.0% (patient bootstrap; ${ZERO})`);
+    expect(showProportion(prop(), 0.05).other).not.toContain('zero width');
+  });
+});

@@ -17,11 +17,11 @@
  * Pure module.
  */
 import { cellClassWords } from '../plan/cell-classes';
-import { count } from '../ui/format';
+import { count, ofCount } from '../ui/format';
 import type { CellClassResults, CellProportion } from './cell-classes';
 import type { DetectionAnalysis, DetectionProduct } from './detection';
 import type { BootstrapInterval, StudyResults } from './engine';
-import { ciLevel, fixed, type Shown } from './format';
+import { ciLevel, fixed, noSpread, type Shown } from './format';
 import { showDetectionRate } from './format-detection';
 import { continuousMeasures, type ScoredAnalysis, type ScoredSection } from './format-scored';
 
@@ -42,12 +42,12 @@ const pct = (v: number) => `${fixed(v * 100, 1)}%`;
 function bootText(b: BootstrapInterval, f: (v: number) => string): string {
   const name = b.resampled === 'patient' ? 'patient bootstrap' : 'slide bootstrap';
   if (!b.estimable || b.low === null || b.high === null) return `${name.charAt(0).toUpperCase()}${name.slice(1)} not estimable: ${b.reason ?? 'too few resamples could be used.'}`;
-  return `${ciLevel(b.alpha)} CI ${f(b.low)} to ${f(b.high)} (${name}, B = ${b.B}, seed ${b.seed})`;
+  return `${ciLevel(b.alpha)} CI ${f(b.low)} to ${f(b.high)} (${name}, B = ${b.B}, seed ${b.seed}${noSpread(b)})`;
 }
 
 /** A proportion of cells or of pairs: the bootstrap first, Wilson beside it (which assumes independent cells). */
 function showCells(m: CellProportion, alpha: number, slides: string): Shown {
-  const n = `${m.numerator} of ${m.denominator} ${m.denominatorLabel}, ${slides}`;
+  const n = `${ofCount(m.numerator, m.denominator, m.denominatorLabel)}, ${slides}`;
   const unit = m.metric === 'class-agreement' ? 'matched cell pair' : 'cell';
   if (m.estimate === null) return { value: 'Not estimable', interval: m.reason ?? 'Not estimable.', other: null, n, unit };
   const w = m.wilson;
@@ -87,7 +87,7 @@ function indexSection(c: CellClassResults, pid: string, alpha: number, several: 
         failureRule: 'exclude',
         title: 'Slides with both indices',
         rule: '',
-        measures: continuousMeasures(a, `${pid}:cells:index`, alpha, several, `${count(a.n, 'slide')} with both indices, from ${count(a.clusters, 'patient')}`, true),
+        measures: continuousMeasures(a, `${pid}:cells:index`, alpha, several, `${count(a.n, 'slide')} with both indices, from ${count(a.clusters, 'patient')}`),
       },
     ],
   };
@@ -178,7 +178,7 @@ export function cellPrimaryMeasures(c: CellClassResults, prefix: string, alpha: 
   const part = PART_WORDS[c.primary];
   if (c.primary === 'index-agreement') {
     const a = c.index.agreement;
-    return { part, measures: continuousMeasures(a, `${prefix}:index`, alpha, several, `${count(a.n, 'slide')} with both indices, from ${count(a.clusters, 'patient')}`, true) };
+    return { part, measures: continuousMeasures(a, `${prefix}:index`, alpha, several, `${count(a.n, 'slide')} with both indices, from ${count(a.clusters, 'patient')}`) };
   }
   if (c.primary === 'class-agreement') {
     return { part, measures: c.classAgreement ? [{ id: `${prefix}:class-agreement`, label: c.classAgreement.label, shown: showCells(c.classAgreement, alpha, slides) }] : [] };

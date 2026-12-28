@@ -14,6 +14,7 @@
  *
  * Pure module: no DOM, no storage.
  */
+import { formWords } from './form-words';
 import { validatePlan, type AnalysisPlan } from './plan';
 import { NotLockedError, resultsOpened, versionStatus, type Study } from './study';
 
@@ -103,10 +104,39 @@ export function currentStudy(studies: readonly Study[]): Study | null {
   return active.reduce((a, b) => (b.createdAt > a.createdAt ? b : a));
 }
 
+const and = (xs: readonly string[]) => (xs.length <= 1 ? (xs[0] ?? '') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
+
+/**
+ * The sites the subgroup (when it is by the site column) or the site case mix
+ * compares must be in the plan's Sites, which the results' scope line names
+ * (UI test 2, finding 19): a plan listing site-a that compares site-a with
+ * site-b would read "at site-a" over results from both. Only when Sites is
+ * filled in; an empty list is asked for above.
+ */
+function siteProblems(plan: AnalysisPlan): string[] {
+  const listed = plan.population.sites.map((s) => s.trim()).filter((s) => s !== '');
+  if (listed.length === 0) return [];
+  const has = (s: string) => listed.some((x) => x.normalize('NFC') === s.trim().normalize('NFC'));
+  const out: string[] = [];
+  const ask = (what: string, named: string[]) => {
+    const missing = [...new Set(named.filter((s) => s.trim() !== '' && !has(s)))];
+    if (missing.length > 0) out.push(`Sites lists ${and(listed)}, but ${what}. Add ${and(missing)} to Sites, or compare sites that are in the list.`);
+  };
+  const sg = plan.subgroup;
+  const cm = plan.caseMix;
+  if (sg && (sg.field.trim().toLowerCase() === 'site' || (cm !== null && sg.field === cm.siteField))) ask(`the subgroup compares ${sg.groupA} with ${sg.groupB}`, [sg.groupA, sg.groupB]);
+  if (cm) {
+    const parts = [...(cm.comparison ? [`compares ${cm.comparison.a} with ${cm.comparison.b}`] : []), ...(cm.standardSite ? [`standardises to ${cm.standardSite}`] : [])];
+    if (parts.length > 0) ask(`the site case mix ${parts.join(' and ')}`, [...(cm.comparison ? [cm.comparison.a, cm.comparison.b] : []), ...(cm.standardSite ? [cm.standardSite] : [])]);
+  }
+  return out;
+}
+
 /**
  * What must be done before the draft can be locked, in words: the data
- * problems first, then each missing plan field. Problems the editor has no
- * words for are passed through as the schema states them. Empty when the
+ * problems first, then each missing plan field. A problem with a field the
+ * form shows is worded by its label and unit (`formWords`); problems the
+ * editor has no words for are passed through as the schema states them. Empty when the
  * plan can be locked.
  */
 export function preLockChecklist(input: { plan: AnalysisPlan; dataBlocking: readonly string[]; hasData: boolean }): string[] {
@@ -124,6 +154,7 @@ export function preLockChecklist(input: { plan: AnalysisPlan; dataBlocking: read
   need(plan.population.description.trim() !== '', 'Describe the population.', /^population\.description /);
   need(plan.population.sites.some((s) => s.trim() !== '') && plan.population.sites.every((s) => s.trim() !== ''), 'List at least one site.', /^population\.sites/);
   plan.products.forEach((p) => need(p.version.trim() !== '', `Give the version of ${p.name}.`, /^products\[\d+\]\.version /));
+  out.push(...siteProblems(plan));
   const withThreshold = new Set(plan.thresholds.map((t) => t.productId));
   const scored = new Set<string>();
   // The schema checks stop at the first field problems, so the cross-field
@@ -145,6 +176,7 @@ export function preLockChecklist(input: { plan: AnalysisPlan; dataBlocking: read
   }
   covered.add(/^thresholds: product ".+" needs a threshold$/.source);
   const words = [...covered].map((s) => new RegExp(s));
-  for (const m of problems) if (!words.some((w) => w.test(m))) out.push(m);
+  // The rest by the form's label and unit where the form has the field (UI test 2, finding 4); as the validator states it otherwise.
+  out.push(...formWords(plan, problems.filter((m) => !words.some((w) => w.test(m)))));
   return out;
 }

@@ -17,7 +17,8 @@
  */
 import { useState } from 'react';
 import type { SubgroupField } from '../../lib/plan/from-import';
-import type { AnalysisPlan, CaseMixPlan, EndpointMetric, ProductRef, SubgroupPlan } from '../../lib/plan/plan';
+import { productsNeedingThreshold, type AnalysisPlan, type CaseMixPlan, type EndpointMetric, type ProductRef, type SubgroupPlan } from '../../lib/plan/plan';
+import { targetScale } from '../../lib/plan/form-words';
 import { caseMixPlanText } from '../../lib/results/format-casemix';
 import { subgroupRuleText } from '../../lib/results/format-subgroup';
 import { Button } from '../ui/Button';
@@ -48,14 +49,6 @@ function withProductUnderTest(plan: AnalysisPlan, id: string): AnalysisPlan {
   };
 }
 
-/** The scale a target is typed in: percent for sensitivity and specificity, as stored otherwise. */
-function targetScale(metric: EndpointMetric): { label: string; factor: number } {
-  if (metric === 'sensitivity' || metric === 'specificity') return { label: 'Target in percent (optional)', factor: 100 };
-  if (metric === 'false-alarms-per-100') return { label: 'Target, false alarms per 100 exams at most (optional)', factor: 1 };
-  if (metric === 'auc') return { label: 'Target AUC (optional)', factor: 1 };
-  return { label: 'Target (optional)', factor: 1 };
-}
-
 /**
  * The primary endpoint's target (medical review §2.6). With none, the results
  * give no verdict. Sensitivity and specificity are typed in percent.
@@ -84,7 +77,8 @@ function ThresholdInput({ plan, product, onChange }: { plan: AnalysisPlan; produ
   const rule = plan.thresholds.find((t) => t.productId === product.id);
   const [text, setText] = useState(rule ? String(rule.threshold) : '');
   return (
-    <Field label={`Threshold for ${product.name}`} className="w-40">
+    // Marked optional when nothing in the plan reads this product at a threshold (UI test 2, finding 19).
+    <Field label={`Threshold for ${product.name}${productsNeedingThreshold(plan).has(product.id) ? '' : ' (optional)'}`} className="w-40">
       <Input
         inputMode="decimal"
         value={text}
@@ -202,8 +196,13 @@ function SubgroupInput({ plan, fields, onChange }: { plan: AnalysisPlan; fields:
             </Field>
             <NumberInput key={`m-${sg.field}`} label="Margin in percentage points" value={sg.margin} scale={100} onValue={(v) => put({ margin: v })} />
             <NumberInput key={`n-${sg.field}`} label="Fewest per group" help="In the measure’s denominator, per group." value={sg.minN} onValue={(v) => put({ minN: v })} />
-            <Field label="Subgroup interval">
-              <Select value={sg.interval} onChange={(e) => put({ interval: e.target.value as SubgroupPlan['interval'] })}>
+            {/* Wide enough for its longest choice; the title gives it whole if it is still cut (UI test 2, finding 14). */}
+            <Field label="Subgroup interval" className="md:col-span-2">
+              <Select
+                value={sg.interval}
+                title={sg.interval === 'newcombe-independent' ? 'Newcombe, independent groups' : 'Cluster bootstrap'}
+                onChange={(e) => put({ interval: e.target.value as SubgroupPlan['interval'] })}
+              >
                 <option value="newcombe-independent">Newcombe, independent groups</option>
                 <option value="cluster-bootstrap">Cluster bootstrap</option>
               </Select>
@@ -427,7 +426,16 @@ export function PlanEditor({
           <p className="text-body-sm text-muted">An exam is positive when its score is at or above the threshold.</p>
         )}
       </div>
-      {plan.scoring && <ScoringSummary scoring={plan.scoring} testId={`${idPrefix}-scoring`} />}
+      {plan.scoring && (
+        <>
+          <ScoringSummary scoring={plan.scoring} testId={`${idPrefix}-scoring`} />
+          {/* UI test 2, finding 26: read-only by decision in this version (docs/EVALUATION.md §11). */}
+          <p className="text-caption text-subtle" data-testid={`${idPrefix}-scoring-note`}>
+            The scored endpoint (scale, cut-offs, weights, region and readers) is shown here to be checked before the lock. This version has no form to change it: it comes with
+            the plan as it was made.
+          </p>
+        </>
+      )}
       {plan.slideQc && <SlideQcSummary qc={plan.slideQc} testId={`${idPrefix}-slide-qc`} />}
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         {plan.products.length > 1 && (

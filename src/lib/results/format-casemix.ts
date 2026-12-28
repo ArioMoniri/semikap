@@ -17,7 +17,7 @@
 import type { CaseMixPlan } from '../plan/plan';
 import { count } from '../ui/format';
 import type { BootstrapInterval, CaseMixAnalysis, CaseMixCell, CaseMixResults, CaseMixSite, ResultUnit } from './engine';
-import { ciLevel, fixed, type Shown } from './format';
+import { ciLevel, fixed, noSpread, type Shown } from './format';
 
 const plural = (u: ResultUnit) => `${u}s`;
 const fieldIs = (field: string, value: string) => `${field} = ${value}`;
@@ -82,7 +82,7 @@ function bootShown(b: BootstrapInterval | null, unit: ResultUnit, strata: 'site-
   if (!b) return 'Bootstrap not run: the value is not estimable.';
   const words = bootWords(b, unit, strata);
   if (!b.estimable || b.low === null || b.high === null) return `${capital(words)}: not estimable. ${b.reason ?? ''}`.trim();
-  return `${ciLevel(alpha)} CI ${bounds(b.low, b.high)} (${words})`;
+  return `${ciLevel(alpha)} CI ${bounds(b.low, b.high)} (${words}${noSpread(b)})`;
 }
 
 function cellShown(s: CaseMixResults, c: CaseMixCell, where: string, n: string, alpha: number): Shown {

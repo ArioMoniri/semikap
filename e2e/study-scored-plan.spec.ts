@@ -156,6 +156,25 @@ test('a locked Ki-67 plan: its score tables load again on the locked scale (an o
     else await expect(row.locator('[data-cell="other"]'), `${id} other`).toHaveText(m.other);
   }
 
+  // The primary cut-off's 2 × 2 is a table, reference down and product across (UI test 2, finding 16).
+  const tbl = sections.first().locator('[data-result="analysis"][data-role="primary"] [data-result="two-by-two"]');
+  await expect(tbl).toHaveCount(1);
+  await expect(tbl.locator('thead th')).toHaveText(['Reference \\ Product', '30% or more', 'below 30%']);
+  await expect(tbl.locator('td')).toHaveText(['1', '2', '1', '3']);
+
+  // The review queue holds the primary analysis's errors at the 30 % cut-off (UI test 2, finding 1):
+  // SL-0104 and SL-0108 (no output) missed, SL-0103 a false alarm, and 1 of the 4 concordant slides as a control.
+  const queue = page.getByTestId('review-queue');
+  await expect(queue).toBeVisible();
+  const items = queue.getByTestId('queue-items').locator('button[data-item]');
+  await expect(items).toHaveCount(4);
+  await expect(queue.getByTestId('queue-rule')).toContainText('Plus 1 of the 4 slides every product called right, as controls');
+  const ids = await items.evaluateAll((bs) => bs.map((b) => b.getAttribute('data-item')!));
+  expect(ids.filter((i) => i.startsWith('unit:miss:A:'))).toHaveLength(2);
+  expect(ids.filter((i) => i.startsWith('unit:false-alarm:A:'))).toHaveLength(1);
+  expect(ids.filter((i) => i.startsWith('unit:control:'))).toHaveLength(1);
+  await expect(queue).not.toContainText('Nothing to review');
+
   // The score tables' own values are never on screen.
   const text = await page.locator('main[data-view="evaluate"]').innerText();
   for (const v of VALUES) expect(text, v).not.toContain(v);

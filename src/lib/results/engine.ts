@@ -92,7 +92,7 @@ import {
 import { DetectionInputError, detectionResults, type DetectionResults } from './detection';
 import { bootInterval } from './boot-interval';
 import { slideQcResults, type SlideQcResults } from './slide-qc';
-import { ScoredInputError, scoredResults, type ScoredResults } from './scored';
+import { ScoredInputError, scoredResults, scoredUnitCalls, type ScoredResults } from './scored';
 import { predictiveValues, type PredictiveValues } from './predictive';
 import { STATS_MODULE_VERSION } from '../stats/version';
 import type { EvalUnit, EvalUnitLevel } from '../study/eval-unit';
@@ -577,6 +577,14 @@ interface Ctx {
   delongMin: number;
   clusterOf: (r: Row) => string;
   several: boolean;
+  /**
+   * The patient bootstrap is the primary interval (some patients have more
+   * than one unit and the plan resamples patients); otherwise Wilson and
+   * DeLong are. Decided on the whole study, and kept by the slide-QC view
+   * without the flagged slides, so both views show the same primary first
+   * (UI test 2, finding 3).
+   */
+  bootPrimary: boolean;
   B: number;
   seed: number;
   alpha: number;
@@ -734,7 +742,7 @@ function proportion(
     },
     bootstrap: bootInterval(boot, c.plan.bootstrap.cluster, scale),
     primaryInterval:
-      c.several && c.plan.bootstrap.cluster === 'patient' ? 'cluster-bootstrap' : 'wilson',
+      c.bootPrimary ? 'cluster-bootstrap' : 'wilson',
     reason: n === 0 ? `Not estimable: no ${denominatorLabel}.` : null,
   };
 }
@@ -841,7 +849,7 @@ function aucMeasure(c: Ctx, rows: readonly Row[], productId: string): AucMeasure
     delongReason,
     bootstrap: bootInterval(boot, c.plan.bootstrap.cluster),
     primaryInterval:
-      c.several && c.plan.bootstrap.cluster === 'patient' ? 'cluster-bootstrap' : 'delong',
+      c.bootPrimary ? 'cluster-bootstrap' : 'delong',
     reason:
       est === null
         ? scores
@@ -937,7 +945,7 @@ function productAnalysis(
             resampled: c.plan.bootstrap.cluster,
             several: c.several,
             primaryInterval:
-              c.several && c.plan.bootstrap.cluster === 'patient' ? 'cluster-bootstrap' : 'wilson',
+              c.bootPrimary ? 'cluster-bootstrap' : 'wilson',
             unit: c.unit,
             at: '',
             words: {
@@ -1078,7 +1086,7 @@ function pairedAuc(c: Ctx, rows: readonly Row[], pair: VendorPair): PairedAuc {
     delongReason,
     bootstrap: bootInterval(boot, c.plan.bootstrap.cluster),
     primaryInterval:
-      c.several && c.plan.bootstrap.cluster === 'patient' ? 'cluster-bootstrap' : 'delong',
+      c.bootPrimary ? 'cluster-bootstrap' : 'delong',
   };
 }
 
@@ -1526,7 +1534,7 @@ export function computeResults(
   if (!('slideQc' in analysis.plan)) return results;
   return {
     ...results,
-    slideQc: slideQcResults(analysis.plan, units, results, (slides) => engineResults(analysis, slides, opts)),
+    slideQc: slideQcResults(analysis.plan, units, results, (slides) => engineResults(analysis, slides, opts, { bootPrimary: results.units.severalUnitsPerCluster && analysis.plan.bootstrap.cluster === 'patient' })),
   };
 }
 
@@ -1534,7 +1542,9 @@ export function computeResults(
 function engineResults(
   analysis: LockedAnalysis,
   units: readonly EvalUnit[],
-  opts: ComputeOptions
+  opts: ComputeOptions,
+  /** A slide-QC view: the whole study's choice of primary interval, kept on fewer slides. */
+  inherit: { bootPrimary: boolean } | null = null
 ): StudyResults {
   if (!isLockedAnalysis(analysis)) throw new NotLockedError();
   const b = analysis.build;
@@ -1603,6 +1613,7 @@ function engineResults(
     delongMin: plan.delongMinPerClass,
     clusterOf: resampled === 'patient' ? (r) => r.cluster : (r) => r.id,
     several,
+    bootPrimary: inherit ? inherit.bootPrimary : several && resampled === 'patient',
     B: plan.bootstrap.resamples,
     seed: plan.bootstrap.seed,
     alpha: plan.alpha,
@@ -1701,9 +1712,13 @@ function engineResults(
   const intervalNote =
     resampled === 'unit'
       ? `The plan resamples single ${u}, not patients, so the Wilson and DeLong intervals are primary.`
-      : several
-        ? `Some patients have more than one ${unit}, so the patient-level bootstrap interval is primary; Wilson and DeLong assume independent ${u}.`
-        : `One ${unit} per patient, so the Wilson and DeLong intervals are primary.`;
+      : inherit && inherit.bootPrimary && !several
+        ? `In the whole study some patients have more than one ${unit}, so the patient-level bootstrap interval is primary here too; Wilson and DeLong beside it.`
+        : inherit && !inherit.bootPrimary && several
+          ? `In the whole study each patient has one ${unit}, so the Wilson and DeLong intervals are primary here too; the patient bootstrap beside them.`
+          : several
+            ? `Some patients have more than one ${unit}, so the patient-level bootstrap interval is primary; Wilson and DeLong assume independent ${u}.`
+            : `One ${unit} per patient, so the Wilson and DeLong intervals are primary.`;
   return {
     ...header(analysis),
     unitLevel: unit,
@@ -1776,11 +1791,15 @@ export interface UnitCall {
   call: boolean;
   /** The slide units of a case or patient made from slides; null for a unit that is not combined. */
   slideIds: string[] | null;
+  /** A scored plan's score in words ("29.5%", "1+"); absent for a yes/no plan (#288). */
+  scoreText?: string;
 }
 
 export interface ProductCalls {
   productId: string;
   threshold: { value: number; positiveWhen: ThresholdRule['positiveWhen'] };
+  /** A scored plan's primary cut-off in words ("30% (30% or more)"), in place of a threshold (#288). */
+  cutoffText?: string;
   /** In the engine's order (by NFC unit id). Under exclusion, units without an output are left out, as in the table. */
   calls: UnitCall[];
 }
@@ -1800,6 +1819,26 @@ export function unitCalls(
 ): { unit: ResultUnit; noReference: number; products: ProductCalls[] } {
   if (!isLockedAnalysis(analysis)) throw new NotLockedError();
   const plan = analysis.plan;
+  // A scored plan (#288): the calls at its primary cut-off, from the scored engine's own rows. `in`, not a read.
+  if ('scoring' in plan) {
+    let sc: ReturnType<typeof scoredUnitCalls>;
+    try {
+      sc = scoredUnitCalls(plan, units);
+    } catch (e) {
+      if (e instanceof ScoredInputError) throw new ResultsInputError(e.message);
+      throw e;
+    }
+    return {
+      unit: 'slide',
+      noReference: sc.noReference,
+      products: sc.products.map((p) => ({
+        productId: p.productId,
+        threshold: { value: p.cutoff.value, positiveWhen: p.cutoff.equalGoes === 'upper' ? 'score>=threshold' : 'score>threshold' },
+        cutoffText: p.cutoffText,
+        calls: p.calls.map((c) => ({ unitId: c.unitId, clusterId: c.clusterId, positive: c.positive, score: c.score, call: c.call, slideIds: null, ...(c.scoreText !== null ? { scoreText: c.scoreText } : {}) })),
+      })),
+    };
+  }
   const { counted, unit } = countedUnits(plan, units, opts);
   const thresholds = new Map<string, ThresholdRule>();
   for (const t of plan.thresholds) thresholds.set(t.productId, t);

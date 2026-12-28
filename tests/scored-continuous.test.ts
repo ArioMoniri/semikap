@@ -318,7 +318,7 @@ describe('scored results in the engine: Ki-67, H-score and TPS', () => {
     const m = r.scored!.products[0]!.cutoffs[0]!.analyses[0]!.overallAgreement;
     expect(m.bootstrap).toMatchObject({ resampled: 'unit', clusters: 14, B: 500 });
     expect(m.primaryInterval).toBe('cluster-bootstrap');
-    expect(r.intervalNote).toBe('The cut-off agreement shows the slide bootstrap interval first (the plan resamples single slides) and the Wilson interval beside it.');
+    expect(r.intervalNote).toBe('Every interval on this block shows the slide bootstrap first (the plan resamples single slides): the Wilson interval beside it at the cut-offs, the analytic one (Student t, Fisher z, F-based) on the continuous scale.');
   });
 
   it('too few slides: not estimable, with the reason, never 0', async () => {
