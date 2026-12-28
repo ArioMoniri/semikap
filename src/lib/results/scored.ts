@@ -61,6 +61,7 @@ import { clusterRatioBootstrap } from '../stats/cluster-bootstrap';
 import { wilson } from '../stats/proportions';
 import type { EvalUnit } from '../study/eval-unit';
 import { bootInterval } from './boot-interval';
+import { regionCheck, type RegionCheck } from './region-check';
 import type { MethodInterval } from './detection';
 import { predictiveValues, type PredictiveValues } from './predictive';
 import type { AnalysisRole, BootstrapInterval, FailureRule, NotComputedMeasure, ProportionMeasure } from './engine';
@@ -206,6 +207,8 @@ export type ScoredResults =
       /** Index of the primary cut-off in the plan's `scale.cutoffs`. */
       primaryCutoff: number;
       products: ScoredProduct[];
+      /** Did scoring stay inside the locked region? (#288 E6) */
+      regionCheck: RegionCheck;
     }
   | {
       kind: 'ordinal';
@@ -213,6 +216,7 @@ export type ScoredResults =
       weights: OrdinalScale['weights'];
       primaryCutoff: number;
       products: ScoredProduct[];
+      regionCheck: RegionCheck;
     };
 
 interface Row {
@@ -559,6 +563,7 @@ export function scoredResults(plan: AnalysisPlan, units: readonly EvalUnit[]): S
     rows.push({ id, cluster: u.clusterId.normalize('NFC'), ref, scores });
   }
   rows.sort((a, b) => byCodePoint(a.id, b.id));
+  const all: readonly Row[] = rows;
 
   const perCluster = new Map<string, number>();
   for (const r of rows) perCluster.set(r.cluster, (perCluster.get(r.cluster) ?? 0) + 1);
@@ -590,7 +595,13 @@ export function scoredResults(plan: AnalysisPlan, units: readonly EvalUnit[]): S
         });
   const order = [s.primaryCutoff, ...sc.cutoffs.map((_, i) => i).filter((i) => i !== s.primaryCutoff)];
 
-  const products: ScoredProduct[] = plan.products.map((p) => ({
+  // The region check (#288 E6). Only a plan that says `exclude-slide` leaves a slide out, of that product's results alone.
+  const region = regionCheck(plan, units);
+  const leftOut = new Map(region.sources.flatMap((x) => (x.source === 'reference' ? [] : [[x.source.productId, new Set(x.excludedFromResults)] as const])));
+  const products: ScoredProduct[] = plan.products.map((p) => scoredProduct(p, leftOut.get(p.id)));
+  function scoredProduct(p: AnalysisPlan['products'][number], out: ReadonlySet<string> | undefined): ScoredProduct {
+    const rows = out && out.size > 0 ? all.filter((r) => !out.has(r.id)) : all;
+    return {
     productId: p.id,
     name: p.name,
     version: p.version,
@@ -609,7 +620,8 @@ export function scoredResults(plan: AnalysisPlan, units: readonly EvalUnit[]): S
       };
     }),
     ...(sc.kind === 'continuous' ? { continuous: continuousResult(c, rows, p.id, sc) } : { ordinal: ordinalResult(c, rows, p.id, sc) }),
-  }));
+    };
+  }
 
   const endpoints = [{ e: plan.endpoints.primary, primary: true }, ...plan.endpoints.secondary.map((e) => ({ e, primary: false }))].map(({ e, primary }) => {
     const pr = products.find((p) => p.productId === e.productId);
@@ -643,8 +655,8 @@ export function scoredResults(plan: AnalysisPlan, units: readonly EvalUnit[]): S
   return {
     scored:
       sc.kind === 'continuous'
-        ? { kind: 'continuous', measure: sc.measure, primaryCutoff: s.primaryCutoff, products }
-        : { kind: 'ordinal', levels: [...sc.levels], weights: sc.weights, primaryCutoff: s.primaryCutoff, products },
+        ? { kind: 'continuous', measure: sc.measure, primaryCutoff: s.primaryCutoff, products, regionCheck: region }
+        : { kind: 'ordinal', levels: [...sc.levels], weights: sc.weights, primaryCutoff: s.primaryCutoff, products, regionCheck: region },
     endpoints,
     units: { total: units.length, noReference, withReference: rows.length, positive, negative: rows.length - positive, clusters: perCluster.size, severalUnitsPerCluster: several },
     intervalNote,

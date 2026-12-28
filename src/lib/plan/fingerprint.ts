@@ -33,7 +33,10 @@ export const FINGERPRINT_SCHEMA = 'tamias.data-fingerprint.v1' as const;
  * reference's boxes and a product's boxes. `slide-manifest` is the pathology
  * case list (slide, part, block, patient, site, scanner, stain); `exclusions`
  * lists patients left out of the study, for example a product's training
- * patients. A plan that evaluates a slide-QC product (#288 E7) adds the
+ * patients. A scored pathology plan (#288 E6) can add the annotation file of
+ * its locked scoring region (`scoring-region`) and the positions the
+ * reference or a product scored (`reference-positions`, `output-positions`).
+ * A plan that evaluates a slide-QC product (#288 E7) adds the
  * study's QC reference file (`qc-reference`) and each QC product's flags
  * (`qc-output`).
  */
@@ -45,11 +48,14 @@ export type FileRole =
   | 'output-boxes'
   | 'slide-manifest'
   | 'exclusions'
+  | 'scoring-region'
+  | 'reference-positions'
+  | 'output-positions'
   | 'qc-reference'
   | 'qc-output';
 
 /** Roles whose files belong to one product (for `qc-output`, a slide-QC product of the plan's `slideQc`). */
-export const PRODUCT_ROLES: ReadonlySet<FileRole> = new Set(['output', 'output-boxes', 'qc-output']);
+export const PRODUCT_ROLES: ReadonlySet<FileRole> = new Set(['output', 'output-boxes', 'output-positions', 'qc-output']);
 
 /**
  * How the content hash is formed. `csv` and `tsv` are tables, `json` any JSON
@@ -230,6 +236,9 @@ const ROLE_ORDER: Record<FileRole, number> = {
   'output-boxes': 4,
   'slide-manifest': 5,
   exclusions: 6,
+  'scoring-region': 7,
+  'reference-positions': 8,
+  'output-positions': 9,
   'qc-reference': 20,
   'qc-output': 21,
 };

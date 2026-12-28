@@ -3,7 +3,7 @@
  * one slide (pathology), the thing sensitivity and specificity are counted
  * over. Types only; the results engine comes in slice S2.
  */
-import type { Finding, MppSource } from '../geometry/types';
+import type { Finding, MppSource, Point2D, Polygon } from '../geometry/types';
 
 /** What one unit is. The plan fixes this for the whole study. */
 export type EvalUnitLevel = 'exam' | 'slide';
@@ -74,6 +74,19 @@ export interface EvalUnit {
   findings?: Record<string, Finding[]>;
   /** The slide's analysed tissue, when the plan counts false positives per area (pathology). */
   tissue?: TissueArea;
+  /**
+   * The slide's locked scoring region (#288 E6): the polygons of the plan's
+   * region label in the locked annotation file, in level-0 pixels (none when
+   * the file draws no region on this slide), and the slide's µm per pixel
+   * from the slide list. Absent when the plan scores the whole slide.
+   */
+  scoringRegion?: { polygons: Polygon[]; mpp: { x: number; y: number } | null };
+  /**
+   * Where the reference and the products scored on this slide (#288 E6), in
+   * level-0 pixels: one point per scored item. A source with no positions
+   * file is absent; one whose file has nothing on this slide has [].
+   */
+  scoredPositions?: { reference?: Point2D[]; products: Record<string, Point2D[]> };
   /**
    * The slide's QC flags (#288 E7): what the study's QC reference and each
    * QC product (by its `slideQc` id) assessed on this slide, per whole slide

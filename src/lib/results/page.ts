@@ -11,6 +11,7 @@ import type { AnalysisPlan } from '../plan/plan';
 import { count, formatLocalMinute } from '../ui/format';
 import type { AnalysisRole, FailureRule, ProductAnalysis, ResultUnit, StudyResults } from './engine';
 import { detectionMeasures } from './format-detection';
+import { regionPage, type PageRegionCheck } from './format-region';
 import { scoredPage, type PageScoredProduct } from './format-scored';
 import { slideQcPage, type PageSlideQc } from './format-slide-qc';
 import { predictivePage, type PagePredictive } from './format-predictive';
@@ -101,6 +102,8 @@ export interface PageVersion {
    * continuous scale (secondary). Empty for a yes/no plan.
    */
   scored: PageScoredProduct[];
+  /** Did scoring stay inside the locked region? (#288 E6) Shown above the scored results; null for a yes/no plan. */
+  regionCheck: PageRegionCheck | null;
   /**
    * The slide-QC block (#288 E7): the QC product's flags against the QC
    * reference, and the primary endpoint with and without the slides the
@@ -341,6 +344,7 @@ export function pageVersion(
     pairs,
     detection,
     scored: scoredPage(r),
+    regionCheck: r.scored ? regionPage(r.scored.regionCheck) : null,
     slideQc: r.slideQc ? slideQcPage(r.slideQc, r.alpha) : null,
     subgroup,
     caseMix,
