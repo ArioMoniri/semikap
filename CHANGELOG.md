@@ -15,6 +15,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   and a patient bootstrap (stratified by group when no patient is in both), and a verdict from the
   fixed rule order: not enough data, lower by more than the margin, no shortfall larger than the
   margin, or inconclusive. Only the declared subgroup gets a verdict.
+- Review › Segment: a test stand-in for SAM (`examples/sam-stub/`, built by `scripts/build_sam_stub_onnx.py`) that draws the prompts, so the live preview, Keep, Discard, the overwrite rule, keys 1 to 9 and Undo/Redo are checked on the real chest CT with no download. Propagate is offered once a mask is kept, instead of as disabled buttons, so the step stays within the control budget; the preview shows a busy mark while it is worked out, and the SAM decoder is made at Start, so the first preview does not wait for it (#127).
 - Evaluate › Product evaluation: the results page of a locked study (#258, S3). Per version, in the
   order of the primacy rule: a verdict from a fixed vocabulary against the plan's target, a scope line,
   sensitivity, specificity and false alarms per negative exam and per 100 exams with both intervals, n
@@ -89,9 +90,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   them "Reference", "Product 1", … and never by product name. Also for a single DX or MG image. Overlays
   are not measurements, so they are not unsaved work; a box model's boxes in Review are drawn the same
   way. No screen shows reference and products yet (the review queue will).
+- Margin between the top two class scores, optional in Review › Run and Label a folder (#135): per
+  slice and label, from the sliding-window step. Review says "Least sure around slices a to b" and marks
+  those slices on the slice map; prelabel.json gets per-case and per-slice scores, and the image list can
+  be sorted least sure first, each row stating its score and least sure slice. The scores are not
+  calibrated, so they rank cases of one model only. Models run on the whole volume or with one class say
+  "not available". Off, the mask is the same bytes as before.
 
 ### Changed
 
+- The macOS installer window is redrawn and a little larger (720 × 420): flat and light, "Drag TAMIAS to Applications" centred above the icons, a line with an arrowhead from the app to a framed Applications folder, and one slate band under both icons so Finder's labels read in light and dark mode (4.58:1 for black and for white). The art and its renderer are in `src-tauri/dmg/` (`gen.mjs`); `node scripts/build-dmg-background.mjs --preview` renders the window for the README.
 - Updates: a one-line banner above the status bar says "TAMIAS x.y.z is available" with What's new, Install and restart and Later (Later puts off that version only); the web app's says "A new version of the web app is ready" with Reload. Settings › About › Updates shows this version and the new one, the release notes as written, the download's progress, and a plain error with Try again. Updates still come only from the signed GitHub releases.
 - The top bar, the rail, the status bar, menus, popovers, the command palette, dialogs and sheets
   are frosted glass. Menus, popovers, the palette and dialogs are solid while a viewer is on screen,
@@ -115,6 +123,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- Monitor: a change to a limit or a stop rule made just before a reload or a closed tab is no longer
+  lost, nor is its audit record. Each change is kept at once and, on the next load, logged and saved
+  before anything else, with exactly one `settings.change` record even if the page went away part-way (#309).
 - Home's recent files say "5 min ago", not "yesterday", for something opened a few minutes before midnight. Under an hour, minutes are shown whatever the day.
 - Evaluate › Product evaluation: an edit to the analysis plan draft made just before a reload or a
   closed tab is no longer lost. Each edit is kept at once and saved to the study store after a reload,

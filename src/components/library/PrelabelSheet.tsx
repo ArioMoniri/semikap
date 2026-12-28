@@ -27,6 +27,11 @@
  * where the files are; when the folder stopped taking files, it says so and
  * names only what was written (src/lib/prelabel/summary.ts). Nothing is uploaded and nothing is kept in
  * the profile but the mapping the reader confirms.
+ *
+ * Scores (#135, off by default): the margin between the top two class scores per image and
+ * slice (src/lib/inference/margins.ts), written to prelabel.json; at the end each row says its
+ * margin and least sure slice, and the list can be sorted least sure first. A model run on the
+ * whole volume, or with one class, says "Not available" and the sort is off.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import * as Comlink from 'comlink';
@@ -56,7 +61,8 @@ import { downloadBlob } from '../../lib/ui/download';
 import { count } from '../../lib/ui/format';
 import { watchWorker } from '../../lib/diagnostics/crash-log';
 import { dicomFiles, earlierFilesOf, planOutput, prelabelCases, skippedOutputs, PRELABEL_FILE, type FileDigest, type OutputFolderState, type OutputPlan, type PrelabelCase } from '../../lib/prelabel/cases';
-import { imagesText, nameList, problemText, whereText } from '../../lib/prelabel/summary';
+import { canSortLeastSure, imagesText, leastSureFirst, marginRowText, nameList, problemText, whereText } from '../../lib/prelabel/summary';
+import { MARGIN_DESCRIPTION, marginUnavailable } from '../../lib/inference/margins';
 import { modelLabelProblem } from '../../lib/prelabel/label-case';
 import { runPrelabel, type PrelabelProgress, type PrelabelRunResult } from '../../lib/prelabel/run';
 import { folderSink, outputFolderState, ZipSink, type PrelabelSink, type WritableDirectory } from '../../lib/prelabel/sinks';
@@ -65,6 +71,7 @@ import { Button } from '../ui/Button';
 import { FilePicker } from '../ui/FilePicker';
 import { CollapsibleSection } from '../ui/Collapsible';
 import { InlineMessage } from '../ui/Panel';
+import { Checkbox } from '../ui/Input';
 import { Progress } from '../ui/Progress';
 import { Sheet } from '../ui/Sheet';
 import { StatusDot } from '../ui/Tag';
@@ -171,6 +178,11 @@ export function PrelabelSheet({ model: m, onClose }: { model: LibraryModel; onCl
   const [zip, setZip] = useState<Blob | null>(null);
   const [result, setResult] = useState<PrelabelRunResult | null>(null);
   const [plan, setPlan] = useState<OutputPlan | null>(null);
+  /** Work out the margin between the top two class scores per case and slice (#135). */
+  const [margins, setMargins] = useState(false);
+  /** Whether the last run worked out margins (the choice can change after the run). */
+  const [ranWithMargins, setRanWithMargins] = useState(false);
+  const [leastSureOrder, setLeastSureOrder] = useState(false);
   const cancel = useRef(false);
   const abort = useRef<AbortController | null>(null);
   const stopButton = useRef<HTMLButtonElement>(null);
@@ -295,6 +307,8 @@ export function PrelabelSheet({ model: m, onClose }: { model: LibraryModel; onCl
   }, [outDir, images]);
 
   const problem = record ? modelLabelProblem(record.manifest) : null;
+  const noMargin = record ? marginUnavailable(record.manifest) : null;
+  const wantMargins = margins && !noMargin;
   const notReady =
     !profileId
       ? 'Open a profile first.'
@@ -314,6 +328,8 @@ export function PrelabelSheet({ model: m, onClose }: { model: LibraryModel; onCl
     setError('');
     setZip(null);
     setResult(null);
+    setRanWithMargins(wantMargins);
+    setLeastSureOrder(false);
     // Read the folder again just before writing: a file that came since is kept too.
     let cases = images.cases;
     let recordName = PRELABEL_FILE;
@@ -374,6 +390,7 @@ export function PrelabelSheet({ model: m, onClose }: { model: LibraryModel; onCl
         labelList: list,
         mapping: mappingList ? { list: mappingList, saved: saved ?? null } : null,
         infer,
+        ...(wantMargins ? { margins: true } : {}),
         sink,
         recordName,
         earlierFiles,
@@ -420,6 +437,8 @@ export function PrelabelSheet({ model: m, onClose }: { model: LibraryModel; onCl
   }
 
   const entries = progress?.entries ?? [];
+  const sortable = phase === 'finished' && ranWithMargins && canSortLeastSure(entries);
+  const shown = sortable && leastSureOrder ? leastSureFirst(entries) : entries;
   const finished = entries.filter((e) => e.status !== 'not started').length;
   const failed = entries.filter((e) => e.status === 'failed');
 
@@ -568,6 +587,18 @@ export function PrelabelSheet({ model: m, onClose }: { model: LibraryModel; onCl
               </div>
             )}
           </Step>
+          <Step n={4} title="Scores">
+            <Checkbox
+              checked={wantMargins}
+              disabled={!!noMargin}
+              onChange={(e) => setMargins(e.target.checked)}
+              label="Margin between the top two class scores, per image and slice"
+              data-testid="prelabel-margins"
+            />
+            <p className="mt-1 text-body-sm text-muted" data-testid="prelabel-margins-note">
+              {noMargin ? `Not available: ${noMargin}` : `${MARGIN_DESCRIPTION} Written to prelabel.json; the list can then be sorted least sure first.`}
+            </p>
+          </Step>
         </ol>
       ) : (
         <div className="space-y-3">
@@ -614,8 +645,21 @@ export function PrelabelSheet({ model: m, onClose }: { model: LibraryModel; onCl
             </ul>
           )}
           <CollapsibleSection key={phase} title={`Images (${entries.length})`} className="border-t" defaultOpen={phase === 'finished'}>
+            {phase === 'finished' && (ranWithMargins || noMargin) && (
+              <div className="mb-1.5">
+                <Checkbox
+                  checked={sortable && leastSureOrder}
+                  disabled={!sortable}
+                  onChange={(e) => setLeastSureOrder(e.target.checked)}
+                  label={sortable ? 'Least sure first' : noMargin ? 'Least sure first (not available for this model)' : 'Least sure first (no image has a margin to sort by)'}
+                  data-testid="prelabel-least-sure-first"
+                />
+              </div>
+            )}
             <ul className="space-y-0.5" aria-label="Images" data-testid="prelabel-cases">
-              {entries.map((e, i) => (
+              {shown.map((e) => {
+                const i = entries.indexOf(e);
+                return (
                 <li key={e.case.imageName} className="flex flex-wrap items-baseline justify-between gap-x-2 text-body-sm" data-status={e.status}>
                   <span className="min-w-0 truncate text-fg">{e.case.imageName}</span>
                   <StatusDot status={e.status === 'done' ? 'success' : e.status === 'failed' ? 'danger' : progress?.current === i ? 'running' : 'neutral'}>
@@ -630,8 +674,14 @@ export function PrelabelSheet({ model: m, onClose }: { model: LibraryModel; onCl
                     </span>
                   </StatusDot>
                   {e.status === 'done' && e.noValueVoxels ? <span className="basis-full text-caption text-warning">{noValueWarning(e.noValueVoxels)}</span> : null}
+                  {marginRowText(e) ? (
+                    <span className="basis-full text-caption text-muted" data-testid="prelabel-case-margin">
+                      {marginRowText(e)}
+                    </span>
+                  ) : null}
                 </li>
-              ))}
+                );
+              })}
             </ul>
           </CollapsibleSection>
         </div>

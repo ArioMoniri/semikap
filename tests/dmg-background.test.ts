@@ -1,7 +1,8 @@
 // The macOS installer window (DMG): background art, window size and icon positions
 // (src-tauri/tauri.conf.json bundle.macOS.dmg, art in src-tauri/dmg/, rebuilt with
-// scripts/build-dmg-background.mjs). Finder itself cannot run here; this checks what can be
-// checked from the files: sizes, retina pages, positions on the arrow, label contrast.
+// src-tauri/dmg/gen.mjs, run by scripts/build-dmg-background.mjs). Finder itself cannot run
+// here; this checks what can be checked from the files: sizes, retina pages, positions on the
+// line, label contrast.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { inflateSync } from 'node:zlib';
@@ -15,9 +16,12 @@ const art = (name: string) => readFileSync(join(tauri, 'dmg', name));
 
 /** Finder's icon size for the window (bundle_dmg.sh default, Tauri does not change it). */
 const ICON = 128;
-/** Finder's label sits under the icon: text size 16, one line, a few points of gap. */
-const LABEL_TOP = ICON / 2 + 4;
-const LABEL_BOTTOM = ICON / 2 + 30;
+/**
+ * Finder's label under the icon, from the icon centre: it starts at about +68, and one line at
+ * 12 to 16 pt is 15 to 20 px tall. The art's label band covers rows +67 up to +89.
+ */
+const LABEL_TOP = ICON / 2 + 3;
+const LABEL_BOTTOM = ICON / 2 + 25;
 /**
  * Finder counts its title bar in the window size (a real capture from the desktop build
  * check: a 660 x 400 window whose title bar is about 32 pt), so only the top part of the
@@ -158,7 +162,9 @@ describe('macOS installer window', () => {
   it('is configured with a background, a window size and both icon positions', () => {
     expect(dmg).toBeDefined();
     expect(dmg.background).toBe('dmg/background.tiff');
-    expect(dmg.windowSize).toEqual({ width: 660, height: 400 });
+    expect(dmg.windowSize).toEqual({ width: 720, height: 420 });
+    expect(dmg.appPosition).toEqual({ x: 200, y: 196 });
+    expect(dmg.applicationFolderPosition).toEqual({ x: 520, y: 196 });
     expect(Object.keys(dmg).sort()).toEqual([
       'appPosition',
       'applicationFolderPosition',
@@ -177,27 +183,61 @@ describe('macOS installer window', () => {
     }
     expect(dmg.appPosition.y).toBe(dmg.applicationFolderPosition.y);
     expect(dmg.appPosition.x + dmg.applicationFolderPosition.x).toBe(width);
+    // The icon row sits on the middle of the part Finder shows under its title bar.
+    expect(Math.abs(dmg.appPosition.y - (height - TITLE_BAR) / 2)).toBeLessThanOrEqual(4);
   });
 
-  it('draws one arrow that starts at the app icon and ends at Applications', () => {
+  it('draws one line with an arrowhead that starts at the app icon and ends at Applications', () => {
     const svg = art('background.svg').toString('utf8');
     const shaft = /<path d="M(\d+) (\d+) H (\d+)"\/>/.exec(svg);
     const head = /<path d="M(\d+) (\d+) L (\d+) (\d+) L (\d+) (\d+)"\/>/.exec(svg);
     expect(shaft && head).toBeTruthy();
     const [, x0, y0, x1] = shaft!.map(Number);
-    const tip = { x: Number(head![3]), y: Number(head![4]) };
+    const [, hx0, hy0, tx, ty, hx1, hy1] = head!.map(Number);
     const y = dmg.appPosition.y;
     expect(y0).toBe(y);
-    expect(tip.y).toBe(y);
-    expect(tip.x).toBeGreaterThanOrEqual(x1);
+    expect(ty).toBe(y);
+    expect(tx).toBeGreaterThanOrEqual(x1!);
+    // The head points along the line, to the right, and is symmetric about it.
+    expect(hx0).toBeLessThan(tx!);
+    expect(hx1).toBe(hx0);
+    expect(y - hy0!).toBe(hy1! - y);
     const appEdge = dmg.appPosition.x + ICON / 2;
     const folderEdge = dmg.applicationFolderPosition.x - ICON / 2;
     // Clear of both icons, within a short gap of each, and centred between them.
-    expect(x0 - appEdge).toBeGreaterThan(0);
-    expect(x0 - appEdge).toBeLessThanOrEqual(40);
-    expect(folderEdge - tip.x).toBeGreaterThan(0);
-    expect(folderEdge - tip.x).toBeLessThanOrEqual(40);
-    expect(Math.abs((x0 + tip.x) / 2 - dmg.windowSize.width / 2)).toBeLessThanOrEqual(2);
+    expect(x0! - appEdge).toBeGreaterThan(0);
+    expect(x0! - appEdge).toBeLessThanOrEqual(40);
+    expect(folderEdge - tx!).toBeGreaterThan(0);
+    expect(folderEdge - tx!).toBeLessThanOrEqual(40);
+    expect(Math.abs((x0! + tx!) / 2 - dmg.windowSize.width / 2)).toBeLessThanOrEqual(2);
+    // A dimension tick at each end: one where the line starts, one just past the tip.
+    const ticks = [...svg.matchAll(/<path d="M(\d+) (\d+) V (\d+)"\/>/g)]
+      .map((m) => m.slice(1).map(Number))
+      .filter(([, t, b]) => t! < y && b! > y && b! - t! <= 20);
+    expect(ticks.map(([x]) => x)).toEqual([x0, expect.any(Number)]);
+    const end = ticks[1]![0]!;
+    expect(end).toBeGreaterThanOrEqual(tx!);
+    expect(end).toBeLessThan(folderEdge);
+  });
+
+  it('frames the Applications folder as the drop target, clear of the icon and its label', () => {
+    const svg = art('background.svg').toString('utf8');
+    const f = dmg.applicationFolderPosition;
+    const marks = [...svg.matchAll(/<path d="M(\d+) (\d+) V (\d+) H (\d+)"\/>/g)].map((m) =>
+      m.slice(1).map(Number)
+    );
+    // Four corner marks, each at a corner (x, y) of one box around the folder.
+    expect(marks).toHaveLength(4);
+    const xs = [...new Set(marks.map(([x]) => x))].sort((p, q) => p! - q!);
+    const ys = [...new Set(marks.map(([, , y]) => y))].sort((p, q) => p! - q!);
+    expect(xs).toHaveLength(2);
+    expect(ys).toHaveLength(2);
+    // Centred on the folder, outside the icon, and above the label band.
+    expect(xs[0]! + xs[1]!).toBe(2 * f.x);
+    expect(ys[0]! + ys[1]!).toBe(2 * f.y);
+    expect(f.x - xs[0]!).toBeGreaterThan(ICON / 2);
+    expect(f.y - ys[0]!).toBeGreaterThan(ICON / 2 - 10);
+    expect(ys[1]!).toBeLessThan(f.y + LABEL_TOP);
   });
 
   it('keeps the text clear of the icons and their labels', () => {
@@ -206,19 +246,33 @@ describe('macOS installer window', () => {
       y: Number(m[1]),
       size: Number(m[2]),
     }));
-    expect(ys).toHaveLength(2);
+    // The overline, the heading and the note.
+    expect(ys).toHaveLength(3);
     const iconTop = dmg.appPosition.y - ICON / 2;
     const labelBottom = dmg.appPosition.y + LABEL_BOTTOM;
-    expect(ys[0].y).toBeLessThan(iconTop - 20);
-    expect(ys[1].y - ys[1].size).toBeGreaterThan(labelBottom + 20);
-    // Centred in the part Finder shows: the space above the heading's capitals matches the
-    // space under the last line.
+    expect(ys[0].y).toBeLessThan(ys[1].y - ys[1].size);
+    expect(ys[1].y).toBeLessThan(iconTop - 20);
+    expect(ys[2].y - ys[2].size).toBeGreaterThan(labelBottom + 20);
+    // Centred in the part Finder shows: every line on the middle of the window, and the
+    // corner marks as far from its top as from the bottom of what shows.
+    const { width } = dmg.windowSize;
     const visible = dmg.windowSize.height - TITLE_BAR;
-    const above = ys[0].y - ys[0].size * 0.73;
-    const below = visible - ys[1].y;
+    const xs = [...svg.matchAll(/<text x="(\d+)"[^>]*>/g)].map((m) => Number(m[1]));
+    expect(xs).toEqual([width / 2, width / 2, width / 2]);
+    expect(svg.match(/text-anchor="middle"/g)!.length).toBeGreaterThanOrEqual(2);
+    const corners = [...svg.matchAll(/<path d="M(\d+) (\d+) V (\d+) H (\d+)" \/>/g)].map((m) =>
+      Number(m[3])
+    );
+    expect(corners).toHaveLength(4);
+    const top = Math.min(...corners);
+    const bottom = Math.max(...corners);
+    expect(top).toBe(visible - bottom);
+    // The note sits inside the marks, at least 30 px above the bottom of what shows.
+    const below = visible - ys[2].y;
     expect(below).toBeGreaterThanOrEqual(30);
-    expect(Math.abs(above - below)).toBeLessThanOrEqual(8);
-    expect(svg).toContain(`Drag ${conf.productName} to Applications`);
+    expect(ys[2].y).toBeLessThan(bottom);
+    // The heading stands 40 px above the icons.
+    expect(iconTop - ys[1].y).toBe(40);
     expect(svg).toContain('Not a medical device');
     // The app icon comes from the bundle at build time, never from the art.
     expect(svg).not.toMatch(/<image\b/);
@@ -230,6 +284,15 @@ describe('macOS installer window', () => {
     expect(pngSize(art('background@2x.png'))).toEqual({ width: width * 2, height: height * 2 });
     const svg = art('background.svg').toString('utf8');
     expect(svg).toContain(`width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"`);
+  });
+
+  it('has a README preview of the whole window, at 2x', () => {
+    const { width, height } = dmg.windowSize;
+    const shot = readFileSync(join(root, 'docs', 'assets', 'screenshots', 'readme-dmg.png'));
+    expect(pngSize(shot)).toEqual({ width: width * 2, height: height * 2 });
+    expect(readFileSync(join(root, 'README.md'), 'utf8')).toContain(
+      'docs/assets/screenshots/readme-dmg.png'
+    );
   });
 
   it('packs both into one TIFF Finder can pick the retina page from', () => {
@@ -273,7 +336,7 @@ describe('macOS installer window', () => {
     let worstBlack = Infinity;
     let worstWhite = Infinity;
     for (const p of [dmg.appPosition, dmg.applicationFolderPosition]) {
-      for (let y = p.y + LABEL_TOP; y <= p.y + LABEL_BOTTOM; y += 2) {
+      for (let y = p.y + LABEL_TOP; y < p.y + LABEL_BOTTOM; y += 1) {
         for (let x = p.x - 60; x <= p.x + 60; x += 4) {
           const l = luminance(img.rgb(x, y));
           worstBlack = Math.min(worstBlack, contrast(l, 0));
@@ -281,22 +344,74 @@ describe('macOS installer window', () => {
         }
       }
     }
-    expect(worstBlack).toBeGreaterThanOrEqual(4);
-    expect(worstWhite).toBeGreaterThanOrEqual(4);
+    expect(worstBlack).toBeGreaterThanOrEqual(4.5);
+    expect(worstWhite).toBeGreaterThanOrEqual(4.5);
   });
 
-  it('keeps its own white text at AA contrast against the background beside it', () => {
+  it('lays one band under both labels, covering the label zone', () => {
+    const svg = art('background.svg').toString('utf8');
+    const band =
+      /<rect x="(\d+)" y="(\d+)" width="(\d+)" height="(\d+)" fill="#[0-9A-Fa-f]{6}"\/>/.exec(svg);
+    expect(band).toBeTruthy();
+    const [, bx, by, bw, bh] = band!.map(Number);
+    const y = dmg.appPosition.y;
+    expect(by).toBe(y + LABEL_TOP);
+    expect(by! + bh!).toBe(y + LABEL_BOTTOM);
+    // Wide enough for "Applications" at 16 pt (about 94 px) under each icon, and centred.
+    expect(bx).toBeLessThanOrEqual(dmg.appPosition.x - 60);
+    expect(bx! + bw!).toBeGreaterThanOrEqual(dmg.applicationFolderPosition.x + 60);
+    expect(bx! + bw! / 2).toBe(dmg.windowSize.width / 2);
+  });
+
+  it('is plain flat art in the app colours: no gradients, glow, blur or see-through layers', () => {
+    const svg = art('background.svg').toString('utf8');
+    expect(svg).not.toMatch(/<(linear|radial)Gradient\b|<filter\b|<mask\b|<image\b/);
+    expect(svg).not.toMatch(/\b(opacity|fill-opacity|stroke-opacity)=/);
+    // Light paper round the heading and the line: near the top corner, between the heading and
+    // the icons, and beside the folder.
+    const { width } = dmg.windowSize;
     const img = decodePng(art('background.png'));
-    let worst = Infinity;
-    for (const [y0, y1] of [
-      [40, 64],
-      [312, 330],
-    ]) {
-      for (let y = y0; y <= y1; y += 2) {
-        for (const x of [24, 100, 560, 636])
-          worst = Math.min(worst, contrast(luminance(img.rgb(x, y)), 1));
-      }
-    }
-    expect(worst).toBeGreaterThanOrEqual(4.5);
+    for (const [x, y] of [
+      [30, 30],
+      [width / 2, dmg.appPosition.y - ICON / 2 - 10],
+      [width - 40, dmg.appPosition.y],
+    ])
+      expect(luminance(img.rgb(x!, y!))).toBeGreaterThan(0.85);
+  });
+
+  it('says what to do in one short line, with the research-use note', () => {
+    const svg = art('background.svg').toString('utf8');
+    const texts = [...svg.matchAll(/<text\b[^>]*>([^<]*)<\/text>/g)].map((m) => m[1]);
+    expect(texts).toEqual([
+      `${conf.productName.toUpperCase()}  ·  INSTALL`,
+      `Drag ${conf.productName.toUpperCase()} to Applications`,
+      'Research use only. Not a medical device.',
+    ]);
+  });
+
+  it('keeps its own text at AA contrast against the paper beside it', () => {
+    const img = decodePng(art('background.png'));
+    const svg = art('background.svg').toString('utf8');
+    const { width } = dmg.windowSize;
+    const lines = [
+      ...svg.matchAll(/<text\b[^>]*\by="(\d+)" font-size="(\d+)"[^>]*fill="#([0-9A-Fa-f]{6})"/g),
+    ].map((m) => ({
+      y: Number(m[1]),
+      size: Number(m[2]),
+      ink: luminance([0, 2, 4].map((k) => parseInt(m[3]!.slice(k, k + 2), 16))),
+    }));
+    expect(lines).toHaveLength(3);
+    // Each line against the paper on both sides of it, over the line's own height.
+    const worst = ({ y: base, size, ink }: (typeof lines)[number]) => {
+      let w = Infinity;
+      for (let y = base - size; y <= base; y += 2)
+        for (const x of [30, 100, width - 100, width - 30])
+          w = Math.min(w, contrast(luminance(img.rgb(x, y)), ink));
+      return w;
+    };
+    // The overline and the note in slate, the heading in navy.
+    expect(worst(lines[0]!)).toBeGreaterThanOrEqual(4.5);
+    expect(worst(lines[1]!)).toBeGreaterThanOrEqual(7);
+    expect(worst(lines[2]!)).toBeGreaterThanOrEqual(4.5);
   });
 });

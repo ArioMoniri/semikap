@@ -33,7 +33,10 @@ The app updates itself from signed releases, except when installed from .msi, .d
 
 On a Mac, open the .dmg and drag TAMIAS to Applications:
 
-<img src="docs/assets/screenshots/readme-dmg.png" width="440" alt="The TAMIAS installer window on macOS: the app icon, an arrow to the Applications folder and the line Research use only">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/readme-dmg-dark.png">
+  <img src="docs/assets/screenshots/readme-dmg.png" width="480" alt="The TAMIAS installer window on macOS (rendered preview): under the line Drag TAMIAS to Applications, the app icon on the left, a line with an arrowhead to the Applications folder on the right, both labels on one slate band, and the note Research use only. Not a medical device at the bottom">
+</picture>
 
 > **Updating from 0.16.x?** After the update to 0.17.0 the desktop app's stored data starts
 > empty. Export your results first (Benchmark › Comparison › JSON), then add the file in

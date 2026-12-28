@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import * as Comlink from 'comlink';
-import { CircleCheck, Download, Layers, Trash2, X as XIcon, Wand2, Check, Undo2, Redo2 } from 'lucide-react';
+import { CircleCheck, Download, Layers, Trash2, X as XIcon, Wand2, Check, Undo2, Redo2, Loader2 } from 'lucide-react';
 import { useAppStore } from '../lib/state/store';
 import { selectVolumeLoaded, useAppStoreLater } from '../lib/state/use-app-store-later';
 import { useHfTokenStore } from '../lib/state/hf-token';
@@ -899,7 +899,10 @@ export function ReadyView(props: {
           {props.hasPreview && (
             <div className="space-y-1.5 rounded border border-line p-2">
               <div className="flex items-center justify-between gap-2 text-caption">
-                <span className="font-medium text-fg">{props.updating ? 'Updating preview…' : 'Preview on the image'}</span>
+                <span className="flex min-w-0 items-center gap-1 font-medium text-fg" data-busy={props.updating ? 'true' : undefined}>
+                  {props.updating && <Loader2 aria-hidden className="h-3 w-3 shrink-0 motion-safe:animate-spin" />}
+                  {props.updating ? 'Updating preview…' : 'Preview on the image'}
+                </span>
                 {props.previewScore !== null && (
                   <Badge variant="ok" className="text-caption">
                     IoU {(props.previewScore * 100).toFixed(0)}%
@@ -946,9 +949,11 @@ export function ReadyView(props: {
           onPropagate={props.onPropagate}
           {...(props.updating
             ? { disabledReason: 'Wait for the preview to match the prompts.' }
-            : props.canPropagate
-              ? {}
-              : { disabledReason: 'Keep a mask first, or wait for the preview.' })}
+            : props.hasPreview
+              ? { disabledReason: 'Keep the preview first, then carry it to the neighbouring slices.' }
+              : props.canPropagate
+                ? {}
+                : { disabledReason: 'Keep a mask first.' })}
         />
       )}
     </div>
@@ -991,10 +996,19 @@ function RenameField({ value, placeholder, onCommit }: { value: string; placehol
  * reuses the prior mask's bounding box as its box prompt. "Whole volume"
  * propagates far enough to cover the plane's range (capped at ±200 slices).
  * The two small steps share a row and "Whole volume" has its own, so
- * nothing runs past the narrow sidebar.
+ * nothing runs past the narrow sidebar. With nothing to carry yet
+ * (`disabledReason`), it says why and offers no button: three disabled
+ * buttons would break the step's control budget (#127 item 8).
  */
 export function PropagateControls({ onPropagate, disabledReason }: { onPropagate: (radius: number) => void; disabledReason?: string }) {
-  const disabled = !!disabledReason;
+  if (disabledReason) {
+    return (
+      <div className="min-w-0 space-y-1 border-t border-line pt-1.5">
+        <div className="text-caption font-medium">Propagate to neighbours</div>
+        <div className="text-caption text-subtle">{disabledReason}</div>
+      </div>
+    );
+  }
   return (
     <div className="min-w-0 space-y-1.5 border-t border-line pt-1.5">
       <div className="text-caption font-medium">Propagate to neighbours</div>
@@ -1007,7 +1021,6 @@ export function PropagateControls({ onPropagate, disabledReason }: { onPropagate
           size="sm"
           variant="outline"
           onClick={() => onPropagate(5)}
-          disabled={disabled}
           className="min-w-0 gap-1.5"
           title="Encode 5 slices on each side (about 10 in total)"
         >
@@ -1017,7 +1030,6 @@ export function PropagateControls({ onPropagate, disabledReason }: { onPropagate
           size="sm"
           variant="outline"
           onClick={() => onPropagate(15)}
-          disabled={disabled}
           className="min-w-0 gap-1.5"
           title="Encode 15 slices on each side (about 30 in total)"
         >
@@ -1027,14 +1039,12 @@ export function PropagateControls({ onPropagate, disabledReason }: { onPropagate
           size="sm"
           variant="ink"
           onClick={() => onPropagate(200)}
-          disabled={disabled}
           className="col-span-2 min-w-0 gap-1.5"
           title="Encode every slice of this plane (at most 200 on each side). Stops by itself when the mask becomes empty."
         >
           <Layers aria-hidden className="h-3.5 w-3.5 shrink-0" /> Whole volume
         </Button>
       </div>
-      {disabledReason && <div className="text-caption text-subtle">{disabledReason}</div>}
     </div>
   );
 }
