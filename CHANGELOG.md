@@ -8,6 +8,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- Evaluate › Product evaluation: the results page of a locked study (#258, S3). Per version, in the
+  order of the primacy rule: a verdict from a fixed vocabulary against the plan's target, a scope line,
+  sensitivity, specificity and false alarms per negative exam and per 100 exams with both intervals, n
+  and unit, intention-to-diagnose first and exclusion as a sensitivity analysis, the AUC when planned,
+  exact McNemar and the paired AUC difference for a vendor pair, and the hashes with copy buttons. After
+  a reload the same files are asked for again and a different file is refused. The plan gains a target
+  for the primary endpoint and the DeLong minimum per class; pathology plans can combine slides into
+  cases or patients.
 - Pathology: turn the slide 90° left or right and mirror it, with buttons and the `[`, `]` and `M` keys on the focused slide. Every layer (model mask, outlines, heatmaps, SAM, brush, ruler, cursor readout) is drawn through one view transform, so it stays on the tissue (#287, PV1).
 - Box detectors (RF-DETR, Deformable DETR, DETR) from local files, in Review and Pathology: boxes drawn locked in the viewer and saved as box JSON for Evaluate › Detection.
 - Instance segmentation (SOLO, Decoupled SOLO, SOLOv2) from local files, in Review and Pathology: one segment per instance in the viewer, outlines on slides.
@@ -27,8 +35,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   with confirmation, "Open results" (recorded once as results opened), amendments with a written
   reason, and the study's audit chain. Results stay hidden until the plan is locked and opened, and
   an amendment made after results were seen gets a red banner while the version locked when they
-  were opened stays first. The draft and its data checks are kept, so a reload keeps the study. The
-  results themselves are a placeholder until the results engine lands.
+  were opened stays first. The draft and its data checks are kept, so a reload keeps the study.
 - Evaluate › Product evaluation reads box files as COCO (boxes, polygons and run-length masks) and
   GeoJSON (QuPath points and regions, pathology level-0 pixels) as well as TAMIAS CSV/JSON with a
   declared frame. Every box goes through one check that names the file, the row and the field and
