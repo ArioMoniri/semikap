@@ -192,6 +192,12 @@ test('radiology: import to rendered results, equal to the engine; an amendment a
   const a = v1.locator('[data-result="product"][data-product="A"]');
   await expect(a.locator('[data-result="analysis"]').first()).toHaveAttribute('data-rule', 'intention-to-diagnose');
   await expect(a.locator('[data-result="analysis"][data-role="sensitivity-analysis"] h5')).toHaveText('Sensitivity analysis: exams with no output left out');
+  // Its 2 × 2 is a table, reference down and the product's call across (UI test 2, finding 16): 7 found, 1 missed, 1 false alarm.
+  const tbl = a.locator('[data-result="analysis"][data-role="primary"] [data-result="two-by-two"]');
+  await expect(tbl.locator('caption')).toHaveText('Exams by reference and product call: reference down, product across');
+  await expect(tbl.locator('td').nth(0)).toHaveText('7');
+  await expect(tbl.locator('td').nth(1)).toHaveText('1');
+  await expect(tbl.locator('td').nth(2)).toHaveText('1');
   // Hashes with copy buttons.
   await expect(v1.getByTestId('v1-lock-hash')).toHaveText(await page.getByTestId('lock-sha').innerText());
   await expect(v1.getByTestId('v1-results-digest')).toHaveText(/^[0-9a-f]{64}$/);

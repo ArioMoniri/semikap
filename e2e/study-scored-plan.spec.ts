@@ -156,6 +156,12 @@ test('a locked Ki-67 plan: its score tables load again on the locked scale (an o
     else await expect(row.locator('[data-cell="other"]'), `${id} other`).toHaveText(m.other);
   }
 
+  // The primary cut-off's 2 × 2 is a table, reference down and product across (UI test 2, finding 16).
+  const tbl = sections.first().locator('[data-result="analysis"][data-role="primary"] [data-result="two-by-two"]');
+  await expect(tbl).toHaveCount(1);
+  await expect(tbl.locator('thead th')).toHaveText(['Reference \\ Product', '30% or more', 'below 30%']);
+  await expect(tbl.locator('td')).toHaveText(['1', '2', '1', '3']);
+
   // The review queue holds the primary analysis's errors at the 30 % cut-off (UI test 2, finding 1):
   // SL-0104 and SL-0108 (no output) missed, SL-0103 a false alarm, and 1 of the 4 concordant slides as a control.
   const queue = page.getByTestId('review-queue');

@@ -63,3 +63,20 @@ describe('the interval order', () => {
     expect(views.map((v) => first(v.measure!.shown.interval))).toEqual([first(views[0]!.measure!.shown.interval), first(views[0]!.measure!.shown.interval)]);
   });
 });
+
+describe('the 2 × 2 tables (UI test 2, finding 16)', () => {
+  it('a cut-off’s table is reference down, product across, as the analysis counts it (the queue’s 2 misses, 1 false alarm and 4 concordant)', async () => {
+    const pg = await page('pathology-ki67-study.json', 'tests/fixtures/pathology-ki67');
+    const a = pg.scored[0]!.sections[0]!.analyses[0]!;
+    expect(a.table).toEqual({
+      caption: 'Slides by side of the 30% cut-off: reference down, product across',
+      rows: ['30% or more', 'below 30%'],
+      cols: ['30% or more', 'below 30%'],
+      counts: [
+        [1, 2],
+        [1, 3],
+      ],
+    });
+    expect(a.rule).not.toMatch(/Slides by reference and product/);
+  });
+});

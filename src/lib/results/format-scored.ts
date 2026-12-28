@@ -15,9 +15,9 @@
 import { count } from '../ui/format';
 import type { MethodInterval } from './detection';
 import type { BootstrapInterval, StudyResults } from './engine';
-import { ciLevel, fixed, noSpread, showProportion, type Shown } from './format';
+import { ciLevel, fixed, noSpread, showProportion, type PageTable, type Shown } from './format';
 import { predictivePage, type PagePredictive } from './format-predictive';
-import { sideAt, type ContinuousAgreementResult, type ContinuousStatistic, type CutoffResult, type KappaStatistic, type OrdinalAgreementResult, type ScoredProduct } from './scored';
+import { type ContinuousAgreementResult, type ContinuousStatistic, type CutoffResult, type KappaStatistic, type OrdinalAgreementResult, type ScoredProduct } from './scored';
 
 export interface ScoredMeasure {
   id: string;
@@ -31,6 +31,8 @@ export interface ScoredAnalysis {
   title: string;
   rule: string;
   measures: ScoredMeasure[];
+  /** A cut-off's 2 × 2 table, reference down, product across; absent elsewhere. */
+  table?: PageTable;
   /** PPV and NPV at this cut-off, in the study and at the plan's declared prevalences (#288 E10); absent when the plan declares none. */
   predictive?: PagePredictive;
 }
@@ -103,7 +105,16 @@ function cutoffSection(c: CutoffResult, productId: string, alpha: number): Score
         role: a.role,
         failureRule: a.failureRule,
         title: titleOf(a.role, a.failureRule),
-        rule: `${ruleSentence(a.label)} Slides by reference and product: both ${sideAt(c.upper)}, ${t.upperUpper}; reference ${sideAt(c.upper)} and product ${sideAt(c.lower)}, ${t.upperLower}; reference ${sideAt(c.lower)} and product ${sideAt(c.upper)}, ${t.lowerUpper}; both ${sideAt(c.lower)}, ${t.lowerLower}.`,
+        rule: ruleSentence(a.label),
+        table: {
+          caption: `Slides by side of the ${c.text} cut-off: reference down, product across`,
+          rows: [c.upper, c.lower],
+          cols: [c.upper, c.lower],
+          counts: [
+            [t.upperUpper, t.upperLower],
+            [t.lowerUpper, t.lowerLower],
+          ],
+        },
         measures: [
           { id: id('sensitivity'), label: a.sensitivity.label, shown: showProportion(a.sensitivity, alpha) },
           { id: id('specificity'), label: a.specificity.label, shown: showProportion(a.specificity, alpha) },

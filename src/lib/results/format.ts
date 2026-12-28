@@ -28,6 +28,20 @@ import type {
 } from './engine';
 
 /** One number as the page shows it. */
+/**
+ * A table of counts, the reference down and the product across (UI test 2,
+ * finding 16): a yes/no study's or a cut-off's 2 × 2, as the ordinal
+ * confusion table is shown. The diagonal is agreement.
+ */
+export interface PageTable {
+  caption: string;
+  /** The reference's classes, down. */
+  rows: string[];
+  /** The product's, across, in the same order. */
+  cols: string[];
+  counts: number[][];
+}
+
 export interface Shown {
   /** The point value with its unit, for example "87.5%" or "17.4 per 100 exams". */
   value: string;

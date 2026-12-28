@@ -10,7 +10,7 @@
  * Every component here carries `data-result` (strict review T2).
  */
 import type { PageAnalysis, PageCaseMix, PageMeasure, PagePair, PageProduct, PageSubgroup, PageVersion } from '../../../lib/results/page';
-import type { Verdict } from '../../../lib/results/format';
+import type { PageTable, Verdict } from '../../../lib/results/format';
 import type { PageReaders } from '../../../lib/results/format-readers';
 import type { PageRegionCheck } from '../../../lib/results/format-region';
 import type { PageScoredProduct, ScoredSection } from '../../../lib/results/format-scored';
@@ -97,6 +97,7 @@ function AnalysisBlock({ a, extra }: { a: PageAnalysis; extra?: string }) {
     <div className="space-y-1" data-result="analysis" data-role={a.role} data-rule={a.failureRule}>
       <h5 className={a.role === 'primary' ? 'text-body-sm font-medium text-fg' : 'text-body-sm font-medium text-muted'}>{a.title}</h5>
       {(a.rule || extra) && <p className="text-caption text-subtle">{[a.rule, extra].filter(Boolean).join(' ')}</p>}
+      {a.table && <CountsTable table={a.table} kind="two-by-two" />}
       <div className="rounded-sm border border-line px-2">
         {a.measures.length > 0 ? (
           a.measures.map((m) => <MeasureRow key={m.id} m={m} />)
@@ -216,18 +217,22 @@ function RegionCheckBlock({ c }: { c: PageRegionCheck }) {
   );
 }
 
-/** An ordinal scale's confusion table (#288 E3): the reference's grade down, the product's across. */
-function ConfusionTable({ table }: { table: NonNullable<PageScoredProduct['sections'][number]['table']> }) {
+/**
+ * A table of counts, the reference down and the product across: an ordinal
+ * scale's confusion table (#288 E3), or a yes/no study's or a cut-off's 2 × 2
+ * (UI test 2, finding 16). The diagonal, where they agree, is in bold.
+ */
+function CountsTable({ table, kind }: { table: PageTable; kind: 'confusion' | 'two-by-two' }) {
   return (
     <div className="overflow-x-auto">
-      <table className="text-body-sm tabular-nums" data-result="confusion" aria-label={table.caption}>
+      <table className="text-body-sm tabular-nums" data-result={kind} aria-label={table.caption}>
         <caption className="pb-1 text-left text-caption text-subtle">{table.caption}</caption>
         <thead>
           <tr>
             <th scope="col" className="px-2 py-0.5 text-left font-normal text-muted">
               Reference \ Product
             </th>
-            {table.levels.map((l) => (
+            {table.cols.map((l) => (
               <th key={l} scope="col" className="px-2 py-0.5 text-right font-medium text-fg">
                 {l}
               </th>
@@ -236,12 +241,12 @@ function ConfusionTable({ table }: { table: NonNullable<PageScoredProduct['secti
         </thead>
         <tbody>
           {table.counts.map((row, i) => (
-            <tr key={table.levels[i]} className="border-t border-line">
+            <tr key={table.rows[i]} className="border-t border-line">
               <th scope="row" className="px-2 py-0.5 text-left font-medium text-fg">
-                {table.levels[i]}
+                {table.rows[i]}
               </th>
               {row.map((v, j) => (
-                <td key={table.levels[j]} className={i === j ? 'px-2 py-0.5 text-right font-medium text-fg' : 'px-2 py-0.5 text-right text-muted'} data-cell={`${i}-${j}`}>
+                <td key={table.cols[j]} className={i === j ? 'px-2 py-0.5 text-right font-medium text-fg' : 'px-2 py-0.5 text-right text-muted'} data-cell={`${i}-${j}`}>
                   {v}
                 </td>
               ))}
@@ -259,7 +264,7 @@ function SectionBlock({ s, kind }: { s: ScoredSection; kind: 'scored-section' | 
     <div className={s.role === 'primary' ? 'space-y-2 rounded-sm border border-line-strong p-2' : 'space-y-2'} data-result={kind} data-role={s.role} data-section={s.id}>
       <h5 className={s.role === 'primary' ? 'text-body font-semibold text-fg' : 'text-body-sm font-medium text-muted'}>{s.heading}</h5>
       {s.note && <p className="text-caption text-subtle">{s.note}</p>}
-      {s.table && <ConfusionTable table={s.table} />}
+      {s.table && <CountsTable table={{ caption: s.table.caption, rows: s.table.levels, cols: s.table.levels, counts: s.table.counts }} kind="confusion" />}
       {s.analyses.map((a) => (
         <AnalysisBlock key={a.failureRule + a.title} a={a} />
       ))}
