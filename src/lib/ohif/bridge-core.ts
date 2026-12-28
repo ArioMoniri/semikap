@@ -594,11 +594,63 @@ const FLAT_PLANE: ImagePlane = {
 /** Tool whose annotations the model boxes are drawn as (the viewer's rectangle). */
 const MODEL_BOX_TOOL = 'RectangleROI';
 
+/** How continuous pixels of one image map to patient (world) millimetres, for marks drawn on it. */
+export interface PixelFrame {
+  /** World point of the continuous pixel (x, y), top-left corner origin. */
+  at(x: number, y: number): Vec3;
+  viewPlaneNormal: Vec3;
+  viewUp: Vec3;
+  frameOfReferenceUID?: string;
+}
+
+/**
+ * The pixel frame of an image from its plane. A pixel's centre is at its
+ * index, so the corner at continuous pixel (x, y) is at index (x - 0.5,
+ * y - 0.5). An image with no patient geometry (DX, CR) is drawn the way the
+ * viewer shows one: origin 0, 1 mm pixels, axes x and y.
+ */
+export function pixelFrame(got: (ImagePlane & { frameOfReferenceUID?: string }) | undefined): PixelFrame {
+  const p = got?.imagePositionPatient && got.rowCosines && got.columnCosines ? got : { ...FLAT_PLANE, ...(got?.frameOfReferenceUID ? { frameOfReferenceUID: got.frameOfReferenceUID } : {}) };
+  const at = (x: number, y: number): Vec3 => {
+    const c = (x - 0.5) * p.columnPixelSpacing;
+    const r = (y - 0.5) * p.rowPixelSpacing;
+    return [0, 1, 2].map((a) => p.imagePositionPatient[a]! + c * p.rowCosines[a]! + r * p.columnCosines[a]!) as Vec3;
+  };
+  return {
+    at,
+    viewPlaneNormal: cross(p.rowCosines, p.columnCosines),
+    viewUp: p.columnCosines.map((v) => -v) as Vec3,
+    ...(p.frameOfReferenceUID ? { frameOfReferenceUID: p.frameOfReferenceUID } : {}),
+  };
+}
+
+/** A locked rectangle annotation on an image, corners in its continuous pixels. */
+export function rectangleAnnotation(uid: string, imageId: string, f: PixelFrame, b: { x0: number; y0: number; x1: number; y1: number }, label: string): Record<string, unknown> {
+  return {
+    annotationUID: uid,
+    highlighted: false,
+    invalidated: true,
+    isLocked: true,
+    isVisible: true,
+    metadata: {
+      toolName: MODEL_BOX_TOOL,
+      referencedImageId: imageId,
+      ...(f.frameOfReferenceUID ? { FrameOfReferenceUID: f.frameOfReferenceUID } : {}),
+      viewPlaneNormal: f.viewPlaneNormal,
+      viewUp: f.viewUp,
+    },
+    data: {
+      label,
+      handles: { points: [f.at(b.x0, b.y0), f.at(b.x1, b.y0), f.at(b.x0, b.y1), f.at(b.x1, b.y1)], activeHandleIndex: null, textBox: { hasMoved: false } },
+      cachedStats: {},
+    },
+  };
+}
+
 /**
  * Locked rectangle annotations for model boxes, one per box, on the image
- * each names (`imageIds[slice]`, placed by that image's own plane). World
- * points are LPS mm: a pixel's centre is at its index, so the box corner at
- * continuous pixel (x, y) is at index (x - 0.5, y - 0.5). `uid(n)` names the nth.
+ * each names (`imageIds[slice]`, placed by that image's own plane; see
+ * {@link pixelFrame}). World points are LPS mm. `uid(n)` names the nth.
  */
 export function boxAnnotations(
   boxes: readonly DrawnBox[],
@@ -609,36 +661,6 @@ export function boxAnnotations(
   return boxes.flatMap((b, n) => {
     const imageId = imageIds[b.slice];
     if (!imageId) return [];
-    // An image with no patient geometry (DX, CR) is drawn the way the viewer shows one: origin 0, 1 mm pixels, axes x and y.
-    const got = planeOf(imageId);
-    const p = got?.imagePositionPatient && got.rowCosines && got.columnCosines ? got : { ...FLAT_PLANE, ...(got?.frameOfReferenceUID ? { frameOfReferenceUID: got.frameOfReferenceUID } : {}) };
-    const at = (x: number, y: number): Vec3 => {
-      const c = (x - 0.5) * p.columnPixelSpacing;
-      const r = (y - 0.5) * p.rowPixelSpacing;
-      return [0, 1, 2].map((a) => p.imagePositionPatient[a]! + c * p.rowCosines[a]! + r * p.columnCosines[a]!) as Vec3;
-    };
-    const normal = cross(p.rowCosines, p.columnCosines);
-    const points = [at(b.x0, b.y0), at(b.x1, b.y0), at(b.x0, b.y1), at(b.x1, b.y1)];
-    return [
-      {
-        annotationUID: uid(n),
-        highlighted: false,
-        invalidated: true,
-        isLocked: true,
-        isVisible: true,
-        metadata: {
-          toolName: MODEL_BOX_TOOL,
-          referencedImageId: imageId,
-          ...(p.frameOfReferenceUID ? { FrameOfReferenceUID: p.frameOfReferenceUID } : {}),
-          viewPlaneNormal: normal,
-          viewUp: p.columnCosines.map((v) => -v),
-        },
-        data: {
-          label: b.label,
-          handles: { points, activeHandleIndex: null, textBox: { hasMoved: false } },
-          cachedStats: {},
-        },
-      },
-    ];
+    return [rectangleAnnotation(uid(n), imageId, pixelFrame(planeOf(imageId)), b, b.label)];
   });
 }
