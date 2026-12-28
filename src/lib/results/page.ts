@@ -11,6 +11,7 @@ import type { AnalysisPlan } from '../plan/plan';
 import { count, formatLocalMinute } from '../ui/format';
 import type { AnalysisRole, FailureRule, ProductAnalysis, ResultUnit, StudyResults } from './engine';
 import { detectionMeasures } from './format-detection';
+import { regionPage, type PageRegionCheck } from './format-region';
 import { cellClassPage, type PageCellClassProduct } from './format-cell-classes';
 import { scoredPage, type PageScoredProduct } from './format-scored';
 import { predictivePage, type PagePredictive } from './format-predictive';
@@ -101,6 +102,8 @@ export interface PageVersion {
    * continuous scale (secondary). Empty for a yes/no plan.
    */
   scored: PageScoredProduct[];
+  /** Did scoring stay inside the locked region? (#288 E6) Shown above the scored results; null for a yes/no plan. */
+  regionCheck: PageRegionCheck | null;
   /**
    * By cell class (#288 E5), per product with cell points: the plan's primary
    * part first, then the others, labelled secondary. The key is absent when
@@ -339,6 +342,7 @@ export function pageVersion(
     pairs,
     detection,
     scored: scoredPage(r),
+    regionCheck: r.scored ? regionPage(r.scored.regionCheck) : null,
     ...(cellClasses.length > 0 ? { cellClasses } : {}),
     subgroup,
     caseMix,

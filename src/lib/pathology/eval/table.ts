@@ -18,8 +18,8 @@ export type SlideFileRole = 'slide-manifest' | 'reference' | 'output' | 'exclusi
  * import's `StudyFileHash` (slice D1).
  */
 export interface StudyFileHash {
-  /** A table's role, or (#288 E5) a cell points file. */
-  role: SlideFileRole | 'reference-cells' | 'output-cells';
+  /** A table's role, or (#288 E6) the scoring region or a positions file, or (#288 E5) a cell points file. */
+  role: SlideFileRole | 'scoring-region' | 'reference-positions' | 'output-positions' | 'reference-cells' | 'output-cells';
   /** The product an output file belongs to; absent for the other roles. */
   product?: string;
   /** SHA-256 of the file's bytes, lower-case hex. */

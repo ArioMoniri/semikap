@@ -20,6 +20,7 @@ import {
   type ParsedSlideScoreReference,
   type ParsedSlideScores,
 } from '../pathology/eval/slide-scores';
+import { parseScoredPositions, parseScoringRegion, type ParsedScoredPositions, type ParsedScoringRegion } from '../pathology/eval/scored-positions';
 import { joinSlideStudy } from '../pathology/eval/slide-study';
 import { sameContent, type DataFingerprint, type FileRole } from '../plan/fingerprint';
 import { importFingerprint } from '../plan/from-import';
@@ -70,6 +71,12 @@ function labelOf(role: FileRole, product: string | null, domain: AnalysisPlan['d
       return `Boxes of ${product}`;
     case 'exclusions':
       return 'Exclusion list';
+    case 'scoring-region':
+      return 'Scoring region';
+    case 'reference-positions':
+      return 'Reference positions';
+    case 'output-positions':
+      return `Positions of ${product}`;
     case 'reference-cells':
       return 'Reference cells';
     case 'output-cells':
@@ -77,7 +84,7 @@ function labelOf(role: FileRole, product: string | null, domain: AnalysisPlan['d
   }
 }
 
-const ORDER: FileRole[] = ['cases', 'slide-manifest', 'reference', 'reference-boxes', 'reference-cells', 'output', 'output-boxes', 'output-cells', 'exclusions'];
+const ORDER: FileRole[] = ['cases', 'slide-manifest', 'reference', 'reference-boxes', 'reference-cells', 'output', 'output-boxes', 'output-cells', 'exclusions', 'scoring-region', 'reference-positions', 'output-positions'];
 
 /** The files a locked study needs again, in the order the page asks for them. */
 export function expectedFiles(fp: DataFingerprint, plan: Pick<AnalysisPlan, 'products' | 'domain'>): ExpectedFile[] {
@@ -153,6 +160,8 @@ type Parsed =
   | ParsedSlideScoreReference
   | ParsedSlideScores
   | ParsedExclusions
+  | ParsedScoringRegion
+  | ParsedScoredPositions
   | ParsedCellPoints;
 
 /** One file read again: whether it is the locked file, and what it says (kept only in memory). */
@@ -183,7 +192,11 @@ export async function readLockedFile(e: ExpectedFile, file: PickedFile, salt: st
             ? await parseSlideReference(picked, salt, plan.scoring?.scale ?? null)
             : e.role === 'output'
               ? await parseSlideScores(picked, salt, e.productId!, plan.scoring?.scale ?? null)
-              : await parseExclusions(picked, salt, ids);
+              : e.role === 'scoring-region'
+                ? await parseScoringRegion(picked, salt, plan.scoring!.region)
+                : e.role === 'reference-positions' || e.role === 'output-positions'
+                  ? await parseScoredPositions(picked, salt, e.productId)
+                  : await parseExclusions(picked, salt, ids);
       parsed = p;
       hash = p.file;
     } else {
@@ -221,8 +234,22 @@ export function joinLockedFiles(plan: AnalysisPlan, locked: DataFingerprint, fil
         const o = get<ParsedSlideScores>(fileKey('output', p.id));
         return o ? [o] : [];
       });
+      const positions = [get<ParsedScoredPositions>('reference-positions'), ...plan.products.map((p) => get<ParsedScoredPositions>(fileKey('output-positions', p.id)))].filter(
+        (x): x is ParsedScoredPositions => !!x,
+      );
       const cells = [get<ParsedCellPoints>('reference-cells'), ...plan.products.map((p) => get<ParsedCellPoints>(fileKey('output-cells', p.id)))].filter((c): c is ParsedCellPoints => c !== undefined);
-      const s = joinSlideStudy({ manifest, reference, outputs, exclusions: get<ParsedExclusions>('exclusions') ?? null, ...(cells.length > 0 ? { cells } : {}) }, plan);
+      const s = joinSlideStudy(
+        {
+          manifest,
+          reference,
+          outputs,
+          exclusions: get<ParsedExclusions>('exclusions') ?? null,
+          scoringRegion: get<ParsedScoringRegion>('scoring-region') ?? null,
+          positions,
+          ...(cells.length > 0 ? { cells } : {}),
+        },
+        plan,
+      );
       if (s.check.problems.length > 0) return { problem: s.check.problems.join(' ') };
       const problem = fingerprintProblem(locked, s.fingerprint);
       return problem ? { problem } : { rows: { units: s.units, slides: s.slides } };

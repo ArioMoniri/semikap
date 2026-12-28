@@ -372,7 +372,7 @@ type Spec =
 interface Field {
   spec: Spec;
   change: ChangeClass;
-  /** The key may be left out (only `scoring`, `prevalences` and `detection.cellClasses`; null is refused). */
+  /** The key may be left out (only `scoring`, `prevalences`, `scoring.region.outside` and `detection.cellClasses`; null is refused). */
   optional?: true;
   /** What to do instead of null, for an optional field. */
   absent?: string;
@@ -432,6 +432,8 @@ const scoringSpec = obj({
       source: inner(en('whole-slide', 'annotated-region')),
       label: inner({ t: 'nullable', of: str() }),
       annotationSha256: inner({ t: 'nullable', of: { t: 'sha256' } }),
+      // #288 E6: left out when the plan states no rule, so older plans hash as before.
+      outside: { spec: obj({ maxItems: inner({ t: 'number', int: true, min: 0 }), handling: inner(en('report', 'exclude-slide')) }), change: 'amendment', optional: true, absent: 'leave it out when the plan states no rule (the default applies)' },
     }),
   ),
 });
