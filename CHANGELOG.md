@@ -87,6 +87,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   them "Reference", "Product 1", … and never by product name. Also for a single DX or MG image. Overlays
   are not measurements, so they are not unsaved work; a box model's boxes in Review are drawn the same
   way. No screen shows reference and products yet (the review queue will).
+- Margin between the top two class scores, optional in Review › Run and Label a folder (#135): per
+  slice and label, from the sliding-window step. Review says "Least sure around slices a to b" and marks
+  those slices on the slice map; prelabel.json gets per-case and per-slice scores, and the image list can
+  be sorted least sure first, each row stating its score and least sure slice. The scores are not
+  calibrated, so they rank cases of one model only. Models run on the whole volume or with one class say
+  "not available". Off, the mask is the same bytes as before.
 
 ### Changed
 

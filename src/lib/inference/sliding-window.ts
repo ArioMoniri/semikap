@@ -65,6 +65,12 @@ type Tensor = Ort.Tensor;
  * same weights for every member, so a logit-mean ensemble's blended scores are
  * the mean of each member's own blended scores, which is how nnUNetv2_predict
  * combines folds.
+ *
+ * The margin option (#135, {@link SliceMargins}): the argmax also keeps the runner-up score
+ * of each voxel and adds the gap between the two (divided by the voxel's weight, so on the
+ * model's own scale) to a running sum per slice and label, as each slab is finished. No
+ * volume of margins is kept: Z × C sums and counts. It runs in a loop of its own, so the
+ * step without the option is the same code as before it, and its mask the same bytes.
  */
 
 export type BlendMode = 'gaussian' | 'constant';
@@ -83,6 +89,11 @@ export interface SlidingWindowOptions {
   inputName?: string;
   /** What the volume is padded with where it is smaller than the patch. Default {@link DEFAULT_PADDING}. */
   padding?: PaddingSpec;
+  /**
+   * Also give, per slice and per label, the margin between the top two class scores
+   * ({@link SliceMargins}). Off by default; off, the step runs as it did before the option.
+   */
+  margins?: boolean;
   onProgress?: (fraction: number) => void;
 }
 
@@ -110,6 +121,43 @@ export interface SlidingWindowResult {
    * Their label is not reliable; the inference worker refuses the mask (#172).
    */
   nonFiniteVoxels: number;
+  /**
+   * With the `margins` option only (absent without it): the margin between the top two
+   * class scores, per slice and label; null for a model with one output channel, which has
+   * no second score.
+   */
+  margins?: SliceMargins | null;
+}
+
+/**
+ * The margin between the top two class scores (#135): at a voxel, the blended score of the
+ * class it is labelled with minus the next highest blended score of any class (sum / weight,
+ * the model's own output scale: logits, or probabilities for a softmax-mean ensemble). Kept
+ * as running sums per slice and label, over the voxels labelled with anything but 0 (the
+ * background), so no volume of margins is kept. A small margin means the top two classes
+ * were close there. The scores are not calibrated: the margin ranks the cases of one model
+ * against each other, nothing more. Voxels with a score that is not a number are left out.
+ */
+export interface SliceMargins {
+  numClasses: number;
+  /** Slices of the volume (its third axis). */
+  slices: number;
+  /** Sum of the margins of the voxels of label l on slice z: `sum[z * numClasses + l]` (l = 0 stays 0). */
+  sum: Float64Array;
+  /** How many voxels each sum adds up: `count[z * numClasses + l]`. */
+  count: Uint32Array;
+}
+
+/** Mean margin on slice z, of one label or (no label given) of every label but 0; null where there is none. */
+export function sliceMarginMean(m: SliceMargins, z: number, label?: number): number | null {
+  const C = m.numClasses;
+  let sum = 0;
+  let n = 0;
+  for (let l = label ?? 1; l < (label === undefined ? C : label + 1); l++) {
+    sum += m.sum[z * C + l]!;
+    n += m.count[z * C + l]!;
+  }
+  return n > 0 ? sum / n : null;
 }
 
 /**
@@ -653,6 +701,44 @@ async function argmaxTiles(
   // sums are checked here, once per voxel and class, and the blending itself is
   // untouched (the same float32 additions as before, so the same mask).
   let nonFiniteVoxels = 0;
+  if (opts.margins) {
+    // The same argmax, with the runner-up kept for the margin (a separate loop, so the step
+    // without the option is the one before it, unchanged).
+    let margins: SliceMargins | null = null;
+    const numClasses = await blendTiles(predict, volume, dims, opts, MAX_CLASSES, ({ zFrom, zTo, sums, weights, winVox, numClasses: C }) => {
+      if (C >= 2) margins ??= { numClasses: C, slices: Z, sum: new Float64Array(Z * C), count: new Uint32Array(Z * C) };
+      for (let z = zFrom; z < zTo; z++) {
+        const row = (z - zFrom) * slabXY;
+        const at = z * C;
+        for (let p = 0; p < slabXY; p++) {
+          const idx = row + p;
+          if (weights[idx] === 0) continue;
+          let best = 0;
+          let bestVal = -Infinity;
+          let second = -Infinity;
+          let finite = true;
+          for (let c = 0; c < C; c++) {
+            const v = sums[c * winVox + idx]!;
+            if (v - v !== 0) finite = false;
+            if (v > bestVal) {
+              second = bestVal;
+              bestVal = v;
+              best = c;
+            } else if (v > second) {
+              second = v;
+            }
+          }
+          if (!finite) nonFiniteVoxels++;
+          mask[z * slabXY + p] = best;
+          if (margins && finite && best !== 0) {
+            margins.sum[at + best] += (bestVal - second) / weights[idx]!;
+            margins.count[at + best]++;
+          }
+        }
+      }
+    });
+    return { mask, dims, numClasses, nonFiniteVoxels, margins };
+  }
   const numClasses = await blendTiles(predict, volume, dims, opts, MAX_CLASSES, ({ zFrom, zTo, sums, weights, winVox, numClasses: C }) => {
     const end = (zTo - zFrom) * slabXY;
     const out = zFrom * slabXY;
