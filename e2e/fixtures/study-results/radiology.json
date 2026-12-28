@@ -21,6 +21,26 @@
       "The first rule that applies is the verdict. If the interval also excludes 0, that is noted; it never changes the verdict."
     ]
   },
+  "caseMix": {
+    "heading": "Site case mix: specificity of Product A by site, standardised to the pooled case mix of all sites",
+    "caution": "Standardisation answers what each site’s specificity would be with the same case mix. It does not fix a product that fails in one stratum: read the stratum rows first.",
+    "plan": [
+      "Specificity of Product A at each value of site, standardised directly over careSetting to the pooled case mix of all sites (counted in reference-negative exams), with its crude value beside it.",
+      "Primary interval: two-sided 95 percent patient bootstrap, patients resampled within site and stratum (within site, or across sites, when one patient is in more than one; the result says which), the standard weights held fixed. The Wald (delta-method) interval is shown as secondary.",
+      "Compared: site = site-a minus site = site-b, with the Mantel-Haenszel risk difference (Sato variance) as a cross-check; its weights come from the data, so it is not the pre-specified analysis.",
+      "A stratum a site has none of is named, and that site’s standardised value is not estimable. Nothing is imputed or dropped."
+    ],
+    "notes": [
+      [
+        "site = site-a: specificity is 0% or 100% in careSetting = inpatient, careSetting = outpatient, so those strata add no Wald variance; the bootstrap interval is the primary one.",
+        "site = site-b: specificity is 0% or 100% in careSetting = outpatient, so that stratum adds no Wald variance; the bootstrap interval is the primary one."
+      ],
+      [
+        "site = site-a: specificity is 0% or 100% in careSetting = inpatient, careSetting = outpatient, so those strata add no Wald variance; the bootstrap interval is the primary one.",
+        "site = site-b: specificity is 0% or 100% in careSetting = inpatient, careSetting = outpatient, so those strata add no Wald variance; the bootstrap interval is the primary one."
+      ]
+    ]
+  },
   "measures": {
     "A:intention-to-diagnose:sensitivity": {
       "label": "Sensitivity",
@@ -231,6 +251,146 @@
       "interval": "95% CI −56.1 to +49.0 percentage points (Newcombe hybrid score, independent groups, assumes independent exams)",
       "other": "95% CI 0.0 to 0.0 percentage points (patient bootstrap)",
       "n": "3 and 4 reference-positive exams in site = site-b and site = site-a; 21 exams from 17 patients in the two groups"
+    },
+    "casemix:intention-to-diagnose:site-a:stratum:inpatient": {
+      "label": "Specificity, site = site-a, careSetting = inpatient",
+      "value": "100.0%",
+      "interval": "95% CI 51.0% to 100.0% (Wilson, assumes independent exams)",
+      "other": null,
+      "n": "4 of 4 reference-negative exams in site = site-a, careSetting = inpatient; standard weight 53.3%"
+    },
+    "casemix:intention-to-diagnose:site-a:stratum:outpatient": {
+      "label": "Specificity, site = site-a, careSetting = outpatient",
+      "value": "100.0%",
+      "interval": "95% CI 51.0% to 100.0% (Wilson, assumes independent exams)",
+      "other": null,
+      "n": "4 of 4 reference-negative exams in site = site-a, careSetting = outpatient; standard weight 46.7%"
+    },
+    "casemix:intention-to-diagnose:site-b:stratum:inpatient": {
+      "label": "Specificity, site = site-b, careSetting = inpatient",
+      "value": "75.0%",
+      "interval": "95% CI 30.1% to 95.4% (Wilson, assumes independent exams)",
+      "other": null,
+      "n": "3 of 4 reference-negative exams in site = site-b, careSetting = inpatient; standard weight 53.3%"
+    },
+    "casemix:intention-to-diagnose:site-b:stratum:outpatient": {
+      "label": "Specificity, site = site-b, careSetting = outpatient",
+      "value": "100.0%",
+      "interval": "95% CI 43.9% to 100.0% (Wilson, assumes independent exams)",
+      "other": null,
+      "n": "3 of 3 reference-negative exams in site = site-b, careSetting = outpatient; standard weight 46.7%"
+    },
+    "casemix:intention-to-diagnose:site-a:crude": {
+      "label": "Crude specificity, site = site-a",
+      "value": "100.0%",
+      "interval": "95% CI 67.6% to 100.0% (Wilson, assumes independent exams)",
+      "other": null,
+      "n": "8 of 8 reference-negative exams at site = site-a, from 8 patients"
+    },
+    "casemix:intention-to-diagnose:site-a:standardised": {
+      "label": "Standardised specificity, site = site-a",
+      "value": "100.0%",
+      "interval": "95% CI 100.0% to 100.0% (patient bootstrap, resampled within site and stratum, 2000 resamples)",
+      "other": "95% CI 100.0% to 100.0% (Wald, delta method)",
+      "n": "8 reference-negative exams at site = site-a in 2 strata, from 8 patients"
+    },
+    "casemix:intention-to-diagnose:site-b:crude": {
+      "label": "Crude specificity, site = site-b",
+      "value": "85.7%",
+      "interval": "95% CI 48.7% to 97.4% (Wilson, assumes independent exams)",
+      "other": null,
+      "n": "6 of 7 reference-negative exams at site = site-b, from 7 patients"
+    },
+    "casemix:intention-to-diagnose:site-b:standardised": {
+      "label": "Standardised specificity, site = site-b",
+      "value": "86.7%",
+      "interval": "95% CI 60.0% to 100.0% (patient bootstrap, resampled within site and stratum, 2000 resamples)",
+      "other": "95% CI 64.0% to 100.0% (Wald, delta method)",
+      "n": "7 reference-negative exams at site = site-b in 2 strata, from 7 patients"
+    },
+    "casemix:intention-to-diagnose:difference": {
+      "label": "Difference of standardised specificity, site = site-a − site = site-b",
+      "value": "+13.3 percentage points",
+      "interval": "95% CI 0.0 to +42.7 percentage points (patient bootstrap, resampled across both sites, 2000 resamples)",
+      "other": "95% CI −9.3 to +36.0 percentage points (Wald, delta method)",
+      "n": "8 and 7 reference-negative exams at site = site-a and site = site-b, from 13 patients"
+    },
+    "casemix:intention-to-diagnose:mantel-haenszel": {
+      "label": "Cross-check: Mantel-Haenszel risk difference, site = site-a − site = site-b",
+      "value": "+13.5 percentage points",
+      "interval": "95% CI −12.0 to +38.9 percentage points (Mantel-Haenszel, Sato variance; weights from the data, not pre-specified)",
+      "other": null,
+      "n": "8 and 7 reference-negative exams at site = site-a and site = site-b, over 2 strata"
+    },
+    "casemix:exclude:site-a:stratum:inpatient": {
+      "label": "Specificity, site = site-a, careSetting = inpatient",
+      "value": "100.0%",
+      "interval": "95% CI 51.0% to 100.0% (Wilson, assumes independent exams)",
+      "other": null,
+      "n": "4 of 4 reference-negative exams in site = site-a, careSetting = inpatient; standard weight 50.0%"
+    },
+    "casemix:exclude:site-a:stratum:outpatient": {
+      "label": "Specificity, site = site-a, careSetting = outpatient",
+      "value": "100.0%",
+      "interval": "95% CI 51.0% to 100.0% (Wilson, assumes independent exams)",
+      "other": null,
+      "n": "4 of 4 reference-negative exams in site = site-a, careSetting = outpatient; standard weight 50.0%"
+    },
+    "casemix:exclude:site-b:stratum:inpatient": {
+      "label": "Specificity, site = site-b, careSetting = inpatient",
+      "value": "100.0%",
+      "interval": "95% CI 43.9% to 100.0% (Wilson, assumes independent exams)",
+      "other": null,
+      "n": "3 of 3 reference-negative exams in site = site-b, careSetting = inpatient; standard weight 50.0%"
+    },
+    "casemix:exclude:site-b:stratum:outpatient": {
+      "label": "Specificity, site = site-b, careSetting = outpatient",
+      "value": "100.0%",
+      "interval": "95% CI 43.9% to 100.0% (Wilson, assumes independent exams)",
+      "other": null,
+      "n": "3 of 3 reference-negative exams in site = site-b, careSetting = outpatient; standard weight 50.0%"
+    },
+    "casemix:exclude:site-a:crude": {
+      "label": "Crude specificity, site = site-a",
+      "value": "100.0%",
+      "interval": "95% CI 67.6% to 100.0% (Wilson, assumes independent exams)",
+      "other": null,
+      "n": "8 of 8 reference-negative exams at site = site-a, from 8 patients"
+    },
+    "casemix:exclude:site-a:standardised": {
+      "label": "Standardised specificity, site = site-a",
+      "value": "100.0%",
+      "interval": "95% CI 100.0% to 100.0% (patient bootstrap, resampled within site and stratum, 2000 resamples)",
+      "other": "95% CI 100.0% to 100.0% (Wald, delta method)",
+      "n": "8 reference-negative exams at site = site-a in 2 strata, from 8 patients"
+    },
+    "casemix:exclude:site-b:crude": {
+      "label": "Crude specificity, site = site-b",
+      "value": "100.0%",
+      "interval": "95% CI 61.0% to 100.0% (Wilson, assumes independent exams)",
+      "other": null,
+      "n": "6 of 6 reference-negative exams at site = site-b, from 6 patients"
+    },
+    "casemix:exclude:site-b:standardised": {
+      "label": "Standardised specificity, site = site-b",
+      "value": "100.0%",
+      "interval": "95% CI 100.0% to 100.0% (patient bootstrap, resampled within site and stratum, 2000 resamples)",
+      "other": "95% CI 100.0% to 100.0% (Wald, delta method)",
+      "n": "6 reference-negative exams at site = site-b in 2 strata, from 6 patients"
+    },
+    "casemix:exclude:difference": {
+      "label": "Difference of standardised specificity, site = site-a − site = site-b",
+      "value": "0.0 percentage points",
+      "interval": "95% CI 0.0 to 0.0 percentage points (patient bootstrap, resampled across both sites, 2000 resamples)",
+      "other": "95% CI 0.0 to 0.0 percentage points (Wald, delta method)",
+      "n": "8 and 6 reference-negative exams at site = site-a and site = site-b, from 12 patients"
+    },
+    "casemix:exclude:mantel-haenszel": {
+      "label": "Cross-check: Mantel-Haenszel risk difference, site = site-a − site = site-b",
+      "value": "0.0 percentage points",
+      "interval": "95% CI 0.0 to 0.0 percentage points (Mantel-Haenszel, Sato variance; weights from the data, not pre-specified)",
+      "other": null,
+      "n": "8 and 6 reference-negative exams at site = site-a and site = site-b, over 2 strata"
     }
   }
 }
