@@ -209,6 +209,20 @@ export class ShapeIndex {
   query(r: Rect, visit: (k: number) => void): void {
     this.grid.query(r.x0, r.y0, r.x1, r.y1, visit);
   }
+
+  /** One buffer for {@link visible}, kept between frames. */
+  private hits: Int32Array | null = null;
+
+  /** The items touching a rectangle, in a view of a buffer reused on the next call. */
+  visible(r: Rect): Int32Array {
+    const n = this.grid.parts().boxes.length / 4;
+    const hits = (this.hits ??= new Int32Array(n));
+    let at = 0;
+    this.grid.query(r.x0, r.y0, r.x1, r.y1, (k) => {
+      hits[at++] = k;
+    });
+    return hits.subarray(0, at);
+  }
 }
 
 /** CSS pixels per level-0 pixel of a view transform (the same along both axes). */
@@ -271,8 +285,7 @@ export function drawShapes(
 ): DrawStats {
   const { stroke, fill, marker: mark } = sink;
   const scale = viewScale(m);
-  const visible: number[] = [];
-  index.query(viewRect(m, view.width, view.height, MARKER_RADIUS + 2), (k) => visible.push(k));
+  const visible = index.visible(viewRect(m, view.width, view.height, MARKER_RADIUS + 2));
   const nb = packed.boxes.length / 4;
   const np = packed.points.length / 2;
   const b = packed.bounds;

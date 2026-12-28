@@ -11,7 +11,10 @@ function defaultWorker(): Worker | null {
   return watchWorker(new Worker(new URL('../../workers/vector-layer.worker.ts', import.meta.url), { type: 'module' }), 'vector-layer');
 }
 
-/** The layer for a file or for findings. Rejects with the reason it cannot be shown. */
+/**
+ * The layer for a file or for findings. Rejects with the reason it cannot be
+ * shown. A file job's `bytes` are transferred to the worker: do not use them after.
+ */
 export function runVectorJob(job: VectorJob, makeWorker: () => Worker | null = defaultWorker): Promise<VectorLayerData> {
   let worker: Worker | null = null;
   try {
@@ -32,10 +35,12 @@ export function runVectorJob(job: VectorJob, makeWorker: () => Worker | null = d
     // A worker that fails before it answers (it could not load): run in the page.
     w.addEventListener('error', () => {
       w.terminate();
-      if (!heard) loadVectorLayer(job).then(resolve, reject);
-      else reject(new Error('The overlay reader stopped. It may have run out of memory.'));
+      // The file's bytes went to the worker; read in the page only what is still here.
+      if (heard) return void reject(new Error('The overlay reader stopped. It may have run out of memory.'));
+      if (job.kind === 'file' && job.bytes.byteLength === 0) return void reject(new Error('The overlay reader could not start. Open the file again.'));
+      loadVectorLayer(job).then(resolve, reject);
     });
-    // The file's bytes are copied, so the caller keeps its own.
-    w.postMessage(job);
+    // A file's bytes are handed over, not copied: the caller reads the file again for another job.
+    w.postMessage(job, job.kind === 'file' ? [job.bytes.buffer as ArrayBuffer] : []);
   });
 }

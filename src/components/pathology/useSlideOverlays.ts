@@ -43,8 +43,8 @@ export interface OverlayLayerView {
 }
 
 interface LayerFile {
-  bytes: Uint8Array;
-  name: string;
+  /** The file as chosen: read again for each job, so its bytes can be handed to the worker. */
+  file: File;
   units: CoordinateUnits;
 }
 
@@ -117,7 +117,8 @@ export function useSlideOverlays(
       const gen = generation.current;
       if (!slideNow) return;
       try {
-        const layer = await runVectorJob({ kind: 'file', ...file, reference: key === 'reference', slide: slideNow });
+        const bytes = new Uint8Array(await file.file.arrayBuffer());
+        const layer = await runVectorJob({ kind: 'file', bytes, name: file.file.name, units: file.units, reference: key === 'reference', slide: slideNow });
         if (gen !== generation.current || files.current.get(key) !== file) return;
         const shapes: VectorShapes = { packed: layer.packed, grid: layer.grid };
         const v = viewer();
@@ -141,7 +142,7 @@ export function useSlideOverlays(
 
   const open = useCallback(
     async (role: 'reference' | 'product', f: File, units: CoordinateUnits) => {
-      const file: LayerFile = { bytes: new Uint8Array(await f.arrayBuffer()), name: f.name, units };
+      const file: LayerFile = { file: f, units };
       let key = 'reference';
       if (role === 'product') {
         // The lowest free product number.
