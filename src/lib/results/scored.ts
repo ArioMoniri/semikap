@@ -806,10 +806,10 @@ export function scoredResults(plan: AnalysisPlan, units: readonly EvalUnit[]): S
   const positive = rows.filter((r) => onUpper(r.ref, primaryCut)).length;
   const intervalNote =
     resampled === 'unit'
-      ? 'The cut-off agreement shows the slide bootstrap interval first (the plan resamples single slides) and the Wilson interval beside it.'
+      ? 'Every interval on this block shows the slide bootstrap first (the plan resamples single slides): the Wilson interval beside it at the cut-offs, the analytic one (Student t, Fisher z, F-based) on the continuous scale.'
       : several
-        ? 'The cut-off agreement shows the patient bootstrap interval first, because some patients have more than one slide; the Wilson interval beside it assumes independent slides.'
-        : 'The cut-off agreement shows the patient bootstrap interval first and the Wilson interval beside it (one slide per patient).';
+        ? 'Every interval on this block shows the patient bootstrap first, because some patients have more than one slide: the Wilson interval beside it at the cut-offs and the analytic one on the continuous scale assume independent slides.'
+        : 'Every interval on this block shows the patient bootstrap first: the Wilson interval beside it at the cut-offs, the analytic one (Student t, Fisher z, F-based) on the continuous scale (one slide per patient).';
   return {
     scored:
       sc.kind === 'continuous'

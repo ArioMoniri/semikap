@@ -127,40 +127,40 @@
     "A:continuous:bias": {
       "label": "Bias (product − reference)",
       "value": "1.50 percentage points",
-      "interval": "95% CI −2.07 to 5.07 (Student t, assumes independent slides)",
-      "other": "95% CI −0.50 to 3.75 (patient bootstrap, B = 2000, seed 20261227)",
+      "interval": "95% CI −0.50 to 3.75 (patient bootstrap, B = 2000, seed 20261227)",
+      "other": "95% CI −2.07 to 5.07 (Student t, assumes independent slides)",
       "n": "6 slides with both scores, from 5 patients",
       "unit": "percentage points"
     },
     "A:continuous:loa-low": {
       "label": "Lower limit of agreement",
       "value": "−5.18 percentage points",
-      "interval": "95% CI −11.67 to 1.32 (Bland & Altman 1999, assumes independent slides)",
-      "other": "95% CI −7.41 to −1.37 (patient bootstrap, B = 2000, seed 20261227)",
+      "interval": "95% CI −7.41 to −1.37 (patient bootstrap, B = 2000, seed 20261227)",
+      "other": "95% CI −11.67 to 1.32 (Bland & Altman 1999, assumes independent slides)",
       "n": "6 slides with both scores, from 5 patients",
       "unit": "percentage points"
     },
     "A:continuous:loa-high": {
       "label": "Upper limit of agreement",
       "value": "8.18 percentage points",
-      "interval": "95% CI 1.68 to 14.67 (Bland & Altman 1999, assumes independent slides)",
-      "other": "95% CI 3.36 to 10.94 (patient bootstrap, B = 2000, seed 20261227)",
+      "interval": "95% CI 3.36 to 10.94 (patient bootstrap, B = 2000, seed 20261227)",
+      "other": "95% CI 1.68 to 14.67 (Bland & Altman 1999, assumes independent slides)",
       "n": "6 slides with both scores, from 5 patients",
       "unit": "percentage points"
     },
     "A:continuous:ccc": {
       "label": "Lin’s concordance (CCC)",
       "value": "0.977",
-      "interval": "95% CI 0.891 to 0.995 (Fisher z, Lin’s SE, assumes independent slides)",
-      "other": "95% CI 0.836 to 0.986 (patient bootstrap, B = 2000, seed 20261227)",
+      "interval": "95% CI 0.836 to 0.986 (patient bootstrap, B = 2000, seed 20261227)",
+      "other": "95% CI 0.891 to 0.995 (Fisher z, Lin’s SE, assumes independent slides)",
       "n": "6 slides with both scores, from 5 patients",
       "unit": "concordance coefficient, −1 to 1"
     },
     "A:continuous:icc": {
       "label": "ICC(A,1)",
       "value": "0.981",
-      "interval": "95% CI 0.891 to 0.997 (F-based, McGraw & Wong 1996, assumes independent slides)",
-      "other": "95% CI 0.865 to 0.989 (patient bootstrap, B = 2000, seed 20261227)",
+      "interval": "95% CI 0.865 to 0.989 (patient bootstrap, B = 2000, seed 20261227)",
+      "other": "95% CI 0.891 to 0.997 (F-based, McGraw & Wong 1996, assumes independent slides)",
       "n": "6 slides with both scores, from 5 patients",
       "unit": "intraclass correlation, absolute agreement"
     }

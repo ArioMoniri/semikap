@@ -139,15 +139,17 @@ function continuousSection(c: ContinuousAgreementResult, productId: string, alph
 /**
  * The Bland–Altman, CCC and ICC rows of a continuous agreement, ids
  * `<prefix>:bias` and so on, each with its n. Shared by a scored endpoint
- * (#288 E2) and the cell-class index (#288 E5). With `bootFirst` the
- * cluster bootstrap is the interval shown first and the analytic one beside it.
+ * (#288 E2) and the cell-class index (#288 E5). The cluster bootstrap is the
+ * interval shown first, as at the cut-offs, and the analytic one (Student t,
+ * Bland & Altman 1999, Fisher z, F-based) beside it: one order on the whole
+ * page (UI test 2, finding 3).
  */
-export function continuousMeasures(c: ContinuousAgreementResult, prefix: string, alpha: number, several: boolean, n: string, bootFirst = false): ScoredMeasure[] {
+export function continuousMeasures(c: ContinuousAgreementResult, prefix: string, alpha: number, several: boolean, n: string): ScoredMeasure[] {
   const log = c.differences.kind === 'log';
   const d = (v: number) => fixed(v, log ? 3 : 2);
   const c3 = (v: number) => fixed(v, 3);
   const indep = several ? ', assumes independent slides' : '';
-  const order = (analytic: string, boot: string) => (bootFirst ? { interval: boot, other: analytic } : { interval: analytic, other: boot });
+  const order = (analytic: string, boot: string) => ({ interval: boot, other: analytic });
   const diffShown = (s: ContinuousStatistic, why: string): Shown =>
     s.estimate === null
       ? { value: 'Not estimable', interval: s.reason ?? c.reason ?? why, other: null, n, unit: c.differenceUnit }

@@ -277,9 +277,15 @@ describe('slide-QC results, worked by hand (#288 E7)', () => {
       ]);
       // Every slide: the engine's own primary endpoint, to the byte.
       expect(me.views[0]!.endpoint).toEqual(r.endpoints[0]);
-      // Without S1: S2 and S3, sensitivity 0 of 1; the same as the engine on those slides alone.
+      // Without S1: S2 and S3, sensitivity 0 of 1; the same as the engine on those slides alone, but
+      // for the primary interval, which is the whole study's (UI test 2, finding 3): S1 and S2 are
+      // one patient, so the patient bootstrap is primary on every slide, and stays so without S1.
       const alone = run(SMALL.filter((u) => u.unitId !== 's1'));
-      expect(me.views[1]!.endpoint).toEqual(alone.endpoints[0]);
+      const all = me.views[0]!.endpoint!.analyses[0]!.measure;
+      expect(all.kind === 'proportion' && all.primaryInterval).toBe('cluster-bootstrap');
+      const solo = alone.endpoints[0]!;
+      expect(solo.analyses[0]!.measure).toMatchObject({ primaryInterval: 'wilson' });
+      expect(me.views[1]!.endpoint).toEqual({ ...solo, analyses: solo.analyses.map((a) => ({ ...a, measure: { ...a.measure, primaryInterval: 'cluster-bootstrap' } })) });
       const m = me.views[1]!.endpoint!.analyses[0]!.measure;
       expect(m.kind === 'proportion' && [m.numerator, m.denominator]).toEqual([0, 1]);
       // The rest of the results is the plan's results on every slide.

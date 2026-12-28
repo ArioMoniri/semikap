@@ -87,7 +87,7 @@ function indexSection(c: CellClassResults, pid: string, alpha: number, several: 
         failureRule: 'exclude',
         title: 'Slides with both indices',
         rule: '',
-        measures: continuousMeasures(a, `${pid}:cells:index`, alpha, several, `${count(a.n, 'slide')} with both indices, from ${count(a.clusters, 'patient')}`, true),
+        measures: continuousMeasures(a, `${pid}:cells:index`, alpha, several, `${count(a.n, 'slide')} with both indices, from ${count(a.clusters, 'patient')}`),
       },
     ],
   };
@@ -178,7 +178,7 @@ export function cellPrimaryMeasures(c: CellClassResults, prefix: string, alpha: 
   const part = PART_WORDS[c.primary];
   if (c.primary === 'index-agreement') {
     const a = c.index.agreement;
-    return { part, measures: continuousMeasures(a, `${prefix}:index`, alpha, several, `${count(a.n, 'slide')} with both indices, from ${count(a.clusters, 'patient')}`, true) };
+    return { part, measures: continuousMeasures(a, `${prefix}:index`, alpha, several, `${count(a.n, 'slide')} with both indices, from ${count(a.clusters, 'patient')}`) };
   }
   if (c.primary === 'class-agreement') {
     return { part, measures: c.classAgreement ? [{ id: `${prefix}:class-agreement`, label: c.classAgreement.label, shown: showCells(c.classAgreement, alpha, slides) }] : [] };
