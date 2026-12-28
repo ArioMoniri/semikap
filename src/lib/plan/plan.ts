@@ -7,8 +7,9 @@
  * key the schema does not know is refused. The exceptions are `scoring`
  * (#288 E1): a scored endpoint's scale and immunostain fields, left out of a
  * yes/no plan altogether so that every yes/no plan hashes as it did before;
- * and `prevalences` (#288 E10), left out of a plan that declares none, so
- * those plans hash as before too. The
+ * `prevalences` (#288 E10), left out of a plan that declares none, so
+ * those plans hash as before too; and `slideQc` (#288 E7), left out of a
+ * plan that evaluates no slide-QC product, for the same reason. The
  * results engine only ever sees a locked plan through `gate.ts`, which throws
  * when a results function reads a field that is not in the plan.
  *
@@ -279,6 +280,40 @@ export interface DeclaredPrevalence {
 }
 
 /**
+ * The evaluation of a slide-QC product's flags (#288 E7): which products,
+ * which flag classes, on whole slides or on tiles, against the study's QC
+ * reference file, and how slides the reference flags are handled for the
+ * main endpoint. TAMIAS flags nothing itself: it compares the products' flags
+ * with the reference's. Both files are part of the locked data.
+ */
+export interface SlideQcPlan {
+  /** The QC products under test, each with an id of its own (not one of `products`). */
+  products: ProductRef[];
+  /**
+   * The flag classes the products may give, for example `blur`, `fold`,
+   * `pen-mark`, `tissue-missing`: lower-case words joined by hyphens. A flag
+   * of another class in a file refuses the file.
+   */
+  flagClasses: string[];
+  /**
+   * `slide`: one flag set per slide. `tile`: flags per tile, the tiles of a
+   * slide resampled together (clustered by slide); a slide then carries a
+   * class when any of its tiles does, so slide-level results are given too.
+   */
+  unit: 'slide' | 'tile';
+  /** The tile edge in level-0 pixels (tiles on a grid from the slide's top-left corner); null for whole slides. */
+  tileSizePx: number | null;
+  /** Who made the QC reference file, in words, for example "two pathologists, consensus". */
+  reference: { description: string };
+  /**
+   * The main endpoint is reported on every slide and again without the slides
+   * the QC reference flags, side by side; `primary` names the one the verdict
+   * is read from.
+   */
+  mainEndpoint: { primary: 'all-slides' | 'without-flagged' };
+}
+
+/**
  * How slides are shown to readers during the study (pathology, #286): with
  * the slide's embedded colour profile applied or not. Display only: model
  * input and every export are the stored pixels either way. Slides opened from
@@ -351,6 +386,12 @@ export interface AnalysisPlan {
    * plan declares none, so such a plan hashes as before.
    */
   prevalences?: DeclaredPrevalence[];
+  /**
+   * A slide-QC product's flags, evaluated against the study's QC reference
+   * (#288 E7). Left out (never null) when the plan evaluates none, so such a
+   * plan hashes as before.
+   */
+  slideQc?: SlideQcPlan;
 }
 
 // ---------------------------------------------------------------------------
@@ -372,7 +413,7 @@ type Spec =
 interface Field {
   spec: Spec;
   change: ChangeClass;
-  /** The key may be left out (only `scoring`, `prevalences`, `scoring.region.outside` and `detection.cellClasses`; null is refused). */
+  /** The key may be left out (only `scoring`, `prevalences`, `scoring.region.outside`, `slideQc` and `detection.cellClasses`; null is refused). */
   optional?: true;
   /** What to do instead of null, for an optional field. */
   absent?: string;
@@ -382,6 +423,12 @@ interface Field {
 const MAX_PREVALENCES = 5;
 const MAX_PREVALENCE_LABEL = 40;
 const MAX_PREVALENCE_SOURCE = 300;
+
+/** At most this many slide-QC products and flag classes (#288 E7). */
+const MAX_QC_PRODUCTS = 5;
+const MAX_QC_CLASSES = 12;
+/** A flag class: lower-case words joined by hyphens, as `blur` or `pen-mark`. */
+const QC_CLASS = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 
 const str = (nonEmpty = true): Spec => ({ t: 'string', nonEmpty });
 const en = (...values: string[]): Spec => ({ t: 'enum', values });
@@ -608,6 +655,19 @@ export const PLAN_SCHEMA_TABLE: Readonly<Record<keyof AnalysisPlan, Field>> = {
     optional: true,
     absent: 'leave it out when the plan declares no prevalence',
   },
+  slideQc: {
+    spec: obj({
+      products: inner({ t: 'array', of: obj({ id: inner(str()), name: inner(str()), version: inner(str()) }), min: 1, max: MAX_QC_PRODUCTS }),
+      flagClasses: inner({ t: 'array', of: str(), min: 1, max: MAX_QC_CLASSES }),
+      unit: inner(en('slide', 'tile')),
+      tileSizePx: inner({ t: 'nullable', of: { t: 'number', int: true, min: 16, max: 8192 } }),
+      reference: inner(obj({ description: inner(str()) })),
+      mainEndpoint: inner(obj({ primary: inner(en('all-slides', 'without-flagged')) })),
+    }),
+    change: 'amendment',
+    optional: true,
+    absent: 'leave it out when the plan evaluates no slide-QC product',
+  },
 };
 
 /** Top-level plan fields that may be left out: absent in a yes/no plan. */
@@ -833,6 +893,7 @@ export function validatePlan(plan: unknown, opts: { locked?: boolean } = {}): st
     if (d.cellClasses) out.push(...validateCellClasses(d.cellClasses, m?.ignoreLabels ?? []));
   }
   if (p.prevalences) out.push(...prevalenceProblems(p, thresholdIds));
+  if (p.slideQc) out.push(...slideQcProblems(p));
   if (p.domain === 'pathology' && p.unitLevel !== 'slide') out.push('unitLevel must be slide for pathology');
   if (p.domain === 'radiology' && p.unitLevel !== 'exam') out.push('unitLevel must be exam for radiology');
   if (p.domain === 'radiology' && p.aggregation) out.push('aggregation is for pathology; set it to null');
@@ -858,6 +919,23 @@ function prevalenceProblems(p: AnalysisPlan, thresholdIds: readonly string[]): s
   });
   for (const d of new Set(dupes(list.map((d) => d.label.trim().normalize('NFC'))))) out.push(`prevalences: the label ${JSON.stringify(d)} is used twice`);
   if (!p.scoring && thresholdIds.length === 0) out.push('prevalences: PPV and NPV at a declared prevalence need a product with a threshold; set one, or leave prevalences out');
+  return out;
+}
+
+/** Problems with the plan's slide-QC section (#288 E7), in plain words. */
+function slideQcProblems(p: AnalysisPlan): string[] {
+  const q = p.slideQc!;
+  const out: string[] = [];
+  if (p.domain !== 'pathology') out.push('slideQc is for pathology slides; leave it out');
+  const ids = q.products.map((x) => x.id);
+  for (const d of new Set(dupes(ids))) out.push(`slideQc.products: the id ${JSON.stringify(d)} is used twice`);
+  for (const id of ids) if (p.products.some((x) => x.id === id)) out.push(`slideQc.products: the id ${JSON.stringify(id)} is already a product of the main endpoint; give the QC product its own id`);
+  q.flagClasses.forEach((c, i) => {
+    if (!QC_CLASS.test(c)) out.push(`slideQc.flagClasses[${i}]: use lower-case words joined by hyphens, for example blur or pen-mark`);
+    else if (c === 'none' || c === 'any') out.push(`slideQc.flagClasses[${i}]: ${c} is not a flag class (a row with no class means no flag)`);
+  });
+  for (const d of new Set(dupes(q.flagClasses))) out.push(`slideQc.flagClasses: ${JSON.stringify(d)} is listed twice`);
+  if ((q.unit === 'tile') !== (q.tileSizePx !== null)) out.push('slideQc.tileSizePx: tiles need their size in level-0 pixels, and whole slides have none (null)');
   return out;
 }
 

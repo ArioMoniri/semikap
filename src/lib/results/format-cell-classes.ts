@@ -162,6 +162,40 @@ function productBlock(p: DetectionProduct, alpha: number, several: boolean): Pag
   };
 }
 
+const PART_WORDS: Record<CellClassResults['primary'], string> = {
+  'index-agreement': 'agreement of the index',
+  'class-agreement': 'class agreement of the matched cells',
+  'detection-by-class': 'detection by cell class',
+};
+
+/**
+ * The measures of the plan's primary part by cell class, ids under `prefix`:
+ * for the slide-QC views (#288 E7), which give it on every slide and without
+ * the slides the QC reference flags.
+ */
+export function cellPrimaryMeasures(c: CellClassResults, prefix: string, alpha: number, several: boolean): { part: string; measures: { id: string; label: string; shown: Shown }[] } {
+  const slides = `on ${count(c.slides, 'slide')} from ${count(c.clusters, 'patient')}`;
+  const part = PART_WORDS[c.primary];
+  if (c.primary === 'index-agreement') {
+    const a = c.index.agreement;
+    return { part, measures: continuousMeasures(a, `${prefix}:index`, alpha, several, `${count(a.n, 'slide')} with both indices, from ${count(a.clusters, 'patient')}`, true) };
+  }
+  if (c.primary === 'class-agreement') {
+    return { part, measures: c.classAgreement ? [{ id: `${prefix}:class-agreement`, label: c.classAgreement.label, shown: showCells(c.classAgreement, alpha, slides) }] : [] };
+  }
+  return {
+    part,
+    measures: c.byClass.flatMap((b, k) => {
+      const id = (m: string) => `${prefix}:${['positive', 'negative', 'excluded'][k]}:${m}`;
+      return [
+        { id: id('sensitivity'), label: b.sensitivity.label, shown: showCells(b.sensitivity, alpha, slides) },
+        { id: id('ppv'), label: b.ppv.label, shown: showCells(b.ppv, alpha, slides) },
+        { id: id('false-positives'), label: b.falsePositives.label, shown: showDetectionRate(b.falsePositives, alpha) },
+      ];
+    }),
+  };
+}
+
 /** The "By cell class" blocks, one per product with findings; empty when the plan has no cell classes. */
 export function cellClassPage(r: StudyResults): PageCellClassProduct[] {
   return (r.detection?.products ?? []).flatMap((p) => {

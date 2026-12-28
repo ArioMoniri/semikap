@@ -27,12 +27,13 @@ import type { AggregationPlan, AnalysisPlan } from '../../plan/plan';
 import { byCodePoint } from '../../plan/canonical';
 import { maxOf } from '../../stats/extent';
 import type { Finding, ImageRef, Point2D } from '../../geometry/types';
-import type { EvalUnit, EvalReference } from '../../study/eval-unit';
+import type { EvalUnit, EvalReference, QcAssessed } from '../../study/eval-unit';
 import type { ParsedCellPoints } from './cell-points';
 import type { ParsedExclusions, ParsedSlideManifest, SlideRecord } from './slide-manifest';
 import type { ParsedScoredPositions, ParsedScoringRegion } from './scored-positions';
 import { sameScale } from '../../plan/scoring';
 import type { ParsedSlideReference, ParsedSlideScoreReference, ParsedSlideScores } from './slide-scores';
+import type { ParsedQcFlags } from './slide-qc';
 import { rowList, studyFileHash, type StudyFileHash } from './table';
 
 export interface SlideStudyInput {
@@ -46,6 +47,10 @@ export interface SlideStudyInput {
   scoringRegion?: ParsedScoringRegion | null;
   /** Where the reference and the products scored (#288 E6), each optional. */
   positions?: ParsedScoredPositions[];
+  /** The study's QC reference file (#288 E7): needed when the plan evaluates a slide-QC product. */
+  qcReference?: ParsedQcFlags | null;
+  /** One flag file per QC product of the plan's `slideQc` (#288 E7). */
+  qcOutputs?: ParsedQcFlags[];
   /** The reference's and the products' cell points (#288 E5), on a plan with cell classes. */
   cells?: ParsedCellPoints[];
 }
@@ -133,7 +138,10 @@ const groupRows = <T>(items: readonly T[], key: (x: T) => string | null, row: (x
  * slide id rules; the manifest, reference and scores must have been read
  * with the same profile salt.
  */
-export function joinSlideStudy(input: SlideStudyInput, plan: Pick<AnalysisPlan, 'products' | 'slideIds' | 'scoring'> & Partial<Pick<AnalysisPlan, 'detection' | 'matching'>>): SlideStudy {
+export function joinSlideStudy(
+  input: SlideStudyInput,
+  plan: Pick<AnalysisPlan, 'products' | 'slideIds' | 'scoring' | 'slideQc'> & Partial<Pick<AnalysisPlan, 'detection' | 'matching'>>,
+): SlideStudy {
   if (!plan.slideIds) throw new Error('A pathology plan needs its slide id rules (slideIds).');
   const problems: string[] = [];
   const notes: string[] = [];
@@ -325,6 +333,37 @@ export function joinSlideStudy(input: SlideStudyInput, plan: Pick<AnalysisPlan, 
     return { scoredPositions: { ...(ref ? { reference: [...(ref.positions.get(s.slideKey) ?? [])] } : {}), products } };
   };
 
+  // Slide QC (#288 E7): the QC reference and one flag file per QC product.
+  const qc = plan.slideQc ?? null;
+  const qcRef = input.qcReference ?? null;
+  const qcOut = input.qcOutputs ?? [];
+  if (qc) {
+    if (!qcRef) problems.push('QC reference file: the plan evaluates a slide-QC product; load the study’s QC reference file.');
+    const qcIds = new Set(qc.products.map((p) => p.id));
+    const seenQc = new Set<string>();
+    for (const o of qcOut) {
+      const who = JSON.stringify(o.productId);
+      if (o.productId === null || !qcIds.has(o.productId)) problems.push(`QC flag file for ${who}: the plan has no such QC product.`);
+      else if (seenQc.has(o.productId)) problems.push(`Two QC flag files are for ${who}. Give one file per QC product.`);
+      seenQc.add(o.productId ?? '');
+    }
+    for (const p of qc.products) if (!seenQc.has(p.id)) problems.push(`QC flag file for ${JSON.stringify(p.id)}: none was loaded. Load the flags this QC product gave.`);
+    for (const f of [qcRef, ...qcOut]) {
+      if (!f) continue;
+      if (f.unit !== qc.unit) problems.push(`${f.productId === null ? 'QC reference file' : `QC flag file for ${JSON.stringify(f.productId)}`}: it was read for ${f.unit === 'tile' ? 'tiles' : 'whole slides'}, but the plan flags ${qc.unit === 'tile' ? 'tiles' : 'whole slides'}.`);
+      const outside = [...f.slides.keys()].filter((k) => !allKeys.has(k)).length;
+      if (outside > 0) notes.push(`${f.productId === null ? 'QC reference file' : `QC flag file for ${JSON.stringify(f.productId)}`}: ${outside} slide(s) are not in the slide list and are not used.`);
+    }
+    const notAssessed = kept.filter((s) => qcRef && !qcRef.slides.has(s.slideKey)).length;
+    if (qcRef && notAssessed > 0) notes.push(`QC reference file: ${notAssessed} slide(s) have no line, so they are not assessed for QC and are not flagged.`);
+  } else if (qcRef || qcOut.length > 0) problems.push('QC files: the plan evaluates no slide-QC product, so it takes no QC reference or flag file.');
+  const qcOf = (s: SlideRecord): Pick<EvalUnit, 'slideQc'> => {
+    if (!qc) return {};
+    const products: Record<string, QcAssessed[] | null> = {};
+    for (const p of qc.products) products[p.id] = structuredClone(qcOut.find((o) => o.productId === p.id)?.slides.get(s.slideKey) ?? null);
+    return { slideQc: { reference: structuredClone(qcRef?.slides.get(s.slideKey) ?? null), products } };
+  };
+
   const slides = [...kept].sort((a, b) => byCodePoint(a.slideKey, b.slideKey));
   const units: EvalUnit[] = slides.map((s) => {
     const scores: Record<string, number | null> = {};
@@ -342,6 +381,7 @@ export function joinSlideStudy(input: SlideStudyInput, plan: Pick<AnalysisPlan, 
       scores,
       ...regionOf(s),
       ...positionsOf(s),
+      ...qcOf(s),
       ...cellsOf(s),
     };
   });
@@ -353,6 +393,8 @@ export function joinSlideStudy(input: SlideStudyInput, plan: Pick<AnalysisPlan, 
     ...(input.exclusions ? [input.exclusions.file] : []),
     ...(regionFile ? [regionFile.file] : []),
     ...positions.map((p) => p.file),
+    ...(qcRef ? [qcRef.file] : []),
+    ...qcOut.map((o) => o.file),
     ...cellFiles.map((c) => c.file),
   ];
   let fingerprint: DataFingerprint | null = null;

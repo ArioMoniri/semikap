@@ -20,6 +20,9 @@
  *   (tests/fixtures/casemix);
  * - PPV and NPV at the plan's declared prevalences (#288 E10), yes/no and
  *   scored;
+ * - a slide-QC product's tile flags against the QC reference, and the main
+ *   endpoint with and without the flagged slides (#288 E7), on the blur test
+ *   of the example slide (tests/fixtures/pathology-qc).
  * - an immunostain cell study with cell classes (#288 E5): per-class
  *   detection, the class confusion and the index agreement, from its slide
  *   import with cell points (tests/fixtures/pathology-ki67-cells).
@@ -36,6 +39,7 @@ import { parseSlideManifest } from '../src/lib/pathology/eval/slide-manifest';
 import { parseSlideReference, parseSlideScores } from '../src/lib/pathology/eval/slide-scores';
 import { parseScoredPositions, parseScoringRegion } from '../src/lib/pathology/eval/scored-positions';
 import { joinSlideStudy } from '../src/lib/pathology/eval/slide-study';
+import { parseQcFlags } from '../src/lib/pathology/eval/slide-qc';
 import { buildDataFingerprint, type FileFingerprint } from '../src/lib/plan/fingerprint';
 import { draftPlan, type AnalysisPlan } from '../src/lib/plan/plan';
 import { amendStudy, createStudy, lockedAnalysis, lockStudy, openResults, type Study, type StudyContext } from '../src/lib/plan/study';
@@ -310,6 +314,25 @@ async function regionRows(): Promise<{ plan: AnalysisPlan; rows: Rows; fingerpri
   return { plan: p, rows: { units: s.units, slides: s.slides }, fingerprint: s.fingerprint! };
 }
 
+/** E7's blur test: the e2e fixture's plan, the slide list, the main files and both QC files. */
+async function slideQcRows(): Promise<{ plan: AnalysisPlan; rows: Rows; fingerprint: NonNullable<ReturnType<typeof joinSlideStudy>['fingerprint']> }> {
+  const DIR = 'tests/fixtures/pathology-qc';
+  const fixture = JSON.parse(readFileSync('e2e/fixtures/pathology-qc-study.json', 'utf8')) as { salt: string; draft: Study };
+  const p = fixture.draft.draft!;
+  const pick = (f: string) => ({ name: f, bytes: new Uint8Array(readFileSync(`${DIR}/${f}`)) });
+  const s = joinSlideStudy(
+    {
+      manifest: await parseSlideManifest(pick('slides.csv'), fixture.salt, p.slideIds!),
+      reference: await parseSlideReference(pick('reference.csv'), fixture.salt),
+      outputs: [await parseSlideScores(pick('product-a.csv'), fixture.salt, 'A')],
+      qcReference: await parseQcFlags(pick('qc-reference.csv'), fixture.salt, p.slideQc!, null),
+      qcOutputs: [await parseQcFlags(pick('qc-product-q.csv'), fixture.salt, p.slideQc!, 'Q')],
+    },
+    p,
+  );
+  return { plan: p, rows: { units: s.units, slides: s.slides }, fingerprint: s.fingerprint! };
+}
+
 describe('the worker computes the in-page engine’s results, to the byte', () => {
   it('the engine fixture: the same digest as in the page, and still the engine’s pinned digest', async () => {
     expect(PINNED_DIGEST).toMatch(/^[0-9a-f]{64}$/);
@@ -416,6 +439,17 @@ describe('the worker computes the in-page engine’s results, to the byte', () =
     const page = await inPage(study, rows, [1]);
     const [w] = await inWorker(page.study, rows, [1]);
     expect(w!.results.scored!.regionCheck.sources.map((x) => x.breaking)).toEqual([0, 1]);
+    expect(w!.digest).toBe(page.digests[0]);
+    expect(JSON.stringify(w!.results)).toBe(page.json[0]);
+  });
+
+  it('a slide-QC study (#288 E7): the QC product’s flags and the main endpoint with and without the flagged slides, the same to the byte', async () => {
+    const { plan: p, rows, fingerprint } = await slideQcRows();
+    const study = await lockStudy(await createStudy(p, { ...ctx, id: 'study_e2e_slide_qc' }), fingerprint, ctx);
+    const page = await inPage(study, rows, [1]);
+    const [w] = await inWorker(page.study, rows, [1]);
+    expect(w!.results.slideQc!.mainEndpoint.views.map((v) => v.slides)).toEqual([8, 4]);
+    expect(w!.results.slideQc!.products[0]!.levels.map((l) => l.units)).toEqual([7, 105]);
     expect(w!.digest).toBe(page.digests[0]);
     expect(JSON.stringify(w!.results)).toBe(page.json[0]);
   });

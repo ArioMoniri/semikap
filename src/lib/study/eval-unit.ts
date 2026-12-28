@@ -87,4 +87,20 @@ export interface EvalUnit {
    * file is absent; one whose file has nothing on this slide has [].
    */
   scoredPositions?: { reference?: Point2D[]; products: Record<string, Point2D[]> };
+  /**
+   * The slide's QC flags (#288 E7): what the study's QC reference and each
+   * QC product (by its `slideQc` id) assessed on this slide, per whole slide
+   * or per tile. Null for a source whose file has no line for the slide (not
+   * assessed; for a product, no output). Absent when the plan evaluates no
+   * slide-QC product.
+   */
+  slideQc?: { reference: QcAssessed[] | null; products: Record<string, QcAssessed[] | null> };
+}
+
+/** One slide or tile a slide-QC file assessed, and the flag classes it was given (#288 E7). */
+export interface QcAssessed {
+  /** The tile's top-left corner in level-0 pixels; null for a whole slide. */
+  tile: { x: number; y: number } | null;
+  /** The plan's flag classes it was given, in the plan's order; empty when it was not flagged. */
+  flags: string[];
 }

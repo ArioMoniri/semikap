@@ -29,10 +29,12 @@ import { classOfValue, readClassProperty, type CellClassPlan } from '../src/lib/
 import { buildDataFingerprint, type DataFingerprint, type FileFingerprint } from '../src/lib/plan/fingerprint';
 import { classifyChange, planSha256 } from '../src/lib/plan/lock';
 import { draftPlan, validatePlan, type AnalysisPlan } from '../src/lib/plan/plan';
-import { amendStudy, createStudy, lockStudy, type StudyContext } from '../src/lib/plan/study';
+import { resultsView } from '../src/lib/plan/gate';
+import { amendStudy, createStudy, lockStudy, openResults, type StudyContext } from '../src/lib/plan/study';
 import type { CellClassResults } from '../src/lib/results/cell-classes';
 import { detectionResults, findingOutcomes } from '../src/lib/results/detection';
 import { computeStudyResults, ResultsInputError, resultsDigest } from '../src/lib/results/engine';
+import { pageVersion } from '../src/lib/results/page';
 import { STATS_MODULE_VERSION } from '../src/lib/stats/version';
 import type { EvalUnit } from '../src/lib/study/eval-unit';
 
@@ -450,5 +452,70 @@ describe('the made-up immunostain fixture against R (scripts/stats_refs_e5.R)', 
   it('a plan without cell classes gives the H1 results it gave before, with no classes key', async () => {
     const r = await locked(plan(null));
     for (const a of r.detection!.products[0]!.analyses) expect('classes' in a).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// With slide QC (#288 E7): the class results with and without the flagged slides
+// ---------------------------------------------------------------------------
+
+describe('cell classes with a slide-QC section (#288 E5 with E7)', () => {
+  // The QC reference flags slide-02 (blur) and slide-06 (fold); a QC product flags slide-02 only.
+  const FLAGGED = new Set(['slide-02', 'slide-06']);
+  const qcUnits = UNITS.map((u) => ({
+    ...u,
+    slideQc: {
+      reference: [{ tile: null, flags: u.unitId === 'slide-02' ? ['blur'] : u.unitId === 'slide-06' ? ['fold'] : [] }],
+      products: { Q: [{ tile: null, flags: u.unitId === 'slide-02' ? ['blur'] : [] }] },
+    },
+  }));
+  const qcPlan = (primary: 'all-slides' | 'without-flagged') => ({
+    ...plan(),
+    slideQc: {
+      products: [{ id: 'Q', name: 'QC tool', version: '1' }],
+      flagClasses: ['blur', 'fold'],
+      unit: 'slide' as const,
+      tileSizePx: null,
+      reference: { description: 'One pathologist, made-up' },
+      mainEndpoint: { primary },
+    },
+  });
+
+  it('each view carries the class results of its own slides: every slide, and the slides the QC reference does not flag', async () => {
+    const p = qcPlan('without-flagged');
+    expect(validatePlan(p)).toEqual([]);
+    const r = await locked(p, qcUnits);
+    const [all, kept] = r.slideQc!.mainEndpoint.views;
+    expect([all!.view, all!.primary, kept!.view, kept!.primary]).toEqual(['all-slides', false, 'without-flagged', true]);
+    // Every slide: the main results' own classes, to the byte.
+    expect(JSON.stringify(all!.cellClasses)).toBe(JSON.stringify([{ productId: 'A', name: 'Product A', version: '1', classes: r.detection!.products[0]!.analyses[0]!.classes }]));
+    // Without the flagged slides: the same engine on the 5 other slides.
+    const direct = detectionResults(p, qcUnits.filter((u) => !FLAGGED.has(u.unitId)))!.products[0]!.analyses[0]!.classes!;
+    expect(JSON.stringify(kept!.cellClasses![0]!.classes)).toBe(JSON.stringify(direct));
+    expect(kept!.cellClasses![0]!.classes.slides).toBe(5);
+    expect(kept!.cellClasses![0]!.classes.index.agreement.n).toBe(4);
+  });
+
+  it('the page gives the primary part by cell class in both views, with its n', async () => {
+    const p = qcPlan('all-slides');
+    const s = await lockStudy(await createStudy(p, { ...ctx, id: 'study_e5_qc' }), DATA, ctx);
+    const opened = await openResults(s, ctx);
+    const page = pageVersion(computeStudyResults(opened.study, qcUnits, ctx), p, resultsView(opened.study).order[0]!, 1);
+    const views = page.slideQc!.main.views;
+    expect(views.map((v) => v.cellClasses!.map((c) => c.heading))).toEqual([
+      ['By cell class, agreement of the index (the plan’s primary part), Product A 1'],
+      ['By cell class, agreement of the index (the plan’s primary part), Product A 1'],
+    ]);
+    expect(views[0]!.cellClasses![0]!.measures.map((m) => m.id)).toEqual(['bias', 'loa-low', 'loa-high', 'ccc', 'icc'].map((k) => `qc:main:all-slides:cells:A:index:${k}`));
+    expect(views[0]!.cellClasses![0]!.measures[0]!.shown.n).toBe('6 slides with both indices, from 5 patients');
+    expect(views[1]!.cellClasses![0]!.measures[0]!.shown.n).toBe('4 slides with both indices, from 4 patients');
+    // The main "By cell class" block stays the one on every slide.
+    expect(page.cellClasses![0]!.sections[0]!.analyses[0]!.measures[0]!.shown.n).toBe('6 slides with both indices, from 5 patients');
+  });
+
+  it('without cell classes a slide-QC view has no class key', async () => {
+    const p = { ...qcPlan('all-slides'), detection: { ...plan(null).detection! } };
+    const r = await locked(p, qcUnits);
+    for (const v of r.slideQc!.mainEndpoint.views) expect('cellClasses' in v).toBe(false);
   });
 });

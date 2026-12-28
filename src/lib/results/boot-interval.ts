@@ -9,7 +9,7 @@ import type { BootstrapInterval } from './engine';
 const finite = (x: number): number | null => (Number.isFinite(x) ? x : null);
 
 /** The bootstrap's limits (× `scale`, for false alarms per 100 units) and its counts; null bounds when not estimable. */
-export function bootInterval(s: ClusterBootstrapStat, resampled: 'patient' | 'unit', scale = 1): BootstrapInterval {
+export function bootInterval(s: ClusterBootstrapStat, resampled: BootstrapInterval['resampled'], scale = 1): BootstrapInterval {
   return {
     method: 'cluster-bootstrap',
     resampled,
