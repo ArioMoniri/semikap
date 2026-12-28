@@ -35,15 +35,18 @@ export const CollapsibleSection = forwardRef<ElementRef<typeof CollapsiblePrimit
           {trailing && <span className="truncate text-body-sm text-muted">{trailing}</span>}
         </CollapsiblePrimitive.Trigger>
         {/*
-          Clipped, not hidden, while it opens and closes: an overflow-hidden box can still be
-          scrolled by code, so a focus or a scroll to a button in a section that is still opening
-          scrolled the box, which scrolled back as it grew and took the button from under a press
-          that had started on it (#274). A clipped box cannot scroll at all.
+          Never a scroll container (#274). An overflow-hidden box can still be scrolled by code: a
+          focus or a scroll to a button in a section that was still opening scrolled the box, which
+          scrolled back as it grew and took the button from under a press that had begun on it, and
+          the first item of a menu that drops below the section was scrolled into the box by its
+          focus, moving the whole section up. So the box is clipped only across (overflow-x: clip),
+          and only while it opens or closes, by the accordion keyframes' clip-path
+          (tailwind.config.js): once open, a menu drops over what follows.
         */}
         <CollapsiblePrimitive.Content
           forceMount={keepMounted || undefined}
           className={cn(
-            'overflow-clip px-3 pb-3 pt-1 text-body',
+            'overflow-x-clip px-3 pb-3 pt-1 text-body',
             'data-[state=closed]:animate-accordion-up data-[state=open]:animate-accordion-down',
             keepMounted && 'data-[state=closed]:hidden',
             contentClassName

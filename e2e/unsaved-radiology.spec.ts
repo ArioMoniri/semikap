@@ -259,7 +259,7 @@ test('measurements are asked about until downloaded (JSON or CSV), and again aft
   await expectAsked(page, leave, false);
 });
 
-test('a button in a section that is still opening stays where it is when scrolled to, so a press on it is a click (#274)', async ({
+test('a button in a section that is still opening stays where it is when scrolled to, so a press on it is a click; its menu drops over what follows (#274)', async ({
   page,
 }) => {
   // On CI the Download (JSON) press began on the button and ended on the row
@@ -311,7 +311,23 @@ test('a button in a section that is still opening stays where it is when scrolle
   expect(seen).toEqual({ clipped: true, before: expect.any(Number), ys: [seen.before], scrolled: 0, open: true });
 
   // And the press itself, as long as a person's: it downloads.
+  const section = details.getByTestId('measurements');
   const json = page.waitForEvent('download', { timeout: 60_000 });
-  await details.getByTestId('measurements').getByRole('button', { name: 'Download (JSON)' }).click({ delay: 120 });
+  await section.getByRole('button', { name: 'Download (JSON)' }).click({ delay: 120 });
   await json.catch((e) => downloads.explain(e, 'Download (JSON)'));
+
+  // Its menu drops over what follows the open section: the section does not move to show it.
+  const table = section.getByRole('table', { name: 'Measurements' });
+  const tableAt = (await table.boundingBox())!.y;
+  await section.getByRole('button', { name: 'More measurement actions' }).click();
+  const item = page.getByRole('menuitem', { name: 'Download for spreadsheets (CSV)' });
+  await expect(item).toBeFocused();
+  expect((await table.boundingBox())!.y).toBe(tableAt);
+  expect(
+    await item.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+    }),
+    'the menu item is on top where it is drawn'
+  ).toBe(true);
 });
