@@ -82,6 +82,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   them "Reference", "Product 1", … and never by product name. Also for a single DX or MG image. Overlays
   are not measurements, so they are not unsaved work; a box model's boxes in Review are drawn the same
   way. No screen shows reference and products yet (the review queue will).
+- Tests: an exhaustive-bootstrap reference that lists every resample of 5 to 7 clusters with its exact
+  weight, and checks each bootstrap in the app against it (results engine, detection metrics, paired
+  comparison, Readers vs AI, benchmark report), by patient and by single unit, within a stated Monte
+  Carlo tolerance; pinned to R `boot` (#288, E9).
 
 ### Changed
 
