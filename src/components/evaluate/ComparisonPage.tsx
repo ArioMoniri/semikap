@@ -464,8 +464,8 @@ function shownValue(v: number | undefined, info: MetricInfo): string {
 
 // Stand-alone links: at least 24 px to hit (WCAG 2.5.8), with no change to how they look (#270).
 const LINK = 'inline-flex min-h-6 items-center text-accent underline-offset-2 hover:underline';
-/** A link inside a sentence: the line's own height (the inline exception of 2.5.8). */
-const INLINE_LINK = 'text-accent underline-offset-2 hover:underline';
+/** A link inside a sentence: 24 px to click, while the line keeps its own height. */
+const INLINE_LINK = '-my-1 inline-block rounded-sm py-1 text-accent underline-offset-2 hover:underline';
 const H2 = 'text-title font-semibold text-fg';
 
 // ---------------------------------------------------------------- Summary
@@ -671,9 +671,10 @@ function CaseTable({
           const isSelected = selected === r.caseId;
           return (
             <Tr key={r.caseId} aria-current={isSelected || undefined} className={cn(isSelected && 'bg-accent-soft')}>
+              {/* The cell truncates, so the case link's focus ring is drawn inside it. */}
               <Td className="max-w-[18ch] truncate font-medium" title={r.caseId}>
                 {onSelect ? (
-                  <button type="button" data-case={r.caseId} className={cn(LINK, 'max-w-full text-left')} onClick={() => onSelect(r.caseId)}>
+                  <button type="button" data-case={r.caseId} className={cn(LINK, '-mx-1 max-w-full rounded-sm px-1 text-left focus-visible:-outline-offset-2')} onClick={() => onSelect(r.caseId)}>
                     <span className="truncate">{r.caseId}</span>
                   </button>
                 ) : (

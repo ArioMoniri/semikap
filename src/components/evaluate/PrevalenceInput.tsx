@@ -59,7 +59,7 @@ export function PrevalenceInput({ plan, onChange }: { plan: AnalysisPlan; onChan
             <Input value={d.source} maxLength={300} onChange={(e) => put(i, { source: e.target.value })} />
           </Field>
           <Button
-            variant="ghost"
+            variant="secondary"
             size="xs"
             onClick={() => {
               setKeys(keys.filter((_, j) => j !== i));
@@ -72,7 +72,7 @@ export function PrevalenceInput({ plan, onChange }: { plan: AnalysisPlan; onChan
       ))}
       {list.length < MAX && (
         <Button
-          variant="ghost"
+          variant="secondary"
           size="xs"
           onClick={() => {
             setKeys([...keys, next]);

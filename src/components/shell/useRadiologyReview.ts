@@ -41,12 +41,16 @@ export async function openRadiologyItem(req: { index: number; seq: number }): Pr
     );
     const { o, shown } = r;
     const shownAt = r.r;
-    const where = shownAt.slice === null ? 'The image shown' : `Image ${shownAt.slice + 1}`;
     const marks = Object.values(shownAt.drawn).reduce((a, b) => a + b, 0);
     const hidden = shownAt.notShown.otherImage + shownAt.notShown.shape;
-    if (!shown) return report(true, `${where}. Its marks are shown after the first look.`);
-    if (o.reference.length + o.products.flat().length === 0) return report(true, `${where}. This exam has no boxes in the study.`);
-    return report(true, `${where}: ${marks} ${marks === 1 ? 'finding' : 'findings'} shown${hidden ? `, ${hidden} on other images or not drawable here` : ''}.`);
+    // An item with no image of its own (a control, or an exam without boxes) leaves the view where it was.
+    const at = shownAt.slice === null ? null : `Image ${shownAt.slice + 1}`;
+    const lead = at ?? 'This item has no image of its own; the view stays on the image it was on';
+    if (!shown) return report(true, `${lead}. Its marks are shown after the first look.`);
+    if (o.reference.length + o.products.flat().length === 0) return report(true, `${lead}. This exam has no boxes in the study.`);
+    const count = `${marks} ${marks === 1 ? 'finding' : 'findings'} shown`;
+    const rest = hidden ? `, ${hidden} on other images or not drawable here` : '';
+    return report(true, at ? `${at}: ${count}${rest}.` : `${count} on the image in view${rest}.`);
   } catch (e) {
     return report(false, (e as Error).message);
   }

@@ -212,7 +212,7 @@ export function LabelListsPage() {
                           <button
                             type="button"
                             data-list-id={l.id}
-                            className="text-left hover:underline"
+                            className="min-h-6 text-left hover:underline"
                             onClick={(e) => {
                               e.stopPropagation();
                               setSelected(l.id);

@@ -63,6 +63,7 @@ export function ReloadFiles({ version, profileId, onRows }: { version: LockedVer
                 inputLabel={`Load again: ${e.label}`}
                 accept={e.role.endsWith('boxes') || e.role.endsWith('cells') ? BOXES : TABLES}
                 onFiles={(files) => void pick(e.key, files)}
+                refused={!!r && r !== 'reading' && !r.check.ok}
               />
               {r === 'reading' && <p className="text-body-sm text-muted">Reading…</p>}
               {r && r !== 'reading' && !r.check.ok && (

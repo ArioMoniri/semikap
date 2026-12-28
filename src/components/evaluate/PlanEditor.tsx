@@ -478,7 +478,7 @@ export function PlanEditor({
         ) : null}
       </div>
       {!more ? (
-        <Button variant="ghost" size="xs" onClick={() => setMore(true)}>
+        <Button variant="secondary" size="xs" onClick={() => setMore(true)}>
           More plan settings
         </Button>
       ) : (

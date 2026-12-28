@@ -227,6 +227,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- UI test round 2: the review queue marks the item in hand with a bar and medium weight, not only a fill a hovered item
+  also had; review-bar Previous and Next, plan and overlay actions are bordered buttons; stand-alone links, checkbox rows
+  and the patient note are 24 px to hit; light-theme green and amber status text reaches 4.5:1 on raised and hovered rows;
+  focus rings are whole on Home's task rows and the Cases links; a refused file's name is marked refused; the desktop
+  status bar says "Update available" until an update is installed; the palette wraps long descriptions; table names keep
+  their hyphens tight; the project site's top links are 28 px and its install demo says TAMIAS throughout.
 - Pathology: the orientation note says what was done, in that order and with the direction: turning right and then mirroring reads "Turned 90° clockwise, then mirrored", not "Turned 270°, mirrored" (UI test round 2, 7).
 - Pathology: a turn fits the slide again when all of it was in view and it no longer fits; zoomed in, the view keeps its centre and zoom (UI test round 2, 8).
 - Pathology › Overlays: a file in pixels no longer gets a garbled warning about the slide's µm per pixel. A file in µm on a slide whose resolution is not known says to enter it in Run › Resolution, and the import warning about an unknown or implausible resolution is worded plainly (UI test round 2, 6).

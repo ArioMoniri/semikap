@@ -164,7 +164,7 @@ export function PathologyOverlaysPanel({ overlays, hasSlide }: { overlays: Slide
           }}
         />
         {overlays.layers.some((l) => l.bounds) ? (
-          <Button size="sm" variant="ghost" onClick={overlays.fitAll}>
+          <Button size="sm" variant="secondary" onClick={overlays.fitAll}>
             Fit to overlays
           </Button>
         ) : null}

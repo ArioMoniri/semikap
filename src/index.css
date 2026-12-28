@@ -88,8 +88,8 @@ html.light {
   --accent-fill-hover: 26 85 184; /* #1A55B8 */
   --accent-contrast: 255 255 255;
   --accent-soft: rgba(31, 98, 208, 0.1);
-  --success: 26 127 78; /* #1A7F4E */
-  --warning: 154 98 0; /* #9A6200 */
+  --success: 21 117 71; /* #157547: 4.5:1 on bg-raised and bg-hover too */
+  --warning: 140 89 0; /* #8C5900: 4.5:1 on bg-raised and bg-hover too */
   --danger: 196 43 43; /* #C42B2B */
   --focus: 31 98 208;
   /* The same hues, darkened to 3:1 on white. */

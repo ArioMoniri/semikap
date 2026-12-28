@@ -124,7 +124,7 @@ export function StudyContext() {
           title={volume.orientationWarning}
           tabIndex={0}
           data-orientation-warning=""
-          className="flex h-5 shrink-0 items-center rounded-sm px-0.5 text-body-sm text-fg outline-none focus-visible:ring-1 focus-visible:ring-accent"
+          className="flex h-6 shrink-0 items-center rounded-sm px-0.5 text-body-sm text-fg outline-none focus-visible:ring-1 focus-visible:ring-accent"
         >
           <StatusDot status="warning">
             <span className="hidden whitespace-nowrap min-[1440px]:inline">Orientation not in file</span>
@@ -212,7 +212,7 @@ function StudySource() {
             }
           }}
           className={cn(
-            'group relative flex shrink-[10] cursor-default items-baseline overflow-visible whitespace-nowrap rounded-sm text-body-sm text-muted outline-none focus-visible:ring-1 focus-visible:ring-accent',
+            'group relative flex min-h-6 shrink-[10] cursor-default items-center overflow-visible whitespace-nowrap rounded-sm text-body-sm text-muted outline-none focus-visible:ring-1 focus-visible:ring-accent',
             // A converted file has no patient ID to keep whole: the note gives way before the file name,
             // down to a few words that stay on screen to tap or click from 1024 px up (#270).
             converted && 'min-w-0 lg:min-w-24'

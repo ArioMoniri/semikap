@@ -62,6 +62,13 @@ const PAIRS: Array<[string, string, number]> = [
   ['success', 'bg-canvas', 4.5],
   ['warning', 'bg-canvas', 4.5],
   ['danger', 'bg-canvas', 4.5],
+  // Status text on file cards and rows, which sit on the raised and hovered fills.
+  ['success', 'bg-raised', 4.5],
+  ['warning', 'bg-raised', 4.5],
+  ['danger', 'bg-raised', 4.5],
+  ['success', 'bg-hover', 4.5],
+  ['warning', 'bg-hover', 4.5],
+  ['danger', 'bg-hover', 4.5],
   ['focus', 'bg-panel', 3],
   ['focus', 'bg-canvas', 3],
   ['border-strong', 'bg-panel', 1.4],
