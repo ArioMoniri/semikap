@@ -26,7 +26,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { InferenceApi, InferenceInputs } from '../src/workers/inference.worker';
 import type { PrelabelRecord } from '../src/lib/prelabel/report';
 import type { PrelabelModel } from '../src/lib/prelabel/label-case';
-import { countOnes, cutSlices, readNodeNifti, thresholdLabels, voxelMm3, type NodeNifti, type ThresholdModel } from '../e2e/fixtures/prelabel';
+import { countOnes, cutSlices, readNodeNifti, thresholdLabels, thresholdMargins, voxelMm3, type NodeNifti, type ThresholdModel } from '../e2e/fixtures/prelabel';
 import { outsideBody } from '../e2e/fixtures/nan-background';
 
 const exposed: { api: InferenceApi | null } = { api: null };
@@ -805,4 +805,55 @@ describe('the real chest CT with no value (NaN) outside the body (#218)', () => 
     ]);
     expect(calls).toBe(0);
   }, 300_000);
+});
+
+describe('with the margin option (#135): prelabel.json gains per-case and per-slice scores; the masks are the same bytes', () => {
+  const names = ['chest_ct.nii.gz', 'CT_AVM.nii.gz', 'chest_upper20.nii.gz'];
+  const on = memoryFolder();
+  const off = memoryFolder();
+  let record: PrelabelRecord;
+
+  beforeAll(async () => {
+    const run = (folder: ReturnType<typeof memoryFolder>, margins: boolean) =>
+      runPrelabel({ cases: prelabelCases(names), read: async (c) => new Uint8Array(files[c.imageName]!), model: thresholdModel(), mapping: null, labelList: null, infer, sink: folder.sink, appVersion: 'test', margins });
+    await run(off, false);
+    await run(on, true);
+    record = JSON.parse(text(on.written.get(PRELABEL_FILE)!)) as PrelabelRecord;
+  }, 600_000);
+
+  it('the masks and labels files are the same bytes as without the option; without it the record has no scores', () => {
+    for (const name of [...off.written.keys()].filter((n) => n !== PRELABEL_FILE)) {
+      expect(Buffer.from(on.written.get(name)!).equals(Buffer.from(off.written.get(name)!)), name).toBe(true);
+    }
+    const plain = JSON.parse(text(off.written.get(PRELABEL_FILE)!)) as PrelabelRecord;
+    expect('margins' in plain).toBe(false);
+    expect(plain.cases.some((c) => 'margin' in c)).toBe(false);
+  });
+
+  it.each(names)('%s: the case mean is the threshold graph’s margin 2x - 1 over the voxels it marks, worked out here', (name) => {
+    const want = thresholdMargins(images[name]!, THRESHOLD);
+    const got = record.cases.find((c) => c.image === name)!.margin!;
+    if (!got.available) throw new Error(got.reason);
+    expect(got.voxels).toBe(want.voxels);
+    expect(got.mean!).toBeCloseTo(want.mean, 4);
+    expect(got.labels).toEqual([{ value: 1, name: 'bright_voxels', mean: got.mean, voxels: want.voxels }]);
+    // Per slice: the least sure slice is the one with the lowest mean.
+    const slices = got.slices!;
+    expect(slices.length).toBeGreaterThan(0);
+    const lowest = slices.reduce((a, b) => (b.mean < a.mean ? b : a));
+    expect(got.leastSureSlice).toBe(lowest.slice);
+  });
+
+  it('chest CT: the image’s 41 slices are the model’s, so the per-slice means are those worked out here, slice by slice along the viewer’s stack', () => {
+    const want = thresholdMargins(chest, THRESHOLD);
+    const got = record.cases.find((c) => c.image === 'chest_ct.nii.gz')!.margin!;
+    if (!got.available) throw new Error(got.reason);
+    // The record numbers slices from 1 along the viewer's stack; the model ran in RAS order
+    // (inferior first), the viewer stacks the axial series head first: slice z of the model is
+    // slice 41 - z of the viewer.
+    const byHand = want.slices.map(([sum, n], z) => (n ? { slice: 41 - z, mean: sum / n, voxels: n } : null)).filter((x) => x !== null).reverse();
+    expect(got.slices!.map((s) => [s.slice, s.voxels])).toEqual(byHand.map((s) => [s.slice, s.voxels]));
+    got.slices!.forEach((s, i) => expect(s.mean, `slice ${s.slice}`).toBeCloseTo(byHand[i]!.mean, 4));
+    expect(record.margins!.description).toMatch(/^Mean margin between the top two class scores/);
+  });
 });
