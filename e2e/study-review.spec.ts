@@ -400,21 +400,32 @@ test('pathology: the control on the colon slide opens it whole with the V2 layer
   const box = (await page.getByTestId('pathology-viewer').boundingBox())!;
   const centre: Pt = [box.x + box.width / 2, box.y + box.height / 2];
   for (let k = 0; k < 4; k++) await page.getByRole('button', { name: 'Zoom in' }).click();
-  await page.mouse.move(box.x + 40, box.y + box.height - 200);
-  await page.waitForTimeout(500);
+  // Drag the slide towards the lower right, so another part of it is under the centre.
+  await page.mouse.move(centre[0], centre[1]);
+  await page.mouse.down();
+  await page.mouse.move(centre[0] + 300, centre[1] + 150, { steps: 10 });
+  await page.mouse.up();
+  await page.waitForTimeout(800);
   const zoomed = await readout(page, centre);
+  expect(Math.hypot(zoomed[0] - 1280, zoomed[1] - 512)).toBeGreaterThan(50);
 
   // The results, from D2's files loaded again; the queue: SL-0009 as the fixed control, SL-0006 Product 1's miss.
   await go(page, '#/evaluate/study');
-  await page.getByRole('button', { name: 'Open results' }).click();
+  // The fixture was locked under another TAMIAS version: opening its results records the change.
+  await page.getByRole('button', { name: 'Open results', exact: true }).click();
+  await expect(page.getByText('This plan was locked with TAMIAS 0.22.0')).toBeVisible();
+  await page.getByRole('button', { name: 'Open results anyway' }).click();
   await page.getByLabel('Load again: Slide list').setInputFiles(file(D2, 'slides.csv'));
   await page.getByLabel('Load again: Reference').setInputFiles(file(D2, 'reference.csv'));
   await page.getByLabel('Load again: Scores of Product A').setInputFiles(file(D2, 'product-a.csv'));
   await page.getByLabel('Load again: Scores of Product B').setInputFiles(file(D2, 'product-b.tsv', 'text/tab-separated-values'));
   await expect(items(page)).toHaveCount(2);
   const ids = await items(page).evaluateAll((bs) => bs.map((b) => b.getAttribute('data-item')!));
-  expect(ids.sort()).toEqual([`unit:control:-:${colonKey}`, expect.stringMatching(/^unit:miss:A:slide-[0-9a-f]{16}$/)].sort());
-  const control = (await items(page).evaluateAll((bs) => bs.map((b) => b.getAttribute('data-item')!))).indexOf(`unit:control:-:${colonKey}`);
+  // SL-0006's file is a 32 × 32 px crop of the section (tests/fixtures/pathology-eval/README.md).
+  const crop = createHash('sha256').update(readFileSync('examples/foundation/images/colon_05.png')).digest('hex');
+  const missKey = LOCKED.study.versions[0]!.data.slides.find((x) => x.sha256 === crop)!.slideKey;
+  expect([...ids].sort()).toEqual([`unit:control:-:${colonKey}`, `unit:miss:A:${missKey}`].sort());
+  const control = ids.indexOf(`unit:control:-:${colonKey}`);
   await items(page).nth(control).click();
   await queue(page).getByTestId('review-open').click();
 

@@ -49,6 +49,8 @@ export function ReviewBar({ domain, className = 'bottom-2 left-2' }: { domain: '
   const choose = (key: string) => {
     if (!s.record) return;
     const first = !shown;
+    // The buttons change after a first look: keep the focus in the bar, so its number keys go on working.
+    bar.current?.focus({ preventScroll: true });
     void s.record(item.id, first ? 'first-look' : 'category', key).then(() => {
       // After the first look the item opens again, now with its marks.
       if (first) useReviewSession.getState().requestOpen(useReviewSession.getState().index);
@@ -60,10 +62,11 @@ export function ReviewBar({ domain, className = 'bottom-2 left-2' }: { domain: '
       ref={bar}
       role="region"
       aria-label="Review queue"
+      tabIndex={-1}
       data-testid="review-bar"
       data-item={item.id}
       data-index={s.index}
-      className={`pointer-events-auto absolute ${className} z-30 max-w-[min(46rem,calc(100%-1rem))] space-y-1.5 rounded-sm border border-line bg-panel p-2 text-body-sm text-fg shadow-overlay`}
+      className={`pointer-events-auto absolute ${className} z-30 max-w-[min(46rem,calc(100%-1rem))] space-y-1.5 rounded-sm border border-line bg-panel p-2 text-body-sm text-fg shadow-overlay outline-none`}
       onKeyDown={(e) => {
         if (e.ctrlKey || e.metaKey || e.altKey || !/^[1-9]$/.test(e.key)) return;
         const c = cats[Number(e.key) - 1];
