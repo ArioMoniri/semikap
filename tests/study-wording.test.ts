@@ -20,6 +20,10 @@ const FILES = [
   ...inDir('src/lib/study', '.ts'),
   'src/lib/state/study-store.ts',
   'src/lib/state/study-checks.ts',
+  // The review queue over the viewers (#258 Q2).
+  'src/lib/state/review-session.ts',
+  'src/components/shell/ReviewBar.tsx',
+  'src/components/shell/useRadiologyReview.ts',
 ];
 
 describe('study screens use no banned words', () => {

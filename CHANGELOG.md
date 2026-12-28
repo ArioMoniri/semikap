@@ -17,6 +17,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   with the Mantel-Haenszel risk difference (Sato variance) as a labelled cross-check, pinned to R. A
   stratum a site has none of is named and makes its standardised value not estimable; nothing is
   dropped silently.
+- Evaluate › Product evaluation: the review queue under a locked study's results (#258, Q1). It holds
+  every miss and false alarm the locked result counts, per product at its operating point under the
+  plan's primary failure rule (and, with detection metrics, every missed reference object and unmatched
+  finding), plus 10 % of the concordant units as controls, chosen by the lock hash; random order fixed by
+  the lock hash, or by exam or slide, never by score. Products are "Product 1, 2…". Blind first look hides
+  an item's kind and marks until a first impression is recorded; J and K move, 1 to 9 record a category
+  (the medical reviews' miss and false-alarm categories). Each decision is a `review.decided` record in
+  the study's audit chain, apart from the locked result, which does not change; an "after review
+  (secondary, not pre-specified)" table counts them.
+- Opening a queue item in the viewer (#258, Q2): in Radiology on the exam's images at the slice of its
+  first box (a box file's `z`, now kept on the image) with the reference and product outlines of V1; in
+  Pathology on the slide shown when its SHA-256 is the item's in the locked slide list, at the item's
+  region (at least 0.5 mm across, the whole slide when the study has none) with the findings as V2's
+  layers. A bar over the viewer has the item, J/K (each opens the next item at once), the categories and
+  "Back to the review queue". An open that does not finish within 10 s says so in the bar; J/K keep working.
 - Review › Segment: propagation you can trust (#130). Each way goes on its own and stops where nothing is found or the outline changes size more than 3 times (a Stop rule option), and the panel says where and why for each way ("Towards slice 41: stopped at slice 25: nothing found."). Slices that already hold the label are left as drawn and prompt the slices after them. The slices written are marked "to check" on the slice map; each leaves the list once it has been shown for a second, and the panel offers Accept all and Remove from this slice on. Cancel keeps what is done and says how many slices were kept. Axial, coronal and sagittal; an oblique view is refused.
 - Evaluate › Product evaluation: scored endpoints in the locked plan and the slide import (#288, E1).
   A plan can score slides on a continuous scale (percent of positive cells, H-score, TPS, CPS) or an

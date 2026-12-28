@@ -58,7 +58,18 @@ export type ImageRef =
       /** Voxel counts along i, j, k. */
       dims: readonly [number, number, number];
     }
-  | { kind: 'image-file'; imageKey: string; /** Width, height in pixels. */ dims: readonly [number, number] }
+  | {
+      kind: 'image-file';
+      imageKey: string;
+      /** Width, height in pixels. */
+      dims: readonly [number, number];
+      /**
+       * 0-based index of the image in the exam's series, when the file gives
+       * it (the `z` column of a TAMIAS box file): where the viewer opens the
+       * finding. Without it the finding goes on the image the viewer shows.
+       */
+      slice?: number;
+    }
   | {
       kind: 'slide-level0';
       slideKey: string;
