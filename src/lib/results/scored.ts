@@ -363,6 +363,7 @@ export function scoredResults(plan: AnalysisPlan, units: readonly EvalUnit[]): S
   if (plan.aggregation !== null) throw new ScoredInputError('Combining slides into cases or patients is not computed for a scored endpoint yet. Amend the plan to count slides.');
   if (plan.vendorPairs.length > 0) throw new ScoredInputError('Vendor pairs are not computed for a scored endpoint yet. Amend the plan to leave them out.');
   if (plan.subgroup !== null) throw new ScoredInputError('A subgroup is not computed for a scored endpoint yet. Amend the plan to leave it out.');
+  if (plan.caseMix !== null) throw new ScoredInputError('The site case-mix standardisation is not computed for a scored endpoint. Amend the plan to leave it out.');
   if (plan.unitLevel !== 'slide') throw new ScoredInputError('A scored endpoint is per slide.');
 
   const keys = new Map<string, string | null>();

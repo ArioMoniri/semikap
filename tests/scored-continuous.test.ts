@@ -383,24 +383,31 @@ describe('a scored plan that could not produce its results cannot be locked', ()
   const two = { products: [{ id: 'A', name: 'Product A', version: '1.0' }, { id: 'B', name: 'Product B', version: '1.0' }] };
   const ordinal: ScoringPlan = { ...BASE, marker: 'her2', antibody: { clone: '4B5' }, guideline: { id: 'asco-cap-her2', year: 2018 }, scale: { kind: 'ordinal', levels: ['0', '1+', '2+', '3+'], cutoffs: ['1+'] }, primaryCutoff: 0 };
   const REFUSALS: [string, AnalysisPlan, string][] = [
-    ['slides combined into patients', plan(SCORING.ki67, { aggregation: { to: 'patient', rule: 'max' } }), 'aggregation: a scored endpoint is computed per slide in this version; set it to null'],
-    ['slides combined into cases', plan(SCORING.ki67, { aggregation: { to: 'case', rule: 'mean' } }), 'aggregation: a scored endpoint is computed per slide in this version; set it to null'],
+    ['slides combined into patients', plan(SCORING.ki67, { aggregation: { to: 'patient', rule: 'max' } }), 'aggregation: combining slides into cases or patients is for yes/no endpoints at a threshold; set it to null for a scored endpoint'],
+    ['slides combined into cases', plan(SCORING.ki67, { aggregation: { to: 'case', rule: 'mean' } }), 'aggregation: combining slides into cases or patients is for yes/no endpoints at a threshold; set it to null for a scored endpoint'],
     [
       'a vendor pair',
       plan(SCORING.ki67, { ...two, vendorPairs: [{ a: 'A', b: 'B', tests: ['mcnemar-exact'] }] }),
-      'vendorPairs: paired tests are for yes/no endpoints at a threshold in this version; leave them out for a scored endpoint',
+      'vendorPairs: paired tests are for yes/no endpoints at a threshold; leave them out for a scored endpoint',
     ],
     [
       'a subgroup',
       plan(SCORING.ki67, { subgroup: { field: 'site', groupA: 'site-1', groupB: 'site-2', metric: 'sensitivity', productId: 'A', margin: 0.1, verdictRule: 'newcombe-lower-above-minus-margin', interval: 'newcombe-independent', minN: 5 } }),
-      'subgroup: the pre-specified subgroup comparison is for yes/no endpoints at a threshold in this version; set it to null for a scored endpoint',
+      'subgroup: the pre-specified subgroup comparison is for yes/no endpoints at a threshold; set it to null for a scored endpoint',
+    ],
+    [
+      'a site case-mix standardisation (S5)',
+      plan(SCORING.ki67, {
+        caseMix: { siteField: 'site', strata: ['specimen'], standard: 'pooled', standardSite: null, metric: 'sensitivity', productId: 'A', method: 'direct-standardisation', interval: 'cluster-bootstrap', comparison: null, crossCheck: 'none' },
+      }),
+      'caseMix: the site case-mix standardisation is for yes/no endpoints at a threshold; set it to null for a scored endpoint',
     ],
     [
       'an AUC endpoint',
       plan(SCORING.ki67, { endpoints: { primary: { id: 'primary', metric: 'sensitivity', productId: 'A', target: null }, secondary: [{ id: 'auc', metric: 'auc', productId: 'A', target: null }] } }),
-      'endpoints: a scored endpoint gives sensitivity and specificity at its primary cut-off; auc is not computed for it in this version',
+      'endpoints: auc is for yes/no endpoints at a threshold; use sensitivity or specificity for a scored endpoint',
     ],
-    ['an ordinal scale', plan(ordinal), 'scoring.scale: results on an ordinal scale (weighted kappa) come in a later version of TAMIAS, so a plan with one cannot be locked yet'],
+    ['an ordinal scale', plan(ordinal), 'scoring.scale: results on an ordinal scale (weighted kappa) come in a later version; use a continuous scale for now'],
   ];
   for (const [name, p, message] of REFUSALS) {
     it(`refuses ${name}, in the plan and in the lock checklist, and the lock refuses it`, async () => {

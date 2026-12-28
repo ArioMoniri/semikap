@@ -148,7 +148,7 @@ describe('every guideline and scale in the closed list is accepted', () => {
   ];
   // E2 computes continuous scales only, so an ordinal plan is refused until E3, with this one message:
   // its guideline, levels and cut-offs are accepted.
-  const ORDINAL_LATER = 'scoring.scale: results on an ordinal scale (weighted kappa) come in a later version of TAMIAS, so a plan with one cannot be locked yet';
+  const ORDINAL_LATER = 'scoring.scale: results on an ordinal scale (weighted kappa) come in a later version; use a continuous scale for now';
   for (const [what, s] of ok) {
     it(what, () => {
       expect(problems(s)).toEqual(s.scale.kind === 'ordinal' ? [ORDINAL_LATER] : []);
@@ -214,8 +214,8 @@ describe('a guideline, a scale or a cut-off that does not fit is refused, by fie
     ['a scored endpoint on radiology', KI67, { domain: 'radiology', unitLevel: 'exam', slideIds: null }, 'scoring is for pathology slides in this version; leave it out'],
     ['a finding-level endpoint', KI67, { endpoints: { primary: { id: 'primary', metric: 'finding-sensitivity', productId: 'A', target: null }, secondary: [] } }, 'endpoints: finding-level endpoints do not apply to a scored endpoint'],
     // E2 computes a scored endpoint per slide: no aggregation of any rule (#288 E2).
-    ['any-positive aggregation', KI67, { aggregation: { to: 'patient', rule: 'any-positive' } }, 'aggregation: a scored endpoint is computed per slide in this version; set it to null'],
-    ['max aggregation', KI67, { aggregation: { to: 'patient', rule: 'max' } }, 'aggregation: a scored endpoint is computed per slide in this version; set it to null'],
+    ['any-positive aggregation', KI67, { aggregation: { to: 'patient', rule: 'any-positive' } }, 'aggregation: combining slides into cases or patients is for yes/no endpoints at a threshold; set it to null for a scored endpoint'],
+    ['max aggregation', KI67, { aggregation: { to: 'patient', rule: 'max' } }, 'aggregation: combining slides into cases or patients is for yes/no endpoints at a threshold; set it to null for a scored endpoint'],
   ];
   for (const [what, s, patch, message] of bad) {
     it(what, () => {

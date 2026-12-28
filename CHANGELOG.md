@@ -8,6 +8,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- Evaluate › Product evaluation: site case-mix standardisation (#258, S5). The plan names the site
+  column, the case-mix column (or a cross of two), the standard case mix (all sites pooled, or one named
+  site), sensitivity or specificity, and optionally two sites to compare, shown in words before the
+  lock; changing it is an amendment. The results lead with each site's stratum rows, then each site's
+  crude and directly standardised value side by side, with a patient bootstrap resampled within site
+  and stratum as the primary interval and the Wald interval beside it, and the difference of two sites
+  with the Mantel-Haenszel risk difference (Sato variance) as a labelled cross-check, pinned to R. A
+  stratum a site has none of is named and makes its standardised value not estimable; nothing is
+  dropped silently.
 - Evaluate › Product evaluation: the review queue under a locked study's results (#258, Q1). It holds
   every miss and false alarm the locked result counts, per product at its operating point under the
   plan's primary failure rule (and, with detection metrics, every missed reference object and unmatched
@@ -45,8 +54,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   primary endpoint at the primary cut-off. Pinned against R (irr, epiR's epi.ccc, BlandAltmanLeh, base R)
   and the exhaustive bootstrap. H1's count agreement runs on the same engine, its results unchanged.
   A scored plan that could not give its results cannot be locked: an ordinal scale (until weighted
-  kappa comes), slides combined into cases or patients, vendor pairs, a subgroup, or an AUC or
-  false-alarm endpoint are refused in the plan's lock checklist with the reason.
+  kappa comes), slides combined into cases or patients, vendor pairs, a subgroup, a site case-mix
+  standardisation, or an AUC or false-alarm endpoint are refused in the plan's lock checklist with the reason.
 - Evaluate › Product evaluation: the one pre-specified subgroup comparison (#258, S4). The plan names a
   case-list column, its two groups, sensitivity or specificity, a margin and the fewest per group, with
   the fixed rule shown in words before the lock; changing it is an amendment. The results give each

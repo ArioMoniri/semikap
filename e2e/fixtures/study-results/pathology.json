@@ -5,6 +5,7 @@
     "detail": null
   },
   "subgroup": null,
+  "caseMix": null,
   "measures": {
     "A:intention-to-diagnose:sensitivity": {
       "label": "Sensitivity",

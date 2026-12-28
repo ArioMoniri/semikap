@@ -115,12 +115,35 @@ export interface SubgroupPlan {
   minN: number;
 }
 
+/**
+ * Site case-mix standardisation (#258 slice S5; evaluation review §2.4,
+ * strict review T10, medical review §4 and P6). Declared before the lock:
+ * changing any part of it afterwards is an amendment.
+ */
 export interface CaseMixPlan {
-  /** Stratum fields to standardise over, for example `['site', 'scanner']`. */
+  /** The case-list column whose values are the sites, for example `site`. */
+  siteField: string;
+  /** The case-mix column standardised over (for example `lesion_size`), or a cross of two. */
   strata: string[];
-  /** The standard population: the pooled study population. */
-  standard: 'pooled';
+  /**
+   * The standard case mix: `pooled` (all sites together, in the measure's
+   * denominator) or `site`, the case mix of the one site named in `standardSite`.
+   */
+  standard: 'pooled' | 'site';
+  /** The site whose case mix is the standard when `standard` is `site`; null otherwise. */
+  standardSite: string | null;
+  metric: 'sensitivity' | 'specificity';
+  productId: string;
   method: 'direct-standardisation';
+  /**
+   * The primary interval: a patient-cluster bootstrap that resamples patients
+   * within site × stratum, the standard weights held fixed. The Wald
+   * (delta-method) interval is shown beside it as secondary.
+   */
+  interval: 'cluster-bootstrap';
+  /** Two sites whose standardised values are compared (a − b), or null for none. */
+  comparison: { a: string; b: string } | null;
+  /** The Mantel-Haenszel risk difference with the Sato variance, as a cross-check of the comparison. */
   crossCheck: 'mantel-haenszel' | 'none';
 }
 
@@ -415,9 +438,15 @@ export const PLAN_SCHEMA_TABLE: Readonly<Record<keyof AnalysisPlan, Field>> = {
     {
       t: 'nullable',
       of: obj({
-        strata: inner({ t: 'array', of: str(), min: 1 }),
-        standard: inner(en('pooled')),
+        siteField: inner(str()),
+        strata: inner({ t: 'array', of: str(), min: 1, max: 2 }),
+        standard: inner(en('pooled', 'site')),
+        standardSite: inner({ t: 'nullable', of: str() }),
+        metric: inner(en('sensitivity', 'specificity')),
+        productId: inner(str()),
         method: inner(en('direct-standardisation')),
+        interval: inner(en('cluster-bootstrap')),
+        comparison: inner({ t: 'nullable', of: obj({ a: inner(str()), b: inner(str()) }) }),
         crossCheck: inner(en('mantel-haenszel', 'none')),
       }),
     },
@@ -660,17 +689,20 @@ export function validatePlan(plan: unknown, opts: { locked?: boolean } = {}): st
     if (endpoints.some((e) => FINDING_LEVEL.has(e.metric))) out.push('endpoints: finding-level endpoints do not apply to a scored endpoint');
     // What the results engine computes for a scored endpoint in this version (#288 E2): a continuous
     // scale, per slide, sensitivity and specificity at the primary cut-off. A plan asking for more could
-    // be locked and then never give its results, so it is refused here, before the lock.
-    if (sc.scale.kind === 'ordinal') out.push('scoring.scale: results on an ordinal scale (weighted kappa) come in a later version of TAMIAS, so a plan with one cannot be locked yet');
-    if (p.aggregation) out.push('aggregation: a scored endpoint is computed per slide in this version; set it to null');
-    if (p.vendorPairs.length > 0) out.push('vendorPairs: paired tests are for yes/no endpoints at a threshold in this version; leave them out for a scored endpoint');
-    if (p.subgroup) out.push('subgroup: the pre-specified subgroup comparison is for yes/no endpoints at a threshold in this version; set it to null for a scored endpoint');
+    // be locked and then never give its results, so it is refused here, before the lock. S5 standardises
+    // a yes/no measure at the product's threshold, which a scored endpoint has none of.
+    if (sc.scale.kind === 'ordinal') out.push('scoring.scale: results on an ordinal scale (weighted kappa) come in a later version; use a continuous scale for now');
+    if (p.aggregation) out.push('aggregation: combining slides into cases or patients is for yes/no endpoints at a threshold; set it to null for a scored endpoint');
+    if (p.vendorPairs.length > 0) out.push('vendorPairs: paired tests are for yes/no endpoints at a threshold; leave them out for a scored endpoint');
+    if (p.subgroup) out.push('subgroup: the pre-specified subgroup comparison is for yes/no endpoints at a threshold; set it to null for a scored endpoint');
+    if (p.caseMix) out.push('caseMix: the site case-mix standardisation is for yes/no endpoints at a threshold; set it to null for a scored endpoint');
     const notAtCutoff = [...new Set(endpoints.map((e) => e.metric).filter((m) => m !== 'sensitivity' && m !== 'specificity' && !FINDING_LEVEL.has(m)))];
-    for (const m of notAtCutoff) out.push(`endpoints: a scored endpoint gives sensitivity and specificity at its primary cut-off; ${m} is not computed for it in this version`);
+    for (const m of notAtCutoff) out.push(`endpoints: ${m} is for yes/no endpoints at a threshold; use sensitivity or specificity for a scored endpoint`);
   }
   // A scored endpoint's cut-offs are its operating points: no product threshold is needed.
   if (!sc) for (const e of endpoints) if (e.metric !== 'auc' && e.metric !== 'finding-sensitivity' && e.metric !== 'false-findings-per-unit') scored.add(e.productId);
   if (p.subgroup && !sc) scored.add(p.subgroup.productId);
+  if (p.caseMix && !sc) scored.add(p.caseMix.productId);
   if (!sc) for (const v of p.vendorPairs) if (v.tests.includes('mcnemar-exact')) [v.a, v.b].forEach((id) => scored.add(id));
   for (const id of scored) if (!thresholdIds.includes(id)) out.push(`thresholds: product ${JSON.stringify(id)} needs a threshold`);
   if (p.subgroup) {
@@ -682,7 +714,16 @@ export function validatePlan(plan: unknown, opts: { locked?: boolean } = {}): st
     if (v.a === v.b) out.push(`vendorPairs[${i}] compares a product with itself`);
     if (dupes(v.tests).length) out.push(`vendorPairs[${i}].tests lists a test twice`);
   });
-  if (p.caseMix && dupes(p.caseMix.strata).length) out.push('caseMix.strata lists a field twice');
+  const cm = p.caseMix;
+  if (cm) {
+    if (dupes(cm.strata).length) out.push('caseMix.strata lists a field twice');
+    if (cm.strata.includes(cm.siteField)) out.push('caseMix.strata must not include the site field');
+    if (!has(cm.productId)) out.push('caseMix.productId is not in products');
+    if ((cm.standard === 'site') !== (cm.standardSite !== null && cm.standardSite.trim() !== ''))
+      out.push('caseMix.standardSite names the standard site when caseMix.standard is site, and is null otherwise');
+    if (cm.comparison && cm.comparison.a === cm.comparison.b) out.push('caseMix.comparison compares a site with itself');
+    if (cm.crossCheck === 'mantel-haenszel' && !cm.comparison) out.push('caseMix.crossCheck: the Mantel-Haenszel cross-check needs a comparison of two sites');
+  }
   const m = p.matching;
   if (m) {
     if ((m.criterion === 'iou') !== (m.unit === 'ratio')) out.push('matching: an IoU threshold uses unit ratio, and a distance uses mm, um or px');
