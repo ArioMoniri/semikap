@@ -56,6 +56,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   A scored plan that could not give its results cannot be locked: an ordinal scale (until weighted
   kappa comes), slides combined into cases or patients, vendor pairs, a subgroup, a site case-mix
   standardisation, or an AUC or false-alarm endpoint are refused in the plan's lock checklist with the reason.
+- Evaluate › Product evaluation: PPV and NPV at prevalences declared in the plan (#288, E10). Up to five, each with a label, a value and its source, set before the lock (an amendment after it); next to the study's own PPV and NPV, labelled secondary, with a patient bootstrap of sensitivity and specificity first and the Mercaldo, Lau & Zhou (2007) logit interval beside it, pinned to R's bdpv. A plan that declares none hashes and computes as before.
 - Evaluate › Product evaluation: the one pre-specified subgroup comparison (#258, S4). The plan names a
   case-list column, its two groups, sensitivity or specificity, a margin and the fewest per group, with
   the fixed rule shown in words before the lock; changing it is an amendment. The results give each

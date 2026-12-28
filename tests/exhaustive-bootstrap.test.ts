@@ -716,7 +716,8 @@ describe('PPV and NPV (E10) against the exhaustive reference', () => {
             expectBoot(exact[i]!, b);
           });
         }
-      });
+        // Each lists every resample through the engine and runs B = 20 000: a few seconds alone, more in the full suite.
+      }, 60_000);
     }
   }
 });
@@ -1003,7 +1004,7 @@ describe('PPV and NPV at the cut-offs of a scored endpoint (E10) against the exh
         expect(b.clusters, s.name).toBe(groups(kept, key).length);
         expectBoot((s.rule === 'exclude' ? exactBoth : exactAll)[i]!, b);
       });
-    });
+    }, 60_000);
   }
 });
 
