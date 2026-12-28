@@ -124,6 +124,47 @@ test('radiology: the queue holds every miss and false alarm of the locked result
   // J and K move between items, from the keyboard.
   await items(page).first().click();
   await expect(current(page)).toHaveAttribute('data-index', '0');
+  // The item in hand is marked apart from a hovered one, and still once the focus has left the list
+  // (UI round 2 finding 5): a bar at 3:1 or more against the list, and more than colour (weight).
+  await queue(page).getByRole('heading').first().click();
+  await items(page).nth(2).hover();
+  const mark = await queue(page).getByTestId('queue-items').evaluate((list) => {
+    const parse = (c: string) => (c.match(/[\d.]+/g) ?? []).map(Number);
+    const lum = ([r, g, b]: number[]) => {
+      const f = (v: number) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4);
+      return 0.2126 * f(r!) + 0.7152 * f(g!) + 0.0722 * f(b!);
+    };
+    const ratio = (a: number[], b: number[]) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
+    // The list's own colour: the first ancestor with an opaque fill.
+    let bg: number[] = [0, 0, 0];
+    for (let e: Element | null = list; e; e = e.parentElement) {
+      const c = parse(getComputedStyle(e).backgroundColor);
+      if ((c[3] ?? 1) >= 0.99) {
+        bg = c;
+        break;
+      }
+    }
+    const of = (b: Element) => ({
+      bar: getComputedStyle(b, '::before').backgroundColor,
+      weight: getComputedStyle(b).fontWeight,
+      fill: getComputedStyle(b).backgroundColor,
+    });
+    const bs = [...list.querySelectorAll('button[data-item]')];
+    const cur = bs.find((b) => b.getAttribute('aria-current') === 'true')!;
+    const hovered = bs[2]!;
+    return { cur: of(cur), hovered: of(hovered), next: of(bs[1]!), barRatio: ratio(parse(of(cur).bar), bg), focusInList: list.contains(document.activeElement) };
+  });
+  expect(mark.focusInList).toBe(false);
+  expect(mark.barRatio, 'current item bar against the list').toBeGreaterThanOrEqual(3);
+  expect(mark.cur.weight).toBe('500');
+  expect(mark.next.weight).toBe('400');
+  for (const other of [mark.hovered, mark.next]) {
+    expect(other.bar, 'no bar on another item').toBe('rgba(0, 0, 0, 0)');
+    expect(other.fill, 'a hovered item does not look current').not.toBe(mark.cur.fill);
+  }
+  // The blind first look switch is a 24 px row (finding 10).
+  expect((await queue(page).getByText('Blind first look', { exact: true }).locator('xpath=ancestor::label').boundingBox())!.height).toBeGreaterThanOrEqual(24);
+  await items(page).first().click();
   await page.keyboard.press('j');
   await expect(current(page)).toHaveAttribute('data-index', '1');
   await page.keyboard.press('j');
@@ -259,6 +300,13 @@ test('radiology: an item opens on the chest CT at its slice, with the reference 
   await expect(bar(page)).toHaveAttribute('data-item', ids[miss]!);
   await expect(bar(page).getByTestId('review-bar-status')).toHaveText('Image 22. Its marks are shown after the first look.');
   await expect.poll(() => shownImage(frame)).toBe(SLICE['EX-01105']);
+  // Previous and Next look alike, bordered, enabled or not; the way back is 24 px to hit (UI round 2 findings 9, 10).
+  for (const name of ['Previous (K)', 'Next (J)']) {
+    const b = bar(page).getByRole('button', { name });
+    expect(await b.evaluate((el) => parseFloat(getComputedStyle(el).borderTopWidth)), `${name} border`).toBeGreaterThanOrEqual(1);
+    expect((await b.boundingBox())!.height, `${name} height`).toBeGreaterThanOrEqual(24);
+  }
+  expect((await bar(page).getByTestId('review-back').boundingBox())!.height).toBeGreaterThanOrEqual(24);
   expect(await overlayTools(frame)).toEqual({});
 
   // The first look, from the bar's keys: the item opens again, now with its marks, within a second.
@@ -307,6 +355,14 @@ test('radiology: an item opens on the chest CT at its slice, with the reference 
     expect(await page.locator('body').innerText()).not.toContain(n);
     expect(await frame.locator('body').innerText()).not.toContain(n);
   }
+
+  // A control: when it names no image, the bar says that the view stays where it was (UI round 2 finding 21).
+  await barTo(page, 'unit:control:');
+  await expect(bar(page).getByTestId('review-bar-status')).toHaveText(
+    /^(Image \d+|This item has no image of its own; the view stays on the image it was on)\. (Its marks are shown after the first look|This exam has no boxes in the study)\.$/,
+  );
+  await barTo(page, 'unit:false-alarm:B:');
+  await expect(bar(page)).toHaveAttribute('data-item', fa);
 
   // Back to the queue: the same item in hand, with what was recorded.
   const index = await bar(page).getAttribute('data-index');
