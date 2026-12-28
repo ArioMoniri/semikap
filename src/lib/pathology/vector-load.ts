@@ -94,7 +94,7 @@ export async function loadVectorLayer(job: VectorJob): Promise<VectorLayerData> 
     }
     if (isJson && isGeoJson(raw)) {
       if (units === 'um') {
-        if (slide.mppX === null || slide.mppY === null) throw new Error('Coordinates in µm need the slide’s µm per pixel. Enter it under Run first.');
+        if (slide.mppX === null || slide.mppY === null) throw new Error('Coordinates in µm need the slide’s µm per pixel, which is not known. Enter it in Run › Resolution, or read the file in pixels.');
         raw = scaleGeoJson(raw, 1 / slide.mppX, 1 / slide.mppY);
       }
       read = await readGeoJson(raw, { ...options, fileName: 'overlay' });
@@ -106,7 +106,11 @@ export async function loadVectorLayer(job: VectorJob): Promise<VectorLayerData> 
     if (e instanceof GeometryImportError) throw new Error(e.message);
     throw e;
   }
-  const issues = summarizeIssues(read.issues).map(({ severity, text }) => ({ severity, text }));
+  // The slide's resolution matters to overlays only for a file in µm, which
+  // is refused above when it is not known. A file in pixels lines up without
+  // it, so the reader's resolution warning is not shown for one.
+  const shown = units === 'px' ? read.issues.filter((i) => i.code !== 'mpp-implausible') : read.issues;
+  const issues = summarizeIssues(shown).map(({ severity, text }) => ({ severity, text }));
   return layer(
     read.findings.map((f) => f.finding),
     slide,

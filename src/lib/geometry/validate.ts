@@ -277,7 +277,11 @@ export function validateFindings(found: readonly ImportedFinding[], ctx: Validat
           at(
             'mpp-implausible',
             row,
-            `slide resolution unknown or implausible: ${Number.isFinite(m.x) ? `${m.x} × ${m.y} µm per pixel` : 'no µm per pixel'} is outside 0.05 to 20 µm per pixel${[25400 / 72, 25400 / 96].some((d) => Math.abs(m.x - d) < 0.01) ? ' (a 72 or 96 dpi placeholder)' : ''}.${severe ? ' A tolerance in µm cannot be used.' : ''}`,
+            `${
+              Number.isFinite(m.x) && Number.isFinite(m.y)
+                ? `the slide’s resolution, ${+m.x.toFixed(3)} × ${+m.y.toFixed(3)} µm per pixel, is outside the 0.05 to 20 µm per pixel slide scanners give${[25400 / 72, 25400 / 96].some((d) => Math.abs(m.x - d) < 0.01) ? ' (a 72 or 96 dpi placeholder)' : ''}.`
+                : 'the slide’s resolution is not known (no µm per pixel).'
+            }${severe ? ' A tolerance in µm cannot be used.' : ''}`,
             FIX.mpp,
             'mpp',
             severe ? 'error' : 'warning',

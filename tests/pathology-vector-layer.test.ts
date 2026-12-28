@@ -388,6 +388,41 @@ describe('reading an overlay file for the open slide', () => {
   });
 });
 
+// UI test round 2, finding 6: every overlay read in pixels on a slide with no
+// known µm per pixel got "…no µm per pixel is outside 0.05 to 20 µm per pixel.
+// Enter the slide's µm per pixel in the slide list…". Pixel coordinates do not
+// need the resolution, and there is no slide list on that screen.
+describe('the slide’s resolution, for overlays', () => {
+  const path = 'tests/fixtures/geometry/geojson-colon.geojson';
+  const unknown = { slideKey: 'open-slide-1', width: 2560, height: 1024, mppX: null, mppY: null, mppSource: 'manual' as const, format: 'jpg' };
+
+  it('says nothing about it for a file in pixels', async () => {
+    const l = await loadVectorLayer({ kind: 'file', bytes: readFileSync(path), name: 'x.geojson', units: 'px', reference: true, slide: unknown });
+    expect(l.packed.count).toBeGreaterThan(0);
+    expect(l.issues.map((i) => i.text).join('\n')).not.toMatch(/µm|resolution|mpp/i);
+  });
+
+  it('for a file in µm, says what to do on this screen', async () => {
+    await expect(loadVectorLayer({ kind: 'file', bytes: readFileSync(path), name: 'x.geojson', units: 'um', reference: true, slide: unknown })).rejects.toThrow(
+      'Coordinates in µm need the slide’s µm per pixel, which is not known. Enter it in Run › Resolution, or read the file in pixels.',
+    );
+  });
+
+  it('is worded plainly where it matters (a µm rule on a slide whose resolution is not known)', async () => {
+    const { readGeoJson } = await import('../src/lib/geometry/geojson');
+    const raw = JSON.parse(readFileSync(path, 'utf8')) as unknown;
+    const base = { file: 'The file', pseudonymise: async (_k: 'case' | 'image', r: string) => r, product: 'reference', version: '', fileSha256: 'a'.repeat(64), fileName: 'x' };
+    const slide = { slideKey: 's', dims: [2560, 1024] as const, mppSource: 'manual' as const, format: 'jpg' };
+    const none = await readGeoJson(raw, { ...base, slide: { ...slide, mppX: Number.NaN, mppY: Number.NaN }, plan: { toleranceUnit: 'um' } });
+    const i = none.issues.find((x) => x.code === 'mpp-implausible')!;
+    expect(i.message).toBe('the slide’s resolution is not known (no µm per pixel). A tolerance in µm cannot be used.');
+    const dpi = await readGeoJson(raw, { ...base, slide: { ...slide, mppX: 25400 / 72, mppY: 25400 / 72 } });
+    expect(dpi.issues.find((x) => x.code === 'mpp-implausible')!.message).toBe(
+      'the slide’s resolution, 352.778 × 352.778 µm per pixel, is outside the 0.05 to 20 µm per pixel slide scanners give (a 72 or 96 dpi placeholder).',
+    );
+  });
+});
+
 describe('drawing in steps', () => {
   const m = viewTransform(GEOM, o(0));
   const view = { width: 1000, height: 600 };
