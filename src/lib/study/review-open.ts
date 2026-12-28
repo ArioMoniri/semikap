@@ -132,3 +132,27 @@ export function itemSlides(item: Pick<ReviewItem, 'unitId' | 'slideIds'>): strin
 export function onSlide(findings: readonly Finding[], slideKey: string, as: string): Finding[] {
   return findings.flatMap((f) => (f.image.kind === 'slide-level0' && f.image.slideKey === slideKey ? [{ ...f, image: { ...f.image, slideKey: as } }] : []));
 }
+
+/** How long an item may take to open before the review bar says so: J, K and the categories keep working meanwhile. */
+export const OPEN_TIMEOUT_MS = 10_000;
+
+/** The viewer did not show an item in time. */
+export class OpenTimeoutError extends Error {
+  constructor(ms: number) {
+    super(`The viewer did not show this item within ${Math.round(ms / 1000)} s. Open it again, or move on with J or K.`);
+    this.name = 'OpenTimeoutError';
+  }
+}
+
+/**
+ * `p`, or an {@link OpenTimeoutError} after `ms`: an open that stalls (a
+ * viewer that never starts, a jump that never ends, a part of the viewer that
+ * did not load) never leaves the reviewer waiting with no message.
+ */
+export function withinTime<T>(p: Promise<T>, ms = OPEN_TIMEOUT_MS): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new OpenTimeoutError(ms)), ms);
+  });
+  return Promise.race([p, late]).finally(() => clearTimeout(timer));
+}

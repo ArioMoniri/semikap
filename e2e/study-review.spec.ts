@@ -206,14 +206,23 @@ async function overlayTools(frame: Frame): Promise<Record<string, string[]>> {
   });
 }
 
-/** Move in the viewer's review bar until it holds the item whose id starts with `prefix`. */
+/**
+ * Move in the viewer's review bar, with Next or Previous, to the first item whose id starts with
+ * `prefix`. The queue's order is random by the lock hash, which changes with every lock, so the item
+ * may be before or after the one in hand.
+ */
 async function barTo(page: Page, prefix: string): Promise<void> {
-  for (let n = 0; n < 12; n++) {
-    if ((await bar(page).getAttribute('data-item'))!.startsWith(prefix)) return;
-    await bar(page).getByRole('button', { name: 'Next (J)' }).click();
+  const ids = await items(page).evaluateAll((bs) => bs.map((b) => b.getAttribute('data-item')!));
+  const target = ids.findIndex((i) => i.startsWith(prefix));
+  if (target < 0) throw new Error(`no item ${prefix}`);
+  for (let n = 0; n < ids.length; n++) {
+    const at = Number(await bar(page).getAttribute('data-index'));
+    if (at === target) return;
+    await bar(page).getByRole('button', { name: at < target ? 'Next (J)' : 'Previous (K)' }).click();
+    await expect(bar(page)).toHaveAttribute('data-index', String(at < target ? at + 1 : at - 1));
     await expect(bar(page).getByTestId('review-bar-status')).toHaveAttribute('data-ok', /true|false/);
   }
-  throw new Error(`no item ${prefix}`);
+  throw new Error(`did not reach ${prefix}`);
 }
 
 test('radiology: an item opens on the chest CT at its slice, with the reference and product boxes after the first look; J moves and opens; back to the queue keeps the item', async ({ page }) => {
@@ -268,12 +277,24 @@ test('radiology: an item opens on the chest CT at its slice, with the reference 
 
   // J opens the next item at once; then on to a false alarm of Product 2, which opens at its own slice.
   await page.locator('body').click({ position: { x: 2, y: 2 } });
-  await page.keyboard.press('j');
-  await expect(bar(page)).toHaveAttribute('data-index', String(miss + 1));
+  // The order is random by the lock hash: the miss may be the last item, where J does nothing.
+  const [there, back, next] = miss < ids.length - 1 ? ['j', 'k', miss + 1] : ['k', 'j', miss - 1];
+  await page.keyboard.press(there);
+  await expect(bar(page)).toHaveAttribute('data-index', String(next));
   await expect(bar(page).getByTestId('review-bar-status')).toHaveAttribute('data-ok', /true|false/);
-  await page.keyboard.press('k');
+  await page.keyboard.press(back);
   await expect(bar(page)).toHaveAttribute('data-index', String(miss));
+  // To the last item (Next is then off), and from there to a false alarm of Product 2, wherever the
+  // lock's random order put it (#327: CI's order had all of them before the miss).
+  for (let k = miss; k < ids.length - 1; k++) await page.keyboard.press('j');
+  await expect(bar(page)).toHaveAttribute('data-index', String(ids.length - 1));
+  await expect(bar(page).getByRole('button', { name: 'Next (J)' })).toBeDisabled();
+  await expect(bar(page).getByTestId('review-bar-status')).toHaveAttribute('data-ok', /true|false/);
   await barTo(page, 'unit:false-alarm:B:');
+  // The first of them, which is before the last item: reached going back.
+  const firstFa = ids.findIndex((i) => i.startsWith('unit:false-alarm:B:'));
+  expect(firstFa).toBeLessThan(ids.length - 1);
+  await expect(bar(page)).toHaveAttribute('data-index', String(firstFa));
   const fa = (await bar(page).getAttribute('data-item'))!;
   const exam = Object.keys(SLICE).find((e) => fa.endsWith(pseudonym('case', e)))!;
   await expect(bar(page).getByTestId('review-bar-status')).toHaveText(`Image ${SLICE[exam]! + 1}. Its marks are shown after the first look.`);

@@ -53,7 +53,7 @@ import { mppIgnoredText, slideMppText, type MppSource } from '../../lib/patholog
 import { slideRecentFile } from '../../lib/pathology/neutral-name';
 import { checkAgainstProfileStudies, openedSlideText, type OpenedSlideCheck } from '../../lib/pathology/eval/slide-check';
 import { revealed, useReviewSession } from '../../lib/state/review-session';
-import { itemSlides, onSlide, pathologyRegion, unitFindings } from '../../lib/study/review-open';
+import { itemSlides, onSlide, pathologyRegion, unitFindings, withinTime } from '../../lib/study/review-open';
 import { ReviewBar } from '../shell/ReviewBar';
 import { slideStackNotes } from '../../lib/pathology/slide-stack';
 import { buildModelRecord } from '../../lib/pathology/model-record';
@@ -169,7 +169,8 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
         if (useReviewSession.getState().openRequest?.seq !== req.seq) return;
         useReviewSession.getState().report({ seq: req.seq, index: req.index, ok, text, ms: performance.now() - t0 });
       };
-      void (async () => {
+      void withinTime(
+        (async () => {
         const r = reviewState.current;
         const item = st.queue!.items[req.index];
         if (!item) return;
@@ -196,7 +197,8 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
         const g = at.region;
         const where = at.whole ? 'Whole slide: the study has no region for this item.' : `Region at ${Math.round(g.x)}, ${Math.round(g.y)} px, ${Math.round(g.width)} × ${Math.round(g.height)} px (level 0).`;
         report(true, shown || at.whole ? where : `${where} Its marks are shown after the first look.`);
-      })().catch((e: unknown) => report(false, (e as Error).message));
+        })(),
+      ).catch((e: unknown) => report(false, (e as Error).message));
     };
     // A request made before this workspace was first shown.
     const now = useReviewSession.getState();

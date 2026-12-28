@@ -1233,6 +1233,9 @@ queue"):
   replace the overlay layers (#258 V2) after the first look; a slide with no findings in the study
   keeps the layers opened by hand.
 
+An open that has not finished after 10 s (a viewer that did not start, a jump that never ends) is reported in the bar as
+not shown; J, K and the categories work all the while.
+
 Known limits: the control share (10 %) and blind first look are not plan fields yet. Exam-level
 radiology studies have no lesion-level items (the engine does no box matching for radiology). The
 pathology import does not put findings on slide units yet, so a pathology item opens at a region only
