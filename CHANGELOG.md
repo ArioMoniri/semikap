@@ -226,6 +226,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- Pathology: the orientation note says what was done, in that order and with the direction: turning right and then mirroring reads "Turned 90° clockwise, then mirrored", not "Turned 270°, mirrored" (UI test round 2, 7).
+- Pathology: a turn fits the slide again when all of it was in view and it no longer fits; zoomed in, the view keeps its centre and zoom (UI test round 2, 8).
+- Pathology › Overlays: a file in pixels no longer gets a garbled warning about the slide's µm per pixel. A file in µm on a slide whose resolution is not known says to enter it in Run › Resolution, and the import warning about an unknown or implausible resolution is worded plainly (UI test round 2, 6).
+- Pathology › Display: the brightness, contrast and gamma sliders say the value shown to screen readers, the group is not named twice, and the sliders, the colour-profile switch and the overlay key rows are at least 24 px tall (UI test round 2, 10 and 11).
 - Readers vs AI: Cancel on "Working out the interval…" stops the interval shown, even when pressed just as the comparison changed, before its new interval had started (it stopped the previous one, and the new one ran on). A new interval, from "Work it out" or another table, never shows that Cancel.
 - Pathology: slide tiles are decoded in background workers, and tiles that leave the view are not
   decoded, so zooming and panning a large slide no longer holds the page (#285).

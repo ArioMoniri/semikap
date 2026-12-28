@@ -52,7 +52,7 @@ export function PathologyOverlayLegend({ overlays }: { overlays: SlideOverlays }
         {shown.map((l) => (
           <li key={l.key}>
             <Checkbox
-              className="text-caption"
+              className="min-h-6 text-caption"
               checked={l.visible}
               onChange={(e) => overlays.setVisible(l.key, e.target.checked)}
               label={

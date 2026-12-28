@@ -1,4 +1,4 @@
-import { RotateCcw, SunMedium } from 'lucide-react';
+import { RotateCcw } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { Checkbox } from '../ui/Input';
 import {
@@ -33,14 +33,12 @@ export function SlideDisplayControls({ settings, hasProfile, planLocked, onChang
   const summary = adjustmentSummary(settings);
   return (
     <fieldset className="mt-2 space-y-2 rounded-sm border border-line p-2 text-body-sm" aria-label="Slide display">
-      <legend className="flex items-center gap-1 px-1 text-caption font-medium text-muted">
-        <SunMedium className="h-3 w-3" />
-        Display
-      </legend>
+      {/* The section above is headed "Display": the legend names the group for screen readers only. */}
+      <legend className="sr-only">Display</legend>
       <div>
         <Checkbox
           role="switch"
-          className="text-body-sm"
+          className="min-h-6 text-body-sm"
           label="Apply the slide's colour profile"
           checked={hasProfile && settings.colourProfile}
           aria-checked={hasProfile && settings.colourProfile}
@@ -72,8 +70,10 @@ export function SlideDisplayControls({ settings, hasProfile, planLocked, onChang
               max={max}
               step={step}
               value={settings[key]}
+              aria-valuetext={text(settings[key])}
               onChange={(e) => onChange({ ...settings, [key]: Number(e.target.value) })}
-              className="w-full"
+              // A 24 px tall target; the thumb is drawn in its middle.
+              className="h-6 w-full cursor-pointer"
             />
           </div>
         );

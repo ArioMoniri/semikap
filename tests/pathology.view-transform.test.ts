@@ -174,9 +174,11 @@ describe('the view transform', () => {
         expect(got[0] + 0, orientationText(o)).toBe(want[0] + 0);
         expect(got[1] + 0, orientationText(o)).toBe(want[1] + 0);
       }
-      expect(turn(turn(o, 1), -1)).toEqual(o);
-      expect(turn(turn(turn(turn(o, 1), 1), 1), 1)).toEqual(o);
-      expect(mirror(mirror(o))).toEqual(o);
+      // The view state (the label's wording hint aside).
+      const state = (x: Orientation) => ({ rotation: x.rotation, mirrored: x.mirrored });
+      expect(state(turn(turn(o, 1), -1))).toEqual(state(o));
+      expect(state(turn(turn(turn(turn(o, 1), 1), 1), 1))).toEqual(state(o));
+      expect(state(mirror(mirror(o)))).toEqual(state(o));
     }
   });
 
@@ -203,8 +205,69 @@ describe('the view transform', () => {
 
   it('says the state in plain words', () => {
     expect(orientationText(UPRIGHT)).toBe('Upright');
-    expect(orientationText({ rotation: 90, mirrored: false })).toBe('Turned 90°');
-    expect(orientationText({ rotation: 270, mirrored: true })).toBe('Turned 270°, mirrored');
+    expect(orientationText({ rotation: 90, mirrored: false })).toBe('Turned 90° clockwise');
+    expect(orientationText({ rotation: 270, mirrored: true })).toBe('Mirrored, then turned 90° anticlockwise');
+    expect(orientationText({ rotation: 270, mirrored: true, mirroredLast: true })).toBe('Turned 90° clockwise, then mirrored');
     expect(orientationText({ rotation: 0, mirrored: true })).toBe('Mirrored');
+  });
+});
+
+// UI test round 2, finding 7: turning right once and then mirroring was
+// labelled "Turned 270°, mirrored". The state is right (mirror-then-turn
+// 270° is the same view); the label must say what was done, in that order,
+// with a direction, and must describe exactly the view on screen.
+describe('the orientation label', () => {
+  type Step = ']' | '[' | 'm';
+  const apply = (o: Orientation, s: Step): Orientation => (s === 'm' ? mirror(o) : turn(o, s === ']' ? 1 : -1));
+  const run = (steps: Step[]) => steps.reduce(apply, UPRIGHT);
+  /** The steps a label says were taken, in its order. */
+  const stepsOf = (label: string): Step[] => {
+    if (label === 'Upright') return [];
+    const out: Step[] = [];
+    for (const part of label.split(', then ')) {
+      const p = part.replace(/^Mirrored$/, 'mirrored').replace(/^then /, '');
+      if (/^mirrored$/i.test(p)) out.push('m');
+      else if (/^(Turned|turned) 90° clockwise$/.test(p)) out.push(']');
+      else if (/^(Turned|turned) 90° anticlockwise$/.test(p)) out.push('[');
+      else if (/^(Turned|turned) 180°$/.test(p)) out.push(']', ']');
+      else throw new Error(`label part not understood: "${part}" in "${label}"`);
+    }
+    return out;
+  };
+  const same = (a: Orientation, b: Orientation) => a.rotation === b.rotation && a.mirrored === b.mirrored;
+
+  it('says what was done, in order: turn right then mirror; mirror then turn right', () => {
+    expect(orientationText(run([']', 'm']))).toBe('Turned 90° clockwise, then mirrored');
+    expect(orientationText(run(['m', ']']))).toBe('Mirrored, then turned 90° clockwise');
+    expect(orientationText(run([']']))).toBe('Turned 90° clockwise');
+    expect(orientationText(run(['[']))).toBe('Turned 90° anticlockwise');
+    expect(orientationText(run([']', ']']))).toBe('Turned 180°');
+    expect(orientationText(run(['m']))).toBe('Mirrored');
+    expect(orientationText(UPRIGHT)).toBe('Upright');
+  });
+
+  it('describes exactly the view on screen, for all 8 turn and mirror states reached either way', () => {
+    // Every state, reached with the mirror last and with a turn last.
+    const seen = new Map<string, Set<string>>();
+    const steps: Step[] = [']', '[', 'm'];
+    const sequences: Step[][] = [[]];
+    for (let len = 1; len <= 5; len++) for (const s of sequences.filter((q) => q.length === len - 1)) for (const x of steps) sequences.push([...s, x]);
+    for (const seq of sequences) {
+      const o = run(seq);
+      const label = orientationText(o);
+      expect(label).not.toMatch(/270/);
+      // Replaying the label gives the same state, so the same transform and readout.
+      const replay = run(stepsOf(label));
+      expect(same(replay, o), `${seq.join('')} → "${label}"`).toBe(true);
+      for (const scale of ZOOMS) expect(viewTransform(geometry(scale), replay)).toEqual(viewTransform(geometry(scale), o));
+      const key = `${o.rotation}/${o.mirrored}`;
+      if (!seen.has(key)) seen.set(key, new Set());
+      seen.get(key)!.add(label);
+    }
+    expect([...seen.keys()].sort()).toEqual(ORIENTATIONS.map((o) => `${o.rotation}/${o.mirrored}`).sort());
+    // A mirrored, turned view is worded both ways, depending on which step came last.
+    expect([...seen.get('270/true')!].sort()).toEqual(['Mirrored, then turned 90° anticlockwise', 'Turned 90° clockwise, then mirrored']);
+    expect([...seen.get('90/true')!].sort()).toEqual(['Mirrored, then turned 90° clockwise', 'Turned 90° anticlockwise, then mirrored']);
+    expect([...seen.get('180/true')!].sort()).toEqual(['Mirrored, then turned 180°', 'Turned 180°, then mirrored']);
   });
 });
