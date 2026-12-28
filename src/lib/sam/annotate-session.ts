@@ -13,9 +13,14 @@ import type { OhifVolume, SegmentSpec } from '../ohif/bridge-core';
 import { extractPlane, insertPlane, neighbourPlanes, planeSize, promptsOnPlane, type PlanePrompt, type ViewPlane } from '../ohif/planes';
 import { previewColor } from './annotate';
 import { KEEP_MODE, keptAfterWrite } from './overwrite';
+import { bboxOfMask, DEFAULT_AREA_FACTOR, directionText, pendingFrom, walkPropagation, withoutViewed, type ToCheck } from '../assist/propagate';
+import { setSliceMarks } from '../review/slice-marks';
 
 /** The name of the one segmentation SAM annotate keeps its structures in, per series. */
 const WORKING_NAME = 'SAM annotation';
+
+/** A slice to check leaves the list once it has been the slice shown this long (#130). */
+const VIEWED_MS = 1000;
 
 /** Wait after the last change of a prompt in the viewer before the preview is worked out again. */
 const PREVIEW_DEBOUNCE_MS = 250;
@@ -88,9 +93,9 @@ export interface SessionState {
   note: string | null;
   /** Segments of the working segmentation, as the viewer lists them now. */
   structures: { index: number; label: string }[];
+  /** Slices the last propagation wrote that are still to be looked at (#130), or null. */
+  toCheck: ToCheck | null;
 }
-
-type Box = { x0: number; y0: number; x1: number; y1: number };
 
 const STOPPED = Symbol('stopped');
 
@@ -125,31 +130,11 @@ function planeOf(p: { axis: ViewPlane['orientation']; voxelAxis?: ViewPlane['axi
   return { axis: p.voxelAxis ?? 2, index, orientation: p.axis };
 }
 
-function bboxOfMask(mask: Uint8Array, width: number, height: number): Box | null {
-  let minX = width;
-  let minY = height;
-  let maxX = -1;
-  let maxY = -1;
-  for (let y = 0; y < height; y++) {
-    const row = y * width;
-    for (let x = 0; x < width; x++) {
-      if (mask[row + x] !== 0) {
-        if (x < minX) minX = x;
-        if (x > maxX) maxX = x;
-        if (y < minY) minY = y;
-        if (y > maxY) maxY = y;
-      }
-    }
-  }
-  if (maxX < 0) return null;
-  return { x0: minX, y0: minY, x1: maxX, y1: maxY };
-}
-
 const sam = () => useAppStore.getState().sam;
 const setSam = (patch: Parameters<ReturnType<typeof useAppStore.getState>['setSam']>[0]) => useAppStore.getState().setSam(patch);
 
 export class SamAnnotateSession {
-  private state: SessionState = { planePrompts: [], updating: false, lastKept: null, kept: false, note: null, structures: [] };
+  private state: SessionState = { planePrompts: [], updating: false, lastKept: null, kept: false, note: null, structures: [], toCheck: null };
   private listeners = new Set<() => void>();
   /** The preview layer in the viewer (a scratch segmentation) and the plane it shows. */
   private preview: { id: string; axis: number; index: number } | null = null;
@@ -172,6 +157,9 @@ export class SamAnnotateSession {
   private refreshAfterRun = false;
   /** Settles when the worker is stopped: a call into it then never answers. */
   private workerStop = newRun();
+  /** Following the slice shown while there are slices to check. */
+  private offSlices: (() => void) | null = null;
+  private viewedTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(private readonly deps: SessionDeps) {}
 
@@ -410,6 +398,7 @@ export class SamAnnotateSession {
   dispose(): void {
     this.dropPreview();
     this.stopWorker();
+    this.showToCheck(null);
   }
 
   /** Stop the worker; whatever waits on it is told. */
@@ -648,17 +637,20 @@ export class SamAnnotateSession {
   /* ---------------------------- Propagate ----------------------------- */
 
   /**
-   * Carry the last kept mask to the neighbouring slices of its plane: each
-   * slice is encoded and decoded with the previous slice's mask outline as a
-   * box prompt, and stops in a direction once the mask is empty (the slices
-   * left that way leave the total). Starts from what the label of the last
-   * Keep holds on its slice now (nothing once it was undone); a preview is
-   * kept first (the panel offers Propagate only then). Shows slices done of
-   * the total and the time left; Cancel stops after the slice under way and
-   * keeps what is done; Forget stops at once. Written into the same label,
-   * as one undo step.
+   * Carry the last kept mask to the neighbouring slices of its plane (#130,
+   * the walk in lib/assist/propagate.ts): each direction on its own, each
+   * slice encoded and decoded with the outline of the mask before it as a
+   * box prompt, stopping where the mask comes back empty or its area jumps
+   * by more than `areaFactor`. Slices that already hold the label are left
+   * as they are and prompt the slices after them. Starts from what the
+   * label of the last Keep holds on its slice now (nothing once it was
+   * undone); a preview is kept first (the panel offers Propagate only then).
+   * Shows slices done of the total and the time left; Cancel stops within
+   * the slice under way and keeps what is done; Forget stops at once.
+   * Written into the same label, as one undo step; the slices written are
+   * marked "to check" on the slice map. Refused while the view is oblique.
    */
-  async propagate(radius: number): Promise<void> {
+  async propagate(radius: number, opts: { areaFactor?: number } = {}): Promise<void> {
     const s = sam();
     if (!s.modelLoaded || !s.manifest || !s.encoderBytes || !s.decoderBytes) {
       this.deps.pushError('Load a SAM model first.');
@@ -672,55 +664,61 @@ export class SamAnnotateSession {
       this.deps.pushError(`SAM: ${(e as Error).message}`);
       return;
     }
+    // An oblique view gets the viewer's own refusal; another series or no slice shown does not stop a run on the kept plane.
+    try {
+      await this.deps.bridge.getViewPlane(vol.displaySetInstanceUID);
+    } catch (e) {
+      if (/oblique/i.test((e as Error).message)) {
+        this.deps.pushError(`SAM: ${(e as Error).message}`);
+        return;
+      }
+    }
     let start: StartMask | null = null;
     if (this.state.lastKept) {
       start = this.keptNow(vol, this.state.lastKept);
       if (!start) this.set({ lastKept: null });
     }
-    if (!start) {
+    if (!start || !this.working) {
       this.deps.pushError('Keep a mask first.');
       return;
     }
-    const initialBox = bboxOfMask(start.mask, start.width, start.height);
-    if (!initialBox) {
+    if (!bboxOfMask(start.mask, start.width, start.height)) {
       this.deps.pushError('The mask is empty: nothing to carry to the next slices.');
       return;
     }
     const run = newRun();
     this.run = run;
     const origin = start.plane;
-    const order = neighbourPlanes(vol.dims, origin, radius);
-    const dirOf = (z: number) => (z > origin.index ? 1 : -1);
-    const planes: { plane: ViewPlane; mask: Uint8Array }[] = [];
+    const spec = start.spec;
+    const segmentationId = this.working.id;
+    const areaFactor = opts.areaFactor ?? DEFAULT_AREA_FACTOR;
+    const count = vol.dims[origin.axis];
     const startedAt = Date.now();
     const label = 'Carrying the mask to the next slices';
-    let total = order.length;
     this.set({ note: null });
-    setSam({ busy: { stage: 'encoding', label, done: 0, total, startedAt } });
-    // Each direction goes on from its own last mask, and stops at its own end.
-    const boxes = new Map<number, Box | null>([
-      [1, initialBox],
-      [-1, initialBox],
-    ]);
-    let done = 0;
-    let failed: string | null = null;
-    try {
-      const api = this.deps.api();
-      for (let i = 0; i < order.length; i++) {
-        if (run.cancelled) break;
-        const z = order[i]!;
-        const dir = dirOf(z);
-        const box = boxes.get(dir);
-        // That way already ended: its slices left the total when it did.
-        if (!box) continue;
-        const slice = planeSlice(vol, { ...origin, index: z });
-        if (slice) {
+    setSam({ busy: { stage: 'encoding', label, done: 0, total: neighbourPlanes(vol.dims, origin, radius).length, startedAt } });
+    const api = this.deps.api();
+    const manifest = s.manifest;
+    const result = await walkPropagation(
+      { origin: origin.index, count, radius, width: start.width, height: start.height, start: start.mask, areaFactor },
+      {
+        existing: (index) => {
+          try {
+            const m = this.deps.bridge.readSegmentationPlane({ segmentationId, segmentValue: spec.index, plane: { ...origin, index } });
+            return m.some((v) => v === 1) ? Uint8Array.from(m) : null;
+          } catch {
+            return null;
+          }
+        },
+        segment: async (index, box) => {
+          const slice = planeSlice(vol, { ...origin, index });
+          if (!slice) return null;
           // Forget stops the worker: a call under way never answers, so each one also ends on Cancel / Forget.
           const enc = await Promise.race([
             api.encode({
               kind: 'encode',
-              manifest: s.manifest,
-              encoderBytes: s.encoderBytes,
+              manifest,
+              encoderBytes: s.encoderBytes!,
               ...(s.encoderExternalData ? { encoderExternalData: s.encoderExternalData } : {}),
               pixels: slice.pixels,
               inputMode: 'gray',
@@ -729,12 +727,12 @@ export class SamAnnotateSession {
             }),
             run.stopped,
           ]);
-          if (enc === STOPPED) break;
+          if (enc === STOPPED) return null;
           const dec = await Promise.race([
             api.decode({
               kind: 'decode',
-              manifest: s.manifest,
-              decoderBytes: s.decoderBytes,
+              manifest,
+              decoderBytes: s.decoderBytes!,
               ...(s.decoderExternalData ? { decoderExternalData: s.decoderExternalData } : {}),
               embedding: enc.embedding,
               prompts: [{ kind: 'box', xyxy: [box.x0, box.y0, box.x1, box.y1] }],
@@ -743,37 +741,139 @@ export class SamAnnotateSession {
             }),
             run.stopped,
           ]);
-          if (dec === STOPPED) break;
-          const next = bboxOfMask(dec.mask, dec.width, dec.height);
-          boxes.set(dir, next);
-          if (next) planes.push({ plane: { ...origin, index: z }, mask: dec.mask });
-          // The structure ended this way: the slices further on are not looked at.
-          else total -= order.slice(i + 1).filter((x) => dirOf(x) === dir).length;
-        }
-        done++;
-        setSam({ busy: { stage: 'encoding', label, done, total, startedAt } });
+          return dec === STOPPED ? null : dec.mask;
+        },
+        cancelled: () => run.cancelled,
+        progress: (done, total) => setSam({ busy: { stage: 'encoding', label, done, total, startedAt } }),
       }
-    } catch (e) {
-      failed = (e as Error).message;
-    }
+    );
+    let failed = result.failed;
     let skipped = 0;
+    const planes = result.planes.map((p) => ({ plane: { ...origin, index: p.index }, mask: p.mask }));
+    let written = false;
     try {
-      if (planes.length) skipped = (await this.keepPlanes(vol, start.spec, planes)).skipped;
+      if (planes.length) {
+        skipped = (await this.keepPlanes(vol, spec, planes)).skipped;
+        written = true;
+      }
     } catch (e) {
       failed = failed ?? (e as Error).message;
     }
     setSam({ busy: null });
-    if (planes.length) this.set({ kept: true });
-    const what = `${planes.length} ${planes.length === 1 ? 'slice' : 'slices'} kept in ${start.spec.label}`;
-    const extra = skipped ? ` ${skipped} voxels of another label were left as they are.` : '';
+    const n = written ? planes.length : 0;
+    if (n) {
+      this.set({ kept: true });
+      this.markToCheck({ segmentationId, segmentIndex: spec.index, axis: origin.axis, origin: origin.index, slices: planes.map((p) => p.plane.index) });
+    }
+    const what = `${n} ${n === 1 ? 'slice' : 'slices'} written to ${spec.label}`;
+    const drawn = result.directions.reduce((k, d) => k + d.drawn.length, 0);
+    const extra =
+      (drawn ? ` ${drawn} ${drawn === 1 ? 'slice' : 'slices'} that already held ${spec.label} ${drawn === 1 ? 'was' : 'were'} left as drawn.` : '') +
+      (skipped ? ` ${skipped} voxels of another label were left as they are.` : '');
     if (failed) this.deps.pushError(`Carrying the mask stopped: ${failed}`);
-    this.set({
-      note: run.cancelled
-        ? `Stopped after ${done} of ${total} slices. ${what}.${extra}`
-        : `${what} (${done} of ${total} slices looked at).${extra}`,
-    });
-    this.deps.audit(`SAM mask carried to ${planes.length} slices`);
+    const ways = result.directions.map((d) => directionText(d, { count, radius, areaFactor })).join(' ');
+    this.set({ note: run.cancelled ? `Cancelled: ${what}.${extra}` : `${what}. ${ways}${extra}` });
+    this.deps.audit(`SAM mask carried to ${n} slices`);
     this.endRun(run);
+  }
+
+  /* ------------------------- The slices to check ------------------------ */
+
+  /** Slices a run wrote, marked "to check" on the slice map; a later run of the same label adds to them. */
+  private markToCheck(next: ToCheck): void {
+    const prev = this.state.toCheck;
+    const same = prev && prev.segmentationId === next.segmentationId && prev.segmentIndex === next.segmentIndex && prev.axis === next.axis;
+    if (prev && !same) this.showToCheck(null);
+    const slices = [...new Set([...(same ? prev.slices : []), ...next.slices])].sort((a, b) => a - b);
+    this.showToCheck({ ...next, slices });
+  }
+
+  /** The list, on the slice map and in the state; empty or null clears both. */
+  private showToCheck(list: ToCheck | null): void {
+    const prev = this.state.toCheck;
+    if (prev && (!list || list.segmentationId !== prev.segmentationId || list.segmentIndex !== prev.segmentIndex || list.axis !== prev.axis)) {
+      setSliceMarks({ segmentationId: prev.segmentationId, segmentIndex: prev.segmentIndex, axis: prev.axis, slices: [] });
+    }
+    const shown = list && list.slices.length ? list : null;
+    if (shown) setSliceMarks({ segmentationId: shown.segmentationId, segmentIndex: shown.segmentIndex, axis: shown.axis, slices: shown.slices });
+    else if (list) setSliceMarks({ segmentationId: list.segmentationId, segmentIndex: list.segmentIndex, axis: list.axis, slices: [] });
+    this.set({ toCheck: shown });
+    if (shown && !this.offSlices) {
+      // A slice leaves the list once it has been the slice shown for VIEWED_MS.
+      this.offSlices = this.deps.bridge.subscribe((e) => {
+        if (e.type !== 'slice-changed') return;
+        clearTimeout(this.viewedTimer);
+        const l = this.state.toCheck;
+        if (!l || e.axis !== l.axis || !l.slices.includes(e.index)) return;
+        this.viewedTimer = setTimeout(() => {
+          const now = this.state.toCheck;
+          if (now) this.showToCheck(withoutViewed(now, e.index));
+        }, VIEWED_MS);
+      });
+    } else if (!shown) {
+      this.stopWatchingSlices();
+    }
+  }
+
+  private stopWatchingSlices(): void {
+    clearTimeout(this.viewedTimer);
+    this.offSlices?.();
+    this.offSlices = null;
+  }
+
+  /** "Accept all": every slice to check is taken as it is. */
+  acceptAll(): void {
+    if (!this.state.toCheck) return;
+    this.showToCheck(null);
+    this.set({ note: null });
+  }
+
+  /**
+   * "Remove from this slice on": the label leaves the slices still to check
+   * from the slice shown outward, on that side of the slice it was carried
+   * from (one undo step). Slices it had before the run are not among them.
+   */
+  async removeFromHere(): Promise<void> {
+    const list = this.state.toCheck;
+    if (!list) return;
+    let vol: OhifVolume;
+    let plane: ViewPlane;
+    try {
+      vol = await this.deps.loadVolume();
+      plane = await this.deps.bridge.getViewPlane(vol.displaySetInstanceUID);
+    } catch (e) {
+      this.deps.pushError(`SAM: ${(e as Error).message}`);
+      return;
+    }
+    if (plane.axis !== list.axis) {
+      this.set({ note: 'Show a slice of the plane the mask was carried along first.' });
+      return;
+    }
+    const from = pendingFrom(list, plane.index);
+    if (!from) {
+      this.set({ note: `Go to a slice on one side of slice ${list.origin + 1} first.` });
+      return;
+    }
+    if (!from.length) {
+      this.set({ note: 'No slices to check from this slice on.' });
+      return;
+    }
+    const { width, height } = planeSize(vol.dims, list.axis);
+    try {
+      // "replace" with an empty mask takes the label off the plane and leaves every other label as it is.
+      await this.deps.bridge.writePlanesIntoSegmentation({
+        segmentationId: list.segmentationId,
+        segmentValue: list.segmentIndex,
+        planes: from.map((index) => ({ plane: { axis: list.axis, index, orientation: plane.orientation }, mask: new Uint8Array(width * height) })),
+        mode: 'replace',
+      });
+    } catch (e) {
+      this.deps.pushError(`SAM: ${(e as Error).message}`);
+      return;
+    }
+    this.readStructures();
+    this.showToCheck({ ...list, slices: list.slices.filter((x) => !from.includes(x)) });
+    this.set({ note: `Removed from ${from.length} ${from.length === 1 ? 'slice' : 'slices'} (slices ${from[0]! + 1} to ${from.at(-1)! + 1}).` });
   }
 
   /** What the label of a Keep holds on its slice now, or null when nothing (undone, erased, or the segmentation is gone). */
@@ -811,6 +911,7 @@ export class SamAnnotateSession {
     this.generation++;
     this.dropPreview();
     this.stopWorker();
+    this.showToCheck(null);
     this.set({ planePrompts: [], lastKept: null, kept: false, note: null });
     setSam({
       modelLoaded: false,
