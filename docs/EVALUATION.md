@@ -1415,6 +1415,85 @@ reference-positive exams; specificity 14 of 15 reference-negative exams"). A per
 0.0% or 100.0% without being 0 or 1 gets more decimals (an NPV of 99.73%). No verdict comes from these
 rows.
 
+## 14. Cell classes of an immunostain: positive, negative and excluded cells (#288 E5)
+
+On a Ki-67 or ER slide every cell the reference marks and every cell a product marks is one of three
+classes: **positive** (a stained tumour cell), **negative** (an unstained tumour cell) or **excluded** (a
+cell the plan's rule does not count, such as a lymphocyte or a stromal cell). A detection plan (section
+9) can say so in `detection.cellClasses` (`src/lib/plan/cell-classes.ts`):
+
+- `property`: the key of each GeoJSON feature's `properties` the class is read from; a dot reads inside
+  an object, so `classification.name` is QuPath's class name.
+- `values`: the file values of each class (`positive` and `negative` need at least one, `excluded` may
+  have none). A value belongs to one class only, and it cannot also be an area to ignore
+  (`matching.ignoreLabels`).
+- `matching`: how a product cell is paired with a reference cell.
+  - `class-blind` (the default): by position only, with the plan's matching rule exactly as in section 9;
+    the class agreement of the matched pairs is reported beside it. A cell found in the right place with
+    the wrong class is one match with a class error, counted once.
+  - `same-class`: a pair must also agree on class. A cell found with the wrong class is then both a
+    missed reference cell and a false positive, so one error is counted twice, and the matched pairs
+    agree on class by construction (class agreement is not computed, and cannot be the primary part).
+    Classes split both sides into disjoint sets and neither assignment rule lets a cell of one class
+    compete for a cell of another, so this is computed by matching each class on its own (areas to
+    ignore apply to every class). The whole detection analysis of the plan, its finding sensitivity, false
+    positives and the review queue's misses included, follows the plan's class rule.
+  Class-blind is the default because it keeps localisation and classification apart: its sensitivity is
+  the class-free sensitivity of section 9, and every classification error shows once, in the confusion
+  table, where a reader can see which way it goes.
+- `index`: `positive-of-positive-and-negative`, the only rule in this version: a slide's index is its
+  positive cells over its positive and negative cells, in percent; excluded cells are left out of both
+  counts. It is written in the plan so the rule is part of what is locked.
+- `primary`: which part of the results is primary: `index-agreement`, `class-agreement` or
+  `detection-by-class`. No verdict comes from these results; the page's verdict stays the plan's primary
+  endpoint (section 8).
+
+The field is optional: a plan whose points have no class has no `cellClasses` key at all, so it hashes as
+before and its results are unchanged to the byte (H1's pinned digests and `PINNED_DIGEST` still hold).
+Adding, changing or removing it after the lock is an amendment.
+
+**Files.** The reference's cells and each product's are one GeoJSON FeatureCollection each for the whole
+study (`src/lib/pathology/eval/cell-points.ts`; roles `reference-cells` and `output-cells` in the data
+fingerprint), read like section 13's positions files: every feature names its slide in
+`properties.slide_id` with the slide list's pseudonymous ids, which are replaced by salted pseudonyms at
+once; a Point is a cell, a MultiPoint several cells of one class, an outline a cell at the centre of its
+bounding box; a product cell's score is `properties.score` (or `measurements`). A cell with no class, or
+a class value the plan lists for no class, refuses the file by feature, naming the plan's key and not
+the value. With a tolerance in µm each slide needs its µm per pixel in the slide list.
+
+**Results** (`src/lib/results/cell-classes.ts`, `classes` on each detection analysis), per product and
+failure rule, at the product's operating point:
+
+- **By class**: detection sensitivity (reference cells of the class that are matched, of the reference
+  cells of the class), PPV (product cells of the class that are matched, of the product's true and false
+  positives of the class; duplicates the plan ignores and cells on areas to ignore are neither) and
+  false positives of the class per `areaMm2` of tissue as in section 9, with the per-slide median and the
+  Garwood interval as a check; per slide when the plan has no tissue source.
+- **Among the matched pairs**: the 3 × 3 table of the reference cell's class (down) against the product
+  cell's (across), and class agreement, the pairs on the diagonal of all pairs.
+- **The index**: per slide from the reference's cells and from the product's (its true and false
+  positives and duplicates at the operating point, as section 9 counts them), and their agreement on the
+  slides with both, from the continuous-agreement engine (`agreement/continuous.ts`, through
+  `continuousAgreementResult` in `results/scored.ts`, the code of section 11): Bland–Altman bias and
+  limits in percentage points with the Student-t and Bland & Altman (1999) intervals, Lin's CCC with its
+  Fisher-z interval and ICC(A,1) with its F interval. A slide with no positive or negative reference
+  cell, with no output from the product, or with no positive or negative product cell has no index pair:
+  it is left out of the index agreement and counted by reason.
+
+Every proportion has the plan's cluster bootstrap interval first (whole patients, or single slides, with
+the plan's B, seed and α) and the Wilson interval beside it, which assumes independent cells (cells on
+one slide, and the slides of one patient, are not); every agreement statistic the bootstrap first and its
+analytic interval beside it. Each number shows its n: cells or pairs, slides and patients.
+
+**On the results page** each product with cell classes gets a "By cell class" block after its detection
+metrics (`src/lib/results/format-cell-classes.ts`): the plan's class rule in words, then the plan's
+primary part, framed and labelled primary, then the other two, labelled secondary, in the order index
+agreement, class agreement (with its table), detection by class (per failure rule).
+
+Not here yet: a plan form for these settings (as for the rest of `detection`), cut-offs on the index
+(agreement at a declared Ki-67 cut-off comes from a scored plan, section 11), and other index rules
+(H-score from intensity classes, PD-L1 TPS and CPS).
+
 ## Verification
 
 Reference values are hardcoded in the unit tests:
@@ -1551,6 +1630,25 @@ Reference values are hardcoded in the unit tests:
   the study's PPV and NPV and of every declared value, yes/no, continuous and ordinal, by patient and by unit, are
   checked against the exhaustive reference in `tests/exhaustive-bootstrap.test.ts`, and the results
   worker gives the page's digest (`tests/results-worker.test.ts`).
+
+- `tests/cell-classes.test.ts` (#288 E5): cell classes on a made-up fixture of 7 slides of 5 patients
+  (`tests/fixtures/cell-classes`, written by `scripts/make_fixture_e5.py`) whose matching is known by
+  construction, against R 4.3.3 by `scripts/stats_refs_e5.R`, which reads only the counts the
+  construction gives (irr 0.85, BlandAltmanLeh 0.3.1, jsonlite 2.1.0, epiR 3.0.3's R/epi.ccc.R sourced,
+  as epiR needs sf, which would not install): per-class sensitivity and PPV and class agreement with
+  Wilson from `prop.test(correct = FALSE)`, false positives per mm² with the per-slide median and
+  Garwood from `qchisq`, class-blind and same-class, both failure rules; the index agreement as for E2
+  (Bland–Altman in base R checked against BlandAltmanLeh, `epi.ccc`, `irr::icc`). Wilson and the limits
+  depend on the app's normal quantile and agree to about 1e-10 and 1e-8. Hand-worked: a positive cell on
+  a negative reference cell (class-blind a match with a class error, same-class a miss and a false
+  positive), same-class matching passing over a nearer cell of another class, excluded cells left out
+  of the index, slides with no index counted by reason, a duplicate counted in the index and not in PPV,
+  areas to ignore, and refused classes. A plan without cell classes hashes as on the base branch. The
+  bootstrap intervals (per class, class agreement and the index agreement, both failure rules, by
+  patient and by slide) are checked against the exhaustive reference in
+  `tests/exhaustive-bootstrap.test.ts`, the results worker gives the page's digest
+  (`tests/results-worker.test.ts`), and `tests/pathology.slide-cells.test.ts` pins the import and the
+  page model of the e2e study.
 
 ## References
 

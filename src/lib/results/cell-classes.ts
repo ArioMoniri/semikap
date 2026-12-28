@@ -149,7 +149,7 @@ function classOf(f: Finding, cp: CellClassPlan, side: 'reference' | 'product'): 
 const isIgnored = (f: Finding, rule: MatchRule) => f.label !== undefined && rule.ignoreLabels.includes(f.label);
 
 /** The class of every cell, by finding id, on each side; areas to ignore have none. */
-export function cellClassMaps(refs: readonly Finding[], preds: readonly Finding[], rule: MatchRule, cp: CellClassPlan): { ref: Map<string, CellClass>; pred: Map<string, CellClass> } {
+function cellClassMaps(refs: readonly Finding[], preds: readonly Finding[], rule: MatchRule, cp: CellClassPlan): { ref: Map<string, CellClass>; pred: Map<string, CellClass> } {
   const ref = new Map<string, CellClass>();
   for (const f of refs) if (!isIgnored(f, rule)) ref.set(f.id, classOf(f, cp, 'reference'));
   const pred = new Map<string, CellClass>();
@@ -335,7 +335,7 @@ function falsePositives(c: CellCtx, rows: readonly CellRow[], k: number, cls: Ce
 const INDEX_WORDS: AgreementWords = { both: 'slides with both indices', values: 'indices', value: 'index' };
 
 /** A slide's index in percent: positive over positive and negative; null when it has neither. */
-export function cellIndex(counts: readonly number[]): number | null {
+function cellIndex(counts: readonly number[]): number | null {
   const pos = counts[0]!;
   const neg = counts[1]!;
   return pos + neg === 0 ? null : (100 * pos) / (pos + neg);

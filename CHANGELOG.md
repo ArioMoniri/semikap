@@ -70,6 +70,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   each with a patient bootstrap interval first and the asymptotic interval beside it, the method named.
   Kappa moves from Monitor into `stats/kappa.ts`; Monitor's numbers are unchanged. Pinned against R
   (irr kappa2, psych cohen.kappa, base R) and the exhaustive bootstrap.
+- Evaluate › Product evaluation: cell classes for immunostain detection (#288, E5). A detection plan can say each cell is positive, negative or excluded, read from a properties key of the cell files with its values, and whether matching is class-blind (the default) or needs the same class; a plan without it hashes and computes as before. The results give, per class, detection sensitivity, PPV and false positives per mm², the class table and class agreement of the matched cells, and the per-slide index (positive of positive and negative cells, excluded cells left out) against the reference on the continuous-agreement engine, each with a patient bootstrap first and Wilson or the analytic interval beside it, in a "By cell class" block on the results page. Pinned against R and the exhaustive bootstrap.
 - Evaluate › Product evaluation: the one pre-specified subgroup comparison (#258, S4). The plan names a
   case-list column, its two groups, sensitivity or specificity, a margin and the fewest per group, with
   the fixed rule shown in words before the lock; changing it is an amendment. The results give each
