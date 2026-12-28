@@ -25,6 +25,8 @@ export interface TiffDecodeBackend {
   /** Convert RGBA pixels through a colour profile to sRGB (#286). `profile`
    *  is sent the first time this thread sees `key`, null afterwards. */
   transformColour(key: string, profile: Uint8Array | null, rgba: ArrayBuffer): Promise<ArrayBuffer>;
+  /** Resample an RGBA window into a target tile (see `ResampleJob`). */
+  resample(job: ResampleJob, rgba: ArrayBuffer): Promise<ArrayBuffer>;
   terminate(): void;
 }
 
@@ -32,6 +34,19 @@ export interface TiffDecodeBackend {
 export interface PoolColourProfile {
   key: string;
   bytes: Uint8Array;
+}
+
+/** Draw a `width × height` RGBA window at (dx, dy) and `drawW × drawH` into
+ *  a `targetW × targetH` tile, smoothed at high quality (as the page did). */
+export interface ResampleJob {
+  width: number;
+  height: number;
+  dx: number;
+  dy: number;
+  drawW: number;
+  drawH: number;
+  targetW: number;
+  targetH: number;
 }
 
 /** The part of geotiff's Pool that readRasters / readRGB use. */
@@ -52,6 +67,8 @@ export interface TiffDecodePool {
   ): Promise<ArrayBuffer>;
   /** Convert RGBA pixels through `profile` to sRGB on a free worker. */
   transformColour(profile: PoolColourProfile, rgba: Uint8ClampedArray, signal?: AbortSignal): Promise<Uint8ClampedArray>;
+  /** Resample a read window into its tile on a free worker (#285). */
+  resample(job: ResampleJob, rgba: Uint8ClampedArray, signal?: AbortSignal): Promise<Uint8ClampedArray<ArrayBuffer>>;
   /** A geotiff `pool` option whose tiles are all tied to `signal`. */
   forRead(signal?: AbortSignal): GeotiffDecoderPool;
   /** Tiles waiting for a worker plus tiles being decoded. */
@@ -210,6 +227,11 @@ export function createTiffDecodePool(opts: {
       }, signal);
       return new Uint8ClampedArray(out);
     },
+    async resample(job, rgba, signal) {
+      const copy = rgba.buffer instanceof ArrayBuffer && rgba.byteOffset === 0 && rgba.byteLength === rgba.buffer.byteLength ? rgba : rgba.slice();
+      const out = await submit((slot) => slot.backend.resample(job, copy.buffer as ArrayBuffer), signal);
+      return new Uint8ClampedArray(out);
+    },
     forRead(signal) {
       return {
         bindParameters(compression, params) {
@@ -252,6 +274,7 @@ function spawnWorker(): TiffDecodeBackend {
     decode: (compression, params, buffer) =>
       api.decode(compression, params, Comlink.transfer(buffer, [buffer])),
     transformColour: (key, profile, rgba) => api.transformColour(key, profile, Comlink.transfer(rgba, [rgba])),
+    resample: (job, rgba) => api.resample(job, Comlink.transfer(rgba, [rgba])),
     terminate: () => worker.terminate(),
   };
 }

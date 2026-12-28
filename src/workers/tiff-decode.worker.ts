@@ -8,11 +8,13 @@ import * as Comlink from 'comlink';
 import lcmsWasmUrl from 'lcms-wasm/dist/lcms.wasm?url';
 import { createSrgbTransform, MAX_WORKER_PROFILES, type SrgbTransform } from '../lib/pathology/colour-profile';
 import { decodeTiffTile } from '../lib/pathology/tilesources/tiff-decoders';
-import type { TiffDecoderParameters } from '../lib/pathology/tilesources/tiff-decode-pool';
+import { resampleWindow } from '../lib/pathology/tilesources/resample';
+import type { ResampleJob, TiffDecoderParameters } from '../lib/pathology/tilesources/tiff-decode-pool';
 
 export interface TiffDecodeWorkerApi {
   decode(compression: number, params: TiffDecoderParameters, buffer: ArrayBuffer): Promise<ArrayBuffer>;
   transformColour(key: string, profile: Uint8Array | null, rgba: ArrayBuffer): Promise<ArrayBuffer>;
+  resample(job: ResampleJob, rgba: ArrayBuffer): Promise<ArrayBuffer>;
 }
 
 /** Colour transforms by profile key; a slide view holds one or two. */
@@ -36,6 +38,10 @@ const api: TiffDecodeWorkerApi = {
       }
     }
     const out = (await t).apply(new Uint8Array(rgba)).buffer as ArrayBuffer;
+    return Comlink.transfer(out, [out]);
+  },
+  async resample(job, rgba) {
+    const out = resampleWindow(new Uint8ClampedArray(rgba), job).buffer as ArrayBuffer;
     return Comlink.transfer(out, [out]);
   },
 };

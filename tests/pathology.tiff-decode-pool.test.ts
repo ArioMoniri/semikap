@@ -25,6 +25,9 @@ function inProcessBackend(log: { calls: number }): TiffDecodeBackend {
       const msg = structuredClone({ compression, params, buffer }, { transfer: [buffer] });
       return decodeTiffTile(msg.compression, msg.params, msg.buffer);
     },
+    // Node has no canvas: these tests read stored levels at their own pixels.
+    resample: () => Promise.reject(new Error('no canvas in Node')),
+    transformColour: () => Promise.reject(new Error('not used')),
     terminate() {},
   };
 }
@@ -38,6 +41,8 @@ function gatedBackend() {
         started.push({ compression, release: () => resolve(new ArrayBuffer(4)) });
       });
     },
+    resample: () => Promise.reject(new Error('not used')),
+    transformColour: () => Promise.reject(new Error('not used')),
     terminate() {},
   };
   return { backend, started };

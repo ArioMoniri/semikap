@@ -73,6 +73,8 @@ function inProcessBackend(): TiffDecodeBackend {
   const transforms = new Map<string, ReturnType<typeof createSrgbTransform>>();
   return {
     decode: (c, p, b) => decodeTiffTile(c, p, b),
+    // Node has no canvas: these tests read stored levels at their own pixels.
+    resample: () => Promise.reject(new Error('no canvas in Node')),
     async transformColour(key, profile, rgba) {
       if (profile) transforms.set(key, createSrgbTransform(profile));
       return (await transforms.get(key)!).apply(new Uint8Array(rgba)).buffer as ArrayBuffer;
