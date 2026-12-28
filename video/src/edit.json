@@ -1,0 +1,6 @@
+{
+  "order": ["review", "compare", "pathology", "study", "monitor"],
+  "rate": { "review": 1, "compare": 1.2, "pathology": 1.2, "study": 1.35, "monitor": 1 },
+  "introSeconds": 3,
+  "outroSeconds": 4.5
+}

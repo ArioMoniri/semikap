@@ -5,6 +5,15 @@
   </picture>
 </h1>
 
+<!-- Launch video: video/capture.mjs records the app, video/render.mjs edits it with Remotion. -->
+<video src="https://github.com/ArioMoniri/semikap/raw/main/docs/assets/video/tamias-launch.mp4" poster="docs/assets/video/tamias-launch-poster.png" controls muted playsinline width="720">
+  <a href="docs/assets/video/tamias-launch.mp4"><img src="docs/assets/video/tamias-launch-preview.gif" width="720" alt="TAMIAS in use: the example chest CT with the example model's mask and its volume, the verdict of two models compared on 24 example cases, and the colon slide with its tissue mask, turned and mirrored. Opens the full video."></a>
+</video>
+
+[Watch the launch video](docs/assets/video/tamias-launch.mp4) (MP4, 66 s, 8.5 MB, no sound): open a CT
+and run a model, compare two models, run a model on a slide, lock a product evaluation plan, and
+monitor a model in use. Everything in it is the real app on the examples that come with it.
+
 **Test medical imaging AI on your own images, on your own computer.**
 
 Open a CT, MR or pathology slide, run an ONNX model on it, check and correct the result in a
@@ -174,6 +183,13 @@ Example images (full citations and every change made are in [examples/README.md]
 - **Head and neck CT angiogram**, `examples/CT_AVM.nii.gz`, from
   [niivue-demo-images](https://github.com/niivue/niivue-demo-images) (BSD 2-Clause; the image's
   own licence is not stated, so it is an interim test image only).
+
+Launch video: recorded from the app with Playwright and edited with
+[Remotion](https://www.remotion.dev) (zoom on clicks and the cursor are drawn in the style of
+[Recordly](https://github.com/webadderallorg/Recordly); no Recordly code is used). Remotion is
+free for individuals and for companies of up to 3 people; a larger company that renders the
+video needs a [Remotion company licence](https://www.remotion.dev/license). The sources are in
+[video/](video/), outside the app and its build. No music.
 
 The creators of these collections, TCIA and IDC do not endorse TAMIAS or this use. The
 example models are CC0-1.0 or Apache-2.0, are not trained on data and are not clinical models.

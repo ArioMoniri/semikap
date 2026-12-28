@@ -1,0 +1,6 @@
+node_modules/
+out/
+# Made by capture.mjs and render.mjs; run them again to make these.
+public/capture/
+public/fonts/
+public/logo/

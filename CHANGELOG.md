@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- A launch video at the top of the README (about a minute, the real app on its own examples), with a poster and a looping preview; recorded by video/capture.mjs and edited with Remotion in video/, outside the app build.
 - Pathology: "Apply the slide's colour profile" shows a slide through the ICC profile its scanner
   embedded (converted to sRGB with LittleCMS), and brightness, contrast and gamma sliders work on any
   slide, with a Reset button. All of it is for display only: models and data exports use the stored
