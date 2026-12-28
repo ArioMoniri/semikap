@@ -1,0 +1,159 @@
+{
+ "source": "scripts/stats_refs_s4.py",
+ "alpha": 0.05,
+ "resamples": 400,
+ "seed": 20261227,
+ "product": "Product A",
+ "threshold": 0.5,
+ "metric": "sensitivity",
+ "comparisons": {
+  "site": {
+   "intention-to-diagnose": {
+    "units": 58,
+    "other": 0,
+    "groupA": {
+     "value": "site-1",
+     "units": 26,
+     "clusters": 15,
+     "x": 10,
+     "n": 12,
+     "low": 0.5519691377470265,
+     "high": 0.9530348578161462
+    },
+    "groupB": {
+     "value": "site-2",
+     "units": 32,
+     "clusters": 15,
+     "x": 14,
+     "n": 15,
+     "low": 0.7018347012621997,
+     "high": 0.9881331045067314
+    },
+    "difference": 0.09999999999999998,
+    "newcombe": {
+     "low": -0.1606147954631808,
+     "high": 0.38665105176605635
+    },
+    "boot": {
+     "low": -0.125,
+     "high": 0.375,
+     "valid": 400,
+     "degenerate": 0,
+     "clusters": 30,
+     "stratified": true,
+     "clustersInBothGroups": 0
+    }
+   },
+   "exclude": {
+    "units": 55,
+    "other": 0,
+    "groupA": {
+     "value": "site-1",
+     "units": 23,
+     "clusters": 15,
+     "x": 10,
+     "n": 10,
+     "low": 0.7224672001371106,
+     "high": 1.0
+    },
+    "groupB": {
+     "value": "site-2",
+     "units": 32,
+     "clusters": 15,
+     "x": 14,
+     "n": 15,
+     "low": 0.7018347012621997,
+     "high": 0.9881331045067314
+    },
+    "difference": -0.06666666666666665,
+    "newcombe": {
+     "low": -0.2981652987378003,
+     "high": 0.21622460205754018
+    },
+    "boot": {
+     "low": -0.19999999999999996,
+     "high": 0.0,
+     "valid": 400,
+     "degenerate": 0,
+     "clusters": 30,
+     "stratified": true,
+     "clustersInBothGroups": 0
+    }
+   }
+  },
+  "shift": {
+   "intention-to-diagnose": {
+    "units": 58,
+    "other": 0,
+    "groupA": {
+     "value": "day",
+     "units": 39,
+     "clusters": 28,
+     "x": 18,
+     "n": 19,
+     "low": 0.7536126883310121,
+     "high": 0.9906480059376996
+    },
+    "groupB": {
+     "value": "night",
+     "units": 19,
+     "clusters": 19,
+     "x": 6,
+     "n": 8,
+     "low": 0.40927543031016883,
+     "high": 0.9285207872478909
+    },
+    "difference": -0.19736842105263153,
+    "newcombe": {
+     "low": -0.5408307259103036,
+     "high": 0.06609116871797888
+    },
+    "boot": {
+     "low": -0.5714285714285714,
+     "high": 0.09999999999999998,
+     "valid": 400,
+     "degenerate": 0,
+     "clusters": 30,
+     "stratified": false,
+     "clustersInBothGroups": 17
+    }
+   },
+   "exclude": {
+    "units": 55,
+    "other": 0,
+    "groupA": {
+     "value": "day",
+     "units": 37,
+     "clusters": 26,
+     "x": 18,
+     "n": 18,
+     "low": 0.8241207763533424,
+     "high": 1.0
+    },
+    "groupB": {
+     "value": "night",
+     "units": 18,
+     "clusters": 18,
+     "x": 6,
+     "n": 7,
+     "low": 0.4868721707256809,
+     "high": 0.9743203756552563
+    },
+    "difference": -0.1428571428571429,
+    "newcombe": {
+     "low": -0.5131278292743191,
+     "high": 0.06848161874440212
+    },
+    "boot": {
+     "low": -0.5,
+     "high": 0.0,
+     "valid": 399,
+     "degenerate": 1,
+     "clusters": 30,
+     "stratified": false,
+     "clustersInBothGroups": 14
+    }
+   }
+  }
+ }
+}
