@@ -394,6 +394,8 @@ const scoringSpec = obj({
       source: inner(en('whole-slide', 'annotated-region')),
       label: inner({ t: 'nullable', of: str() }),
       annotationSha256: inner({ t: 'nullable', of: { t: 'sha256' } }),
+      // #288 E6: left out when the plan states no rule, so older plans hash as before.
+      outside: { spec: obj({ maxItems: inner({ t: 'number', int: true, min: 0 }), handling: inner(en('report', 'exclude-slide')) }), change: 'amendment', optional: true },
     }),
   ),
 });

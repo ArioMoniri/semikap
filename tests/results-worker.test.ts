@@ -14,6 +14,8 @@
  *   cut-offs and on the continuous scale (tests/fixtures/pathology-ki67);
  * - a HER2 study on an ordinal scale (#288 E3): the cut-offs, the confusion
  *   table and kappa (tests/fixtures/pathology-her2);
+ * - a Ki-67 study with a locked scoring region and scored positions (#288 E6):
+ *   the region check (tests/fixtures/pathology-ki67-region);
  * - the site case-mix standardisation (#258 S5) on its Simpson fixture
  *   (tests/fixtures/casemix).
  *
@@ -26,6 +28,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parseSlideManifest } from '../src/lib/pathology/eval/slide-manifest';
 import { parseSlideReference, parseSlideScores } from '../src/lib/pathology/eval/slide-scores';
+import { parseScoredPositions, parseScoringRegion } from '../src/lib/pathology/eval/scored-positions';
 import { joinSlideStudy } from '../src/lib/pathology/eval/slide-study';
 import { buildDataFingerprint, type FileFingerprint } from '../src/lib/plan/fingerprint';
 import { draftPlan, type AnalysisPlan } from '../src/lib/plan/plan';
@@ -229,6 +232,30 @@ async function her2Rows(): Promise<{ plan: AnalysisPlan; rows: Rows; fingerprint
   return { plan: p, rows: { units: s.units, slides: s.slides }, fingerprint: s.fingerprint! };
 }
 
+/** E6's Ki-67 study with an annotated region, the region file and both positions files. */
+async function regionRows(): Promise<{ plan: AnalysisPlan; rows: Rows; fingerprint: NonNullable<ReturnType<typeof joinSlideStudy>['fingerprint']> }> {
+  const { plan: ki67 } = await ki67Rows();
+  const DIR = 'tests/fixtures/pathology-ki67-region';
+  const SALT = 'fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210';
+  const pick = (f: string) => ({ name: f, bytes: new Uint8Array(readFileSync(`${DIR}/${f}`)) });
+  const p: AnalysisPlan = {
+    ...ki67,
+    scoring: { ...ki67.scoring!, region: { source: 'annotated-region', label: 'Invasive tumour', annotationSha256: '970bc05a2f022c470e8f1620d6a3687771de94e522509ab6213cd384c0de881e' } },
+  };
+  const sc = p.scoring!;
+  const s = joinSlideStudy(
+    {
+      manifest: await parseSlideManifest(pick('slides.csv'), SALT, p.slideIds!),
+      reference: await parseSlideReference(pick('reference.csv'), SALT, sc.scale),
+      outputs: [await parseSlideScores(pick('product-a.csv'), SALT, 'A', sc.scale)],
+      scoringRegion: await parseScoringRegion(pick('region.geojson'), SALT, sc.region),
+      positions: [await parseScoredPositions(pick('reference-positions.geojson'), SALT, null), await parseScoredPositions(pick('product-a-positions.geojson'), SALT, 'A')],
+    },
+    p,
+  );
+  return { plan: p, rows: { units: s.units, slides: s.slides }, fingerprint: s.fingerprint! };
+}
+
 describe('the worker computes the in-page engine’s results, to the byte', () => {
   it('the engine fixture: the same digest as in the page, and still the engine’s pinned digest', async () => {
     expect(PINNED_DIGEST).toMatch(/^[0-9a-f]{64}$/);
@@ -279,6 +306,16 @@ describe('the worker computes the in-page engine’s results, to the byte', () =
     const [w] = await inWorker(page.study, rows, [1]);
     expect(w!.results.scored!.kind).toBe('ordinal');
     expect(w!.results.scored!.products[0]!.ordinal!.weighted.weights).toBe('quadratic');
+    expect(w!.digest).toBe(page.digests[0]);
+    expect(JSON.stringify(w!.results)).toBe(page.json[0]);
+  });
+
+  it('a Ki-67 study with a locked scoring region: the region check, the same to the byte (#288 E6)', async () => {
+    const { plan: p, rows, fingerprint } = await regionRows();
+    const study = await lockStudy(await createStudy(p, { ...ctx, id: 'study_e2e_ki67_region' }), fingerprint, ctx);
+    const page = await inPage(study, rows, [1]);
+    const [w] = await inWorker(page.study, rows, [1]);
+    expect(w!.results.scored!.regionCheck.sources.map((x) => x.breaking)).toEqual([0, 1]);
     expect(w!.digest).toBe(page.digests[0]);
     expect(JSON.stringify(w!.results)).toBe(page.json[0]);
   });

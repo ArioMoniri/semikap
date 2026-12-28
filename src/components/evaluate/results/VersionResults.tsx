@@ -11,6 +11,7 @@
  */
 import type { PageAnalysis, PageCaseMix, PageMeasure, PagePair, PageProduct, PageSubgroup, PageVersion } from '../../../lib/results/page';
 import type { Verdict } from '../../../lib/results/format';
+import type { PageRegionCheck } from '../../../lib/results/format-region';
 import type { PageScoredProduct } from '../../../lib/results/format-scored';
 import { InlineMessage } from '../../ui/Panel';
 import { HashLine } from '../HashLine';
@@ -73,6 +74,60 @@ function ProductBlock({ p }: { p: PageProduct }) {
       </p>
       {p.analyses.map((a) => (
         <AnalysisBlock key={a.failureRule} a={a} />
+      ))}
+    </section>
+  );
+}
+
+/** The scoring region check (#288 E6): one line per reader or product, and a table of the slides outside the region. */
+function RegionCheckBlock({ c }: { c: PageRegionCheck }) {
+  return (
+    <section className="space-y-1 rounded-sm border border-line p-2" data-result="region-check" data-all-inside={c.allInside ? 'true' : 'false'} aria-label={c.heading}>
+      <h4 className="text-body font-medium text-fg">{c.heading}</h4>
+      <p className="text-caption text-subtle">{c.rule}</p>
+      {c.sources.map((s) => (
+        <div key={s.name} className="space-y-1" data-result="region-source" data-status={s.status}>
+          <p className={s.status === 'outside' ? 'text-body-sm font-medium text-fg' : 'text-body-sm text-muted'}>{s.line}</p>
+          {s.rows.length > 0 && (
+            <div className="overflow-x-auto">
+              <table className="text-body-sm tabular-nums" aria-label={`Slides where ${s.name} scored outside the region`}>
+                <thead>
+                  <tr className="text-left text-muted">
+                    <th scope="col" className="px-2 py-0.5 font-normal">
+                      Slide
+                    </th>
+                    <th scope="col" className="px-2 py-0.5 text-right font-normal">
+                      Items
+                    </th>
+                    <th scope="col" className="px-2 py-0.5 text-right font-normal">
+                      Inside
+                    </th>
+                    <th scope="col" className="px-2 py-0.5 text-right font-normal">
+                      Outside
+                    </th>
+                    <th scope="col" className="px-2 py-0.5 font-normal">
+                      Farthest outside
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {s.rows.map((r) => (
+                    <tr key={r.slideKey} className="border-t border-line" data-slide={r.slideKey}>
+                      <td className="px-2 py-0.5 font-mono text-caption">
+                        {r.slideKey}
+                        {r.excluded ? ' (left out)' : ''}
+                      </td>
+                      <td className="px-2 py-0.5 text-right">{r.items}</td>
+                      <td className="px-2 py-0.5 text-right">{r.inside}</td>
+                      <td className="px-2 py-0.5 text-right">{r.outside}</td>
+                      <td className="px-2 py-0.5">{r.distance}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
       ))}
     </section>
   );
@@ -266,6 +321,7 @@ export function VersionResults({ page, digest }: { page: PageVersion; digest: st
         {page.scope}
       </p>
       <p className="text-caption text-subtle">{page.intervalNote}</p>
+      {page.regionCheck && <RegionCheckBlock c={page.regionCheck} />}
       {page.scored.map((p) => (
         <ScoredBlock key={p.id} p={p} />
       ))}

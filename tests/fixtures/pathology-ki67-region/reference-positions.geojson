@@ -1,0 +1,153 @@
+{
+ "type": "FeatureCollection",
+ "features": [
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "MultiPoint",
+    "coordinates": [
+     [
+      1500,
+      1500
+     ]
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0101",
+    "classification": {
+     "name": "Ki-67 positive"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "MultiPoint",
+    "coordinates": [
+     [
+      3000,
+      3000
+     ]
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0102",
+    "classification": {
+     "name": "Ki-67 positive"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "MultiPoint",
+    "coordinates": [
+     [
+      500,
+      500
+     ],
+     [
+      2500,
+      500
+     ]
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0103",
+    "classification": {
+     "name": "Ki-67 positive"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "MultiPoint",
+    "coordinates": [
+     [
+      500,
+      500
+     ]
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0104",
+    "classification": {
+     "name": "Ki-67 positive"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "MultiPoint",
+    "coordinates": [
+     [
+      1500,
+      1500
+     ]
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0105",
+    "classification": {
+     "name": "Ki-67 positive"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "MultiPoint",
+    "coordinates": [
+     [
+      1500,
+      1500
+     ]
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0106",
+    "classification": {
+     "name": "Ki-67 positive"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "MultiPoint",
+    "coordinates": [
+     [
+      1500,
+      1500
+     ]
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0107",
+    "classification": {
+     "name": "Ki-67 positive"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "MultiPoint",
+    "coordinates": [
+     [
+      1500,
+      1500
+     ]
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0108",
+    "classification": {
+     "name": "Ki-67 positive"
+    }
+   }
+  }
+ ]
+}

@@ -69,6 +69,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   each with a patient bootstrap interval first and the asymptotic interval beside it, the method named.
   Kappa moves from Monitor into `stats/kappa.ts`; Monitor's numbers are unchanged. Pinned against R
   (irr kappa2, psych cohen.kappa, base R) and the exhaustive bootstrap.
+- Evaluate › Product evaluation: a "Scoring region" check above a scored endpoint's results (#288, E6).
+  With an annotated region locked in the plan, the study takes the region's annotation file and, for the
+  reference and each product, the positions they scored (GeoJSON, each feature naming its slide); per
+  slide it gives the share of items inside, the count outside and the farthest distance outside (in µm
+  from the slide list, else pixels), and names the slides that break the plan's new optional rule
+  `scoring.region.outside` (by default: none outside, reported as a deviation; or leave such slides out of
+  that product's results). A source with no positions is shown as not checked. Plans without the rule
+  hash as before.
 - Evaluate › Product evaluation: the one pre-specified subgroup comparison (#258, S4). The plan names a
   case-list column, its two groups, sensitivity or specificity, a margin and the fewest per group, with
   the fixed rule shown in words before the lock; changing it is an amendment. The results give each
