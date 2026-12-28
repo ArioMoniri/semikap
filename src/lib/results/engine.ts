@@ -56,6 +56,7 @@ import type {
   AnalysisPlan,
   EndpointMetric,
   ProductRef,
+  CaseMixPlan,
   ThresholdRule,
   SubgroupPlan,
   VendorPair,
@@ -78,6 +79,13 @@ import {
 import { mcNemarMidP, mcNemarSensSpec } from '../stats/paired-tests';
 import { newcombeDiff, newcombePairedDiff, wilson } from '../stats/proportions';
 import { deLongTest } from '../stats/roc-compare';
+import {
+  mhRiskDifference,
+  standardisedDifference,
+  standardisedProportion,
+  standardWeights,
+  type StratumCount,
+} from '../stats/standardise';
 import { DetectionInputError, detectionResults, type DetectionResults } from './detection';
 import { STATS_MODULE_VERSION } from '../stats/version';
 import type { EvalUnit, EvalUnitLevel } from '../study/eval-unit';
@@ -356,6 +364,117 @@ export interface SubgroupResults {
   analyses: SubgroupAnalysis[];
 }
 
+/** One case-mix stratum: a value (or a pair of values) of the plan's stratum fields. */
+export interface CaseMixStratum {
+  /** The values, in the order of the plan's `strata` fields. */
+  values: string[];
+  /** For example "lesion_size = small", or "lesion_size = small, sex = F". */
+  label: string;
+  /** Units of the standard population in this stratum (in the measure's denominator). */
+  standardCount: number;
+  /** standardCount over the standard's total; 0 when the standard has none here. */
+  weight: number;
+}
+
+/** The measure in one site and stratum, or in one site overall (crude). */
+export interface CaseMixCell {
+  numerator: number;
+  denominator: number;
+  /** null when the denominator is 0. */
+  estimate: number | null;
+  wilson: WilsonInterval;
+}
+
+/** One site: its crude measure, its strata and its directly standardised measure. */
+export interface CaseMixSite {
+  /** The site's value of the plan's site field. */
+  site: string;
+  /** Units of the site in the measure's denominator, and their patients. */
+  units: number;
+  clusters: number;
+  crude: CaseMixCell;
+  /** One per stratum, in the order of `CaseMixAnalysis.strata`. */
+  cells: CaseMixCell[];
+  /** Null when nothing is standardised (one site, or an empty standard): see `CaseMixAnalysis.reason`. */
+  standardised: {
+    /** Σ w_k p̂_k; null when a stratum with weight above 0 has no units here. */
+    estimate: number | null;
+    /** Delta-method (Wald) interval, secondary. */
+    wald: { method: 'wald-delta'; se: number | null; low: number | null; high: number | null };
+    /** The plan's primary interval; null when the estimate is null. */
+    bootstrap: BootstrapInterval | null;
+    /** Patients resampled within each stratum of the site, or across the site's strata (a patient is in two). */
+    bootstrapStrata: 'site-and-stratum' | 'site';
+    /** Labels of strata with weight above 0 that this site has no units in. Never dropped. */
+    emptyStrata: string[];
+    reason: string | null;
+  } | null;
+}
+
+/** The plan's comparison of two sites' standardised measures, a − b. */
+export interface CaseMixDifference {
+  a: string;
+  b: string;
+  estimate: number | null;
+  wald: { method: 'wald-delta'; se: number | null; low: number | null; high: number | null };
+  bootstrap: BootstrapInterval | null;
+  /** Patients resampled within site × stratum, within site, or across both sites (a patient is at both). */
+  bootstrapStrata: 'site-and-stratum' | 'site' | 'none';
+  reason: string | null;
+}
+
+/** The Mantel-Haenszel risk difference a − b with the Sato variance: a cross-check, its weights come from the data. */
+export interface CaseMixMantelHaenszel {
+  method: 'mantel-haenszel-sato';
+  estimate: number | null;
+  variance: number | null;
+  low: number | null;
+  high: number | null;
+  /** Strata with units from both sites. */
+  strataUsed: string[];
+  /** Strata only one of the two sites has units in: they add nothing, and are named. */
+  oneSidedStrata: string[];
+  reason: string | null;
+}
+
+export interface CaseMixAnalysis {
+  failureRule: FailureRule;
+  role: AnalysisRole;
+  label: string;
+  /** Units in the measure's denominator in this analysis. */
+  units: number;
+  /** Of those, units without a site or stratum value: left out, and counted. */
+  leftOut: number;
+  strata: CaseMixStratum[];
+  /** Units of the standard population. */
+  standardTotal: number;
+  sites: CaseMixSite[];
+  /** Why nothing is standardised (one site, an empty standard), else null. */
+  reason: string | null;
+  /** Null when the plan compares no two sites. */
+  difference: CaseMixDifference | null;
+  /** Null when the plan asks for no cross-check. */
+  mantelHaenszel: CaseMixMantelHaenszel | null;
+}
+
+/** The plan's site case-mix standardisation, computed, with no verdict (#258 S5). */
+export interface CaseMixResults {
+  productId: string;
+  siteField: string;
+  strata: string[];
+  standard: CaseMixPlan['standard'];
+  standardSite: string | null;
+  metric: CaseMixPlan['metric'];
+  interval: CaseMixPlan['interval'];
+  unit: ResultUnit;
+  /** What the measure's denominator counts, for example "reference-positive exams". */
+  denominatorLabel: string;
+  comparison: { a: string; b: string } | null;
+  crossCheck: CaseMixPlan['crossCheck'];
+  /** The primary analysis first, then the sensitivity analysis when the plan asks for one. */
+  analyses: CaseMixAnalysis[];
+}
+
 export interface StudyResults {
   schema: typeof RESULTS_SCHEMA;
   studyId: string;
@@ -403,6 +522,11 @@ export interface StudyResults {
    * when the plan declares none: no other subgroup is ever computed here.
    */
   subgroup?: SubgroupResults;
+  /**
+   * The plan's site case-mix standardisation (#258 S5). The key is absent
+   * when the plan declares none: nothing is standardised otherwise.
+   */
+  caseMix?: CaseMixResults;
 }
 
 // ---------------------------------------------------------------------------
@@ -1052,6 +1176,279 @@ function subgroupResults(
   };
 }
 
+/** "site = site-a". */
+const fieldIs = (field: string, value: string) => `${field} = ${value}`;
+const pct1 = (w: number) => `${(w * 100).toFixed(1)}%`;
+
+/**
+ * The plan's site case-mix standardisation under one failure rule (#258 S5;
+ * evaluation review §2.4). Units are the measure's denominator (reference
+ * positives for sensitivity); those without a site or stratum value are left
+ * out and counted. The standard's weights are fixed from the data as
+ * observed (pooled over all sites, or the named site) and held fixed in the
+ * bootstrap, as in the Wald variance.
+ */
+function caseMixAnalysis(
+  c: Ctx,
+  all: readonly Row[],
+  cm: CaseMixPlan,
+  t: ThresholdRule,
+  rule: FailureRule,
+  role: AnalysisRole
+): CaseMixAnalysis {
+  const sens = cm.metric === 'sensitivity';
+  const den = `reference-${sens ? 'positive' : 'negative'} ${plural(c.unit)}`;
+  const rows = rowsFor(all, [cm.productId], rule).filter((r) => r.positive === sens);
+  const siteField = cm.siteField.normalize('NFC');
+  const fields = cm.strata.map((f) => f.normalize('NFC'));
+  const hit = (r: Row) => (callOf(r, cm.productId, t) === sens ? 1 : 0);
+  const valuesOf = (r: Row): string[] | null => {
+    const out: string[] = [];
+    for (const f of fields) {
+      const v = r.strata[f];
+      if (v === undefined || v === '') return null;
+      out.push(v);
+    }
+    return out;
+  };
+  type In = { row: Row; site: string; key: string; values: string[] };
+  const used: In[] = [];
+  for (const r of rows) {
+    const site = r.strata[siteField];
+    const values = valuesOf(r);
+    if (site === undefined || site === '' || values === null) continue;
+    used.push({ row: r, site, key: JSON.stringify(values), values });
+  }
+  const keys = [...new Set(used.map((u) => u.key))].sort(byCodePoint);
+  const valuesOfKey = (k: string) => JSON.parse(k) as string[];
+  const stratumLabel = (values: readonly string[]) => values.map((v, i) => fieldIs(cm.strata[i]!, v)).join(', ');
+  const labels = keys.map((k) => stratumLabel(valuesOfKey(k)));
+  const standardSite = cm.standard === 'site' ? cm.standardSite!.normalize('NFC') : null;
+  const counts = keys.map(
+    (k) => used.filter((u) => u.key === k && (standardSite === null || u.site === standardSite)).length
+  );
+  const standardTotal = counts.reduce((a, b) => a + b, 0);
+  const weights = standardTotal > 0 ? standardWeights(counts) : keys.map(() => 0);
+  const strata: CaseMixStratum[] = keys.map((k, i) => ({
+    values: valuesOfKey(k),
+    label: labels[i]!,
+    standardCount: counts[i]!,
+    weight: weights[i]!,
+  }));
+
+  const siteNames = new Set(used.map((u) => u.site));
+  const withUnits = siteNames.size;
+  if (cm.comparison) [cm.comparison.a, cm.comparison.b].forEach((s) => siteNames.add(s.normalize('NFC')));
+  if (standardSite !== null) siteNames.add(standardSite);
+  const sites = [...siteNames].sort(byCodePoint);
+  const reason =
+    standardTotal === 0
+      ? `Not estimable: the standard case mix (${standardSite === null ? 'all sites' : fieldIs(cm.siteField, standardSite)}) has no ${den}.`
+      : withUnits < 2
+        ? 'One site: standardisation compares sites, so only the crude value is given.'
+        : null;
+
+  const independenceNote = c.several
+    ? `Assumes the ${plural(c.unit)} are independent; some patients have more than one ${c.unit}.`
+    : null;
+  const cell = (rs: readonly In[]): CaseMixCell => {
+    let x = 0;
+    for (const u of rs) x += hit(u.row);
+    const n = rs.length;
+    const w = wilson(x, n, c.alpha);
+    return {
+      numerator: x,
+      denominator: n,
+      estimate: n === 0 ? null : x / n,
+      wilson: { method: 'wilson', low: finite(w.low), high: finite(w.high), note: independenceNote },
+    };
+  };
+  const countsOf = (rs: readonly In[]): StratumCount[] =>
+    keys.map((k) => {
+      const inK = rs.filter((u) => u.key === k);
+      let x = 0;
+      for (const u of inK) x += hit(u.row);
+      return { x, n: inK.length };
+    });
+  const emptyLabels = (idx: readonly number[]) => idx.map((k) => labels[k]!);
+  const emptyReason = (empty: readonly number[]) =>
+    empty.length === 1
+      ? `Not estimable: no ${den} in ${labels[empty[0]!]}, which has weight ${pct1(weights[empty[0]!]!)} in the standard.`
+      : `Not estimable: no ${den} in ${emptyLabels(empty).join(' or ')}, which have weight above 0 in the standard.`;
+
+  /** Components of a unit: [x, n] in its (site, stratum) slot. */
+  const slotsOf = (siteList: readonly string[]) => {
+    const slot = new Map<string, number>();
+    siteList.forEach((s, i) => keys.forEach((k, j) => slot.set(JSON.stringify([s, ...valuesOfKey(k)]), i * keys.length + j)));
+    return slot;
+  };
+  const cellKey = (u: In) => JSON.stringify([u.site, ...u.values]);
+  /** Σ w_k x_k / n_k of one site's slots; NaN when a weighted slot is empty. */
+  const standardOf = (sums: readonly number[], i: number) => {
+    let v = 0;
+    for (let k = 0; k < keys.length; k++) {
+      const w = weights[k]!;
+      if (w === 0) continue;
+      const n = sums[2 * (i * keys.length + k) + 1]!;
+      if (n === 0) return NaN;
+      v += w * (sums[2 * (i * keys.length + k)]! / n);
+    }
+    return v;
+  };
+  const strataMode = (rs: readonly In[]): 'site-and-stratum' | 'site' | 'none' => {
+    const cellsOf = new Map<string, Set<string>>();
+    const sitesOf = new Map<string, Set<string>>();
+    for (const u of rs) {
+      const k = c.clusterOf(u.row);
+      (cellsOf.get(k) ?? cellsOf.set(k, new Set()).get(k)!).add(cellKey(u));
+      (sitesOf.get(k) ?? sitesOf.set(k, new Set()).get(k)!).add(u.site);
+    }
+    if ([...cellsOf.values()].every((s) => s.size === 1)) return 'site-and-stratum';
+    if ([...sitesOf.values()].every((s) => s.size === 1)) return 'site';
+    return 'none';
+  };
+  const bootstrapOf = (rs: readonly In[], siteList: readonly string[], mode: 'site-and-stratum' | 'site' | 'none') => {
+    const slot = slotsOf(siteList);
+    const width = 2 * siteList.length * keys.length;
+    const boot = clusterBootstrap(
+      rs,
+      (u) => {
+        const v = new Array<number>(width).fill(0);
+        const j = slot.get(cellKey(u))!;
+        v[2 * j] = hit(u.row);
+        v[2 * j + 1] = 1;
+        return v;
+      },
+      (sums) => (siteList.length === 1 ? standardOf(sums, 0) : standardOf(sums, 0) - standardOf(sums, 1)),
+      {
+        clusterOf: (u) => c.clusterOf(u.row),
+        ...(mode === 'site-and-stratum' ? { stratumOf: cellKey } : mode === 'site' ? { stratumOf: (u: In) => u.site } : {}),
+        B: c.B,
+        seed: c.seed,
+        alpha: c.alpha,
+      }
+    );
+    return bootInterval(boot, c.plan.bootstrap.cluster);
+  };
+
+  const bySite = new Map(sites.map((s) => [s, used.filter((u) => u.site === s)]));
+  const siteResults: CaseMixSite[] = sites.map((s) => {
+    const rs = bySite.get(s)!;
+    const cells = keys.map((k) => cell(rs.filter((u) => u.key === k)));
+    let standardised: CaseMixSite['standardised'] = null;
+    if (reason === null) {
+      const st = standardisedProportion(countsOf(rs), weights, c.alpha);
+      const ok = st.emptyStrata.length === 0;
+      const mode = strataMode(rs) === 'site-and-stratum' ? 'site-and-stratum' : 'site';
+      standardised = {
+        estimate: ok ? st.estimate : null,
+        wald: { method: 'wald-delta', se: ok ? st.se : null, low: ok ? st.low : null, high: ok ? st.high : null },
+        bootstrap: ok ? bootstrapOf(rs, [s], mode) : null,
+        bootstrapStrata: mode,
+        emptyStrata: emptyLabels(st.emptyStrata),
+        reason: ok ? null : emptyReason(st.emptyStrata),
+      };
+    }
+    return {
+      site: s,
+      units: rs.length,
+      clusters: new Set(rs.map((u) => c.clusterOf(u.row))).size,
+      crude: cell(rs),
+      cells,
+      standardised,
+    };
+  });
+
+  let difference: CaseMixDifference | null = null;
+  let mantelHaenszel: CaseMixMantelHaenszel | null = null;
+  if (cm.comparison) {
+    const a = cm.comparison.a.normalize('NFC');
+    const b = cm.comparison.b.normalize('NFC');
+    const ra = bySite.get(a)!;
+    const rb = bySite.get(b)!;
+    const both = [...ra, ...rb];
+    const mode = strataMode(both);
+    const none = { method: 'wald-delta' as const, se: null, low: null, high: null };
+    if (reason !== null) {
+      difference = { a: cm.comparison.a, b: cm.comparison.b, estimate: null, wald: none, bootstrap: null, bootstrapStrata: mode, reason };
+    } else {
+      const d = standardisedDifference(countsOf(ra), countsOf(rb), weights, c.alpha);
+      const ok = d.emptyStrataA.length === 0 && d.emptyStrataB.length === 0;
+      const why = [
+        ...(d.emptyStrataA.length ? [`${fieldIs(cm.siteField, a)} has no ${den} in ${emptyLabels(d.emptyStrataA).join(' or ')}`] : []),
+        ...(d.emptyStrataB.length ? [`${fieldIs(cm.siteField, b)} has no ${den} in ${emptyLabels(d.emptyStrataB).join(' or ')}`] : []),
+      ];
+      difference = {
+        a: cm.comparison.a,
+        b: cm.comparison.b,
+        estimate: ok ? d.estimate : null,
+        wald: ok ? { method: 'wald-delta', se: d.se, low: d.low, high: d.high } : none,
+        bootstrap: ok ? bootstrapOf(both, [a, b], mode) : null,
+        bootstrapStrata: mode,
+        reason: ok ? null : `Not estimable: ${why.join('; ')}.`,
+      };
+    }
+    if (cm.crossCheck === 'mantel-haenszel') {
+      const ca = countsOf(ra);
+      const cb = countsOf(rb);
+      const m = mhRiskDifference(
+        keys.map((_, k) => ({ a: ca[k]!.x, n1: ca[k]!.n, c: cb[k]!.x, n0: cb[k]!.n })),
+        c.alpha
+      );
+      const ok = m.used.length > 0;
+      mantelHaenszel = {
+        method: 'mantel-haenszel-sato',
+        estimate: ok ? m.estimate : null,
+        variance: ok ? m.variance : null,
+        low: ok ? finite(m.low) : null,
+        high: ok ? finite(m.high) : null,
+        strataUsed: emptyLabels(m.used),
+        oneSidedStrata: emptyLabels(m.oneSided),
+        reason: ok ? null : `Not estimable: no stratum has ${den} from both sites.`,
+      };
+    }
+  }
+
+  return {
+    failureRule: rule,
+    role,
+    label: ruleLabel(c, rule, role),
+    units: rows.length,
+    leftOut: rows.length - used.length,
+    strata,
+    standardTotal,
+    sites: siteResults,
+    reason,
+    difference,
+    mantelHaenszel,
+  };
+}
+
+function caseMixResults(
+  c: Ctx,
+  rows: readonly Row[],
+  cm: CaseMixPlan,
+  t: ThresholdRule | undefined,
+  runs: readonly { failureRule: FailureRule; role: AnalysisRole }[]
+): CaseMixResults {
+  // validatePlan refuses a case mix on a product without a threshold; a hand-built plan is refused here.
+  if (!t) throw new ResultsInputError('The case-mix standardisation needs a threshold for its product.');
+  return {
+    productId: cm.productId,
+    siteField: cm.siteField,
+    strata: [...cm.strata],
+    standard: cm.standard,
+    standardSite: cm.standardSite,
+    metric: cm.metric,
+    interval: cm.interval,
+    unit: c.unit,
+    denominatorLabel: `reference-${cm.metric === 'sensitivity' ? 'positive' : 'negative'} ${plural(c.unit)}`,
+    comparison: cm.comparison ? { a: cm.comparison.a, b: cm.comparison.b } : null,
+    crossCheck: cm.crossCheck,
+    analyses: runs.map((x) => caseMixAnalysis(c, rows, cm, t, x.failureRule, x.role)),
+  };
+}
+
 const FINDING_METRICS: ReadonlySet<EndpointMetric> = new Set([
   'finding-sensitivity',
   'false-findings-per-unit',
@@ -1119,6 +1516,7 @@ export function computeResults(
     ...aucProducts,
     ...pairs.flatMap((p) => [p.a, p.b]),
     ...(sg ? [sg.productId] : []),
+    ...(plan.caseMix ? [plan.caseMix.productId] : []),
   ]);
 
   const { rows, noReference } = prepare(plan, unit, counted, needed);
@@ -1212,6 +1610,8 @@ export function computeResults(
   });
 
   const subgroup = sg ? subgroupResults(c, rows, sg, thresholds.get(sg.productId), runs) : null;
+  const cm = plan.caseMix;
+  const caseMix = cm ? caseMixResults(c, rows, cm, thresholds.get(cm.productId), runs) : null;
 
   let detection: DetectionResults | null;
   try {
@@ -1264,6 +1664,7 @@ export function computeResults(
     vendorPairs,
     detection,
     ...(subgroup ? { subgroup } : {}),
+    ...(caseMix ? { caseMix } : {}),
   };
 }
 

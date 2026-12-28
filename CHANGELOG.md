@@ -8,6 +8,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- Evaluate › Product evaluation: site case-mix standardisation (#258, S5). The plan names the site
+  column, the case-mix column (or a cross of two), the standard case mix (all sites pooled, or one named
+  site), sensitivity or specificity, and optionally two sites to compare, shown in words before the
+  lock; changing it is an amendment. The results lead with each site's stratum rows, then each site's
+  crude and directly standardised value side by side, with a patient bootstrap resampled within site
+  and stratum as the primary interval and the Wald interval beside it, and the difference of two sites
+  with the Mantel-Haenszel risk difference (Sato variance) as a labelled cross-check, pinned to R. A
+  stratum a site has none of is named and makes its standardised value not estimable; nothing is
+  dropped silently.
 - Evaluate › Product evaluation: the one pre-specified subgroup comparison (#258, S4). The plan names a
   case-list column, its two groups, sensitivity or specificity, a margin and the fewest per group, with
   the fixed rule shown in words before the lock; changing it is an amendment. The results give each
