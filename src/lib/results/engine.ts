@@ -1079,30 +1079,7 @@ export function computeResults(
     );
   const plan = analysis.plan;
   const agg = plan.aggregation;
-  let counted: readonly UnitIn[] = units;
-  let unit: ResultUnit = plan.unitLevel;
-  if (agg !== null) {
-    if (plan.unitLevel !== 'slide')
-      throw new ResultsInputError('Only slides can be combined into cases or patients.');
-    if (!opts.slides)
-      throw new ResultsInputError(
-        'This plan combines slides into cases or patients: the slide list is needed to group them.'
-      );
-    const ids = new Set<string>();
-    for (const u of units) {
-      if (u.level !== 'slide')
-        throw new ResultsInputError(`The plan counts slides, but a unit is ${article(u.level)}.`);
-      if (ids.has(u.unitId))
-        throw new ResultsInputError('A slide id appears twice. Each slide must be one unit.');
-      ids.add(u.unitId);
-    }
-    try {
-      counted = aggregateSlides(units, opts.slides, { to: agg.to, rule: agg.rule });
-    } catch (e) {
-      throw new ResultsInputError((e as Error).message);
-    }
-    unit = agg.to;
-  }
+  const { counted, unit } = countedUnits(plan, units, opts);
   const endpoints = [
     { e: plan.endpoints.primary, primary: true },
     ...plan.endpoints.secondary.map((e) => ({ e, primary: false })),
@@ -1265,6 +1242,101 @@ export function computeResults(
     detection,
     ...(subgroup ? { subgroup } : {}),
   };
+}
+
+/** The units the plan counts: the study's units, or the cases or patients its aggregation rule makes of slides. */
+function countedUnits(
+  plan: AnalysisPlan,
+  units: readonly EvalUnit[],
+  opts: ComputeOptions
+): { counted: readonly UnitIn[]; unit: ResultUnit } {
+  const agg = plan.aggregation;
+  if (agg === null) return { counted: units, unit: plan.unitLevel };
+  if (plan.unitLevel !== 'slide')
+    throw new ResultsInputError('Only slides can be combined into cases or patients.');
+  if (!opts.slides)
+    throw new ResultsInputError(
+      'This plan combines slides into cases or patients: the slide list is needed to group them.'
+    );
+  const ids = new Set<string>();
+  for (const u of units) {
+    if (u.level !== 'slide')
+      throw new ResultsInputError(`The plan counts slides, but a unit is ${article(u.level)}.`);
+    if (ids.has(u.unitId))
+      throw new ResultsInputError('A slide id appears twice. Each slide must be one unit.');
+    ids.add(u.unitId);
+  }
+  try {
+    return { counted: aggregateSlides(units, opts.slides, { to: agg.to, rule: agg.rule }), unit: agg.to };
+  } catch (e) {
+    throw new ResultsInputError((e as Error).message);
+  }
+}
+
+/** One counted unit's call by one product at the plan's operating point, under the plan's primary failure rule. */
+export interface UnitCall {
+  unitId: string;
+  clusterId: string;
+  /** The reference: only units with a usable reference are listed. */
+  positive: boolean;
+  /** The product's score; null when it gave no output (a failure). */
+  score: number | null;
+  /** The call the locked analysis counts: a failure under intention-to-diagnose is the wrong call. */
+  call: boolean;
+  /** The slide units of a case or patient made from slides; null for a unit that is not combined. */
+  slideIds: string[] | null;
+}
+
+export interface ProductCalls {
+  productId: string;
+  threshold: { value: number; positiveWhen: ThresholdRule['positiveWhen'] };
+  /** In the engine's order (by NFC unit id). Under exclusion, units without an output are left out, as in the table. */
+  calls: UnitCall[];
+}
+
+/**
+ * The per-unit calls behind each product's primary 2×2 table
+ * ({@link ProductAnalysis.table}): the same units, aggregation, threshold and
+ * failure rule as {@link computeResults}, so counting the wrong calls gives
+ * the table's false negatives and false positives exactly. For the review
+ * queue (`study/review-queue.ts`). Products the plan gives no threshold are
+ * left out. Takes the plan only from the gate, as the engine does.
+ */
+export function unitCalls(
+  analysis: LockedAnalysis,
+  units: readonly EvalUnit[],
+  opts: Pick<ComputeOptions, 'slides'> = {}
+): { unit: ResultUnit; noReference: number; products: ProductCalls[] } {
+  if (!isLockedAnalysis(analysis)) throw new NotLockedError();
+  const plan = analysis.plan;
+  const { counted, unit } = countedUnits(plan, units, opts);
+  const thresholds = new Map<string, ThresholdRule>();
+  for (const t of plan.thresholds) thresholds.set(t.productId, t);
+  const { rows, noReference } = prepare(plan, unit, counted, new Set(thresholds.keys()));
+  const members = new Map<string, string[]>();
+  for (const u of counted) {
+    const s = (u as { slideIds?: unknown }).slideIds;
+    if (Array.isArray(s)) members.set(u.unitId.normalize('NFC'), [...(s as string[])]);
+  }
+  const rule = plan.failureHandling.primary;
+  const products: ProductCalls[] = [];
+  for (const p of plan.products) {
+    const t = thresholds.get(p.id);
+    if (!t) continue;
+    products.push({
+      productId: p.id,
+      threshold: { value: t.threshold, positiveWhen: t.positiveWhen },
+      calls: rowsFor(rows, [p.id], rule).map((r) => ({
+        unitId: r.id,
+        clusterId: r.cluster,
+        positive: r.positive,
+        score: r.scores[p.id] ?? null,
+        call: callOf(r, p.id, t),
+        slideIds: members.get(r.id) ?? null,
+      })),
+    });
+  }
+  return { unit, noReference, products };
 }
 
 export interface ComputeOptions {
