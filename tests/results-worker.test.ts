@@ -9,7 +9,9 @@
  *   digest must still be the PINNED_DIGEST of tests/results-engine.test.ts;
  * - D2's slides combined into patients (the pathology e2e study);
  * - a study amended after its results were opened (two versions, one
- *   primary, one with no verdict).
+ *   primary, one with no verdict);
+ * - the site case-mix standardisation (#258 S5) on its Simpson fixture
+ *   (tests/fixtures/casemix).
  *
  * Also: the progress hook leaves every number as it is; what crosses to the
  * worker carries no file name and no profile name; the runner's cancel,
@@ -186,6 +188,40 @@ describe('the worker computes the in-page engine’s results, to the byte', () =
     expect(w.map((c) => c.digest)).toEqual(page.digests);
     expect(w.map((c) => c.results.status.primary)).toEqual([true, false]);
     expect(page.digests[0]).not.toBe(page.digests[1]);
+  });
+
+  it('the site case-mix standardisation (#258 S5): the Simpson fixture through the worker, to the byte', async () => {
+    const CM = join(__dirname, 'fixtures', 'casemix');
+    const units = JSON.parse(readFileSync(join(CM, 'units.json'), 'utf8')) as EvalUnit[];
+    const refs = JSON.parse(readFileSync(join(CM, 'refs.json'), 'utf8')) as { resamples: number; seed: number };
+    const base = plan();
+    const p: AnalysisPlan = {
+      ...base,
+      products: [base.products[0]!],
+      endpoints: { primary: base.endpoints.primary, secondary: [] },
+      thresholds: [base.thresholds[0]!],
+      vendorPairs: [],
+      caseMix: {
+        siteField: 'site',
+        strata: ['lesion_size'],
+        standard: 'pooled',
+        standardSite: null,
+        metric: 'sensitivity',
+        productId: 'A',
+        method: 'direct-standardisation',
+        interval: 'cluster-bootstrap',
+        comparison: { a: 'site-a', b: 'site-b' },
+        crossCheck: 'mantel-haenszel',
+      },
+      bootstrap: { resamples: refs.resamples, seed: refs.seed, cluster: 'patient' },
+    };
+    const study = await lockStudy(await createStudy(p, { ...ctx, id: 'study_s5' }), buildDataFingerprint([file('cases', 'a'), file('reference', 'b'), file('output', 'c', 'A')]), ctx);
+    const rows = { units, slides: null };
+    const page = await inPage(study, rows, [1]);
+    const [w] = await inWorker(page.study, rows, [1]);
+    expect(w!.results.caseMix!.analyses[0]!.sites.map((s) => s.site)).toEqual(['site-a', 'site-b']);
+    expect(w!.digest).toBe(page.digests[0]);
+    expect(JSON.stringify(w!.results)).toBe(page.json[0]);
   });
 
   it('the real worker file, given the job by message, posts the same results', async () => {

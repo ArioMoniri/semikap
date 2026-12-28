@@ -30,6 +30,8 @@ import { cn } from '../../lib/ui/cn';
 import { leaveReview } from '../../lib/inference/worker-runs';
 import { LeftPanel } from './LeftPanel';
 import { RadiologyInspector } from './Inspector';
+import { ReviewBar } from './ReviewBar';
+import { useRadiologyReview } from './useRadiologyReview';
 
 const PANEL_TABS = panelNav('radiology').map(({ id, label }) => ({ id, label }));
 
@@ -120,6 +122,8 @@ export const RadiologyWorkspace = memo(function RadiologyWorkspace({
 }) {
   const result = useAppStore((s) => s.result);
   const pushError = useAppStore((s) => s.pushError);
+  // Review-queue items of a locked study open here (#258 Q2).
+  useRadiologyReview();
   // Leaving Review ends its model worker, and the memory it holds (#162); the next run starts another.
   useEffect(() => {
     if (hidden) leaveReview();
@@ -422,6 +426,7 @@ export const RadiologyWorkspace = memo(function RadiologyWorkspace({
           }}
           examplesListShown={panel === 'open' && source === 'examples' && !nav.collapsed.radiology}
         />
+        <ReviewBar domain="radiology" />
       </div>
       {over && (
         // Not a control for assistive technology: Escape and the panel's own toggle do the same.

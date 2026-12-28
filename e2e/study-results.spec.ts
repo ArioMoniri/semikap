@@ -14,7 +14,10 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
  * tests/results-page.test.ts, which runs the results engine on the same files
  * with the same salt and plan: the numbers on screen are the engine's output.
  * The radiology plan declares the pre-specified subgroup (#258 S4): site-b
- * against site-a, sensitivity, a 10-point margin, at least 4 per group.
+ * against site-a, sensitivity, a 10-point margin, at least 4 per group; and
+ * the site case-mix standardisation (#258 S5): specificity over care setting,
+ * to the pooled case mix, site-a minus site-b with the Mantel-Haenszel
+ * cross-check.
  */
 const D1 = 'e2e/fixtures/study-import';
 const D2 = 'tests/fixtures/pathology-eval';
@@ -28,6 +31,7 @@ const SCORES = ['0.797', '0.426', '0.12', '0.01'];
 type Pinned = {
   verdict: { kind: string; headline: string; detail: string | null };
   subgroup: { heading: string; verdict: { kind: string; headline: string; detail: string | null; note: string | null }; rule: string[] } | null;
+  caseMix: { heading: string; caution: string; plan: string[]; notes: string[][] } | null;
   measures: Record<string, { label: string; value: string; interval: string; other: string | null; n: string }>;
 };
 const RADIOLOGY = JSON.parse(readFileSync('e2e/fixtures/study-results/radiology.json', 'utf8')) as Pinned;
@@ -61,6 +65,19 @@ async function expectPinned(version: Locator, pinned: Pinned) {
     await expect(sg.getByTestId('subgroup-verdict-headline')).toHaveText(pinned.subgroup.verdict.headline);
     if (pinned.subgroup.verdict.detail) await expect(sg.locator('[data-result="subgroup-verdict"]')).toContainText(pinned.subgroup.verdict.detail);
     for (const line of pinned.subgroup.rule) await expect(sg.locator('[data-result="subgroup-rule"]')).toContainText(line);
+  }
+  const cm = version.locator('[data-result="casemix"]');
+  if (pinned.caseMix === null) await expect(cm).toHaveCount(0);
+  else {
+    await expect(cm.getByRole('heading', { level: 4 })).toHaveText(pinned.caseMix.heading);
+    await expect(cm.locator('[data-result="casemix-caution"]')).toHaveText(pinned.caseMix.caution);
+    for (const line of pinned.caseMix.plan) await expect(cm.locator('[data-result="casemix-plan"]')).toContainText(line);
+    // The stratum rows come before the standardised values (medical review P6).
+    const ids = await cm.locator('[data-result="analysis"]').first().locator('[data-measure]').evaluateAll((els) => els.map((e) => e.getAttribute('data-measure')!));
+    expect(ids.findIndex((x) => x.includes(':standardised'))).toBeGreaterThan(ids.findLastIndex((x) => x.includes(':stratum:')));
+    const notes = cm.locator('[data-result="casemix-notes"]');
+    await expect(notes).toHaveCount(pinned.caseMix.notes.filter((n) => n.length > 0).length);
+    for (const n of pinned.caseMix.notes.flat()) await expect(cm).toContainText(n);
   }
   for (const [id, m] of Object.entries(pinned.measures)) {
     const row = version.locator(`[data-measure="${id}"]`);
@@ -106,6 +123,17 @@ async function planAndLock(page: Page) {
   await plan.getByLabel('Fewest per group').fill('4');
   await expect(plan.getByTestId('plan-subgroup-rule')).toContainText('Sensitivity of Product A in site = site-b (group B) compared with site = site-a (group A)');
   await expect(plan.getByTestId('plan-subgroup-rule')).toContainText('1. Not enough data, if either group has fewer than 4 reference-positive exams.');
+  // The site case-mix standardisation, declared in advance and shown in words before the lock (no numbers).
+  await plan.getByLabel('Site case mix: site column').selectOption('site');
+  await plan.getByLabel('Case-mix column').selectOption('careSetting');
+  await plan.getByLabel('Case-mix measure').selectOption('specificity');
+  await expect(plan.getByLabel('Standard case mix')).toHaveValue('pooled');
+  await expect(plan.getByLabel('Compare two sites (site A minus site B)')).toBeChecked();
+  await plan.getByLabel(/^Site A/).selectOption('site-a');
+  await plan.getByLabel(/^Site B/).selectOption('site-b');
+  await expect(plan.getByLabel('Mantel-Haenszel cross-check (Sato variance)')).toBeChecked();
+  await expect(plan.getByTestId('plan-casemix-text')).toContainText(RADIOLOGY.caseMix!.plan[0]!);
+  await expect(plan.getByTestId('plan-casemix-text')).toContainText('Compared: site = site-a minus site = site-b, with the Mantel-Haenszel risk difference (Sato variance) as a cross-check');
   await expect(page.getByTestId('lock-checklist')).toHaveCount(0);
   await expectNoResults(page);
   await page.getByRole('button', { name: 'Lock the plan' }).click();

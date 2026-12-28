@@ -882,8 +882,8 @@ Evaluate › Product evaluation (section 7). Code: `src/lib/plan/` and
 (one primary), each with an optional target (`target`, null for none; the primary endpoint's
 target is part of the primary endpoint, so changing it needs a new study), each product's
 threshold, failure handling (intention-to-diagnose by default, with exclusion as a sensitivity
-analysis), the one pre-specified subgroup with its margin and fixed verdict rule, case-mix
-strata, vendor pairs, the box-matching rule and tolerance (mm, µm with the locked mpp, or px),
+analysis), the one pre-specified subgroup with its margin and fixed verdict rule, the site case-mix
+standardisation, vendor pairs, the box-matching rule and tolerance (mm, µm with the locked mpp, or px),
 the slide-to-case or slide-to-patient rule (pathology), bootstrap resamples and seed, the DeLong
 minimum per class (`delongMinPerClass`, 10 by default, an amendment), alpha, the app and stats
 versions, and the data hash. A field that does not apply is `null`; a key the schema does not know is
@@ -1073,7 +1073,47 @@ both groups and the difference, each with its n and unit, and the method beside 
 of the evaluation review (56/70 vs 48/80 → inconclusive, with the note; 9/10 vs 3/10 → lower, or not
 enough data at minN = 30; 0/10 vs 0/10 → not enough data, or inconclusive at minN = 5).
 
-Not here yet: finding-level endpoints (they need box matching) and case-mix standardisation. A group
+**The site case-mix standardisation** (#258 S5; evaluation review §2.4, strict review T10, medical
+review §4 and P6). Sites see different exams (lesion size, care setting, density), so their crude
+sensitivities are not comparable. The plan (`caseMix`) declares, before the lock: the site column
+(`siteField`), the case-mix column or a cross of two (`strata`), the standard case mix (`standard`:
+`pooled`, all sites together, or `site`, the case mix of the site named in `standardSite`), the
+measure (sensitivity or specificity) of the product under test, the interval (`cluster-bootstrap`),
+optionally two sites to compare (`comparison`, a − b), and the Mantel-Haenszel cross-check
+(`crossCheck`). The plan form shows it in words before the lock, with no counts; changing any part of
+it after the lock is an amendment, and a plan without it gives results without the `caseMix` key, so
+nothing is standardised that the plan does not declare. Per failure rule, counted in the measure's
+denominator (reference positives for sensitivity), the engine (`src/lib/stats/standardise.ts` and
+the results engine) gives:
+- per site and stratum, the measure with its Wilson interval and the stratum's standard weight
+  w_k = N_k / N; per site, the crude measure with its Wilson interval;
+- per site, the directly standardised measure P = Σ w_k p̂_k. The primary interval is a patient
+  bootstrap (plan B and seed) that resamples patients within site × stratum with the weights held
+  fixed; when a patient has exams in two strata it resamples within the site, and the result says
+  so. The Wald interval of the delta-method variance Σ w_k² p̂_k(1 − p̂_k)/n_k is secondary (clipped to
+  [0, 1]; a stratum at 0% or 100% adds no Wald variance, and the page says so);
+- for the comparison, P_a − P_b with the same bootstrap (within site × stratum, within site, or across
+  both sites when a patient is at both) and the Wald interval of Var_a + Var_b; and the
+  Mantel-Haenszel risk difference with the Sato (1989) variance, labelled as a cross-check because its
+  weights n₁n₀/N come from the data.
+
+Nothing is dropped silently. A unit without a site or stratum value is left out and counted. A stratum
+with weight above 0 that a site has no units in makes that site's standardised value not estimable, and
+the stratum is named; nothing is imputed. A stratum only one of the two compared sites has adds
+nothing to the Mantel-Haenszel sums and is named. A stratum the named standard site has none of has
+weight 0 and is named. With one site only the crude value is given; a standard with no units is not
+estimable. With one stratum, the standardised value equals the crude one. The results page leads with
+the stratum rows, then the crude and standardised values side by side, the comparison and the
+cross-check, each with its n, unit and method, and the fixed line "Standardisation answers what each
+site’s sensitivity would be with the same case mix. It does not fix a product that fails in one
+stratum: read the stratum rows first." There is no verdict on the standardised values.
+
+`tests/stats-standardise.test.ts` pins the hand-computed Simpson's-paradox example of the evaluation
+review §2.4 (site A small 20/40, large 45/50; site B small 9/20, large 72/80: crude 72.2% against
+81.0%, standardised to the pooled mix 77.4% against 75.8%) and the Mantel-Haenszel/Sato values to R.
+`tests/casemix-results.test.ts` runs the same example as exams through the engine and the page.
+
+Not here yet: finding-level endpoints (they need box matching). A group
 is one value of its field; a group made of several values (for example density C or D) needs a
 derived column in the case list.
 
@@ -1176,6 +1216,72 @@ Not here yet: slides scored on annotated regions only (a plan that asks for it i
 do not carry their regions), a plan form for these settings, and an import that puts findings and tissue
 masks on slide units; the masks' own files are not yet part of the data fingerprint.
 
+## 10. Review queue (#258 Q1, Q2)
+
+Under the results of a locked study (Evaluate › Product evaluation, after "Open results") the review
+queue lists what a reviewer should look at again. Code: `src/lib/study/review-queue.ts` (the queue),
+`src/lib/study/review-open.ts` (where an item opens), `src/components/evaluate/results/ReviewQueue.tsx`
+and `src/components/shell/ReviewBar.tsx`.
+
+**What is in it.** It is built from the primary locked version and the study's units with the results
+engine's own calls (`unitCalls` in `results/engine.ts`, `findingOutcomes` in `results/detection.ts`), so
+it holds exactly the errors the locked result counts:
+- every false negative ("miss") and false positive ("false alarm") of each product the plan gives an
+  operating point, per counted unit (exam, slide, case or patient), under the plan's primary failure
+  rule. A unit with no output is a miss or a false alarm under intention-to-diagnose, marked "no
+  output"; when the plan leaves failures out, it is not in the queue. The counts equal the primary
+  table's FN and FP (`tests/review-queue.test.ts` checks this on D1's exams and D2's slides);
+- with detection metrics in the plan (pathology), every reference object no finding matched and every
+  product finding that matched nothing, by the plan's matching rule; these equal the detection
+  totals' FN and FP;
+- controls: 10 % of the concordant units (every product's call agrees with the reference), rounded up,
+  those with the smallest SHA-256 of the lock hash and the unit id. They are fixed by the lock, so
+  nobody picks them, and they keep the reviewer from seeing only the product's errors (discrepant
+  analysis, Hadgu 1996; medical review §3).
+
+**Order and names.** Random, by the SHA-256 of the lock hash and the item id, or by exam or slide;
+never by score (ordering by score teaches the reviewer what the product thinks; pathology medical
+review §4.4). The rule is shown above the list. Products are "Product 1", "Product 2", by their place
+in the plan, never by their names.
+
+**Reviewing.** Blind first look is on by default: an item's kind, product, score and marks are hidden
+until a first impression is recorded (finding present, no finding, cannot tell). Then the categories of
+the medical reviews are offered, for radiology (medical review §3) or pathology (pathology medical
+review §4.4), each with "needs a second opinion"; controls get "reference correct" or "reference
+wrong". J and K move to the next and previous item, 1 to 9 choose. Each decision is a `review.decided`
+record in the study's audit chain (`recordReviewDecision`: item id, lock hash, decision, category),
+restored from it after a reload once the study's files are loaded again.
+
+**Review is not evaluation.** A decision never changes a locked version, its fingerprint or any number
+of its results; `tests/review-queue.test.ts` checks the versions are the same bytes and the results
+digest is the same after every item is reviewed. The "after review (secondary, not pre-specified)"
+table counts the decisions per product and kind, and how many references the reviewer called wrong in
+each direction. It recomputes nothing: a corrected reference is a new dataset, which needs a new study.
+
+**Opening an item** ("Open in Radiology" or "Open in Pathology"; the bar over the viewer has the item,
+its categories, Previous (K), Next (J), each of which opens the item at once, and "Back to the review
+queue"):
+- Radiology, on the exam's images open in Review › Radiology (the study keeps no images: open them
+  first), at the slice of the item's first box, reference first. A box file's `z` column is kept on the
+  image as its slice; a box on a DICOM instance opens there, found by the pseudonym of the series' own
+  SOP Instance UIDs under the profile's salt. The reference and each product are drawn as the
+  read-only overlays of #258 V1, in their colours and dash patterns, after the first look.
+- Pathology, on the slide open in Review › Pathology when its SHA-256 is the item's slide in the locked
+  slide list (otherwise the bar says it is another slide). The view fits the item's region: its
+  finding, or every finding of the slide, padded by a quarter of its size and at least 0.5 mm across
+  (about a 20× field); the whole slide when the study has no region for it. The slide's findings
+  replace the overlay layers (#258 V2) after the first look; a slide with no findings in the study
+  keeps the layers opened by hand.
+
+An open that has not finished after 10 s (a viewer that did not start, a jump that never ends) is reported in the bar as
+not shown; J, K and the categories work all the while.
+
+Known limits: the control share (10 %) and blind first look are not plan fields yet. Exam-level
+radiology studies have no lesion-level items (the engine does no box matching for radiology). The
+pathology import does not put findings on slide units yet, so a pathology item opens at a region only
+for units that carry findings. Keys pressed inside the radiology viewer's frame stay with the viewer:
+click outside it, or on the bar, before J or K.
+
 ## Verification
 
 Reference values are hardcoded in the unit tests:
@@ -1228,6 +1334,14 @@ Reference values are hardcoded in the unit tests:
   mid-p from `scipy.stats.binom`, AUC from `mannwhitneyu`, paired DeLong from a NumPy Heaviside-kernel
   implementation, and every bootstrap bound (proportions, AUC, ΔAUC) from an independent Python port,
   to the last digit.
+- `tests/stats-standardise.test.ts` and `tests/casemix-results.test.ts`: the site case-mix
+  standardisation. The Mantel-Haenszel risk difference with the Sato variance is pinned to R 4.3.3
+  (`scripts/stats_refs_s5.R`): epiR 3.0.3's own `zMHRD.Sato`, the function behind `epi.2by2`'s
+  `ARisk.mh.sato`, read from the CRAN source package, and the formula in base R, which agree to 1e-14.
+  The engine is checked on the Simpson fixture (`tests/fixtures/casemix`) against
+  `scripts/stats_refs_s5.py`: Wilson per site from statsmodels, the standardised values, Wald intervals
+  and Mantel-Haenszel difference from the published formulas, and the patient bootstrap from an
+  independent Python port, to the last digit.
 - `tests/subgroup-results.test.ts`: the pre-specified subgroup on the same fixture, against
   `scripts/stats_refs_s4.py`: Newcombe method 10 from statsmodels
   `confint_proportions_2indep(method='newcomb')`, Wilson per group from statsmodels, and the bootstrap
@@ -1302,3 +1416,4 @@ Reference values are hardcoded in the unit tests:
 - Lin, L. I. (1989). A concordance correlation coefficient to evaluate reproducibility. *Biometrics* 45, 255–268; correction (2000) *Biometrics* 56, 324–325.
 - Ehteshami Bejnordi, B. et al. (2017). Diagnostic assessment of deep learning algorithms for detection of lymph node metastases in women with breast cancer. *JAMA* 318, 2199–2210.
 - Newcombe, R. G. (1998). Interval estimation for the difference between independent proportions: comparison of eleven methods. *Stat Med* 17, 873–890.
+- Sato, T. (1989). On the variance estimator for the Mantel-Haenszel risk difference. *Biometrics* 45, 1323–1324.

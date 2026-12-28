@@ -16,7 +16,8 @@
  * Findings on a DICOM instance go on that instance's image. Findings on an
  * `image-file` (a PNG, JPEG or exported slice, named by a pseudonymous key)
  * go on the image opened, when its size is the one the file gives: the
- * caller opens the image they belong to (a 2D case has one). 3D shapes and
+ * caller opens the image they belong to (a 2D case has one); one that names
+ * its slice (`slice`, from a box file's `z`) goes on that image of the series. 3D shapes and
  * images the open series does not have are counted, not drawn.
  */
 import { maskOutline } from '../geometry/outline';
@@ -69,7 +70,7 @@ export interface OverlayPlan {
  * instance lists one image per frame, in order: `frame` (1-based) picks one.
  */
 export function imageIndexOf(ref: ImageRef | OverlayAt, sops: readonly (string | undefined)[]): number {
-  if ('slice' in ref) return Number.isInteger(ref.slice) && ref.slice >= 0 && ref.slice < sops.length ? ref.slice : -1;
+  if (!('kind' in ref) && 'slice' in ref) return Number.isInteger(ref.slice) && ref.slice >= 0 && ref.slice < sops.length ? ref.slice : -1;
   if ('kind' in ref && ref.kind !== 'dicom-instance') return -1;
   const frame = ref.frame ?? 1;
   let seen = 0;
@@ -123,9 +124,11 @@ function piecesOf(s: Shape): { boxes: { x0: number; y0: number; x1: number; y1: 
 /** Index of the image a finding is drawn on, or -1 (see the top of this file). */
 function sliceOf(ref: ImageRef, images: OverlayImages, opened: number | null): number {
   if (ref.kind !== 'image-file') return imageIndexOf(ref, images.sopInstanceUids);
-  const id = opened === null ? undefined : images.imageIds[opened];
+  // A file that names its slice (z) goes there; otherwise on the image opened.
+  const at = ref.slice !== undefined ? (Number.isInteger(ref.slice) && ref.slice >= 0 && ref.slice < images.imageIds.length ? ref.slice : null) : opened;
+  const id = at === null ? undefined : images.imageIds[at];
   const p = id ? images.planeOf(id) : undefined;
-  return p && p.columns === ref.dims[0] && p.rows === ref.dims[1] ? opened! : -1;
+  return p && p.columns === ref.dims[0] && p.rows === ref.dims[1] ? at! : -1;
 }
 
 /**

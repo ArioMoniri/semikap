@@ -1,0 +1,451 @@
+{
+ "source": "scripts/stats_refs_s5.py",
+ "alpha": 0.05,
+ "resamples": 1000,
+ "seed": 20261228,
+ "product": "Product A",
+ "threshold": 0.5,
+ "siteField": "site",
+ "strata": [
+  "lesion_size"
+ ],
+ "metric": "sensitivity",
+ "standards": {
+  "pooled": {
+   "intention-to-diagnose": {
+    "units": 191,
+    "left out": 1,
+    "strata": [
+     "large",
+     "small"
+    ],
+    "reference counts": {
+     "large": 130,
+     "small": 60
+    },
+    "weights": {
+     "large": 0.6842105263157895,
+     "small": 0.3157894736842105
+    },
+    "sites": {
+     "site-a": {
+      "cells": {
+       "large": [
+        45,
+        50
+       ],
+       "small": [
+        20,
+        40
+       ]
+      },
+      "crude": {
+       "x": 65,
+       "n": 90,
+       "low": 0.6220477250293879,
+       "high": 0.8042031080531336
+      },
+      "standardised": {
+       "estimate": 0.7736842105263158,
+       "se": 0.03828743890415413,
+       "low": 0.698642209213896,
+       "high": 0.8487262118387355
+      },
+      "boot": {
+       "low": 0.6621052631578948,
+       "high": 0.8736842105263158,
+       "valid": 1000,
+       "degenerate": 0,
+       "clusters": 45,
+       "strata": 2
+      }
+     },
+     "site-b": {
+      "cells": {
+       "large": [
+        72,
+        80
+       ],
+       "small": [
+        9,
+        20
+       ]
+      },
+      "crude": {
+       "x": 81,
+       "n": 100,
+       "low": 0.7222115462093562,
+       "high": 0.8748524849023126
+      },
+      "standardised": {
+       "estimate": 0.7578947368421053,
+       "se": 0.04196110189237362,
+       "low": 0.6756524883814374,
+       "high": 0.8401369853027731
+      },
+      "boot": {
+       "low": 0.6447368421052632,
+       "high": 0.8710526315789473,
+       "valid": 1000,
+       "degenerate": 0,
+       "clusters": 50,
+       "strata": 2
+      }
+     }
+    },
+    "difference": {
+     "a": "site-a",
+     "b": "site-b",
+     "estimate": 0.015789473684210464,
+     "se": 0.05680371510615741,
+     "low": -0.09554376211193187,
+     "high": 0.1271227094803528,
+     "boot": {
+      "low": -0.12605263157894742,
+      "high": 0.16315789473684217,
+      "valid": 1000,
+      "degenerate": 0,
+      "clusters": 95,
+      "strata": 4
+     }
+    },
+    "mantelHaenszel": {
+     "estimate": 0.015116279069767442,
+     "variance": 0.003111979133912737,
+     "low": -0.09422053858003042,
+     "high": 0.1244530967195653,
+     "used": [
+      "large",
+      "small"
+     ]
+    }
+   },
+   "exclude": {
+    "units": 189,
+    "left out": 1,
+    "strata": [
+     "large",
+     "small"
+    ],
+    "reference counts": {
+     "large": 130,
+     "small": 58
+    },
+    "weights": {
+     "large": 0.6914893617021277,
+     "small": 0.30851063829787234
+    },
+    "sites": {
+     "site-a": {
+      "cells": {
+       "large": [
+        45,
+        50
+       ],
+       "small": [
+        20,
+        40
+       ]
+      },
+      "crude": {
+       "x": 65,
+       "n": 90,
+       "low": 0.6220477250293879,
+       "high": 0.8042031080531336
+      },
+      "standardised": {
+       "estimate": 0.7765957446808511,
+       "se": 0.03815168612746352,
+       "low": 0.7018198139215462,
+       "high": 0.851371675440156
+      },
+      "boot": {
+       "low": 0.6643617021276595,
+       "high": 0.8765957446808511,
+       "valid": 1000,
+       "degenerate": 0,
+       "clusters": 45,
+       "strata": 2
+      }
+     },
+     "site-b": {
+      "cells": {
+       "large": [
+        72,
+        80
+       ],
+       "small": [
+        9,
+        18
+       ]
+      },
+      "crude": {
+       "x": 81,
+       "n": 98,
+       "low": 0.7396490798496071,
+       "high": 0.888778681703581
+      },
+      "standardised": {
+       "estimate": 0.7765957446808511,
+       "se": 0.0431260385491831,
+       "low": 0.6920702623285663,
+       "high": 0.861121227033136
+      },
+      "boot": {
+       "low": 0.6561761229314421,
+       "high": 0.8798758865248227,
+       "valid": 1000,
+       "degenerate": 0,
+       "clusters": 49,
+       "strata": 2
+      }
+     }
+    },
+    "difference": {
+     "a": "site-a",
+     "b": "site-b",
+     "estimate": 0.0,
+     "se": 0.05757956543179289,
+     "low": -0.11285387449178155,
+     "high": 0.11285387449178155,
+     "boot": {
+      "low": -0.15274822695035462,
+      "high": 0.15097517730496446,
+      "valid": 1000,
+      "degenerate": 0,
+      "clusters": 94,
+      "strata": 4
+     }
+    },
+    "mantelHaenszel": {
+     "estimate": 0.0,
+     "variance": 0.0031492719545545096,
+     "low": -0.10998999285656877,
+     "high": 0.10998999285656877,
+     "used": [
+      "large",
+      "small"
+     ]
+    }
+   }
+  },
+  "site-b": {
+   "intention-to-diagnose": {
+    "units": 191,
+    "left out": 1,
+    "strata": [
+     "large",
+     "small"
+    ],
+    "reference counts": {
+     "large": 80,
+     "small": 20
+    },
+    "weights": {
+     "large": 0.8,
+     "small": 0.2
+    },
+    "sites": {
+     "site-a": {
+      "cells": {
+       "large": [
+        45,
+        50
+       ],
+       "small": [
+        20,
+        40
+       ]
+      },
+      "crude": {
+       "x": 65,
+       "n": 90,
+       "low": 0.6220477250293879,
+       "high": 0.8042031080531336
+      },
+      "standardised": {
+       "estimate": 0.8200000000000001,
+       "se": 0.03744329045369811,
+       "low": 0.7466124992480794,
+       "high": 0.8933875007519207
+      },
+      "boot": {
+       "low": 0.7040000000000002,
+       "high": 0.91,
+       "valid": 1000,
+       "degenerate": 0,
+       "clusters": 45,
+       "strata": 2
+      }
+     },
+     "site-b": {
+      "cells": {
+       "large": [
+        72,
+        80
+       ],
+       "small": [
+        9,
+        20
+       ]
+      },
+      "crude": {
+       "x": 81,
+       "n": 100,
+       "low": 0.7222115462093562,
+       "high": 0.8748524849023126
+      },
+      "standardised": {
+       "estimate": 0.81,
+       "se": 0.034856850115866755,
+       "low": 0.7416818291583904,
+       "high": 0.8783181708416097
+      },
+      "boot": {
+       "low": 0.7100000000000001,
+       "high": 0.9,
+       "valid": 1000,
+       "degenerate": 0,
+       "clusters": 50,
+       "strata": 2
+      }
+     }
+    },
+    "difference": {
+     "a": "site-a",
+     "b": "site-b",
+     "estimate": 0.010000000000000009,
+     "se": 0.05115662224971466,
+     "low": -0.09026513718016112,
+     "high": 0.11026513718016114,
+     "boot": {
+      "low": -0.122,
+      "high": 0.14800000000000002,
+      "valid": 1000,
+      "degenerate": 0,
+      "clusters": 95,
+      "strata": 4
+     }
+    },
+    "mantelHaenszel": {
+     "estimate": 0.015116279069767442,
+     "variance": 0.003111979133912737,
+     "low": -0.09422053858003042,
+     "high": 0.1244530967195653,
+     "used": [
+      "large",
+      "small"
+     ]
+    }
+   },
+   "exclude": {
+    "units": 189,
+    "left out": 1,
+    "strata": [
+     "large",
+     "small"
+    ],
+    "reference counts": {
+     "large": 80,
+     "small": 18
+    },
+    "weights": {
+     "large": 0.8163265306122449,
+     "small": 0.1836734693877551
+    },
+    "sites": {
+     "site-a": {
+      "cells": {
+       "large": [
+        45,
+        50
+       ],
+       "small": [
+        20,
+        40
+       ]
+      },
+      "crude": {
+       "x": 65,
+       "n": 90,
+       "low": 0.6220477250293879,
+       "high": 0.8042031080531336
+      },
+      "standardised": {
+       "estimate": 0.826530612244898,
+       "se": 0.03755462493791417,
+       "low": 0.7529248999136764,
+       "high": 0.9001363245761196
+      },
+      "boot": {
+       "low": 0.7102040816326531,
+       "high": 0.9173469387755102,
+       "valid": 1000,
+       "degenerate": 0,
+       "clusters": 45,
+       "strata": 2
+      }
+     },
+     "site-b": {
+      "cells": {
+       "large": [
+        72,
+        80
+       ],
+       "small": [
+        9,
+        18
+       ]
+      },
+      "crude": {
+       "x": 81,
+       "n": 98,
+       "low": 0.7396490798496071,
+       "high": 0.888778681703581
+      },
+      "standardised": {
+       "estimate": 0.826530612244898,
+       "se": 0.03490332933976953,
+       "low": 0.7581213437984096,
+       "high": 0.8949398806913864
+      },
+      "boot": {
+       "low": 0.7142857142857143,
+       "high": 0.9081632653061225,
+       "valid": 1000,
+       "degenerate": 0,
+       "clusters": 49,
+       "strata": 2
+      }
+     }
+    },
+    "difference": {
+     "a": "site-a",
+     "b": "site-b",
+     "estimate": 0.0,
+     "se": 0.05126979864625783,
+     "low": -0.10048695884128576,
+     "high": 0.10048695884128576,
+     "boot": {
+      "low": -0.1316326530612244,
+      "high": 0.1418367346938776,
+      "valid": 1000,
+      "degenerate": 0,
+      "clusters": 94,
+      "strata": 4
+     }
+    },
+    "mantelHaenszel": {
+     "estimate": 0.0,
+     "variance": 0.0031492719545545096,
+     "low": -0.10998999285656877,
+     "high": 0.10998999285656877,
+     "used": [
+      "large",
+      "small"
+     ]
+    }
+   }
+  }
+ }
+}
