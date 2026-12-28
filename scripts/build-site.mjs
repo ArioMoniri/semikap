@@ -3,7 +3,7 @@
  *
  *   node scripts/build-site.mjs [out]
  *
- * Copies site/ and the repository files the pages show (logo, four README
+ * Copies site/ and the repository files the pages show (logo, six README
  * screenshots, the favicon, the app icon), then checks, for each page in PAGES,
  * that every file it loads (the url()s in its stylesheets included) is in the
  * folder and that none comes from another host. .github/workflows/pages.yml
@@ -22,6 +22,8 @@ const COPIES = [
   ['docs/assets/screenshots/readme-pathology.png', 'assets/screenshots/readme-pathology.png'],
   ['docs/assets/screenshots/readme-open-in-review.png', 'assets/screenshots/readme-open-in-review.png'],
   ['docs/assets/screenshots/readme-comparison.png', 'assets/screenshots/readme-comparison.png'],
+  ['docs/assets/screenshots/readme-pathology-overlays.png', 'assets/screenshots/readme-pathology-overlays.png'],
+  ['docs/assets/screenshots/readme-study-results.png', 'assets/screenshots/readme-study-results.png'],
   ['docs/assets/buttons', 'assets/buttons'],
   // The install page's icon to drag: the app icon itself.
   ['src-tauri/icons/icon.svg', 'img/tamias-icon.svg'],

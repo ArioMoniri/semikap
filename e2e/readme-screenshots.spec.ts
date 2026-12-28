@@ -1,20 +1,25 @@
 import { expect, test, type Browser, type Frame, type Locator, type Page } from '@playwright/test';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { EXAMPLE_CT } from './fixtures/example-ct';
 import { addModelInReview, addModelSheet, drawByHand, dropFiles, example, ohifFrame, openCtAvm, openShippedExample, viewportInk, waitForViewer } from './fixtures/ohif';
 import { answerQuestions } from './fixtures/ask';
+import { wideGamutTestProfile } from './fixtures/icc';
+import { realJpegTiledSlide } from './fixtures/real-jpeg-slide';
 
 /**
  * Screenshots of the app in use, for README.md. Opt-in: run after `npm run build` with
  *   UPDATE_README_SCREENSHOTS=1 npm run e2e -- e2e/readme-screenshots.spec.ts
  * (add E2E_SAM=1 for the SAM picture), then make the files smaller with
  *   pngquant --quality 75-95 --speed 1 --strip --force --skip-if-larger --ext .png docs/assets/screenshots/readme-*.png
- * (50-75 for readme-radiology.png and 40-65 for readme-pathology.png, the two photo-like ones).
+ * (50-75 for readme-radiology.png, 40-65 for readme-pathology.png and readme-pathology-overlays.png,
+ * the photo-like ones).
  * Light theme, 1440 × 900 at 2× pixel density. Every image shown is a real,
  * public, de-identified one from examples/ (the chest CT and the head and neck
  * CT angiogram, the colon slide); tables use the made-up example results that
- * come with the app. No patient data ends up in the repo, and every request
+ * come with the app, and the locked-study pictures the made-up Ki-67 tables of
+ * tests/fixtures/pathology-ki67; the overlays are the GeoJSON fixtures drawn on the
+ * colon slide. No patient data ends up in the repo, and every request
  * that leaves the app's origin is refused, except the SAM 2.1 Tiny download
  * from huggingface.co for the SAM picture (through HTTPS_PROXY when set).
  */
@@ -413,4 +418,111 @@ test('command palette', async ({ browser }) => {
   await page.evaluate(() => document.fonts.ready);
   await page.waitForTimeout(600);
   writeFileSync(join(OUT, 'readme-palette.png'), await page.screenshot({ type: 'png' }));
+});
+
+/*
+ * Evaluate › Product evaluation on a locked study with a scored endpoint: the
+ * Ki-67 study of e2e/study-scored-plan.spec.ts (made-up slide, reference and
+ * score tables in tests/fixtures/pathology-ki67, locked with the salt of
+ * e2e/fixtures/pathology-ki67-study.json). No slide is opened: no openly
+ * licensed set of scored immunostained slides exists (#288).
+ */
+const KI67 = 'tests/fixtures/pathology-ki67';
+const KI67_STUDY = JSON.parse(readFileSync('e2e/fixtures/pathology-ki67-study.json', 'utf8')) as { salt: string; locked: unknown };
+const ki67File = (name: string) => ({ name, mimeType: 'text/csv', buffer: readFileSync(`${KI67}/${name}`) });
+
+/** Store the locked Ki-67 study under the profile, open its results and load its tables again. */
+async function openKi67Results(page: Page): Promise<void> {
+  await page.goto('/#/evaluate/study');
+  await expect(page.getByRole('heading', { name: 'Product evaluation', level: 1 })).toBeVisible();
+  const profile = await page.evaluate(() => localStorage.getItem('tamias.activeProfile.v1'));
+  expect(profile).toBeTruthy();
+  await page.evaluate(([id, salt]) => localStorage.setItem(`tamias.monitor.salt.v1__u_${id}`, salt), [profile!, KI67_STUDY.salt] as const);
+  await page.evaluate(
+    ([id, value]) =>
+      new Promise<void>((resolve, reject) => {
+        const open = indexedDB.open('tamias-profile-data', 1);
+        open.onupgradeneeded = () => open.result.createObjectStore('kv');
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const tx = open.result.transaction('kv', 'readwrite');
+          tx.objectStore('kv').put(value, `tamias.data.studies.v1__u_${id}`);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        };
+      }),
+    [profile!, { schema: 'tamias.studies.v1', audit: 'tamias.audit.v1', studies: [KI67_STUDY.locked], index: [] }] as const,
+  );
+  await page.reload();
+  await expect(page.getByTestId('plan-versions').locator('li')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Open results' }).click();
+  await expect(page.getByTestId('results-reload')).toBeVisible();
+  await page.getByLabel('Load again: Slide list').setInputFiles(ki67File('slides.csv'));
+  await page.getByLabel('Load again: Reference').setInputFiles(ki67File('reference.csv'));
+  await page.getByLabel('Load again: Scores of Product A').setInputFiles(ki67File('product-a.csv'));
+  await expect(page.getByTestId('results-reload')).toHaveCount(0);
+  await expect(page.locator('[data-result="version"][data-version="1"] [data-result="scored"]')).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId('review-queue')).toBeVisible();
+}
+
+test('evaluate: a locked Ki-67 study, agreement at the primary cut-off first', async ({ browser }) => {
+  const page = await newPage(browser);
+  await openKi67Results(page);
+  const version = page.locator('[data-result="version"][data-version="1"]');
+  await scrollTo(version.locator('[data-result="verdict"]'), 'start');
+  await save(page, 'readme-study-results.png');
+});
+
+test('evaluate: the review queue of the locked Ki-67 study, blind first look', async ({ browser }) => {
+  const page = await newPage(browser);
+  await openKi67Results(page);
+  const queue = page.getByTestId('review-queue');
+  await queue.getByTestId('queue-items').locator('button[data-item]').first().click();
+  await scrollTo(queue, 'start');
+  await save(page, 'readme-review-queue.png');
+});
+
+test('pathology: reference and product overlays, the colour profile and display settings', async ({ browser }) => {
+  test.setTimeout(240_000);
+  const page = await newPage(browser);
+  await page.addInitScript(() => {
+    const w = window as unknown as Record<string, unknown>;
+    delete w.showOpenFilePicker;
+    delete w.showSaveFilePicker;
+  });
+  await page.goto('/#/review/pathology/open');
+  const viewer = page.getByTestId('pathology-viewer');
+  await expect(viewer).toBeVisible();
+  // The real example section as JPEG tiles in the Aperio layout, with the test colour profile embedded (e2e/fixtures/icc.ts).
+  const svs = await realJpegTiledSlide({ iccProfile: wideGamutTestProfile() });
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Open slide' }).first().click();
+  await (await chooser).setFiles({ name: 'colon-example.svs', mimeType: 'application/octet-stream', buffer: Buffer.from(svs) });
+  await expect(page.getByRole('status', { name: 'Slide metadata' })).toContainText('µm/px');
+  const panel = page.getByRole('complementary', { name: 'Pathology panel' });
+  const overlay = async (button: 'Open reference' | 'Add product', path: string, name: string, units: 'Pixels' | 'µm') => {
+    await panel.getByRole('radiogroup', { name: 'Coordinates in the file' }).getByRole('radio', { name: units }).click();
+    const files = page.waitForEvent('filechooser');
+    await panel.getByRole('button', { name: button }).click();
+    await (await files).setFiles({ name, mimeType: 'application/geo+json', buffer: readFileSync(path) });
+  };
+  await overlay('Open reference', 'tests/fixtures/geometry/geojson-colon.geojson', 'reference.geojson', 'Pixels');
+  await overlay('Add product', 'tests/fixtures/pathology/overlay-points-px.geojson', 'product-1.geojson', 'Pixels');
+  await overlay('Add product', 'tests/fixtures/pathology/overlay-points-um.geojson', 'product-2.geojson', 'µm');
+  const legend = page.getByTestId('pathology-overlay-legend');
+  await expect(legend.getByRole('listitem')).toHaveText(['Reference', 'Product 1', 'Product 2']);
+  await expect(legend).not.toContainText('reading');
+  const display = page.getByRole('group', { name: 'Slide display' });
+  await display.getByRole('switch', { name: /Apply the slide's colour profile/ }).check();
+  await display.getByLabel('Contrast').evaluate((el) => {
+    const input = el as HTMLInputElement;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '1.1');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await expect(display.getByTestId('display-adjusted')).toHaveText('Contrast 1.10');
+  await scrollTo(display, 'end');
+  await page.waitForTimeout(300);
+  await expect.poll(async () => `${await viewer.getAttribute('data-tiles-reading')} ${await viewer.getAttribute('data-view-loaded')}`, { timeout: 60_000 }).toBe('0 true');
+  await expect(viewer).toHaveAttribute('data-view', 'settled', { timeout: 30_000 });
+  await save(page, 'readme-pathology-overlays.png');
 });
