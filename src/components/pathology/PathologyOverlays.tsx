@@ -1,5 +1,6 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { Button } from '../ui/Button';
+import { FilePicker } from '../ui/FilePicker';
 import { Checkbox } from '../ui/Input';
 import { InlineMessage } from '../ui/Panel';
 import { Segmented } from '../ui/Tabs';
@@ -106,13 +107,7 @@ function LayerRow({ layer, onRemove }: { layer: OverlayLayerView; onRemove(): vo
  */
 export function PathologyOverlaysPanel({ overlays, hasSlide }: { overlays: SlideOverlays; hasSlide: boolean }) {
   const [units, setUnits] = useState<CoordinateUnits>('px');
-  const input = useRef<HTMLInputElement | null>(null);
-  const role = useRef<'reference' | 'product'>('reference');
   const products = overlays.layers.filter((l) => l.key !== 'reference').length;
-  const choose = (r: 'reference' | 'product') => {
-    role.current = r;
-    input.current?.click();
-  };
   if (!hasSlide) return <p className="text-body-sm text-muted">Open a slide first.</p>;
   return (
     <div className="space-y-2 text-body-sm">
@@ -139,37 +134,41 @@ export function PathologyOverlaysPanel({ overlays, hasSlide }: { overlays: Slide
           ? 'Level-0 pixels of the slide, from its top-left corner.'
           : 'µm from the slide’s top-left corner, turned into pixels with its µm per pixel (GeoJSON only).'}
       </p>
-      <div className="flex flex-wrap gap-2">
-        <Button size="sm" variant="outline" onClick={() => choose('reference')}>
-          {overlays.layers.some((l) => l.key === 'reference') ? 'Replace reference' : 'Open reference'}
-        </Button>
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() => choose('product')}
+      <div className="flex flex-wrap items-end gap-2">
+        {/* The chosen file's name is never shown (chosen={null}): a product's file
+            name can identify it, and the legend says only "Product 1, 2…". */}
+        <FilePicker
+          label="Reference overlay file"
+          hideLabel
+          chosen={null}
+          accept={ACCEPT}
+          testId="overlay-reference-input"
+          buttonLabel={overlays.layers.some((l) => l.key === 'reference') ? 'Replace reference' : 'Open reference'}
+          onFiles={(files) => {
+            const f = files[0];
+            if (f) void overlays.open('reference', f, units);
+          }}
+        />
+        <FilePicker
+          label="Product overlay file"
+          hideLabel
+          chosen={null}
+          accept={ACCEPT}
+          testId="overlay-product-input"
+          buttonLabel="Add product"
           disabled={products >= MAX_PRODUCTS}
-          title={products >= MAX_PRODUCTS ? `At most ${MAX_PRODUCTS} products are shown at once.` : undefined}
-        >
-          Add product
-        </Button>
+          help={products >= MAX_PRODUCTS ? `At most ${MAX_PRODUCTS} products are shown at once.` : undefined}
+          onFiles={(files) => {
+            const f = files[0];
+            if (f) void overlays.open('product', f, units);
+          }}
+        />
         {overlays.layers.some((l) => l.bounds) ? (
           <Button size="sm" variant="ghost" onClick={overlays.fitAll}>
             Fit to overlays
           </Button>
         ) : null}
       </div>
-      <input
-        ref={input}
-        type="file"
-        accept={ACCEPT}
-        className="hidden"
-        data-testid="overlay-file-input"
-        onChange={(e) => {
-          const f = e.target.files?.[0];
-          e.target.value = '';
-          if (f) void overlays.open(role.current, f, units);
-        }}
-      />
       {overlays.layers.length > 0 ? (
         <ul className="space-y-1.5" aria-label="Overlay files">
           {overlays.layers.map((l) => (
