@@ -9,7 +9,7 @@ import { expect, type Page } from '@playwright/test';
 
 const STUB = 'examples/sam-stub';
 /** The stub's name, as the Segment step shows it once loaded. */
-export const SAM_STUB_NAME = 'SAM test stub (draws the prompts)';
+const SAM_STUB_NAME = 'SAM test stub (draws the prompts)';
 
 /** Before the page loads: a stand-in for the system file dialog that gives the files queued on window.__picks, one per call. */
 export async function standInFilePicker(page: Page): Promise<void> {

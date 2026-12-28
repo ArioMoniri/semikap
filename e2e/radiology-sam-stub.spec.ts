@@ -360,6 +360,15 @@ test.describe('Segment with SAM: live preview and Keep, with the stand-in model 
     expect(after[2]).toEqual(spleenPreview.filter((i) => !liver.includes(i)));
     const segs = await segmentations(frame);
     expect(segs.map((s) => [s.label, s.segments])).toEqual([[WORKING, { 1: 'Liver', 2: 'Spleen' }]]);
+
+    // Ctrl+Z in the step takes back the Spleen Keep (Liver stays); Ctrl+Shift+Z makes it again.
+    await panel.getByText('Keys 1 to 9 choose a label.').click();
+    await page.keyboard.press('Control+z');
+    await expect.poll(async () => (await voxels(frame, WORKING))[slice.index]?.[2] ?? []).toEqual([]);
+    expect((await voxels(frame, WORKING))[slice.index]![1]).toEqual(liver);
+    await page.keyboard.press('Control+Shift+z');
+    await expect.poll(async () => (await voxels(frame, WORKING))[slice.index]?.[2]).toEqual(after[2]);
+    expect((await voxels(frame, WORKING))[slice.index]![1]).toEqual(liver);
     expect(errors).toEqual([]);
   });
 });
