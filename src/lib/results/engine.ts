@@ -1052,6 +1052,10 @@ function subgroupResults(
   };
 }
 
+/** Why a scored plan's results are not computed. */
+export const SCORED_NOT_COMPUTED =
+  'This plan has a scored endpoint (continuous or ordinal). TAMIAS does not compute its statistics yet; the plan and its data stay locked.';
+
 const FINDING_METRICS: ReadonlySet<EndpointMetric> = new Set([
   'finding-sensitivity',
   'false-findings-per-unit',
@@ -1078,6 +1082,11 @@ export function computeResults(
       { app: b.app, stats: b.stats }
     );
   const plan = analysis.plan;
+  // A scored endpoint (#288 E1) is locked and its files are checked, but its
+  // statistics (agreement at the cut-offs, weighted kappa) are later slices.
+  // `in`, not a read: a yes/no plan has no `scoring` key, and the strict plan
+  // view throws on a read of a key it lacks.
+  if ('scoring' in plan) throw new ResultsInputError(SCORED_NOT_COMPUTED);
   const agg = plan.aggregation;
   let counted: readonly UnitIn[] = units;
   let unit: ResultUnit = plan.unitLevel;

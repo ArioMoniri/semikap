@@ -120,7 +120,9 @@ describe('continuous references and scores (Ki-67 %)', () => {
     const r = await parseSlideReference(picked('r.csv', 'slide_id,reference\nSL-0101,1\nSL-0102,0\n'), SALT);
     expect('scale' in r).toBe(false);
     expect([...r.values.values()].map((v) => v.value)).toEqual([true, false]);
-    const s = await parseSlideScores(picked('product-a.csv'), SALT, 'A');
+    // Scores without a scale are read as before: "10%" is not a finite number.
+    await expect(parseSlideScores(picked('product-a.csv'), SALT, 'A')).rejects.toThrow('row 3: the score is not a finite number');
+    const s = await parseSlideScores(picked('o.csv', 'slide_id,score\nSL-0101,0.4\n'), SALT, 'A');
     expect('scale' in s).toBe(false);
   });
 });

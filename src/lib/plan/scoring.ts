@@ -85,15 +85,324 @@ export interface ScoringPlan {
   region: ScoringRegion;
 }
 
-/** Problems with a plan's `scoring`, as plan-field messages; empty when there are none. */
-export function validateScoring(_s: ScoringPlan): string[] {
-  return [];
+// ---------------------------------------------------------------------------
+// The closed lists
+// ---------------------------------------------------------------------------
+
+const MARKER_WORDS: Record<ScoreMarker, string> = {
+  ki67: 'Ki-67',
+  er: 'ER',
+  pr: 'PR',
+  her2: 'HER2',
+  'pd-l1': 'PD-L1',
+  gleason: 'Gleason grade (Grade Group)',
+  'lymph-node': 'Lymph-node metastasis',
+  other: 'Other',
+};
+
+/** Markers scored on an immunostain: they need the antibody clone. */
+const IMMUNOSTAINS: ReadonlySet<ScoreMarker> = new Set(['ki67', 'er', 'pr', 'her2', 'pd-l1']);
+/** Markers that are never an immunostain. */
+const NOT_IMMUNOSTAINS: Partial<Record<ScoreMarker, string>> = { gleason: 'Gleason grading' };
+/** Markers with ordinal categories only. */
+const ORDINAL_ONLY: ReadonlySet<ScoreMarker> = new Set(['gleason', 'lymph-node']);
+
+interface MeasureSpec {
+  words: string;
+  min: number;
+  max: number;
+  /** `%` for a percentage; empty for a score with no unit. */
+  unit: '%' | '';
+  /** Markers it applies to; every marker when absent. */
+  markers?: readonly ScoreMarker[];
 }
 
-/** One cell of a scored file, read against the plan's scale. */
-export type ScoreCell = { ok: true; value: number } | { ok: false };
+export const MEASURES: Readonly<Record<ContinuousMeasure, MeasureSpec>> = {
+  'percent-positive-cells': { words: 'the percent of positive tumour cells', min: 0, max: 100, unit: '%' },
+  'h-score': { words: 'the H-score', min: 0, max: 300, unit: '' },
+  tps: { words: 'the tumour proportion score (TPS)', min: 0, max: 100, unit: '%', markers: ['pd-l1'] },
+  cps: { words: 'the combined positive score (CPS)', min: 0, max: 100, unit: '', markers: ['pd-l1'] },
+};
 
-/** Read one non-empty cell against the scale. */
-export function readScoreCell(_text: string, _scale: ScoreScale, _decimalComma: boolean): ScoreCell {
-  return { ok: false };
+/** A guideline's rule for the scale: the level sets it allows, or the continuous measure and its cut-offs. */
+interface GuidelineScale {
+  ordinal?: readonly (readonly string[])[];
+  continuous?: { measure: ContinuousMeasure; cutoffs: readonly ContinuousCutoff[]; words: string };
+  /** What the scale is, in words, for the refusal. */
+  words: string;
+}
+
+interface GuidelineSpec {
+  name: string;
+  markers: readonly ScoreMarker[];
+  years: readonly number[];
+  /** The scale rule per year. */
+  scale(year: number): GuidelineScale;
+  /** How the plan form names it. */
+  words(year: number): string;
+}
+
+const HER2_LEVELS = ['0', '1+', '2+', '3+'] as const;
+const HER2_ULTRALOW = ['0', 'ultralow', '1+', '2+', '3+'] as const;
+const GRADE_GROUPS = ['1', '2', '3', '4', '5'] as const;
+const NODE_CATEGORIES = ['negative', 'ITC', 'micrometastasis', 'macrometastasis'] as const;
+const ER_CATEGORIES = ['negative', 'low positive', 'positive'] as const;
+
+/**
+ * The closed list of guidelines. HER2: ASCO/CAP 2018 and the 2023 update
+ * (HER2-low and ultralow); ER/PR: ASCO/CAP 2020 (ER low positive); Ki-67:
+ * IKWG 2021; Gleason: ISUP 2014 or 2019, GUPS 2019; lymph nodes: AJCC 8th
+ * edition categories (2017).
+ */
+export const GUIDELINES: Readonly<Record<GuidelineId, GuidelineSpec>> = {
+  'asco-cap-her2': {
+    name: 'ASCO/CAP HER2',
+    markers: ['her2'],
+    years: [2018, 2023],
+    scale: (y) =>
+      y === 2023
+        ? { ordinal: [HER2_LEVELS, HER2_ULTRALOW], words: 'HER2 as 0, 1+, 2+, 3+, or 0, ultralow, 1+, 2+, 3+' }
+        : { ordinal: [HER2_LEVELS], words: 'HER2 as 0, 1+, 2+, 3+' },
+    words: (y) => (y === 2023 ? 'ASCO/CAP 2023 update (HER2-low and ultralow)' : 'ASCO/CAP 2018'),
+  },
+  'asco-cap-er-pr': {
+    name: 'ASCO/CAP ER/PR',
+    markers: ['er', 'pr'],
+    years: [2020],
+    scale: () => ({
+      ordinal: [ER_CATEGORIES],
+      continuous: {
+        measure: 'percent-positive-cells',
+        cutoffs: [
+          { value: 1, equalGoes: 'upper' },
+          { value: 10, equalGoes: 'lower' },
+        ],
+        words: '1% (1% or more) and 10% (10% or less is ER low positive)',
+      },
+      words: 'the percent of positive tumour cells, 0 to 100, or as negative, low positive, positive',
+    }),
+    words: () => 'ASCO/CAP 2020 (with ER low positive)',
+  },
+  'ikwg-ki67': {
+    name: 'IKWG Ki-67',
+    markers: ['ki67'],
+    years: [2021],
+    scale: () => ({
+      continuous: {
+        measure: 'percent-positive-cells',
+        cutoffs: [
+          { value: 5, equalGoes: 'lower' },
+          { value: 30, equalGoes: 'upper' },
+        ],
+        words: '5% (5% or less) and 30% (30% or more)',
+      },
+      words: 'Ki-67 as the percent of positive tumour cells, 0 to 100',
+    }),
+    words: () => 'IKWG 2021',
+  },
+  'isup-gleason': {
+    name: 'ISUP Gleason grading',
+    markers: ['gleason'],
+    years: [2014, 2019],
+    scale: () => ({ ordinal: [GRADE_GROUPS], words: 'Grade Groups 1, 2, 3, 4, 5' }),
+    words: (y) => `ISUP ${y}`,
+  },
+  'gups-gleason': {
+    name: 'GUPS Gleason grading',
+    markers: ['gleason'],
+    years: [2019],
+    scale: () => ({ ordinal: [GRADE_GROUPS], words: 'Grade Groups 1, 2, 3, 4, 5' }),
+    words: (y) => `GUPS ${y}`,
+  },
+  'ajcc-8-lymph-node': {
+    name: 'AJCC 8th edition',
+    markers: ['lymph-node'],
+    years: [2017],
+    scale: () => ({ ordinal: [NODE_CATEGORIES], words: 'lymph-node metastasis as negative, ITC, micrometastasis, macrometastasis' }),
+    words: () => 'AJCC 8th edition categories (2017)',
+  },
+};
+
+export const GUIDELINE_IDS = Object.keys(GUIDELINES) as GuidelineId[];
+
+// ---------------------------------------------------------------------------
+// Validation
+// ---------------------------------------------------------------------------
+
+/** A level as files are matched against it: NFC, no spaces, lower case. */
+const levelKey = (s: string) => s.normalize('NFC').replace(/\s+/g, '').toLowerCase();
+
+const SHA256 = /^[0-9a-f]{64}$/;
+
+const listWords = (xs: readonly (string | number)[]) =>
+  xs.length === 1 ? `the year ${xs[0]}` : `the years ${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`;
+
+const sameLevels = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x, i) => levelKey(x) === levelKey(b[i]!));
+
+/**
+ * Problems with a plan's `scoring` beyond its field types (the schema in
+ * `plan.ts` checks those first), as plan-field messages; empty when there
+ * are none. Messages name plan fields and plan values, never data.
+ */
+export function validateScoring(s: ScoringPlan): string[] {
+  const out: string[] = [];
+  const marker = MARKER_WORDS[s.marker];
+  const sc = s.scale;
+
+  // The antibody.
+  if (IMMUNOSTAINS.has(s.marker) && s.antibody === null) out.push('scoring.antibody: an immunostain needs its antibody clone');
+  const notIhc = NOT_IMMUNOSTAINS[s.marker];
+  if (notIhc && s.antibody !== null) out.push(`scoring.antibody: ${notIhc} is not an immunostain; set it to null`);
+
+  // The scale on its own.
+  if (sc.kind === 'continuous') {
+    const m = MEASURES[sc.measure];
+    if (ORDINAL_ONLY.has(s.marker)) out.push('scoring.scale: Gleason grades and lymph-node categories are ordinal');
+    if (m.markers && !m.markers.includes(s.marker)) out.push('scoring.scale: TPS and CPS are PD-L1 scores');
+    if (sc.min !== m.min || sc.max !== m.max) out.push(`scoring.scale: ${m.words} runs from ${m.min} to ${m.max}`);
+    sc.cutoffs.forEach((c, i) => {
+      if (c.value < sc.min || c.value > sc.max) out.push(`scoring.scale.cutoffs[${i}]: ${c.value} is outside the scale, ${sc.min} to ${sc.max}`);
+      else if ((c.value === sc.min && c.equalGoes === 'upper') || (c.value === sc.max && c.equalGoes === 'lower')) {
+        out.push(`scoring.scale.cutoffs[${i}]: every value is on one side of it; it splits nothing`);
+      }
+    });
+    if (sc.cutoffs.some((c, i) => i > 0 && !(c.value > sc.cutoffs[i - 1]!.value))) out.push('scoring.scale.cutoffs must be in ascending order, each once');
+  } else {
+    const keys = sc.levels.map(levelKey);
+    if (keys.some((k) => k === '')) out.push('scoring.scale.levels: a level must not be empty');
+    if (keys.some((k, i) => keys.indexOf(k) !== i)) out.push('scoring.scale.levels lists a level twice');
+    const ranks = sc.cutoffs.map((c) => keys.indexOf(levelKey(c)));
+    sc.cutoffs.forEach((c, i) => {
+      if (ranks[i] === -1) out.push(`scoring.scale.cutoffs: ${JSON.stringify(c)} is not one of the levels`);
+      else if (ranks[i] === 0) out.push(`scoring.scale.cutoffs: the lowest level ${JSON.stringify(c)} splits nothing; a cut-off names the level the upper side starts at`);
+    });
+    if (ranks.some((r, i) => i > 0 && !(r > ranks[i - 1]!))) out.push('scoring.scale.cutoffs must be in ascending order, each once');
+  }
+  if (sc.cutoffs.length > 0 && (s.primaryCutoff >= sc.cutoffs.length || s.primaryCutoff < 0)) {
+    out.push(`scoring.primaryCutoff must name one of the cut-offs (0 to ${sc.cutoffs.length - 1})`);
+  }
+
+  // The region.
+  const r = s.region;
+  if (r.source === 'annotated-region') {
+    if (r.label === null || r.label.trim() === '' || r.annotationSha256 === null || !SHA256.test(r.annotationSha256)) {
+      out.push('scoring.region: an annotated region needs its label and the annotation file’s SHA-256');
+    }
+  } else if (r.label !== null || r.annotationSha256 !== null) out.push('scoring.region: the whole slide has no label or annotation file; set them to null');
+
+  // The guideline.
+  const g = s.guideline;
+  if (g) {
+    const spec = GUIDELINES[g.id];
+    if (!spec.markers.includes(s.marker)) out.push(`scoring.guideline: ${spec.name} is for ${spec.markers.map((x) => MARKER_WORDS[x]).join(' and ')}, not ${marker}`);
+    else if (!spec.years.includes(g.year)) out.push(`scoring.guideline: ${spec.name} has ${listWords(spec.years)}`);
+    else {
+      const rule = spec.scale(g.year);
+      const head = `${spec.name} ${g.year}`;
+      const subject = spec.markers.length > 1 ? marker : '';
+      const scaleWords = `scoring.scale: ${head} scores ${subject ? `${subject} as ` : ''}${rule.words}`;
+      if (sc.kind === 'ordinal') {
+        if (!rule.ordinal || !rule.ordinal.some((levels) => sameLevels(levels, sc.levels))) out.push(scaleWords);
+      } else if (!rule.continuous || rule.continuous.measure !== sc.measure) out.push(scaleWords);
+      else {
+        const allowed = rule.continuous.cutoffs;
+        const fits = sc.cutoffs.every((c) => allowed.some((a) => a.value === c.value && a.equalGoes === c.equalGoes));
+        if (!fits) out.push(`scoring.scale.cutoffs: ${head} has the cut-offs ${rule.continuous.words}`);
+      }
+    }
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Reading a cell
+// ---------------------------------------------------------------------------
+
+/** One cell of a scored file, read against the plan's scale. */
+export type ScoreCell = { ok: true; value: number } | { ok: false; why: 'not-a-number' | 'outside' | 'not-a-level' };
+
+/**
+ * Read one non-empty cell against the scale. A continuous cell is a number
+ * (a trailing `%` is allowed on a percentage) within the scale's range. An
+ * ordinal cell is one of the levels, matched ignoring case and spaces; its
+ * value is the level's rank, 0 for the lowest.
+ */
+export function readScoreCell(text: string, scale: ScoreScale, parseNumber: (t: string) => number | undefined): ScoreCell {
+  if (scale.kind === 'ordinal') {
+    const k = levelKey(text);
+    const i = scale.levels.findIndex((l) => levelKey(l) === k);
+    return i < 0 ? { ok: false, why: 'not-a-level' } : { ok: true, value: i };
+  }
+  const t = MEASURES[scale.measure].unit === '%' ? text.replace(/\s*%\s*$/, '') : text;
+  const n = parseNumber(t);
+  if (n === undefined || !Number.isFinite(n)) return { ok: false, why: 'not-a-number' };
+  if (n < scale.min || n > scale.max) return { ok: false, why: 'outside' };
+  return { ok: true, value: n };
+}
+
+/** The scale in words, for a refusal: "The scale is …" or "The levels are …". */
+export function scaleRefusalWords(scale: ScoreScale): string {
+  if (scale.kind === 'ordinal') return `The levels are ${scale.levels.join(', ')}.`;
+  const m = MEASURES[scale.measure];
+  return `The scale is ${m.words}, a number from ${scale.min} to ${scale.max}.`;
+}
+
+// ---------------------------------------------------------------------------
+// Words for the plan form
+// ---------------------------------------------------------------------------
+
+const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+function cutoffWords(s: ScoringPlan): string {
+  const sc = s.scale;
+  const mark = (i: number) => (i === s.primaryCutoff ? ' (primary)' : '');
+  if (sc.kind === 'continuous') {
+    const u = MEASURES[sc.measure].unit;
+    return sc.cutoffs
+      .map((c, i) => {
+        const v = `${c.value}${u}`;
+        return `${v}${mark(i)}: ${c.equalGoes === 'upper' ? `${v} or more against below ${v}` : `${v} or less against above ${v}`}`;
+      })
+      .join('; ');
+  }
+  const keys = sc.levels.map(levelKey);
+  return sc.cutoffs
+    .map((c, i) => {
+      const r = keys.indexOf(levelKey(c));
+      const below = r === 1 ? sc.levels[0]! : `${sc.levels[r - 1]!} or lower`;
+      const above = r === sc.levels.length - 1 ? c : `${c} or higher`;
+      return `${c}${mark(i)}: ${below} against ${above}`;
+    })
+    .join('; ');
+}
+
+/**
+ * The scoring fields in words, as the plan form shows them before the lock
+ * and the locked plan after it. Plan values only: no data and no counts.
+ */
+export function scoringWords(s: ScoringPlan): { label: string; text: string }[] {
+  const sc = s.scale;
+  const scale =
+    sc.kind === 'continuous'
+      ? `Continuous: ${MEASURES[sc.measure].words.replace(/^the /, '')}, ${sc.min} to ${sc.max}${MEASURES[sc.measure].unit}`
+      : `Ordinal, lowest to highest: ${sc.levels.join(', ')}`;
+  return [
+    { label: 'Scored', text: MARKER_WORDS[s.marker] },
+    { label: 'Antibody clone', text: s.antibody ? s.antibody.clone : 'None: not an immunostain' },
+    { label: 'Platform', text: s.platform },
+    { label: 'Tissue', text: s.tissue },
+    { label: 'Scoring method', text: s.method === 'global' ? 'Global: the whole region is scored' : 'Hot spot: the area of highest expression is scored' },
+    { label: 'Guideline', text: s.guideline ? GUIDELINES[s.guideline.id].words(s.guideline.year) : 'None named' },
+    { label: 'Scale', text: capital(scale) },
+    { label: 'Cut-offs', text: cutoffWords(s) },
+    {
+      label: 'Scoring region',
+      text: s.region.source === 'whole-slide' ? 'Whole slide' : `Annotated region “${s.region.label ?? ''}”, annotation file SHA-256 ${s.region.annotationSha256 ?? ''}`,
+    },
+  ];
+}
+
+/** True when two scales are the same (the files were read on the plan's scale). */
+export function sameScale(a: ScoreScale, b: ScoreScale): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
 }
