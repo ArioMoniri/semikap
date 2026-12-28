@@ -648,81 +648,50 @@ export class SamAnnotateSession {
   /* ---------------------------- Propagate ----------------------------- */
 
   /**
-   * Carry a mask to the neighbouring slices of its plane: each slice is
-   * encoded and decoded with the previous slice's mask outline as a box
-   * prompt, and stops in a direction once the mask is empty (the slices left
-   * that way leave the total). Starts from the preview (kept with it), only
-   * once it matches the prompts in the viewer, or else from what the label
-   * of the last Keep holds on its slice now (nothing once it was undone).
-   * Shows slices done of the total and the time left; Cancel stops after the
-   * slice under way and keeps what is done; Forget stops at once. Written
-   * into the same label, as one undo step. Returns the segment written into
-   * when it started from the preview.
+   * Carry the last kept mask to the neighbouring slices of its plane: each
+   * slice is encoded and decoded with the previous slice's mask outline as a
+   * box prompt, and stops in a direction once the mask is empty (the slices
+   * left that way leave the total). Starts from what the label of the last
+   * Keep holds on its slice now (nothing once it was undone); a preview is
+   * kept first (the panel offers Propagate only then). Shows slices done of
+   * the total and the time left; Cancel stops after the slice under way and
+   * keeps what is done; Forget stops at once. Written into the same label,
+   * as one undo step.
    */
-  async propagate(radius: number): Promise<SegmentSpec | null> {
+  async propagate(radius: number): Promise<void> {
     const s = sam();
     if (!s.modelLoaded || !s.manifest || !s.encoderBytes || !s.decoderBytes) {
       this.deps.pushError('Load a SAM model first.');
-      return null;
+      return;
     }
-    if (this.run) return null;
+    if (this.run) return;
     let vol: OhifVolume;
     try {
       vol = await this.deps.loadVolume();
     } catch (e) {
       this.deps.pushError(`SAM: ${(e as Error).message}`);
-      return null;
+      return;
     }
     let start: StartMask | null = null;
-    let fromPreview = false;
-    let on: PlanePrompt[] = [];
-    const p = s.preview;
-    if (p) {
-      // A preview of older prompts is not carried: wait for the one of the prompts in the viewer.
-      const plane = planeOf({ axis: p.orientation ?? 'axial', voxelAxis: p.voxelAxis ?? 2 }, p.sliceIndex);
-      if (this.pending()) {
-        this.set({ note: 'Wait for the preview to match the prompts.' });
-        return null;
-      }
-      try {
-        on = await this.promptsNow(vol, plane);
-      } catch (e) {
-        this.deps.pushError(`SAM: ${(e as Error).message}`);
-        return null;
-      }
-      if (!this.previewIsOf(p, on)) {
-        this.set({ note: 'Wait for the preview to match the prompts.' });
-        void this.refreshPreview();
-        return null;
-      }
-      start = { plane, mask: p.mask, width: p.width, height: p.height, spec: this.deps.target() };
-      fromPreview = true;
-    } else if (this.state.lastKept) {
+    if (this.state.lastKept) {
       start = this.keptNow(vol, this.state.lastKept);
       if (!start) this.set({ lastKept: null });
     }
     if (!start) {
       this.deps.pushError('Keep a mask first.');
-      return null;
+      return;
     }
     const initialBox = bboxOfMask(start.mask, start.width, start.height);
     if (!initialBox) {
       this.deps.pushError('The mask is empty: nothing to carry to the next slices.');
-      return null;
+      return;
     }
     const run = newRun();
     this.run = run;
-    if (fromPreview) {
-      this.generation++;
-      this.deps.bridge.removeAnnotations(on.map((x) => x.uid));
-      this.dropPreview();
-      this.set({ planePrompts: [] });
-      setSam({ preview: null, prompts: [] });
-    }
     const origin = start.plane;
     const order = neighbourPlanes(vol.dims, origin, radius);
     const dirOf = (z: number) => (z > origin.index ? 1 : -1);
-    const planes: { plane: ViewPlane; mask: Uint8Array }[] = fromPreview ? [{ plane: origin, mask: start.mask }] : [];
+    const planes: { plane: ViewPlane; mask: Uint8Array }[] = [];
     const startedAt = Date.now();
     const label = 'Carrying the mask to the next slices';
     let total = order.length;
@@ -788,18 +757,12 @@ export class SamAnnotateSession {
       failed = (e as Error).message;
     }
     let skipped = 0;
-    let keptIn: string | null = null;
     try {
-      if (planes.length) {
-        const k = await this.keepPlanes(vol, start.spec, planes);
-        skipped = k.skipped;
-        keptIn = k.id;
-      }
+      if (planes.length) skipped = (await this.keepPlanes(vol, start.spec, planes)).skipped;
     } catch (e) {
       failed = failed ?? (e as Error).message;
     }
     setSam({ busy: null });
-    if (fromPreview && keptIn) this.set({ lastKept: { plane: origin, spec: start.spec, segmentationId: keptIn }, kept: true });
     if (planes.length) this.set({ kept: true });
     const what = `${planes.length} ${planes.length === 1 ? 'slice' : 'slices'} kept in ${start.spec.label}`;
     const extra = skipped ? ` ${skipped} voxels of another label were left as they are.` : '';
@@ -811,7 +774,6 @@ export class SamAnnotateSession {
     });
     this.deps.audit(`SAM mask carried to ${planes.length} slices`);
     this.endRun(run);
-    return fromPreview ? start.spec : null;
   }
 
   /** What the label of a Keep holds on its slice now, or null when nothing (undone, erased, or the segmentation is gone). */

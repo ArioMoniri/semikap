@@ -363,9 +363,11 @@ describe('the preview follows the prompts, and Keep waits while it is worked out
   });
 });
 
-describe('Propagate waits for the preview too (M1)', () => {
-  it('does not start from a preview while a new one is being worked out', async () => {
+describe('Propagate carries what was kept, never a preview (M1, #127)', () => {
+  it('a preview is not carried, while it is worked out or once it is there: Keep it first', async () => {
     await previewOf('p1', 100, 100);
+    await t.session.propagate(5);
+    expect(t.errors.at(-1)).toMatch(/Keep a mask first/);
     t.worker.hold = true;
     t.viewer.probe('p1', 150, 90);
     expect(t.session.getState().updating).toBe(true);
