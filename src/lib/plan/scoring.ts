@@ -120,7 +120,32 @@ export interface ScoringPlan {
   /** Index of the primary cut-off in `scale.cutoffs`. */
   primaryCutoff: number;
   region: ScoringRegion;
+  /**
+   * Readers who scored the same slides, compared with the product (#288 E4).
+   * Left out (never null) when the plan compares no readers, so such a plan
+   * hashes as before.
+   */
+  readers?: ReaderComparisonPlan;
 }
+
+/**
+ * The readers of a scored study and the pre-specified comparison (#288 E4).
+ * Each reader is named by a plan id and a label ("Reader 1"), never a
+ * person's name. The comparison is the product's statistic minus the mean of
+ * the readers' on the same slides: Lin's CCC or ICC(A,1) on a continuous
+ * scale, weighted kappa (the scale's weights) on an ordinal one.
+ */
+export interface ReaderComparisonPlan {
+  readers: { id: string; name: string }[];
+  comparison: 'ccc' | 'icc-a1' | 'weighted-kappa';
+}
+
+/** The comparison's statistic in words. */
+export const COMPARISON_WORDS: Readonly<Record<ReaderComparisonPlan['comparison'], string>> = {
+  ccc: 'Lin’s CCC',
+  'icc-a1': 'ICC(A,1)',
+  'weighted-kappa': 'weighted kappa',
+};
 
 // ---------------------------------------------------------------------------
 // The closed lists
@@ -333,6 +358,17 @@ export function validateScoring(s: ScoringPlan): string[] {
     if (r.outside) out.push('scoring.region.outside: the whole slide has no region to score outside of; leave it out');
   }
 
+  // The readers (#288 E4).
+  const rd = s.readers;
+  if (rd) {
+    const ids = rd.readers.map((r) => r.id.trim().normalize('NFC'));
+    const names = rd.readers.map((r) => r.name.trim().normalize('NFC'));
+    if (ids.some((x, i) => ids.indexOf(x) !== i)) out.push('scoring.readers: a reader id is used twice');
+    if (names.some((x, i) => names.indexOf(x) !== i)) out.push('scoring.readers: a reader name is used twice');
+    if (sc.kind === 'continuous' && rd.comparison === 'weighted-kappa') out.push('scoring.readers.comparison: weighted kappa is for an ordinal scale; use ccc or icc-a1');
+    if (sc.kind === 'ordinal' && rd.comparison !== 'weighted-kappa') out.push('scoring.readers.comparison: an ordinal scale is compared by weighted kappa');
+  }
+
   // The guideline.
   const g = s.guideline;
   if (g) {
@@ -472,6 +508,14 @@ export function scoringWords(s: ScoringPlan): { label: string; text: string }[] 
       text: s.region.source === 'whole-slide' ? 'Whole slide' : `Annotated region “${s.region.label ?? ''}”, annotation file SHA-256 ${s.region.annotationSha256 ?? ''}`,
     },
     ...(s.region.source === 'annotated-region' ? [{ label: 'Scoring outside the region', text: outsideWords(s.region) }] : []),
+    ...(s.readers
+      ? [
+          {
+            label: 'Readers',
+            text: `${s.readers.readers.map((r) => r.name).join(', ')}. Pre-specified comparison: the product’s ${COMPARISON_WORDS[s.readers.comparison]} minus the readers’ mean ${COMPARISON_WORDS[s.readers.comparison]}, on the slides every reader and the product scored`,
+          },
+        ]
+      : []),
   ];
 }
 

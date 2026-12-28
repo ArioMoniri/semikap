@@ -10,8 +10,8 @@
 import { fingerprintFile, type FileFingerprint, type FileRole } from '../../plan/fingerprint';
 import { normalizeHeader, readTableFile, TableImportError, type Table } from '../../stats/table-import';
 
-/** What a file is to a pathology study; `qc-reference` and `qc-output` are a slide-QC evaluation's flag files (#288 E7). */
-export type SlideFileRole = 'slide-manifest' | 'reference' | 'output' | 'exclusions' | 'qc-reference' | 'qc-output';
+/** What a file is to a pathology study; `qc-reference` and `qc-output` are a slide-QC evaluation's flag files (#288 E7); `reader-output` a reader's scores (#288 E4). */
+export type SlideFileRole = 'slide-manifest' | 'reference' | 'output' | 'exclusions' | 'qc-reference' | 'qc-output' | 'reader-output';
 
 /**
  * The two hashes of one imported file, in the same shape as the radiology
@@ -47,6 +47,7 @@ const ROLE_WORDS: Record<SlideFileRole, string> = {
   reference: 'Reference file',
   output: 'Score file',
   exclusions: 'Exclusion list',
+  'reader-output': 'Reader score file',
   'qc-reference': 'QC reference file',
   'qc-output': 'QC flag file',
 };

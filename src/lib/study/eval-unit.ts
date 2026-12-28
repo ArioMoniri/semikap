@@ -88,6 +88,12 @@ export interface EvalUnit {
    */
   scoredPositions?: { reference?: Point2D[]; products: Record<string, Point2D[]> };
   /**
+   * The plan's readers' scores of this slide (#288 E4), by reader id, on the
+   * plan's scale; null where a reader gave none. Absent when the plan compares
+   * no readers.
+   */
+  readerScores?: Record<string, number | null>;
+  /**
    * The slide's QC flags (#288 E7): what the study's QC reference and each
    * QC product (by its `slideQc` id) assessed on this slide, per whole slide
    * or per tile. Null for a source whose file has no line for the slide (not

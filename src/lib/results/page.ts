@@ -11,6 +11,7 @@ import type { AnalysisPlan } from '../plan/plan';
 import { count, formatLocalMinute } from '../ui/format';
 import type { AnalysisRole, FailureRule, ProductAnalysis, ResultUnit, StudyResults } from './engine';
 import { detectionMeasures } from './format-detection';
+import { readersPage, type PageReaders } from './format-readers';
 import { regionPage, type PageRegionCheck } from './format-region';
 import { cellClassPage, type PageCellClassProduct } from './format-cell-classes';
 import { scoredPage, type PageScoredProduct } from './format-scored';
@@ -105,6 +106,8 @@ export interface PageVersion {
   scored: PageScoredProduct[];
   /** Did scoring stay inside the locked region? (#288 E6) Shown above the scored results; null for a yes/no plan. */
   regionCheck: PageRegionCheck | null;
+  /** Readers against the product (#288 E4), after the scored results; null when the plan compares no readers. */
+  readers: PageReaders | null;
   /**
    * The slide-QC block (#288 E7): the QC product's flags against the QC
    * reference, and the primary endpoint with and without the slides the
@@ -354,7 +357,13 @@ export function pageVersion(
     detection,
     scored: scoredPage(r),
     regionCheck: r.scored ? regionPage(r.scored.regionCheck) : null,
-    slideQc: r.slideQc ? slideQcPage(r.slideQc, r.alpha) : null,
+    readers: readersPage(r),
+    slideQc: r.slideQc
+      ? slideQcPage(r.slideQc, r.alpha, {
+          names: new Map((r.scored?.products ?? []).map((p) => [p.productId, p.name])),
+          cutText: r.scored?.products[0] ? ` at the ${r.scored.products[0].cutoffs[0]!.text} cut-off` : '',
+        })
+      : null,
     ...(cellClasses.length > 0 ? { cellClasses } : {}),
     subgroup,
     caseMix,

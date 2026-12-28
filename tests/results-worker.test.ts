@@ -16,6 +16,8 @@
  *   table and kappa (tests/fixtures/pathology-her2);
  * - a Ki-67 study with a locked scoring region and scored positions (#288 E6):
  *   the region check (tests/fixtures/pathology-ki67-region);
+ * - a Ki-67 study with three readers (#288 E4): readers against the product
+ *   (tests/fixtures/pathology-ki67-readers);
  * - the site case-mix standardisation (#258 S5) on its Simpson fixture
  *   (tests/fixtures/casemix);
  * - PPV and NPV at the plan's declared prevalences (#288 E10), yes/no and
@@ -314,6 +316,27 @@ async function regionRows(): Promise<{ plan: AnalysisPlan; rows: Rows; fingerpri
   return { plan: p, rows: { units: s.units, slides: s.slides }, fingerprint: s.fingerprint! };
 }
 
+/** E4's Ki-67 study with three readers. */
+async function readersRows(): Promise<{ plan: AnalysisPlan; rows: Rows; fingerprint: NonNullable<ReturnType<typeof joinSlideStudy>['fingerprint']> }> {
+  const { plan: ki67 } = await ki67Rows();
+  const SALT = 'fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210';
+  const pick = (dir: string, f: string) => ({ name: f, bytes: new Uint8Array(readFileSync(`${dir}/${f}`)) });
+  const readers = [1, 2, 3].map((n) => ({ id: `R${n}`, name: `Reader ${n}` }));
+  const p: AnalysisPlan = { ...ki67, scoring: { ...ki67.scoring!, readers: { readers, comparison: 'ccc' } } };
+  const sc = p.scoring!.scale;
+  const KI = 'tests/fixtures/pathology-ki67';
+  const s = joinSlideStudy(
+    {
+      manifest: await parseSlideManifest(pick(KI, 'slides.csv'), SALT, p.slideIds!),
+      reference: await parseSlideReference(pick(KI, 'reference.csv'), SALT, sc),
+      outputs: [await parseSlideScores(pick(KI, 'product-a.csv'), SALT, 'A', sc)],
+      readerOutputs: await Promise.all(readers.map((r, i) => parseSlideScores(pick('tests/fixtures/pathology-ki67-readers', `reader-${i + 1}.csv`), SALT, r.id, sc, 'reader-output'))),
+    },
+    p,
+  );
+  return { plan: p, rows: { units: s.units, slides: s.slides }, fingerprint: s.fingerprint! };
+}
+
 /** E7's blur test: the e2e fixture's plan, the slide list, the main files and both QC files. */
 async function slideQcRows(): Promise<{ plan: AnalysisPlan; rows: Rows; fingerprint: NonNullable<ReturnType<typeof joinSlideStudy>['fingerprint']> }> {
   const DIR = 'tests/fixtures/pathology-qc';
@@ -439,6 +462,16 @@ describe('the worker computes the in-page engine’s results, to the byte', () =
     const page = await inPage(study, rows, [1]);
     const [w] = await inWorker(page.study, rows, [1]);
     expect(w!.results.scored!.regionCheck.sources.map((x) => x.breaking)).toEqual([0, 1]);
+    expect(w!.digest).toBe(page.digests[0]);
+    expect(JSON.stringify(w!.results)).toBe(page.json[0]);
+  });
+
+  it('a Ki-67 study with three readers: readers against the product, the same to the byte (#288 E4)', async () => {
+    const { plan: p, rows, fingerprint } = await readersRows();
+    const study = await lockStudy(await createStudy(p, { ...ctx, id: 'study_e2e_ki67_readers' }), fingerprint, ctx);
+    const page = await inPage(study, rows, [1]);
+    const [w] = await inWorker(page.study, rows, [1]);
+    expect(w!.results.scored!.readers!.comparisons.map((x) => x.measure)).toEqual(['sensitivity', 'specificity', 'ccc']);
     expect(w!.digest).toBe(page.digests[0]);
     expect(JSON.stringify(w!.results)).toBe(page.json[0]);
   });

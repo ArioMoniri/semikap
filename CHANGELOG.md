@@ -78,6 +78,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   `scoring.region.outside` (by default: none outside, reported as a deviation; or leave such slides out of
   that product's results). A source with no positions is shown as not checked. Plans without the rule
   hash as before.
+- Evaluate › Product evaluation: readers against the product on a scored endpoint (#288, E4). A scored
+  plan can name readers ("Reader 1") and a pre-specified comparison (CCC or ICC(A,1), or weighted kappa on
+  an ordinal scale); each reader's scores load like a product's. The results give the product minus the
+  readers' mean for sensitivity and specificity at the primary cut-off (the plan's primary metric
+  first) and for the comparison, each with a patient bootstrap that draws the product and every reader
+  together, every reader against the reference, and agreement between the readers (ICC(A,1) or Fleiss'
+  kappa) as context. No p-value. Plans without readers hash as before.
 - Evaluate › Product evaluation: cell classes for immunostain detection (#288, E5). A detection plan can say each cell is positive, negative or excluded, read from a properties key of the cell files with its values, and whether matching is class-blind (the default) or needs the same class; a plan without it hashes and computes as before. The results give, per class, detection sensitivity, PPV and false positives per mm², the class table and class agreement of the matched cells, and the per-slide index (positive of positive and negative cells, excluded cells left out) against the reference on the continuous-agreement engine, each with a patient bootstrap first and Wilson or the analytic interval beside it, in a "By cell class" block on the results page; with slide QC, the primary class result is also given without the flagged slides. Pinned against R and the exhaustive bootstrap.
 - Evaluate › Product evaluation: the one pre-specified subgroup comparison (#258, S4). The plan names a
   case-list column, its two groups, sensitivity or specificity, a margin and the fewest per group, with

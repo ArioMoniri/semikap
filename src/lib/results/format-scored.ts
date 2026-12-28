@@ -62,6 +62,7 @@ const METHOD: Record<MethodInterval['method'], string> = {
   'garwood-exact-poisson': 'Garwood exact Poisson',
   'f-mcgraw-wong': 'F-based, McGraw & Wong 1996',
   'asymptotic-kappa': 'asymptotic, Fleiss, Cohen & Everitt 1969',
+  'gwet-linearised': 'Gwet’s linearised variance',
   wilson: 'Wilson',
 };
 

@@ -15,6 +15,7 @@ import { count } from '../ui/format';
 import type { AucMeasure, NotComputedMeasure, ProportionMeasure } from './engine';
 import { showAuc, showProportion, type Shown } from './format';
 import { cellPrimaryMeasures } from './format-cell-classes';
+import { readerComparisonMeasures } from './format-readers';
 import type { QcLevelResult, SlideQcResults } from './slide-qc';
 
 export interface PageQcMeasure {
@@ -47,6 +48,8 @@ export interface PageQcView {
   measure: PageQcMeasure | null;
   /** The plan's primary part by cell class (#288 E5), per product, on these slides; absent without cell classes. */
   cellClasses?: { heading: string; measures: PageQcMeasure[] }[];
+  /** Readers against the product (#288 E4) on these slides; absent when the plan compares no readers. */
+  readers?: { heading: string; measures: PageQcMeasure[] };
   reason: string | null;
 }
 
@@ -101,7 +104,12 @@ function levelNote(l: QcLevelResult, tileSize: number | null): string {
 }
 
 /** The slide-QC block of a version's results, worded for the page. */
-export function slideQcPage(q: SlideQcResults, alpha: number): PageSlideQc {
+export function slideQcPage(
+  q: SlideQcResults,
+  alpha: number,
+  /** For readers against the product (#288 E4): the products' names and the primary cut-off in words (" at the 30% cut-off"). */
+  scored: { names: ReadonlyMap<string, string>; cutText: string } = { names: new Map(), cutText: '' },
+): PageSlideQc {
   const tiles = q.unit === 'tile';
   const plan = [
     `QC products under test: ${q.products.map((p) => `${p.name}${p.version ? ` ${p.version}` : ''}`).join(', ')}.`,
@@ -151,6 +159,9 @@ export function slideQcPage(q: SlideQcResults, alpha: number): PageSlideQc {
               return { heading: `By cell class, ${m.part} (the plan’s primary part), ${x.name}${x.version ? ` ${x.version}` : ''}`, measures: m.measures };
             }),
           }
+        : {}),
+      ...(v.readers
+        ? { readers: { heading: 'Readers against the product on these slides (product − readers’ mean)', measures: readerComparisonMeasures(v.readers, scored.names, scored.cutText, `qc:main:${v.view}:readers`) } }
         : {}),
       reason: v.reason,
     };

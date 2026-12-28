@@ -66,7 +66,7 @@ export class DetectionInputError extends Error {
 
 /** An interval with the method that made it. Null bounds are never shown as 0. */
 export interface MethodInterval {
-  method: 'student-t' | 'bland-altman-1999' | 'fisher-z-lin' | 'garwood-exact-poisson' | 'f-mcgraw-wong' | 'asymptotic-kappa' | 'wilson';
+  method: 'student-t' | 'bland-altman-1999' | 'fisher-z-lin' | 'garwood-exact-poisson' | 'f-mcgraw-wong' | 'asymptotic-kappa' | 'wilson' | 'gwet-linearised';
   low: number | null;
   high: number | null;
   /** What the method assumes, when it matters for reading it. */

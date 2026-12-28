@@ -1622,6 +1622,41 @@ follows the products' results. It gives the plan's QC section in words, what the
 flags, and, per QC product, per slide and then per tile, one row per class and measure: the value, the
 bootstrap interval, the Wilson interval and the n ("7 of 8 tiles the QC reference flags for blur").
 
+## 16. Readers against the product on a scored endpoint (#288 E4)
+
+A scored plan can declare readers who scored the same slides (`scoring.readers`: each reader a plan id
+and a label such as "Reader 1", never a person's name) and its pre-specified comparison: Lin's CCC or
+ICC(A,1) on a continuous scale, weighted kappa (with the scale's weights) on an ordinal one. The field
+is left out of a plan that compares no readers, so such a plan hashes as before; changing it after the
+lock is an amendment. Each reader's scores come in through the slide import like a product's (role
+`reader-output`, the reader's id in place of a product id), read on the plan's scale, with the slide
+ids replaced by the slide list's pseudonyms; a declared reader without a file blocks the join.
+
+The results (`src/lib/results/scored.ts` and `scored-readers.ts`, with the E2 and E3 engines, no second
+copy) add, after the product's scored results:
+- **Primary: the plan's primary endpoint metric at the primary cut-off**, product against the readers,
+  as Readers vs AI does it for yes/no reads: the product's sensitivity (or specificity) minus the mean of
+  the readers', with the readers' own values and range beside it; the other metric at the cut-off is
+  secondary.
+- **Secondary: the plan's pre-specified comparison**: the product's CCC, ICC(A,1) or weighted kappa minus
+  the readers' mean.
+- Each difference is taken on the slides with a reference, the product's score and every reader's, and
+  its interval is a patient-cluster bootstrap (single slides when the plan resamples slides) that draws
+  the patients once for the product and every reader together, so the correlation between them is kept;
+  `tests/exhaustive-bootstrap.test.ts` checks it against E9's exhaustive reference, by patient and by
+  slide, for Ki-67 and HER2. No p-value and no verdict: the differences are reported with their
+  intervals, as the plan's pre-specified comparison.
+- **Each reader against the reference**, on the slides that reader scored, as the product: agreement at
+  the primary cut-off, and Bland–Altman, CCC and ICC(A,1), or the confusion table and kappa.
+- **Agreement between the readers**, as context, on the slides every reader scored: ICC(A,1) across the
+  readers (two-way random, absolute agreement, single measure) with its F-based interval on a continuous
+  scale; Fleiss' kappa, unweighted, in Gwet's form (which is Fleiss's when every rating is present), with
+  Gwet's linearised interval, on an ordinal one.
+- **With slide QC** (section 15): each of the two views (every slide, and without the slides the QC
+  reference flags) also carries the product − readers' mean comparisons, from the same engine run on
+  that view's slides, as the cell-class results do. The verdict is still read from the plan's primary
+  view only.
+
 ## Verification
 
 Reference values are hardcoded in the unit tests:
@@ -1728,6 +1763,12 @@ Reference values are hardcoded in the unit tests:
   Since #288 E2 also every interval of a scored endpoint: sensitivity, specificity and overall agreement
   at both Ki-67 cut-offs under both failure rules, and the Bland–Altman bias and limits (log scale), Lin's
   CCC and ICC(A,1), by patient (6 patients, 462 resamples) and by slide (7 slides, 1716 resamples).
+- `tests/scored-readers.test.ts` (#288 E4): readers against the product for Ki-67 (CCC and ICC(A,1)
+  comparisons) and HER2 (quadratic weighted kappa), on made-up tables of a reference, a product and three
+  readers (`tests/fixtures/readers-scored`), against R 4.3.3 by `scripts/stats_refs_e4.R`: each source's
+  CCC (epiR 3.0.3's `epi.ccc`, sourced), ICC(A,1) (irr 0.85 `icc`), Bland–Altman bias and SD, weighted and
+  unweighted kappa (irr `kappa2`); the product − readers' mean differences; ICC(A,1) across the readers
+  (irr `icc`) and Fleiss' kappa (irr `kappam.fleiss`).
 - `tests/scoring-region.test.ts` (#288 E6): the region check on made-up annotations
   (`tests/fixtures/pathology-ki67-region`), by hand: a point on an edge or a vertex is inside, a point in a
   hole is outside at its distance from the hole, a MultiPolygon is one region, distances scale by the µm

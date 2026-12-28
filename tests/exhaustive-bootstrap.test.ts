@@ -1211,6 +1211,97 @@ describe('PPV and NPV at the cut-offs of an ordinal scored endpoint (E10 on E3) 
 });
 
 // ---------------------------------------------------------------------------
+// Readers against the product on a scored endpoint (#288 E4): the joint bootstrap
+// ---------------------------------------------------------------------------
+
+/** The made-up readers' tables of tests/fixtures/readers-scored as slide units (grades as ranks for HER2). */
+function readerUnits(name: 'ki67' | 'her2'): EvalUnit[] {
+  const v = (t: string | undefined) => (t === undefined || t === '' ? null : name === 'ki67' ? Number(t) : HER2_LEVELS.indexOf(t));
+  return readFileSync(join(__dirname, 'fixtures', 'readers-scored', `${name}-readers.csv`), 'utf8')
+    .trim()
+    .split('\n')
+    .slice(1)
+    .map((l) => {
+      const [slide, patient, ref, prod, r1, r2, r3] = l.split(',');
+      return { unitId: slide!, clusterId: patient!, level: 'slide' as const, strata: {}, reference: { positive: null, score: v(ref) }, scores: { A: v(prod) }, readerScores: { R1: v(r1), R2: v(r2), R3: v(r3) } };
+    });
+}
+
+async function readersEngine(name: 'ki67' | 'her2', B: number, seed: number, cluster: 'patient' | 'unit') {
+  const p = draftPlan({
+    title: 'Scores with readers, local check',
+    domain: 'pathology',
+    intendedUse: 'Score an immunostain on biopsies.',
+    population: { description: 'Made-up biopsies', sites: ['site-1'] },
+    products: [{ id: 'A', name: 'Product A', version: '1.0' }],
+    productUnderTest: 'A',
+  });
+  const readers = { readers: [1, 2, 3].map((n) => ({ id: `R${n}`, name: `Reader ${n}` })) };
+  const common = {
+    platform: 'Automated stainer, laboratory protocol 4',
+    tissue: 'Breast, invasive carcinoma, core biopsy',
+    method: 'global' as const,
+    region: { source: 'whole-slide' as const, label: null, annotationSha256: null },
+  };
+  const plan: AnalysisPlan = {
+    ...p,
+    scoring:
+      name === 'ki67'
+        ? {
+            ...common,
+            marker: 'ki67',
+            antibody: { clone: 'MIB-1' },
+            guideline: { id: 'ikwg-ki67', year: 2021 },
+            scale: { kind: 'continuous', measure: 'percent-positive-cells', min: 0, max: 100, cutoffs: [{ value: 5, equalGoes: 'lower' }, { value: 30, equalGoes: 'upper' }], differences: { kind: 'absolute', logOffset: null } },
+            primaryCutoff: 1,
+            readers: { ...readers, comparison: 'ccc' },
+          }
+        : {
+            ...common,
+            marker: 'her2',
+            antibody: { clone: '4B5' },
+            guideline: { id: 'asco-cap-her2', year: 2018 },
+            scale: { kind: 'ordinal', levels: HER2_LEVELS, cutoffs: ['1+', '3+'], weights: 'quadratic' },
+            primaryCutoff: 0,
+            readers: { ...readers, comparison: 'weighted-kappa' },
+          },
+    bootstrap: { resamples: B, seed, cluster },
+    alpha: ALPHA,
+  };
+  const data = buildDataFingerprint([file('cases', 'a'), file('reference', 'b'), file('output', 'c', 'A')]);
+  const a = lockedAnalysis(await lockStudy(await createStudy(plan, { ...ctx, id: 'study_e4' }), data, ctx), ctx);
+  return (units: readonly EvalUnit[]) => computeResults(a, units);
+}
+
+describe('readers against the product (E4): the joint bootstrap against the exhaustive reference', () => {
+  const sets: ['ki67' | 'her2', string[], string[]][] = [
+    ['ki67', ['P06', 'P07', 'P08', 'P09', 'P10', 'P11'], ['S08', 'S09', 'S10', 'S11', 'S12', 'S13', 'S14']],
+    ['her2', ['P01', 'P03', 'P05', 'P06', 'P10', 'P16'], ['H01', 'H02', 'H04', 'H07', 'H09', 'H14', 'H21']],
+  ];
+  for (const [name, patients, slides] of sets) {
+    for (const cluster of ['patient', 'unit'] as const) {
+      it(`${name}: product − readers’ mean at the primary cut-off and for the pre-specified statistic, resampling by ${cluster}`, async () => {
+        // The product and every reader drawn together: one multiset of patients (or slides) for all of them.
+        const units = readerUnits(name).filter((u) => (cluster === 'patient' ? patients.includes(u.clusterId) : slides.includes(u.unitId)));
+        const got = (await readersEngine(name, 20_000, 288, cluster))(units);
+        const one = await readersEngine(name, 1, 1, cluster);
+        const key = cluster === 'patient' ? (u: EvalUnit) => u.clusterId : (u: EvalUnit) => u.unitId;
+        const common = units.filter((u) => u.reference.score !== null && u.scores['A'] !== null && Object.values(u.readerScores!).every((x) => x !== null));
+        const exact = plugIn(common, key, (draw) => one(draw).scored!.readers!.comparisons.map((c) => num(c.difference)));
+        const cs = got.scored!.readers!.comparisons;
+        expect(cs).toHaveLength(3);
+        cs.forEach((c, i) => {
+          expect(c.bootstrap.resampled, c.measure).toBe(cluster);
+          expect(c.bootstrap.clusters, c.measure).toBe(groups(common, key).length);
+          expectBoot(exact[i]!, c.bootstrap);
+        });
+        // The whole engine runs per multiset and at B = 20 000 (every reader's own bootstraps too): longer than the default 5 s.
+      }, 120_000);
+    }
+  }
+});
+
+// ---------------------------------------------------------------------------
 // Evaluate's comparison statistics (stats/paired-tests.ts, used by eval/compare-records.ts,
 // eval/decision.ts, stats/paired-t.ts and the benchmark stats panel)
 // ---------------------------------------------------------------------------

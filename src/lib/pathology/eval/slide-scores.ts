@@ -175,8 +175,14 @@ export interface ParsedSlideScores extends Keyed<number | null> {
  * not a finite number (or, with a scored plan's `scale`, not on the scale),
  * or a product column naming another product.
  */
-export async function parseSlideScores(file: PickedTable, salt: string, productId: string, scale: ScoreScale | null = null): Promise<ParsedSlideScores> {
-  const role: SlideFileRole = 'output';
+export async function parseSlideScores(
+  file: PickedTable,
+  salt: string,
+  productId: string,
+  scale: ScoreScale | null = null,
+  /** `reader-output`: a reader's scores (#288 E4); `productId` is then the plan's reader id. */
+  role: Extract<SlideFileRole, 'output' | 'reader-output'> = 'output',
+): Promise<ParsedSlideScores> {
   const table = await readSlideTable(file, role);
   const sc = requireColumn(table, role, 'slide id', SLIDE_ID_ALIASES);
   const vc = requireColumn(table, role, 'score', SCORE_ALIASES);
@@ -198,7 +204,8 @@ export async function parseSlideScores(file: PickedTable, salt: string, productI
     return n;
   });
   if (otherProduct.length > 0) {
-    throw new SlideImportError(`${roleWords(role)}: ${rowList(otherProduct)} name another product than ${JSON.stringify(productId)}. Save one file per product.`);
+    const who = role === 'output' ? 'product' : 'reader';
+    throw new SlideImportError(`${roleWords(role)}: ${rowList(otherProduct)} name another ${who} than ${JSON.stringify(productId)}. Save one file per ${who}.`);
   }
   if (notNumbers.length > 0) throw new SlideImportError(`${roleWords(role)}: ${rowList(notNumbers)}: the score is not a finite number. Leave it empty when the product gave no output.`);
   reader?.check(role, 'score', 'the product gave no output');

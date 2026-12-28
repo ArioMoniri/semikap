@@ -50,7 +50,7 @@
  *
  * Pure: no DOM, no storage, no network, no platform branch.
  */
-import { continuousAgreement, ICC_A1_FORM } from '../agreement/continuous';
+import { continuousAgreement, iccA1, ICC_A1_FORM, linCcc } from '../agreement/continuous';
 import { byCodePoint } from '../plan/canonical';
 import type { AnalysisPlan, DeclaredPrevalence, Endpoint } from '../plan/plan';
 import { scoreUnit, type ContinuousCutoff, type ContinuousScale, type OrdinalScale, type ScoreDifferences } from '../plan/scoring';
@@ -62,6 +62,7 @@ import { wilson } from '../stats/proportions';
 import type { EvalUnit } from '../study/eval-unit';
 import { bootInterval } from './boot-interval';
 import { regionCheck, type RegionCheck } from './region-check';
+import { interReader, readerComparisons, readerKey, type InterReaderAgreement, type ReaderComparison } from './scored-readers';
 import type { MethodInterval } from './detection';
 import { predictiveValues, type PredictiveValues } from './predictive';
 import type { AnalysisRole, BootstrapInterval, FailureRule, NotComputedMeasure, ProportionMeasure } from './engine';
@@ -209,6 +210,8 @@ export type ScoredResults =
       products: ScoredProduct[];
       /** Did scoring stay inside the locked region? (#288 E6) */
       regionCheck: RegionCheck;
+      /** Readers against the product (#288 E4); absent when the plan compares no readers. */
+      readers?: ScoredReaders;
     }
   | {
       kind: 'ordinal';
@@ -217,7 +220,29 @@ export type ScoredResults =
       primaryCutoff: number;
       products: ScoredProduct[];
       regionCheck: RegionCheck;
+      readers?: ScoredReaders;
     };
+
+/** One reader against the reference, as a product is (#288 E4). */
+export interface ScoredReader {
+  readerId: string;
+  name: string;
+  /** Slides with a reference and no score from this reader. */
+  failures: number;
+  /** Agreement at the primary cut-off, on the slides this reader scored. */
+  atPrimaryCutoff: CutoffAnalysis;
+  continuous?: ContinuousAgreementResult;
+  ordinal?: OrdinalAgreementResult;
+}
+
+/** Readers against the product (#288 E4): each reader, the comparisons, and inter-reader agreement as context. */
+export interface ScoredReaders {
+  comparison: 'ccc' | 'icc-a1' | 'weighted-kappa';
+  readers: ScoredReader[];
+  /** Per product: at the primary cut-off (the plan's primary metric first), then the pre-specified comparison. */
+  comparisons: ReaderComparison[];
+  interReader: InterReaderAgreement;
+}
 
 interface Row {
   id: string;
@@ -564,6 +589,9 @@ export function scoredResults(plan: AnalysisPlan, units: readonly EvalUnit[]): S
   if (plan.caseMix !== null) throw new ScoredInputError('The site case-mix standardisation is not computed for a scored endpoint. Amend the plan to leave it out.');
   if (plan.unitLevel !== 'slide') throw new ScoredInputError('A scored endpoint is per slide.');
 
+  // The plan's readers (#288 E4). `in`, not a read: a plan that compares no readers has no key.
+  const readerPlan = 'readers' in s ? s.readers! : null;
+  const declaredReaders = readerPlan?.readers ?? [];
   // A continuous score is a number in the scale's range; an ordinal one is a level's rank, 0 for the lowest.
   const onScale = (v: unknown): v is number =>
     typeof v === 'number' && Number.isFinite(v) && (sc.kind === 'ordinal' ? Number.isInteger(v) && v >= 0 && v < sc.levels.length : v >= sc.min && v <= sc.max);
@@ -588,6 +616,11 @@ export function scoredResults(plan: AnalysisPlan, units: readonly EvalUnit[]): S
       const v = k === null ? null : (u.scores[k] ?? null);
       if (v !== null && !onScale(v)) throw new ScoredInputError(sc.kind === 'ordinal' ? 'A product score is not a level of the plan’s scale.' : 'A product score is not a number on the plan’s scale.');
       scores[pid] = v;
+    }
+    for (const r of declaredReaders) {
+      const v = u.readerScores?.[r.id] ?? null;
+      if (v !== null && !onScale(v)) throw new ScoredInputError(sc.kind === 'ordinal' ? 'A reader’s score is not a level of the plan’s scale.' : 'A reader’s score is not a number on the plan’s scale.');
+      scores[readerKey(r.id)] = v;
     }
     const ref = u.reference.score;
     if (ref === null || ref === undefined) {
@@ -658,6 +691,44 @@ export function scoredResults(plan: AnalysisPlan, units: readonly EvalUnit[]): S
     };
   }
 
+  // Readers against the product (#288 E4), with the same engines as the products.
+  let readers: ScoredReaders | null = null;
+  if (readerPlan) {
+    const pc = cuts[s.primaryCutoff]!;
+    const k = sc.kind === 'ordinal' ? sc.levels.length : 0;
+    const stat = (rs: readonly Row[], key: string): number => {
+      const ref = rs.map((r) => r.ref);
+      const val = rs.map((r) => r.scores[key]!);
+      if (readerPlan.comparison === 'ccc') return linCcc(ref, val);
+      if (readerPlan.comparison === 'icc-a1') return iccA1(ref, val, c.alpha).estimate;
+      return sc.kind === 'ordinal' ? kappaOf(gradeTable(rs, key, k), sc.weights).kappa : NaN;
+    };
+    const pm = plan.endpoints.primary.metric;
+    readers = {
+      comparison: readerPlan.comparison,
+      readers: declaredReaders.map((r) => {
+        const key = readerKey(r.id);
+        return {
+          readerId: r.id,
+          name: r.name,
+          failures: rows.filter((x) => x.scores[key] === null).length,
+          atPrimaryCutoff: cutoffAnalysis(c, rows, key, pc.cut, pc.words, 'exclude', 'primary'),
+          ...(sc.kind === 'continuous' ? { continuous: continuousResult(c, rows, key, sc) } : { ordinal: ordinalResult(c, rows, key, sc) }),
+        };
+      }),
+      comparisons: plan.products.flatMap((p) =>
+        readerComparisons(c, rows, p.id, declaredReaders, { comparison: readerPlan.comparison, primaryMetric: pm === 'specificity' ? 'specificity' : 'sensitivity' }, (v) => onUpper(v, pc.cut), stat),
+      ),
+      interReader: interReader(
+        // In slide id order, so shuffled slides give the same numbers.
+        [...units].sort((a, b) => byCodePoint(a.unitId.normalize('NFC'), b.unitId.normalize('NFC'))).map((u) => u.readerScores ?? {}),
+        declaredReaders,
+        sc.kind === 'ordinal' ? { kind: 'ordinal', levels: sc.levels } : { kind: 'continuous' },
+        c.alpha,
+      ),
+    };
+  }
+
   const endpoints = [{ e: plan.endpoints.primary, primary: true }, ...plan.endpoints.secondary.map((e) => ({ e, primary: false }))].map(({ e, primary }) => {
     const pr = products.find((p) => p.productId === e.productId);
     const at = pr?.cutoffs[0];
@@ -690,8 +761,8 @@ export function scoredResults(plan: AnalysisPlan, units: readonly EvalUnit[]): S
   return {
     scored:
       sc.kind === 'continuous'
-        ? { kind: 'continuous', measure: sc.measure, primaryCutoff: s.primaryCutoff, products, regionCheck: region }
-        : { kind: 'ordinal', levels: [...sc.levels], weights: sc.weights, primaryCutoff: s.primaryCutoff, products, regionCheck: region },
+        ? { kind: 'continuous', measure: sc.measure, primaryCutoff: s.primaryCutoff, products, regionCheck: region, ...(readers ? { readers } : {}) }
+        : { kind: 'ordinal', levels: [...sc.levels], weights: sc.weights, primaryCutoff: s.primaryCutoff, products, regionCheck: region, ...(readers ? { readers } : {}) },
     endpoints,
     units: { total: units.length, noReference, withReference: rows.length, positive, negative: rows.length - positive, clusters: perCluster.size, severalUnitsPerCluster: several },
     intervalNote,

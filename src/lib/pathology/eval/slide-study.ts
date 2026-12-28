@@ -47,6 +47,8 @@ export interface SlideStudyInput {
   scoringRegion?: ParsedScoringRegion | null;
   /** Where the reference and the products scored (#288 E6), each optional. */
   positions?: ParsedScoredPositions[];
+  /** One score file per reader the scored plan declares (#288 E4), read on its scale. */
+  readerOutputs?: ParsedSlideScores[];
   /** The study's QC reference file (#288 E7): needed when the plan evaluates a slide-QC product. */
   qcReference?: ParsedQcFlags | null;
   /** One flag file per QC product of the plan's `slideQc` (#288 E7). */
@@ -333,6 +335,26 @@ export function joinSlideStudy(
     return { scoredPositions: { ...(ref ? { reference: [...(ref.positions.get(s.slideKey) ?? [])] } : {}), products } };
   };
 
+  // Readers (#288 E4): one score file each, on the plan's scale, for exactly the readers the plan declares.
+  const declaredReaders = plan.scoring?.readers?.readers ?? [];
+  const readerFiles = input.readerOutputs ?? [];
+  const readerIds = new Set(declaredReaders.map((r) => r.id));
+  const seenReaders = new Set<string>();
+  for (const o of readerFiles) {
+    const who = declaredReaders.find((r) => r.id === o.productId)?.name ?? JSON.stringify(o.productId);
+    if (!readerIds.has(o.productId)) problems.push(`Reader score file for ${who}: the plan has no such reader.`);
+    if (seenReaders.has(o.productId)) problems.push(`Two score files are for ${who}. Give one file per reader.`);
+    if (!onScale(o.scale)) problems.push(`Reader score file for ${who}: ${OTHER_SCALE}`);
+    if (o.duplicates.length > 0) problems.push(`Reader score file for ${who}: ${o.duplicates.map((d) => rowList(d.rows)).join('; ')} give one slide twice.`);
+    seenReaders.add(o.productId);
+  }
+  for (const r of declaredReaders) if (!seenReaders.has(r.id)) problems.push(`Reader score file for ${r.name}: the plan compares this reader; load the reader’s scores.`);
+  const readersOf = (s: SlideRecord): Pick<EvalUnit, 'readerScores'> => {
+    if (declaredReaders.length === 0) return {};
+    const out: Record<string, number | null> = {};
+    for (const o of readerFiles) out[o.productId] = o.duplicates.some((d) => d.slideKey === s.slideKey) ? null : (o.values.get(s.slideKey)?.value ?? null);
+    return { readerScores: out };
+  };
   // Slide QC (#288 E7): the QC reference and one flag file per QC product.
   const qc = plan.slideQc ?? null;
   const qcRef = input.qcReference ?? null;
@@ -383,6 +405,7 @@ export function joinSlideStudy(
       ...positionsOf(s),
       ...qcOf(s),
       ...cellsOf(s),
+      ...readersOf(s),
     };
   });
 
@@ -396,6 +419,7 @@ export function joinSlideStudy(
     ...(qcRef ? [qcRef.file] : []),
     ...qcOut.map((o) => o.file),
     ...cellFiles.map((c) => c.file),
+    ...readerFiles.map((o) => o.file),
   ];
   let fingerprint: DataFingerprint | null = null;
   if (problems.length === 0) {

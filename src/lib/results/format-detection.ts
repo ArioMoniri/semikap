@@ -36,6 +36,7 @@ const METHOD: Record<MethodInterval['method'], string> = {
   'garwood-exact-poisson': 'Garwood exact Poisson, a check',
   'f-mcgraw-wong': 'F-based, McGraw & Wong',
   'asymptotic-kappa': 'asymptotic, Fleiss, Cohen & Everitt',
+  'gwet-linearised': 'Gwet linearised',
   wilson: 'Wilson',
 };
 

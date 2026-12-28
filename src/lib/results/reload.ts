@@ -86,15 +86,20 @@ function labelOf(role: FileRole, product: string | null, domain: AnalysisPlan['d
       return 'Reference cells';
     case 'output-cells':
       return `Cells of ${product}`;
+    case 'reader-output':
+      return `Scores of ${product}`;
   }
 }
 
-const ORDER: FileRole[] = ['cases', 'slide-manifest', 'reference', 'reference-boxes', 'reference-cells', 'output', 'output-boxes', 'output-cells', 'exclusions', 'scoring-region', 'reference-positions', 'output-positions', 'qc-reference', 'qc-output'];
+const ORDER: FileRole[] = ['cases', 'slide-manifest', 'reference', 'reference-boxes', 'reference-cells', 'output', 'output-boxes', 'output-cells', 'exclusions', 'scoring-region', 'reference-positions', 'output-positions', 'qc-reference', 'qc-output', 'reader-output'];
 
 /** The files a locked study needs again, in the order the page asks for them. */
-export function expectedFiles(fp: DataFingerprint, plan: Pick<AnalysisPlan, 'products' | 'domain' | 'slideQc'>): ExpectedFile[] {
-  // A QC flag file belongs to a slide-QC product (#288 E7), the others to a product of the main endpoint.
-  const productsOf = (role: FileRole) => (role === 'qc-output' ? (plan.slideQc?.products ?? []) : plan.products);
+export function expectedFiles(fp: DataFingerprint, plan: Pick<AnalysisPlan, 'products' | 'domain' | 'slideQc' | 'scoring'>): ExpectedFile[] {
+  // A QC flag file belongs to a slide-QC product (#288 E7), a reader's score file to a reader (#288 E4),
+  // the others to a product of the main endpoint.
+  const readers = ('scoring' in plan ? plan.scoring?.readers?.readers : undefined) ?? [];
+  const productsOf = (role: FileRole): readonly { id: string; name: string }[] =>
+    role === 'qc-output' ? (plan.slideQc?.products ?? []) : role === 'reader-output' ? readers : plan.products;
   const name = (role: FileRole, id: string) => productsOf(role).find((p) => p.id === id)?.name ?? id;
   const at = (role: FileRole, id: string | null) => productsOf(role).findIndex((p) => p.id === id);
   return [...fp.files]
@@ -205,8 +210,8 @@ export async function readLockedFile(e: ExpectedFile, file: PickedFile, salt: st
           ? await parseSlideManifest(picked, salt, ids)
           : e.role === 'reference'
             ? await parseSlideReference(picked, salt, plan.scoring?.scale ?? null)
-            : e.role === 'output'
-              ? await parseSlideScores(picked, salt, e.productId!, plan.scoring?.scale ?? null)
+            : e.role === 'output' || e.role === 'reader-output'
+              ? await parseSlideScores(picked, salt, e.productId!, plan.scoring?.scale ?? null, e.role)
               : e.role === 'scoring-region'
                 ? await parseScoringRegion(picked, salt, plan.scoring!.region)
                 : e.role === 'reference-positions' || e.role === 'output-positions'
@@ -267,6 +272,10 @@ export function joinLockedFiles(plan: AnalysisPlan, locked: DataFingerprint, fil
           exclusions: get<ParsedExclusions>('exclusions') ?? null,
           scoringRegion: get<ParsedScoringRegion>('scoring-region') ?? null,
           positions,
+          readerOutputs: (plan.scoring?.readers?.readers ?? []).flatMap((r) => {
+            const o = get<ParsedSlideScores>(fileKey('reader-output', r.id));
+            return o ? [o] : [];
+          }),
           qcReference: get<ParsedQcFlags>('qc-reference') ?? null,
           qcOutputs,
           ...(cells.length > 0 ? { cells } : {}),

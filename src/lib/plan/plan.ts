@@ -483,6 +483,16 @@ const scoringSpec = obj({
       outside: { spec: obj({ maxItems: inner({ t: 'number', int: true, min: 0 }), handling: inner(en('report', 'exclude-slide')) }), change: 'amendment', optional: true, absent: 'leave it out when the plan states no rule (the default applies)' },
     }),
   ),
+  // #288 E4: readers against the product; left out when the plan compares none, so other plans hash as before.
+  readers: {
+    spec: obj({
+      readers: inner({ t: 'array', of: obj({ id: inner(str()), name: inner(str()) }), min: 2, max: 20 }),
+      comparison: inner(en('ccc', 'icc-a1', 'weighted-kappa')),
+    }),
+    change: 'amendment',
+    optional: true,
+    absent: 'leave it out when the plan compares no readers',
+  },
 });
 
 /**
@@ -831,6 +841,7 @@ export function validatePlan(plan: unknown, opts: { locked?: boolean } = {}): st
     if (p.thresholds.length > 0) out.push('thresholds: a scored endpoint uses its cut-offs; set no thresholds');
     if (p.matching) out.push('matching: a scored endpoint has no box matching; set it to null');
     if (endpoints.some((e) => FINDING_LEVEL.has(e.metric))) out.push('endpoints: finding-level endpoints do not apply to a scored endpoint');
+    for (const r of sc.readers?.readers ?? []) if (has(r.id)) out.push(`scoring.readers: ${JSON.stringify(r.id)} is a product id; give each reader its own id`);
     // What the results engine computes for a scored endpoint (#288 E2, E3): per slide, sensitivity and
     // specificity at the primary cut-off. A plan asking for more could be locked and then never give its
     // results, so it is refused here, before the lock. S5 standardises a yes/no measure at the product's

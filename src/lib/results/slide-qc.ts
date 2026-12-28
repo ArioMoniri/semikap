@@ -32,6 +32,7 @@
  *
  * Pure: no DOM, no storage, no network.
  */
+import type { ReaderComparison } from './scored-readers';
 import { byCodePoint } from '../plan/canonical';
 import type { AnalysisPlan, SlideQcPlan } from '../plan/plan';
 import { clusterRatioBootstrap } from '../stats/cluster-bootstrap';
@@ -91,6 +92,12 @@ export interface QcMainEndpointView {
    * the plan has no cell classes.
    */
   cellClasses?: { productId: string; name: string; version: string; classes: CellClassResults }[];
+  /**
+   * With readers on a scored plan (#288 E4): readers against the product on
+   * these slides, by the same engine run, so the comparison is reported with
+   * and without the flagged slides too. Absent when the plan compares no readers.
+   */
+  readers?: ReaderComparison[];
   reason: string | null;
 }
 
@@ -284,6 +291,7 @@ export function slideQcResults(plan: AnalysisPlan, units: readonly EvalUnit[], a
       units: r.units,
       endpoint: r.endpoints.find((e) => e.primary) ?? null,
       ...(cells.length > 0 ? { cellClasses: cells } : {}),
+      ...(r.scored?.readers ? { readers: r.scored.readers.comparisons } : {}),
       reason: null,
     };
   };
