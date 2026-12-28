@@ -3,16 +3,28 @@
 // Tiles never come from a URL: a custom tile source overrides
 // `downloadTileStart`, maps the OSD tile to a level-0 rectangle
 // (tile-geometry.ts) and paints the loader's RGBA pixels into a canvas.
-// Every byte stays in memory.
+// Every byte stays in memory. Tile reads go through a queue that cancels
+// the tiles that leave the view (tile-queue.ts, #285).
 
 import OpenSeadragon from 'openseadragon';
 import type { SlideDisplayWindow, SlideMetadata, TileLoader } from '../../types';
-import { osdMaxLevel, osdTileRegion } from './tile-geometry';
+import { drawerForRenderer, webglRendererName } from './osd-drawer';
+import {
+  adjustmentTable,
+  applyAdjustmentTable,
+  DEFAULT_DISPLAY,
+  normaliseDisplay,
+  type SlideDisplaySettings,
+} from './display';
+import { osdMaxLevel, osdTileRegion, tileWanted, type SlideView, type TileRegion } from './tile-geometry';
+import { createTileQueue, type TileQueue } from './tile-queue';
+import { isAbortError } from './tilesources/tiff-decode-pool';
 import { parseHex } from './overlay';
 import {
   ORIENTATION_KEYS,
   UPRIGHT,
   applyAffine,
+  composeAffine,
   invertAffine,
   mirror,
   osdRotation,
@@ -21,6 +33,8 @@ import {
   type Affine,
   type Orientation,
 } from './view-transform';
+import { ShapeDraw, ShapeIndex, paddedRegion, type Marker, type PackedShapes } from './vector-layer';
+import type { BoxGridParts } from '../geometry/grid';
 
 export type DragMode = 'pan' | 'distance' | 'brush' | 'eraser';
 
@@ -35,6 +49,60 @@ export const BRUSH_PALETTE: ReadonlyArray<{ label: number; name: string; hex: st
 ];
 
 const TILE_SIZE = 512;
+/** A tile parked out of view is read anyway after this long, so that
+ *  OpenSeadragon's own request timeout (below) is never reached. */
+const PARKED_RESUME_MS = 60_000;
+const TILE_TIMEOUT_MS = 300_000;
+
+/** Main-thread time a frame may spend drawing vector layers (ms). */
+const VECTOR_BUDGET_MS = 8;
+
+/** A view of the vector canvas: the level-0 → CSS px transform and the canvas size in CSS and device pixels. */
+interface VectorView {
+  m: Affine;
+  w: number;
+  h: number;
+  bw: number;
+  bh: number;
+}
+
+/** A layer being drawn for one view, in steps. */
+interface VectorJob {
+  canvas: HTMLCanvasElement;
+  view: VectorView;
+  draw: ShapeDraw;
+}
+
+interface VectorLayer {
+  shapes: VectorShapes;
+  index: ShapeIndex;
+  style: VectorStyle;
+  visible: boolean;
+  /** The layer drawn for `view`. */
+  cache: { canvas: HTMLCanvasElement; view: VectorView } | null;
+  job: VectorJob | null;
+  /** A canvas to draw the next job into. */
+  spare: HTMLCanvasElement | null;
+}
+
+/**
+ * The 2D context of a vector-layer canvas, made unaccelerated (#258 V2): the
+ * layer's raster, its bitmaps and the blits between them then happen on the
+ * main thread, inside the frame budget, where they are measured. With a GPU
+ * canvas (software GL on CI) the same work queued in the graphics process
+ * unmeasured, and a later task waited seconds for it. Reading the canvas back
+ * (as the budgeted batches and the tests do) is also cheap then.
+ */
+function vectorContext(c: HTMLCanvasElement): CanvasRenderingContext2D | null {
+  return c.getContext('2d', { willReadFrequently: true });
+}
+
+const sameView = (a: VectorView, b: VectorView): boolean =>
+  a.w === b.w &&
+  a.h === b.h &&
+  a.bw === b.bw &&
+  a.bh === b.bh &&
+  (['a', 'b', 'c', 'd', 'e', 'f'] as const).every((k) => Math.abs(a.m[k] - b.m[k]) <= 1e-9 * Math.max(1, Math.abs(b.m[k])));
 
 export interface DistanceMeasurement {
   /** Length in microns (null when MPP unknown). */
@@ -72,6 +140,22 @@ export interface MaskOverlay {
 /** Overlay layers, drawn in this order (model result below SAM). */
 export type OverlayLayer = 'model' | 'sam';
 
+/** How a vector layer is drawn: an outline colour, a dash and a point marker (lib/overlays/styles.ts). */
+export interface VectorStyle {
+  /** "#rrggbb". */
+  color: string;
+  /** Dash lengths in screen pixels, "8,4"; "" for a solid line. */
+  lineDash: string;
+  lineWidth: number;
+  marker: Marker;
+}
+
+/** A packed layer and its grid, as the vector worker hands them over (vector-load.ts). */
+export interface VectorShapes {
+  packed: PackedShapes;
+  grid: BoxGridParts;
+}
+
 export interface BrushBuffer {
   buffer: Uint8Array;
   width: number;
@@ -105,9 +189,23 @@ export interface OsdViewer {
   onOrientation(listener: (o: Orientation) => void): () => void;
   /** Level-0 pixel → viewer-element CSS pixel, for the view on screen now. */
   viewTransform(): Affine;
-  /** The current view (slide + overlays) as PNG. */
-  screenshot(): Promise<Blob | null>;
+  /** The current view (slide + overlays) as PNG, with `caption` (the
+   *  display settings, #286) in a band under the image. */
+  screenshot(caption?: string): Promise<Blob | null>;
+  /** How tiles are shown (#286): the slide's colour profile, brightness,
+   *  contrast and gamma. Display only: `readLevel0Region` and every other
+   *  reader get the stored pixels. Re-reads the tiles when it changes. */
+  setDisplay(settings: SlideDisplaySettings): void;
   setOverlay(layer: OverlayLayer, overlay: MaskOverlay | null): void;
+  /**
+   * Read-only vector shapes (reference and products, #258 V2), drawn as
+   * outlines above every other layer in the order they were first set. Null
+   * takes the layer away. The viewer is not rebuilt.
+   */
+  setShapes(key: string, shapes: VectorShapes | null, style?: VectorStyle): void;
+  setShapesVisible(key: string, visible: boolean): void;
+  /** Fit a level-0 region in the view, with `padding` of its size around it on each side. */
+  goToRegion(rect: LevelRect, padding?: number): void;
   setBrushLabel(label: number): void;
   /** Brush radius in level-0 pixels. */
   setBrushRadius(radius: number): void;
@@ -149,6 +247,33 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
   const { loader } = opts;
   const meta: SlideMetadata = { ...loader.meta };
 
+  /** How tiles are drawn (#286); only the slide view's own tile reads use it. */
+  let display: SlideDisplaySettings = { ...DEFAULT_DISPLAY };
+  let displayTimer: ReturnType<typeof setTimeout> | null = null;
+  // Set right after the viewer is made; tiles asked for before that are wanted.
+  let viewerRef: OpenSeadragon.Viewer | null = null;
+  const tileQueue: TileQueue = createTileQueue({
+    read: async (r, signal) => {
+      const shown = display;
+      const tile = await loader.readRegion(r.x, r.y, r.width, r.height, r.targetWidth, r.targetHeight, {
+        signal,
+        colourProfile: shown.colourProfile,
+      });
+      const lut = adjustmentTable(shown);
+      if (lut) applyAdjustmentTable(tile.rgba, lut);
+      return tile;
+    },
+    wanted: (r) => (viewerRef ? tileWanted(r, currentViews(viewerRef)) : true),
+    isAbort: isAbortError,
+    resumeAfterMs: PARKED_RESUME_MS,
+    // Tiles being read, on the viewer element: lets tests wait for the view
+    // to settle without taking screenshots.
+    onChange: ({ reading }) => {
+      opts.element.dataset.tilesReading = String(reading);
+    },
+  });
+  const drawer = drawerForRenderer(webglRendererName());
+
   const viewer = OpenSeadragon({
     element: opts.element,
     showNavigationControl: false,
@@ -166,14 +291,64 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     maxZoomPixelRatio: 8,
     crossOriginPolicy: false,
     ajaxWithCredentials: false,
-    blendTime: 0.1,
+    // A new tile is drawn at once, not faded in over several frames: each
+    // fade frame redraws the whole view, which costs the most where there is
+    // no GPU (#285).
+    blendTime: 0,
     smoothTileEdgesMinZoom: Infinity,
     showFullPageControl: false,
     // A failed decode is retried before the tile is given up.
     tileRetryMax: 2,
     tileRetryDelay: 300,
-    tileSources: buildTileSource(loader, meta, 0) as unknown as OpenSeadragon.TileSourceOptions,
+    // Parked tiles (tile-queue.ts) stay open requests; see PARKED_RESUME_MS.
+    timeout: TILE_TIMEOUT_MS,
+    // While tiles are re-read (refreshTiles), the old and the new tile set
+    // are the same slide at the same place, so the viewport's coordinate
+    // conversions stay exact with two items in the world.
+    silenceMultiImageWarnings: true,
+    ...(drawer ? { drawer } : {}),
+    tileSources: buildTileSource(meta, 0, tileQueue) as unknown as OpenSeadragon.TileSourceOptions,
   } as OpenSeadragon.Options);
+  viewerRef = viewer;
+  // Whether every tile of the current view is drawn, on the viewer element,
+  // for tests (with data-tiles-reading).
+  viewer.addHandler('fully-loaded-change', (e) => {
+    opts.element.dataset.viewLoaded = String((e as unknown as { fullyLoaded: boolean }).fullyLoaded);
+  });
+  const reviewTiles = () => tileQueue.review();
+  // While the view moves or its tiles are still arriving, the 2D canvas
+  // drawer draws without smoothing; once the view rests with every tile in,
+  // it is drawn smoothed once (#285). Where there is no GPU, smoothed drawing
+  // of a screen of scaled tiles, redone in every frame of a zoom and for
+  // every tile that arrives, was the main thread's largest cost.
+  if (drawer === 'canvas') {
+    let animating = false;
+    let loaded = false;
+    let smoothed = true;
+    const update = () => {
+      const on = !animating && loaded;
+      if (on === smoothed) return;
+      smoothed = on;
+      (viewer as unknown as { drawer?: { setImageSmoothingEnabled?(v: boolean): void } }).drawer?.setImageSmoothingEnabled?.(on);
+    };
+    viewer.addHandler('animation-start', () => {
+      animating = true;
+      update();
+    });
+    viewer.addHandler('animation-finish', () => {
+      animating = false;
+      update();
+    });
+    viewer.addHandler('fully-loaded-change', (e) => {
+      loaded = (e as unknown as { fullyLoaded: boolean }).fullyLoaded;
+      update();
+    });
+  }
+  viewer.addHandler('animation', reviewTiles);
+  viewer.addHandler('animation-finish', reviewTiles);
+  viewer.addHandler('resize', reviewTiles);
+  viewer.addHandler('rotate', reviewTiles);
+  const parkedTimer = setInterval(reviewTiles, 10_000);
   let tileGeneration = 0;
 
   // OpenSeadragon's own R (rotate), F (flip), J and K (page) keys turn or
@@ -220,6 +395,14 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
   });
   overlayCanvas.dataset.testid = 'pathology-overlay-canvas';
   viewer.canvas.appendChild(overlayCanvas);
+  // The vector layer: its own canvas above the masks, the brush and the ruler.
+  const vectorCanvas = overlayCanvas.cloneNode() as HTMLCanvasElement;
+  vectorCanvas.dataset.testid = 'pathology-vector-canvas';
+  viewer.canvas.appendChild(vectorCanvas);
+  const vectors = new Map<string, VectorLayer>();
+  /** The view the vector canvas was last composed for. */
+  let vectorView: VectorView | null = null;
+  let vectorFrame = 0;
   // OpenSeadragon's canvas takes focus (arrow keys pan, + and - zoom): name it.
   viewer.canvas.setAttribute('role', 'img');
   viewer.canvas.setAttribute('aria-label', 'Slide');
@@ -239,7 +422,9 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
   let brushLabel = 1;
   let brushRadius = 24;
   let brushStrokeActive = false;
-  let brushCanvas: HTMLCanvasElement | null = null;
+  /** The painted brush layer; 'empty' when nothing is painted, so a repaint
+   *  (twice per animation frame) does not scan the whole buffer again. */
+  let brushCanvas: HTMLCanvasElement | 'empty' | null = null;
 
   // OSD can flush a queued draw after destroy(); repaint must then no-op.
   let destroyed = false;
@@ -272,8 +457,29 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
       orientation
     );
   };
-  const toImage = (p: OpenSeadragon.Point): [number, number] =>
-    applyAffine(invertAffine(currentTransform()), p.x, p.y);
+  /**
+   * Viewer-element pixel → level-0 pixel, in the view as it is about to be
+   * drawn. OpenSeadragon applies a new container size (Details opened, a
+   * window resize) on its next animation frame, keeping the view's centre and
+   * scale; a pointer event that arrives before that frame was converted with
+   * the old size, so the readout was off by half the change. The pending
+   * resize is accounted for here, as the shift OpenSeadragon will make.
+   */
+  const toImage = (p: OpenSeadragon.Point): [number, number] => {
+    const pending = pendingResizeShift();
+    return applyAffine(invertAffine(currentTransform()), p.x - pending.x, p.y - pending.y);
+  };
+  /** Half the change between the container's size now and the size the
+   *  viewport still has: what OpenSeadragon's next resize moves the view by. */
+  const pendingResizeShift = (): { x: number; y: number } => {
+    const el = viewer.container;
+    const w = el.clientWidth;
+    const h = el.clientHeight;
+    const auto = (viewer as unknown as { autoResize?: boolean }).autoResize !== false;
+    if (!auto || w <= 0 || h <= 0) return { x: 0, y: 0 };
+    const size = viewer.viewport.getContainerSize();
+    return { x: (w - size.x) / 2, y: (h - size.y) / 2 };
+  };
   const toElement = (x: number, y: number): { x: number; y: number } => {
     const [ex, ey] = applyAffine(currentTransform(), x, y);
     return { x: ex, y: ey };
@@ -289,24 +495,44 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     orientationListeners.forEach((fn) => fn(o));
   }
 
+  // The slide canvas's CSS size, kept by a ResizeObserver: reading it in
+  // every frame forced a style and layout pass in the middle of OSD's frame.
+  let cssSize: { w: number; h: number } | null = null;
+  const measure = () => {
+    const rect = viewer.canvas.getBoundingClientRect();
+    cssSize = { w: Math.max(1, Math.floor(rect.width)), h: Math.max(1, Math.floor(rect.height)) };
+  };
+  /** Nothing is drawn on the overlay now: it need not be cleared again. */
+  let overlayBlank = false;
   const repaint = () => {
     if (destroyed) return;
-    const rect = viewer.canvas.getBoundingClientRect();
-    const w = Math.max(1, Math.floor(rect.width));
-    const h = Math.max(1, Math.floor(rect.height));
+    if (!cssSize) measure();
+    const { w, h } = cssSize!;
     // Back the overlay with device pixels so masks and lines stay sharp on
     // HiDPI screens; drawing below is in CSS pixels.
     const dpr = Math.max(1, window.devicePixelRatio || 1);
     const bw = Math.round(w * dpr);
     const bh = Math.round(h * dpr);
-    if (overlayCanvas.width !== bw || overlayCanvas.height !== bh) {
+    // The vector layers have their own canvas (V2, #314): composed whatever
+    // the overlay below holds.
+    const m = currentTransform();
+    vectorView = { m, w, h, bw, bh };
+    composeVectors();
+    const resized = overlayCanvas.width !== bw || overlayCanvas.height !== bh;
+    if (resized) {
       overlayCanvas.width = bw;
       overlayCanvas.height = bh;
     }
+    // An empty overlay that is already clear is left alone: a canvas touched
+    // in a frame is copied to the compositor in that frame (#285).
+    const empty = !overlays.model && !overlays.sam && !measureLine && brushIsEmpty();
+    if (empty && overlayBlank && !resized) return;
+    overlayBlank = empty;
     const ctx = overlayCanvas.getContext('2d');
     if (!ctx) return;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, bw, bh);
+    if (empty) return;
     const sx = bw / w;
     const sy = bh / h;
     ctx.setTransform(sx, 0, 0, sy, 0, 0);
@@ -314,7 +540,6 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     // setTransform per layer); vectors are mapped point by point through
     // the same transform and stroked in screen pixels, so lines and labels
     // keep their size and read upright.
-    const m = currentTransform();
     const toDevice = (): void =>
       ctx.setTransform(sx * m.a, sy * m.b, sx * m.c, sy * m.d, sx * m.e, sy * m.f);
     for (const layer of ['model', 'sam'] as const) {
@@ -326,12 +551,228 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     if (measureLine) drawMeasurement(ctx, measureLine[0], measureLine[1]);
   };
 
-  viewer.addHandler('animation', repaint);
-  viewer.addHandler('update-viewport', repaint);
+  /**
+   * The vector layers. Each layer keeps a bitmap of its shapes as drawn for
+   * one view transform. Composing the canvas is then one blit per layer,
+   * through the change from that transform to the view's (a turn, mirror,
+   * pan or zoom is a similarity, so the blit stays registered); a repaint
+   * never draws shapes. When the view has changed, the layer is drawn again
+   * for the new view by a {@link ShapeDraw} job on animation frames, at most
+   * VECTOR_BUDGET_MS a frame for all layers together, and its bitmap is
+   * swapped in when the job ends. No main-thread task draws a whole layer.
+   */
+  /** The vector canvas holds nothing now: it need not be cleared again. */
+  let vectorBlank = false;
+  const composeVectors = () => {
+    const v = vectorView;
+    if (!v || destroyed) return;
+    const resized = vectorCanvas.width !== v.bw || vectorCanvas.height !== v.bh;
+    if (resized) {
+      vectorCanvas.width = v.bw;
+      vectorCanvas.height = v.bh;
+    }
+    // No shapes to show and the canvas already clear: leave it untouched, as
+    // the empty overlay is (#285); a canvas touched in a frame is copied to
+    // the compositor in that frame.
+    let shown = false;
+    for (const layer of vectors.values()) if (layer.visible && layer.shapes.packed.count > 0) shown = true;
+    if (!shown && vectorBlank && !resized) return showViewState();
+    vectorBlank = !shown;
+    const ctx = vectorContext(vectorCanvas);
+    if (!ctx) return;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, v.bw, v.bh);
+    if (!shown) return showViewState();
+    let stale = false;
+    for (const layer of vectors.values()) {
+      if (!layer.visible || layer.shapes.packed.count === 0) continue;
+      const c = layer.cache;
+      if (c && sameView(c.view, v)) {
+        // The view it was drawn for: a plain copy, pixel for pixel.
+        ctx.drawImage(c.canvas, 0, 0);
+      } else if (c) {
+        // Level-0 → cache CSS px is c.view.m; to the view now: m ∘ c.view.m⁻¹.
+        const d = composeAffine(v.m, invertAffine(c.view.m));
+        const sx = v.bw / v.w;
+        const sy = v.bh / v.h;
+        ctx.setTransform(sx * d.a, sy * d.b, sx * d.c, sy * d.d, sx * d.e, sy * d.f);
+        ctx.drawImage(c.canvas, 0, 0, c.view.w, c.view.h);
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+      }
+      if (!c || !sameView(c.view, v)) stale = true;
+    }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    if (stale && !vectorFrame) vectorFrame = requestAnimationFrame(drawVectorJobs);
+    showViewState();
+  };
+
+  /**
+   * Whether the view on screen is final, as `data-view` on the viewer element:
+   * "moving" while OpenSeadragon animates a zoom or pan, "drawing" while the
+   * vector layers are still being drawn for the view now, "settled" when the
+   * tiles' view has come to rest and every shown layer is drawn for exactly
+   * that view. Pixels that have not changed for a while do not say this: when
+   * frames come late (a busy runner), a frame from the middle of a zoom can
+   * stay on screen while the zoom itself goes on.
+   */
+  let viewMoving = false;
+  /** The viewport has not reached the zoom and centre it is going to: a zoom or pan was asked for and is under way. */
+  const viewHeading = (): boolean => {
+    const vp = viewer.viewport;
+    if (!vp) return false;
+    const z = vp.getZoom(true);
+    const zt = vp.getZoom(false);
+    const c = vp.getCenter(true);
+    const ct = vp.getCenter(false);
+    const eps = 1e-9 * Math.max(1, Math.abs(zt));
+    return Math.abs(z - zt) > eps || Math.abs(c.x - ct.x) > 1e-9 || Math.abs(c.y - ct.y) > 1e-9;
+  };
+  function showViewState(): void {
+    const v = vectorView;
+    let drawing = vectorFrame !== 0;
+    for (const layer of vectors.values()) {
+      if (!layer.visible || layer.shapes.packed.count === 0) continue;
+      if (layer.job || !layer.cache || !v || !sameView(layer.cache.view, v)) drawing = true;
+    }
+    const state = viewMoving || viewHeading() ? 'moving' : drawing ? 'drawing' : 'settled';
+    if (opts.element.dataset.view !== state) opts.element.dataset.view = state;
+  }
+  viewer.addHandler('animation-start', () => {
+    viewMoving = true;
+    showViewState();
+  });
+  // Raised at once when a zoom or pan is asked for, before its first frame.
+  viewer.addHandler('zoom', () => showViewState());
+  viewer.addHandler('pan', () => showViewState());
+  viewer.addHandler('animation-finish', () => {
+    viewMoving = false;
+    // Paint the view it came to rest at, whatever the frame's earlier events did.
+    repaint();
+    showViewState();
+  });
+
+  /** One frame's share of drawing: start or carry on each stale layer's job, within the budget. */
+  const drawVectorJobs = () => {
+    vectorFrame = 0;
+    const v = vectorView;
+    if (!v || destroyed) return;
+    const deadline = performance.now() + VECTOR_BUDGET_MS;
+    const more = () => performance.now() < deadline;
+    let swapped = false;
+    let pending = false;
+    for (const layer of vectors.values()) {
+      if (!layer.visible || layer.shapes.packed.count === 0) continue;
+      if (!layer.job) {
+        if (layer.cache && sameView(layer.cache.view, v)) continue;
+        if (!more()) {
+          pending = true;
+          continue;
+        }
+        layer.job = startJob(layer, v);
+      }
+      const job = layer.job;
+      if (more() && drawJobStep(layer, job, more)) {
+        // The old bitmap's canvas is reused for the next job.
+        const old = layer.cache?.canvas;
+        layer.cache = { canvas: job.canvas, view: job.view };
+        layer.spare = old ?? null;
+        layer.job = null;
+        swapped = true;
+        if (!sameView(job.view, v)) pending = true;
+      } else {
+        pending = true;
+      }
+    }
+    if (swapped) composeVectors();
+    if (pending && !vectorFrame) vectorFrame = requestAnimationFrame(drawVectorJobs);
+    showViewState();
+  };
+
+  function startJob(layer: VectorLayer, v: VectorView): VectorJob {
+    const canvas = layer.spare ?? document.createElement('canvas');
+    layer.spare = null;
+    if (canvas.width !== v.bw || canvas.height !== v.bh) {
+      canvas.width = v.bw;
+      canvas.height = v.bh;
+    } else {
+      // Same size: clear it, rather than give it a new backing store for every job.
+      const c = vectorContext(canvas);
+      c?.setTransform(1, 0, 0, 1, 0, 0);
+      c?.clearRect(0, 0, v.bw, v.bh);
+    }
+    const draw = new ShapeDraw(layer.shapes.packed, layer.index, v.m, { width: v.w, height: v.h }, layer.style.marker);
+    return { canvas, view: v, draw };
+  }
+
+  /**
+   * Draw the next part of a job into its canvas; true when it is complete.
+   * One batch of shapes at a time, each stroked before the budget is checked
+   * again, so the raster work counts against the budget as well as the
+   * JavaScript that builds the paths.
+   */
+  function drawJobStep(layer: VectorLayer, job: VectorJob, more: () => boolean): boolean {
+    const ctx = vectorContext(job.canvas);
+    if (!ctx) return true;
+    const { color, lineDash, lineWidth } = layer.style;
+    const dash = lineDash ? lineDash.split(',').map(Number) : [];
+    ctx.setTransform(job.view.bw / job.view.w, 0, 0, job.view.bh / job.view.h, 0, 0);
+    ctx.lineJoin = 'round';
+    let done = false;
+    do {
+      const stroke = new Path2D();
+      const fill = new Path2D();
+      const marker = new Path2D();
+      // One batch: the step stops at its first check.
+      done = job.draw.step({ stroke, fill, marker }, () => false);
+      ctx.setLineDash([]);
+      ctx.lineWidth = lineWidth + 2;
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.6)';
+      ctx.stroke(stroke);
+      ctx.stroke(marker);
+      ctx.setLineDash(dash);
+      ctx.lineWidth = lineWidth;
+      ctx.strokeStyle = color;
+      ctx.stroke(stroke);
+      ctx.setLineDash([]);
+      ctx.stroke(marker);
+      ctx.globalAlpha = job.draw.mode === 'density' ? 0.55 : 1;
+      ctx.fillStyle = color;
+      ctx.fill(fill);
+      ctx.globalAlpha = 1;
+      // The canvas records drawing and rasters it later, when its pixels are
+      // next needed. Read one pixel so this batch is rastered now, inside the
+      // budget, and never piles up for a later task to pay.
+      ctx.getImageData(0, 0, 1, 1);
+    } while (!done && more());
+    return done;
+  }
+
+
+  // OSD raises both events in the same frame while it animates: paint once.
+  let viewPainted = false;
+  const repaintView = () => {
+    if (viewPainted) return;
+    viewPainted = true;
+    requestAnimationFrame(() => {
+      viewPainted = false;
+    });
+    repaint();
+  };
+  const sizeWatch = new ResizeObserver(() => {
+    measure();
+    repaint();
+  });
+  sizeWatch.observe(viewer.canvas);
+  viewer.addHandler('animation', repaintView);
+  viewer.addHandler('update-viewport', repaintView);
   viewer.addHandler('open', repaint);
   viewer.addHandler('rotate', repaint);
   viewer.addHandler('flip', repaint);
-  window.addEventListener('resize', repaint);
+  const onWindowResize = () => {
+    measure();
+    repaint();
+  };
+  window.addEventListener('resize', onWindowResize);
 
   // The app keeps Pathology mounted under a `hidden` wrapper while another
   // view is on screen. A hidden container measures 0×0, which OSD's
@@ -437,7 +878,7 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     measureListeners.forEach((fn) => fn(null));
   };
 
-  return {
+  const api: OsdViewer = {
     meta,
     ...(loader.display ? { display: loader.display } : {}),
     setDragMode(mode) {
@@ -498,18 +939,47 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     viewTransform() {
       return currentTransform();
     },
-    async screenshot() {
+    async screenshot(caption) {
       const drawer = (viewer as unknown as { drawer?: { canvas?: HTMLCanvasElement } }).drawer;
       const tileCanvas = drawer?.canvas;
       if (!tileCanvas) return null;
       const out = document.createElement('canvas');
+      const scale = Math.max(1, tileCanvas.width / Math.max(1, viewer.canvas.clientWidth || tileCanvas.width));
+      const band = caption ? Math.round(28 * scale) : 0;
       out.width = tileCanvas.width;
-      out.height = tileCanvas.height;
+      out.height = tileCanvas.height + band;
       const ctx = out.getContext('2d');
       if (!ctx) return null;
       ctx.drawImage(tileCanvas, 0, 0);
-      ctx.drawImage(overlayCanvas, 0, 0, out.width, out.height);
+      ctx.drawImage(overlayCanvas, 0, 0, tileCanvas.width, tileCanvas.height);
+      ctx.drawImage(vectorCanvas, 0, 0, tileCanvas.width, tileCanvas.height);
+      if (caption) {
+        ctx.fillStyle = '#0b1220';
+        ctx.fillRect(0, tileCanvas.height, out.width, band);
+        ctx.fillStyle = '#e5e7eb';
+        ctx.font = `${Math.round(13 * scale)}px ui-sans-serif, system-ui, sans-serif`;
+        ctx.textBaseline = 'middle';
+        ctx.fillText(caption, Math.round(8 * scale), tileCanvas.height + band / 2, out.width - 16 * scale);
+      }
       return new Promise<Blob | null>((res) => out.toBlob((b) => res(b), 'image/png'));
+    },
+    setDisplay(settings) {
+      const next = normaliseDisplay(settings);
+      if (
+        next.colourProfile === display.colourProfile &&
+        next.brightness === display.brightness &&
+        next.contrast === display.contrast &&
+        next.gamma === display.gamma
+      ) {
+        return;
+      }
+      display = next;
+      // A slider sends many values while it moves: re-read once it rests.
+      if (displayTimer) clearTimeout(displayTimer);
+      displayTimer = setTimeout(() => {
+        displayTimer = null;
+        if (!destroyed) api.refreshTiles();
+      }, 120);
     },
     probeAt(canvasX, canvasY) {
       if (canvasX === null || canvasY === undefined) {
@@ -519,17 +989,63 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
       emitProbe(toImage(new OpenSeadragon.Point(canvasX, canvasY)));
     },
     refreshTiles() {
-      // New tile URLs, so OSD's tile cache cannot serve the old pixels.
+      // New tile URLs, so OSD's tile cache cannot serve the old pixels. The
+      // new tiles are drawn over the old ones, which are removed once the
+      // new view is complete, so the slide does not blank while they load.
       tileGeneration++;
+      tileQueue.clear();
+      const generation = tileGeneration;
       viewer.addTiledImage({
-        tileSource: buildTileSource(loader, meta, tileGeneration),
-        index: 0,
-        replace: true,
+        tileSource: buildTileSource(meta, generation, tileQueue),
+        index: viewer.world.getItemCount(),
+        success: (e: { item: OpenSeadragon.TiledImage }) => {
+          const item = e.item;
+          const dropOld = () => {
+            if (destroyed || generation !== tileGeneration) return;
+            for (let i = viewer.world.getItemCount() - 1; i >= 0; i--) {
+              const other = viewer.world.getItemAt(i);
+              if (other !== item) viewer.world.removeItem(other);
+            }
+          };
+          if (item.getFullyLoaded()) dropOld();
+          else {
+            const onLoaded = (ev: { fullyLoaded: boolean }) => {
+              if (!ev.fullyLoaded) return;
+              item.removeHandler('fully-loaded-change', onLoaded as never);
+              dropOld();
+            };
+            item.addHandler('fully-loaded-change', onLoaded as never);
+          }
+        },
       } as unknown as Parameters<OpenSeadragon.Viewer['addTiledImage']>[0]);
     },
     setOverlay(layer, overlay) {
       overlays[layer] = overlay ? { overlay, canvas: rgbaToCanvas(overlay) } : null;
       repaint();
+    },
+    setShapes(key, shapes, style) {
+      if (!shapes) {
+        vectors.delete(key);
+      } else {
+        const prev = vectors.get(key);
+        const s = style ?? prev?.style;
+        if (!s) throw new Error('A new vector layer needs a style.');
+        // New shapes: no bitmap yet; it is drawn in steps from the next frame.
+        vectors.set(key, { shapes, index: new ShapeIndex(shapes.packed, shapes.grid), style: s, visible: prev?.visible ?? true, cache: null, job: null, spare: null });
+      }
+      composeVectors();
+    },
+    setShapesVisible(key, visible) {
+      const layer = vectors.get(key);
+      if (!layer || layer.visible === visible) return;
+      layer.visible = visible;
+      // A blit of the layer's bitmap, or a job started if the view moved while it was hidden.
+      composeVectors();
+    },
+    goToRegion(rect, padding = 0.25) {
+      // At least 64 level-0 px across, so a point does not zoom in without end.
+      const r = paddedRegion(rect, padding, 64);
+      viewer.viewport.fitBounds(viewer.viewport.imageToViewportRectangle(r.x, r.y, r.width, r.height), false);
     },
     setBrushLabel(label) {
       brushLabel = Math.max(1, Math.min(BRUSH_PALETTE.length, Math.round(label)));
@@ -598,9 +1114,15 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     },
     destroy() {
       destroyed = true;
+      clearInterval(parkedTimer);
+      if (displayTimer) clearTimeout(displayTimer);
+      tileQueue.clear();
+      if (vectorFrame) cancelAnimationFrame(vectorFrame);
+      vectors.clear();
       orientationListeners.clear();
       hiddenWatch.disconnect();
-      window.removeEventListener('resize', repaint);
+      window.removeEventListener('resize', onWindowResize);
+      sizeWatch.disconnect();
       viewer.element.removeEventListener('contextmenu', suppressContextMenu);
       tracker.destroy();
       try {
@@ -611,6 +1133,7 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
       loader.dispose();
     },
   };
+  return api;
 
   // ── helpers (closure scope) ─────────────────────────────────────────
 
@@ -655,6 +1178,22 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     while (brushUndoStack.length > BRUSH_UNDO_LIMIT) brushUndoStack.shift();
   }
 
+  function brushIsEmpty(): boolean {
+    if (brushCanvas === null) {
+      // Not built since the last change: build it (or find it empty) now.
+      let any = false;
+      for (let i = 0; i < brushBuffer.length; i++) {
+        if (brushBuffer[i]) {
+          any = true;
+          break;
+        }
+      }
+      if (!any) brushCanvas = 'empty';
+      return !any;
+    }
+    return brushCanvas === 'empty';
+  }
+
   function drawBrush(ctx: CanvasRenderingContext2D, toDevice: () => void): void {
     if (!brushCanvas) {
       const rgba = new Uint8ClampedArray(brushW * brushH * 4);
@@ -669,9 +1208,9 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
         rgba[i * 4 + 2] = rgb[2];
         rgba[i * 4 + 3] = 220;
       }
-      if (!any) return;
-      brushCanvas = rgbaToCanvas({ rgba, width: brushW, height: brushH });
+      brushCanvas = any ? rgbaToCanvas({ rgba, width: brushW, height: brushH }) : 'empty';
     }
+    if (brushCanvas === 'empty') return;
     drawImageOverSlide(
       ctx,
       toDevice,
@@ -722,9 +1261,9 @@ export function formatLength(m: Pick<DistanceMeasurement, 'microns' | 'pixels'>)
 }
 
 function buildTileSource(
-  loader: TileLoader,
   meta: SlideMetadata,
-  generation: number
+  generation: number,
+  tiles: TileQueue
 ): OpenSeadragon.TileSource {
   const source = new OpenSeadragon.TileSource({
     width: meta.width,
@@ -739,33 +1278,48 @@ function buildTileSource(
 
   source.downloadTileStart = (job) => {
     const m = /^tile:\/\/\d+\/(\d+)\/(\d+)\/(\d+)$/.exec(String(job.src));
-    const region = m
+    const region: TileRegion | null = m
       ? osdTileRegion(Number(m[1]), Number(m[2]), Number(m[3]), TILE_SIZE, meta.width, meta.height)
       : null;
     if (!region) {
       job.fail('Tile outside the slide', null);
       return;
     }
-    loader
-      .readRegion(
-        region.x,
-        region.y,
-        region.width,
-        region.height,
-        region.targetWidth,
-        region.targetHeight
-      )
-      .then((bm) => {
+    tiles.start(
+      {
         // OSD's "context2d" cache type is a CanvasRenderingContext2D, not a
         // canvas: its destructor clears ctx.canvas when tiles are evicted
         // or the viewer is destroyed.
-        job.finish(rgbaToCanvas(bm).getContext('2d'), null, 'context2d');
-      })
-      .catch((e: Error) => job.fail(e.message, null));
+        finish: (bm) => job.finish(rgbaToCanvas(bm).getContext('2d'), null, 'context2d'),
+        fail: (message) => job.fail(message, null),
+        // A replaced tile set or a closed viewer: stop OSD's timer so the
+        // request is not reported as failed later.
+        drop: () => {
+          const id = (job as unknown as { jobId?: number | null }).jobId;
+          if (id) window.clearTimeout(id);
+        },
+      },
+      region
+    );
   };
-  // In-flight reads cannot be cancelled; OSD discards late results.
+  // OSD only aborts on its own timeout; the tile queue cancels reads itself.
   source.downloadTileAbort = () => undefined;
   return source;
+}
+
+/** The view now and where an animation is heading, in level-0 pixels. */
+function currentViews(viewer: OpenSeadragon.Viewer): SlideView[] {
+  const vp = viewer.viewport;
+  const dpr = Math.max(1, window.devicePixelRatio || 1);
+  const views: SlideView[] = [];
+  for (const current of [true, false]) {
+    // Axis-aligned in the slide, whatever the view's rotation (#297).
+    const r = vp.viewportToImageRectangle(vp.getBounds(current)).getBoundingBox();
+    const imageZoom = vp.viewportToImageZoom(vp.getZoom(current));
+    if (!(imageZoom > 0)) continue;
+    views.push({ x: r.x, y: r.y, width: r.width, height: r.height, level0PerPx: 1 / (imageZoom * dpr) });
+  }
+  return views;
 }
 
 function rgbaToCanvas(img: {
@@ -778,8 +1332,11 @@ function rgbaToCanvas(img: {
   canvas.height = img.height;
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Could not acquire a 2D canvas context.');
-  const data = new Uint8ClampedArray(img.rgba.length);
-  data.set(img.rgba);
+  // The tile's own pixels, without a copy, unless they live in shared memory.
+  const data =
+    img.rgba.buffer instanceof ArrayBuffer
+      ? (img.rgba as Uint8ClampedArray<ArrayBuffer>)
+      : new Uint8ClampedArray(img.rgba);
   ctx.putImageData(new ImageData(data, img.width, img.height), 0, 0);
   return canvas;
 }

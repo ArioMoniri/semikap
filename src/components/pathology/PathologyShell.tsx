@@ -37,6 +37,8 @@ import { PathologyExportPanel, type SamMaskRecord } from './PathologyExportPanel
 import { PathologySamPanel, type SamMode } from './PathologySamPanel';
 import { PathologySamOverlay } from './PathologySamOverlay';
 import { PathologyViewer, type PathologyViewerHandle } from './PathologyViewer';
+import { PathologyOverlayLegend, PathologyOverlaysPanel } from './PathologyOverlays';
+import { useSlideOverlays } from './useSlideOverlays';
 import {
   formatLength,
   type DistanceMeasurement,
@@ -50,6 +52,9 @@ import { UPRIGHT, type Orientation } from '../../lib/pathology/view-transform';
 import { mppIgnoredText, slideMppText, type MppSource } from '../../lib/pathology/mpp-source';
 import { slideRecentFile } from '../../lib/pathology/neutral-name';
 import { checkAgainstProfileStudies, openedSlideText, type OpenedSlideCheck } from '../../lib/pathology/eval/slide-check';
+import { revealed, useReviewSession } from '../../lib/state/review-session';
+import { itemSlides, onSlide, pathologyRegion, unitFindings, withinTime } from '../../lib/study/review-open';
+import { ReviewBar } from '../shell/ReviewBar';
 import { slideStackNotes } from '../../lib/pathology/slide-stack';
 import { buildModelRecord } from '../../lib/pathology/model-record';
 import { BUNDLED_SLIDE, bundledPathologyExample, isBundledSlide } from '../../lib/fs/bundled-examples';
@@ -58,6 +63,8 @@ import { detectPathologyFormat } from '../../types';
 import type { DisplayRange, PathologyRunOutput, PickedSlide, SlideMetadata } from '../../types';
 import { EmptyState } from '../ui/EmptyState';
 import { DisplayWindowControls } from './DisplayWindowControls';
+import { SlideDisplayControls } from './SlideDisplayControls';
+import { DEFAULT_DISPLAY, displayCaption, type SlideDisplaySettings } from '../../lib/pathology/display';
 import { useNotices } from '../../lib/ui/notice-store';
 
 export interface SlideCalibration {
@@ -141,6 +148,8 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
   const [display, setDisplay] = useState<{ auto: DisplayRange; current: DisplayRange } | null>(
     null
   );
+  /** How the slide is shown (#286): display only, reset for each slide. */
+  const [slideView, setSlideView] = useState<SlideDisplaySettings>({ ...DEFAULT_DISPLAY });
   const hashAbort = useRef<AbortController | null>(null);
   useEffect(() => () => hashAbort.current?.abort(), []);
 
@@ -150,6 +159,59 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
   const viewerRef = useRef<PathologyViewerHandle | null>(null);
   const viewer = useCallback(() => viewerRef.current?.viewer() ?? null, []);
   const inferenceRef = useRef<PathologyInferenceHandle | null>(null);
+  // Read-only reference and product outlines (#258 V2); never unsaved work.
+  const overlays = useSlideOverlays(viewer, slide, meta, mpp);
+  // Review-queue items of a locked study open here (#258 Q2): on the slide shown when it is the item's
+  // slide (its SHA-256 in the locked slide list), at the item's region, with its findings as the layers.
+  const reviewState = useRef({ slide, meta, mpp, slideHash, overlays, viewer });
+  reviewState.current = { slide, meta, mpp, slideHash, overlays, viewer };
+  useEffect(() => {
+    const openItem = (req: { index: number; seq: number }) => {
+      const t0 = performance.now();
+      const st = useReviewSession.getState();
+      const report = (ok: boolean, text: string) => {
+        if (useReviewSession.getState().openRequest?.seq !== req.seq) return;
+        useReviewSession.getState().report({ seq: req.seq, index: req.index, ok, text, ms: performance.now() - t0 });
+      };
+      void withinTime(
+        (async () => {
+        const r = reviewState.current;
+        const item = st.queue!.items[req.index];
+        if (!item) return;
+        const v = r.viewer();
+        if (!r.slide || !r.meta || !r.slideHash || !v) return report(false, 'Open this item’s slide in Pathology first (Open, then Local), then open the item again.');
+        const sha = (await r.slideHash).toLowerCase();
+        const mine = itemSlides(item);
+        const key = st.slides.find((x) => x.sha256 === sha && mine.includes(x.slideKey))?.slideKey;
+        if (!key) {
+          const which = mine.length === 1 ? `slide ${mine[0]}` : `one of its ${mine.length} slides`;
+          return report(false, `The slide shown is not this item’s slide (its SHA-256 differs from the locked slide list). Open ${which} in Pathology.`);
+        }
+        const unit = st.units.get(key);
+        const shown = revealed(st.blind, st.done.get(item.id));
+        const size = { width: r.meta.width, height: r.meta.height };
+        const at = unit ? pathologyRegion(item, unit, st.findingKeys, key, size, r.mpp) : { region: { x: 0, y: 0, ...size }, whole: true };
+        const f = unit ? unitFindings(unit, st.findingKeys) : { reference: [], products: [] };
+        const open = 'open-review-slide';
+        const ref = onSlide(f.reference, key, open);
+        const prods = f.products.map((p) => onSlide(p, key, open));
+        // The study's findings for this slide replace the layers; a slide without any keeps the layers opened by hand.
+        if (ref.length + prods.flat().length > 0) await r.overlays.showFindings(shown ? ref : [], shown ? prods : prods.map(() => []), open);
+        v.goToRegion(at.region, 0);
+        const g = at.region;
+        const where = at.whole ? 'Whole slide: the study has no region for this item.' : `Region at ${Math.round(g.x)}, ${Math.round(g.y)} px, ${Math.round(g.width)} × ${Math.round(g.height)} px (level 0).`;
+        report(true, shown || at.whole ? where : `${where} Its marks are shown after the first look.`);
+        })(),
+      ).catch((e: unknown) => report(false, (e as Error).message));
+    };
+    // A request made before this workspace was first shown.
+    const now = useReviewSession.getState();
+    if (now.openRequest && now.queue?.domain === 'pathology' && now.opened?.seq !== now.openRequest.seq) openItem(now.openRequest);
+    return useReviewSession.subscribe((st, prev) => {
+      if (!st.openRequest || st.openRequest === prev.openRequest || st.queue?.domain !== 'pathology') return;
+      openItem(st.openRequest);
+    });
+  }, []);
   /** Set by a finished run: Export gets focus if the run's button is gone (see the effect below). */
   const resultFocus = useRef(false);
   const panelRef = useRef<HTMLDivElement | null>(null);
@@ -174,6 +236,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
       setSlide(s);
       setMeta({ ...v.meta });
       setDisplay(v.display ? { auto: v.display.auto, current: v.display.current() } : null);
+      setSlideView({ ...DEFAULT_DISPLAY });
       // Slide checksum for export provenance, hashed in the background.
       hashAbort.current?.abort();
       const ctrl = new AbortController();
@@ -221,6 +284,17 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
     },
     [dragMode, brushLabel, brushRadius]
   );
+
+  // A slide of a locked study is shown with the plan's colour profile setting (#286).
+  const planProfile = lockedCheck?.result === 'match' ? lockedCheck.colourProfile : null;
+  useEffect(() => {
+    if (planProfile) setSlideView((d) => ({ ...d, colourProfile: planProfile === 'applied' }));
+  }, [planProfile]);
+  useEffect(() => {
+    viewer()?.setDisplay(slideView);
+  }, [viewer, slideView, slide]);
+  const hasProfile = !!meta?.colourProfile;
+  const caption = displayCaption(hasProfile, slideView);
 
   const handleDisplayRange = useCallback(
     (range: DisplayRange) => {
@@ -573,9 +647,24 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
                 {openedSlideText(lockedCheck)}
               </p>
             ) : null}
+            {slide ? (
+              <Section title="Overlays">
+                <PathologyOverlaysPanel overlays={overlays} hasSlide={!!slide} />
+              </Section>
+            ) : null}
             {display ? (
               <Section title="Display window">
                 <DisplayWindowControls auto={display.auto} current={display.current} onApply={handleDisplayRange} />
+              </Section>
+            ) : null}
+            {meta ? (
+              <Section title="Display">
+                <SlideDisplayControls
+                  settings={slideView}
+                  hasProfile={hasProfile}
+                  planLocked={!!planProfile}
+                  onChange={setSlideView}
+                />
               </Section>
             ) : null}
           </div>
@@ -627,6 +716,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
                 samMask={samMask}
                 slideHash={slideHash}
                 viewer={viewer}
+                figureCaption={caption}
               />
             </Section>
           </div>
@@ -635,6 +725,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
 
       <section className="dark relative flex-1 min-h-0 min-w-0 bg-viewer text-fg" aria-label="Whole-slide viewer">
         <PathologyViewer ref={viewerRef} />
+        <ReviewBar domain="pathology" className="right-2 top-14" />
 
         {samLoaded && slide ? (
           <PathologySamOverlay
@@ -661,6 +752,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
 
         {/* Readouts sit bottom left, clear of the tool bar (top) and the navigator (bottom right). */}
         <div className="pointer-events-none absolute bottom-2 left-2 z-20 flex max-w-[60%] flex-col items-start gap-1">
+          <PathologyOverlayLegend overlays={overlays} />
           {samMissed > 0 && samPlacing && (
             <div role="status" className="rounded-sm border border-line bg-viewer px-2.5 py-1.5 text-caption text-danger">
               That click was outside the slide.
@@ -770,7 +862,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
       {inspectorOpen && (
         <InspectorFrame>
           <CollapsibleSection title="Slide" defaultOpen>
-            <SlideInfo meta={meta} mpp={mpp} example={isBundledSlide(slide)} />
+            <SlideInfo meta={meta} mpp={mpp} example={isBundledSlide(slide)} display={slideView} />
           </CollapsibleSection>
           {model && (
             <CollapsibleSection title="Model" defaultOpen>
@@ -794,11 +886,13 @@ function SlideInfo({
   meta,
   mpp,
   example,
+  display,
 }: {
   meta: SlideMetadata | null;
   mpp: SlideCalibration | null;
   /** The open slide is the example: say where it is from and its licence. */
   example: boolean;
+  display: SlideDisplaySettings;
 }) {
   if (!meta) {
     return (
@@ -818,6 +912,15 @@ function SlideInfo({
         <div>
           <dt className="inline text-subtle">Format: </dt>
           <dd className="inline">{meta.vendor}</dd>
+        </div>
+      ) : null}
+      {meta.colourProfile ? (
+        <div data-testid="slide-colour-profile">
+          <dt className="inline text-subtle">Colour profile: </dt>
+          <dd className="inline">
+            present{meta.colourProfile.description ? ` (${meta.colourProfile.description})` : ''},{' '}
+            {display.colourProfile ? 'applied' : 'not applied'}
+          </dd>
         </div>
       ) : null}
       {slideStackNotes(meta).length > 0 ? (

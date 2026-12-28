@@ -18,7 +18,7 @@
         "changedFields": [],
         "lockedAt": "2026-12-27T10:00:00.000Z",
         "sameDataInOtherStudies": [],
-        "planSha256": "e5f3546c81991a4beedf982712cc5a9be50391b257417ec5b49bcad7960be712",
+        "planSha256": "b10f5a77fd997d6172269484a847213e5f1c3730093d23b02bd73c5db4fe1a17",
         "plan": {
           "schema": "tamias.plan.v1",
           "title": "Colon biopsy triage, made-up cohort",
@@ -92,6 +92,7 @@
             }
           ],
           "matching": null,
+          "detection": null,
           "aggregation": {
             "to": "patient",
             "rule": "max"
@@ -99,6 +100,9 @@
           "slideIds": {
             "patientIdScope": "global",
             "slidesWithoutPatient": "refuse"
+          },
+          "slideDisplay": {
+            "colourProfile": "not-applied"
           },
           "bootstrap": {
             "resamples": 2000,
@@ -196,7 +200,7 @@
           ],
           "slideBytes": "manifest-hashes"
         },
-        "lockSha256": "75ba36ffbc0216820208c8c825b1b753b92441a7e4a892238cdef74abcc5e5b2"
+        "lockSha256": "eb26cda5fa20395a5494d4e9efa041a5f610188464663962a28168660639c9de"
       }
     ],
     "supersededBy": null,
@@ -224,15 +228,15 @@
         "data": {
           "appVersion": "0.21.1",
           "dataSha256": "df6eac3c5530e061789977aec8f81888afa89bbe7e1a26c8f220e64d8b193149",
-          "lockSha256": "75ba36ffbc0216820208c8c825b1b753b92441a7e4a892238cdef74abcc5e5b2",
-          "planSha256": "e5f3546c81991a4beedf982712cc5a9be50391b257417ec5b49bcad7960be712",
+          "lockSha256": "eb26cda5fa20395a5494d4e9efa041a5f610188464663962a28168660639c9de",
+          "planSha256": "b10f5a77fd997d6172269484a847213e5f1c3730093d23b02bd73c5db4fe1a17",
           "sameDataInOtherStudies": [],
           "statsVersion": "tamias-stats-1",
           "studyId": "study_e2e_pathology_s3",
           "version": 1
         },
         "prev": "33d078584b47b887c5ea2f69c669e6ec650cfbcb58bebbf6c71240b6910123a2",
-        "hash": "9fc63538b7eea04c51362abc696642e1a51955b9260f2a056c23cf00b84cbad0"
+        "hash": "c9c9e2a73ed041c86711e913eca587d04b45c431a7ff674a2b15193b72b3b801"
       }
     ]
   }

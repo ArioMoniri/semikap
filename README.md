@@ -19,6 +19,11 @@ monitor a model in use. Everything in it is the real app on the examples that co
 Open a CT, MR or pathology slide, run an ONNX model on it, check and correct the result in a
 standard viewer, then compare models with paired statistics. Your images never leave the device.
 
+<img src="docs/assets/tamias-hero.gif" width="400" alt="The example chest CT that comes with the app: the right lung is outlined in blue, then the left lung in orange, and both are lightly filled">
+
+<p><small>The example chest CT, with both lungs outlined from the image (air below −400 HU), not by a
+model. The same animation is on the <a href="https://ariomoniri.github.io/semikap/">project page</a>.</small></p>
+
 <p>
   <a href="https://github.com/ArioMoniri/semikap/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/ArioMoniri/semikap?style=flat-square&label=latest%20release"></a>
   <a href="LICENSE"><img alt="Licence: Apache-2.0" src="https://img.shields.io/badge/licence-Apache--2.0-blue?style=flat-square"></a>
@@ -26,12 +31,17 @@ standard viewer, then compare models with paired statistics. Your images never l
 
 ## Download
 
-<p>
-  <a href="https://github.com/ArioMoniri/semikap/releases/latest/download/Tamias_aarch64.dmg"><img alt="Download for macOS (Apple silicon)" src="https://img.shields.io/badge/macOS%20Apple%20silicon-111111?style=for-the-badge&logo=apple&logoColor=white"></a>
-  <a href="https://github.com/ArioMoniri/semikap/releases/latest/download/Tamias_x64.dmg"><img alt="Download for macOS (Intel)" src="https://img.shields.io/badge/macOS%20Intel-555555?style=for-the-badge&logo=apple&logoColor=white"></a>
-  <a href="https://github.com/ArioMoniri/semikap/releases/latest/download/Tamias_x64-setup.exe"><img alt="Download for Windows" src="https://img.shields.io/badge/Windows-0078D4?style=for-the-badge&logo=windows&logoColor=white"></a>
-  <a href="https://github.com/ArioMoniri/semikap/releases/latest/download/Tamias_amd64.AppImage"><img alt="Download for Linux" src="https://img.shields.io/badge/Linux%20AppImage-E95420?style=for-the-badge&logo=linux&logoColor=white"></a>
+<p align="center">
+<!-- buttons:start (written by scripts/make-buttons.py) -->
+  <a href="https://github.com/ArioMoniri/semikap/releases/latest/download/Tamias_aarch64.dmg"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/buttons/download-macos-arm64-dark.svg"><img alt="Download the Mac DMG for Apple silicon" src="docs/assets/buttons/download-macos-arm64-light.svg" width="169" height="50"></picture></a>
+  <a href="https://github.com/ArioMoniri/semikap/releases/latest/download/Tamias_x64.dmg"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/buttons/download-macos-x64-dark.svg"><img alt="Download the Mac DMG for Intel" src="docs/assets/buttons/download-macos-x64-light.svg" width="169" height="50"></picture></a>
+  <a href="https://github.com/ArioMoniri/semikap/releases/latest/download/Tamias_x64-setup.exe"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/buttons/download-windows-dark.svg"><img alt="Download the Windows installer" src="docs/assets/buttons/download-windows-light.svg" width="169" height="50"></picture></a>
+  <a href="https://github.com/ArioMoniri/semikap/releases/latest/download/Tamias_amd64.AppImage"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/buttons/download-linux-dark.svg"><img alt="Download the Linux AppImage" src="docs/assets/buttons/download-linux-light.svg" width="169" height="50"></picture></a>
+<!-- buttons:end -->
 </p>
+
+<p align="center"><small>CT · MR · pathology slides · ONNX models — free · private, images stay on your computer ·
+macOS on Apple silicon and Intel · Windows x64 · Linux x86-64</small></p>
 
 Each button downloads the release currently marked latest; its version is in the badge above.
 Other formats: [Windows .msi](https://github.com/ArioMoniri/semikap/releases/latest/download/Tamias_x64_en-US.msi) ·
@@ -42,7 +52,10 @@ The app updates itself from signed releases, except when installed from .msi, .d
 
 On a Mac, open the .dmg and drag TAMIAS to Applications:
 
-<img src="docs/assets/screenshots/readme-dmg.png" width="440" alt="The TAMIAS installer window on macOS: the app icon, an arrow to the Applications folder and the line Research use only">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/readme-dmg-dark.png">
+  <img src="docs/assets/screenshots/readme-dmg.png" width="480" alt="The TAMIAS installer window on macOS (rendered preview): under the line Drag TAMIAS to Applications, the app icon on the left, a line with an arrowhead to the Applications folder on the right, both labels on one slate band, and the note Research use only. Not a medical device at the bottom">
+</picture>
 
 > **Updating from 0.16.x?** After the update to 0.17.0 the desktop app's stored data starts
 > empty. Export your results first (Benchmark › Comparison › JSON), then add the file in

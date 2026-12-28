@@ -664,4 +664,8 @@ describe('order independence and web/desktop parity (strict review T5)', () => {
 // Re-pinned for S3: the plan gained `delongMinPerClass` and `endpoints.*.target`, so the plan and lock hashes
 // changed, and the results gained `aggregation: null` and `delongMinPerClass: 10`. Every other byte is
 // identical to the results on 1e9bd85 (diffed as JSON).
-const PINNED_DIGEST = '2a96b01715f2baea355e0459e54c7ec12f6d7ced6aeab5a067a9eb0add85d14b';
+// Re-pinned for H1: the plan gained `detection`, so the plan and lock hashes changed, and the results gained
+// `detection: null`. Every other byte is identical to the results on 53fbc09 (diffed as JSON).
+// Re-pinned again when #286 added `slideDisplay`: again only `planSha256` and `lockSha256` changed
+// (the results JSON diffed against the branch without the field).
+const PINNED_DIGEST = 'c5ffb496be9b86ab5984f3c126a2710dd32d7ce5b5c1b3822aa5790f67e36c7e';

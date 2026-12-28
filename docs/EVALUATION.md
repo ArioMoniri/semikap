@@ -882,8 +882,8 @@ Evaluate › Product evaluation (section 7). Code: `src/lib/plan/` and
 (one primary), each with an optional target (`target`, null for none; the primary endpoint's
 target is part of the primary endpoint, so changing it needs a new study), each product's
 threshold, failure handling (intention-to-diagnose by default, with exclusion as a sensitivity
-analysis), the one pre-specified subgroup with its margin and fixed verdict rule, case-mix
-strata, vendor pairs, the box-matching rule and tolerance (mm, µm with the locked mpp, or px),
+analysis), the one pre-specified subgroup with its margin and fixed verdict rule, the site case-mix
+standardisation, vendor pairs, the box-matching rule and tolerance (mm, µm with the locked mpp, or px),
 the slide-to-case or slide-to-patient rule (pathology), bootstrap resamples and seed, the DeLong
 minimum per class (`delongMinPerClass`, 10 by default, an amendment), alpha, the app and stats
 versions, and the data hash. A field that does not apply is `null`; a key the schema does not know is
@@ -1042,8 +1042,80 @@ counted unit and the rule. The slide list is needed (`opts.slides`); without it 
 `tests/results-pathology.test.ts` runs D2's fixture through `joinSlideStudy` at slide level and
 aggregated, with Wilson intervals from statsmodels.
 
-Not here yet: finding-level endpoints (they need box matching), the pre-specified subgroup and
-case-mix standardisation.
+**The pre-specified subgroup** (#258 S4; evaluation review §2.3, medical review P4). The plan holds at
+most one subgroup comparison (`subgroup`): a stratum field of the case list, group A (the comparison
+group) and group B (the subgroup), the measure (sensitivity or specificity) of the product under test,
+the margin δ, the fewest units per group (`minN`, counted in the measure's denominator) and the interval
+(`newcombe-independent` or `cluster-bootstrap`). It is set in the plan form before the lock, with the
+rule shown in words, and changing any part of it after the lock is an amendment. Per failure rule the
+engine gives the measure in each group with its Wilson interval, and the difference B − A with:
+- the Newcombe hybrid score interval for two independent proportions (Newcombe 1998, method 10,
+  `newcombeDiff`), with a note when some patients have more than one unit or are in both groups;
+- a patient-cluster bootstrap (plan B and seed), stratified by group when every patient is in one
+  group, and resampling patients across both groups when some patient is in both.
+The plan's interval decides the verdict. Units in neither group, or without the field, are counted and
+left out. A plan without a subgroup gives results without the `subgroup` key, so no other subgroup is
+computed or given a verdict; the exploratory subgroup views never use these strings.
+
+The verdict (`src/lib/results/format-subgroup.ts`) is the first of these that applies, on the primary
+analysis:
+1. "Not enough data": either group has fewer than `minN`.
+2. "Lower in <B> by more than δ": the whole interval is below −δ.
+3. "No shortfall larger than δ in <B>": the whole interval is above −δ.
+4. "Inconclusive for <B>": otherwise; the interval crosses −δ.
+
+A bound exactly at −δ is inconclusive. If the interval excludes 0, a note says the difference is
+statistically significant at α; that never changes the verdict. The wording never says "no difference"
+or "the same". As for the primary endpoint, a version made after results were seen shows "No verdict:
+secondary analysis, plan amended after results were seen". The results page shows the rule verbatim,
+both groups and the difference, each with its n and unit, and the method beside every interval.
+`tests/subgroup-verdict.test.ts` pins the rule order and the strings, including the three pinned cases
+of the evaluation review (56/70 vs 48/80 → inconclusive, with the note; 9/10 vs 3/10 → lower, or not
+enough data at minN = 30; 0/10 vs 0/10 → not enough data, or inconclusive at minN = 5).
+
+**The site case-mix standardisation** (#258 S5; evaluation review §2.4, strict review T10, medical
+review §4 and P6). Sites see different exams (lesion size, care setting, density), so their crude
+sensitivities are not comparable. The plan (`caseMix`) declares, before the lock: the site column
+(`siteField`), the case-mix column or a cross of two (`strata`), the standard case mix (`standard`:
+`pooled`, all sites together, or `site`, the case mix of the site named in `standardSite`), the
+measure (sensitivity or specificity) of the product under test, the interval (`cluster-bootstrap`),
+optionally two sites to compare (`comparison`, a − b), and the Mantel-Haenszel cross-check
+(`crossCheck`). The plan form shows it in words before the lock, with no counts; changing any part of
+it after the lock is an amendment, and a plan without it gives results without the `caseMix` key, so
+nothing is standardised that the plan does not declare. Per failure rule, counted in the measure's
+denominator (reference positives for sensitivity), the engine (`src/lib/stats/standardise.ts` and
+the results engine) gives:
+- per site and stratum, the measure with its Wilson interval and the stratum's standard weight
+  w_k = N_k / N; per site, the crude measure with its Wilson interval;
+- per site, the directly standardised measure P = Σ w_k p̂_k. The primary interval is a patient
+  bootstrap (plan B and seed) that resamples patients within site × stratum with the weights held
+  fixed; when a patient has exams in two strata it resamples within the site, and the result says
+  so. The Wald interval of the delta-method variance Σ w_k² p̂_k(1 − p̂_k)/n_k is secondary (clipped to
+  [0, 1]; a stratum at 0% or 100% adds no Wald variance, and the page says so);
+- for the comparison, P_a − P_b with the same bootstrap (within site × stratum, within site, or across
+  both sites when a patient is at both) and the Wald interval of Var_a + Var_b; and the
+  Mantel-Haenszel risk difference with the Sato (1989) variance, labelled as a cross-check because its
+  weights n₁n₀/N come from the data.
+
+Nothing is dropped silently. A unit without a site or stratum value is left out and counted. A stratum
+with weight above 0 that a site has no units in makes that site's standardised value not estimable, and
+the stratum is named; nothing is imputed. A stratum only one of the two compared sites has adds
+nothing to the Mantel-Haenszel sums and is named. A stratum the named standard site has none of has
+weight 0 and is named. With one site only the crude value is given; a standard with no units is not
+estimable. With one stratum, the standardised value equals the crude one. The results page leads with
+the stratum rows, then the crude and standardised values side by side, the comparison and the
+cross-check, each with its n, unit and method, and the fixed line "Standardisation answers what each
+site’s sensitivity would be with the same case mix. It does not fix a product that fails in one
+stratum: read the stratum rows first." There is no verdict on the standardised values.
+
+`tests/stats-standardise.test.ts` pins the hand-computed Simpson's-paradox example of the evaluation
+review §2.4 (site A small 20/40, large 45/50; site B small 9/20, large 72/80: crude 72.2% against
+81.0%, standardised to the pooled mix 77.4% against 75.8%) and the Mantel-Haenszel/Sato values to R.
+`tests/casemix-results.test.ts` runs the same example as exams through the engine and the page.
+
+Not here yet: finding-level endpoints (they need box matching). A group
+is one value of its field; a group made of several values (for example density C or D) needs a
+derived column in the case list.
 
 **The results page** (Evaluate › Product evaluation, `src/components/evaluate/results/`, #258 S3). It
 renders only after the lock and after "Open results". Each version is opened through the store first,
@@ -1076,6 +1148,514 @@ after results were seen has its red banner above its results and no verdict.
 
 Known limits: the results are computed in the page, not in a worker, so a study of many thousand units
 pauses the page while the bootstraps run.
+
+## 9. Pathology detection metrics: false positives per mm², FROC and count agreement (#258 H1)
+
+`src/lib/results/detection.ts` adds finding-level results on slides to the results engine
+(`StudyResults.detection`). It runs when the locked plan has `detection` settings (null by default)
+and a `matching` rule; each setting is a plan field, so changing one after the lock is an amendment.
+Per product that has findings, and per failure rule (the plan's primary rule, and the other as a
+labelled sensitivity analysis), at the product's operating point:
+
+- **Finding sensitivity** = ΣTP / Σ reference objects, and **false positives per slide** = ΣFP /
+  N slides. Every analysed slide is in the denominator, normal slides with no finding included.
+- **False positives per area** = ΣFP / ΣA × `areaMm2` (per 1 mm², or per 2 mm² for mitotic counts; never
+  per HPF), the ratio of sums, with the per-slide median beside it. A slide's analysed area is
+  A = mask pixels × (mppX × downsample x) × (mppY × downsample y) × 10⁻⁶ mm² (`maskAreaMm2` in
+  `src/lib/pathology/mpp-source.ts`), from the slide's own µm per pixel along each axis, so pixels that
+  are not square are measured as they are. The mask comes from the source the plan locks
+  (`detection.tissue`): the reference's tissue or ROI annotation, or a tissue model named by its SHA-256
+  and threshold. A slide whose mask came from another model or threshold is refused (strict review T5).
+  With source `none`, false positives are given per slide only. The result names the source next to
+  every rate per area. Beside the bootstrap, the Garwood exact Poisson interval
+  [χ²_{α/2}(2k)/2, χ²_{1−α/2}(2k+2)/2] / ΣA is a check: it assumes Poisson counts and is too narrow when
+  false positives cluster on some slides.
+- **FROC**: sensitivity against false positives per slide or per `areaMm2` of tissue (`froc.fpAxis`),
+  over every finding (no operating point). Duplicates the plan ignores and hits on areas to ignore are
+  neither true nor false positives. With greedy matching by score (required with a FROC) the match at a
+  threshold does not depend on the findings below it, so one matching gives the whole curve. The curve
+  kept is its upper envelope from (0, 0): for each number of false positives, the highest sensitivity
+  reached with that many. It is read at the plan's rates (`froc.rates`) by linear interpolation
+  (`linear`, as `numpy.interp`; past the last point the last sensitivity is held) or by the step rule
+  (`step`, the best sensitivity at or below the rate). The score is the mean of those sensitivities.
+  `camelyon16Froc` (`src/lib/plan/detection-presets.ts`) fills the CAMELYON16-style plan: a point is a
+  hit inside a tumour region dilated by 75 µm, several hits on one region count once, regions labelled
+  `itc` are left out, and the rates are 1/4, 1/2, 1, 2, 4 and 8 false positives per slide with the
+  linear reader. ITC regions are marked by label; the challenge's 275 µm diameter rule is not applied.
+- **Count agreement** per slide (on the shared continuous-agreement engine,
+  `src/lib/agreement/continuous.ts`, the one scored endpoints use; section 11): reference objects (not
+  those to ignore) against the product's findings at the operating point (true and false positives and duplicates; hits on areas to ignore are not
+  counted), as counts or as densities per `areaMm2` (`counts.normalise`). Bland-Altman on product −
+  reference, or on log(count + 0.5) (`counts.scale: log`, back-transformed to a ratio): the bias with a
+  Student-t interval, and the limits bias ± z·SD (z the 1 − α/2 normal quantile, 1.96 at α = 0.05)
+  with the Bland & Altman (1999) interval limit ± t·SD·√(1/n + z²/(2(n − 1))). Lin's concordance
+  correlation coefficient ρc = 2s_xy / (s_x² + s_y² + (x̄ − ȳ)²) with 1/n moments, with its Fisher-z
+  interval and Lin's standard error (with the 2000 correction). Below 3 slides there is no interval
+  for the limits or ρc; when a side does not vary there is no Fisher-z interval, and the result says
+  why.
+
+**Units, n and intervals.** Every measure names its unit ("false positives per 2 mm² of tissue",
+"objects per slide") and its n (slides) and clusters. Every interval names its method: `cluster-bootstrap`
+(primary for each estimate), `garwood-exact-poisson`, `student-t`, `bland-altman-1999` or
+`fisher-z-lin`. The bootstrap resamples what the plan says (`bootstrap.cluster`): whole patients, or single
+slides; for the FROC and the agreement statistics each draw recomputes the whole statistic from the drawn
+slides. With the plan's B, seed and α, the same plan and data give the same numbers to the last digit,
+also with the slides or the findings in another order.
+
+**Failures and missing references.** A slide whose product score is `null` has no output. Under
+intention-to-diagnose every reference object on it is missed, it adds no false positive, and its count is
+0; under exclusion it is left out. Slides with no usable reference (none at all, or a positive reference
+without its objects) are left out and counted.
+
+**On the results page** (section 8) each product with findings gets a "detection metrics" block after
+the vendor pairs, worded by `src/lib/results/format-detection.ts`: every number with its unit, its
+bootstrap interval (with B and the seed) first, the other interval and its method beside it (Garwood with
+the per-slide median, Student t, Bland & Altman 1999, Fisher z), and its n. `tests/detection-results-page.test.tsx`
+pins the wording on the fixture.
+
+Not here yet: slides scored on annotated regions only (a plan that asks for it is refused, since the slides
+do not carry their regions), a plan form for these settings, and an import that puts findings and tissue
+masks on slide units; the masks' own files are not yet part of the data fingerprint.
+
+## 10. Review queue (#258 Q1, Q2)
+
+Under the results of a locked study (Evaluate › Product evaluation, after "Open results") the review
+queue lists what a reviewer should look at again. Code: `src/lib/study/review-queue.ts` (the queue),
+`src/lib/study/review-open.ts` (where an item opens), `src/components/evaluate/results/ReviewQueue.tsx`
+and `src/components/shell/ReviewBar.tsx`.
+
+**What is in it.** It is built from the primary locked version and the study's units with the results
+engine's own calls (`unitCalls` in `results/engine.ts`, `findingOutcomes` in `results/detection.ts`), so
+it holds exactly the errors the locked result counts:
+- every false negative ("miss") and false positive ("false alarm") of each product the plan gives an
+  operating point, per counted unit (exam, slide, case or patient), under the plan's primary failure
+  rule. A unit with no output is a miss or a false alarm under intention-to-diagnose, marked "no
+  output"; when the plan leaves failures out, it is not in the queue. The counts equal the primary
+  table's FN and FP (`tests/review-queue.test.ts` checks this on D1's exams and D2's slides);
+- with detection metrics in the plan (pathology), every reference object no finding matched and every
+  product finding that matched nothing, by the plan's matching rule; these equal the detection
+  totals' FN and FP;
+- controls: 10 % of the concordant units (every product's call agrees with the reference), rounded up,
+  those with the smallest SHA-256 of the lock hash and the unit id. They are fixed by the lock, so
+  nobody picks them, and they keep the reviewer from seeing only the product's errors (discrepant
+  analysis, Hadgu 1996; medical review §3).
+
+**Order and names.** Random, by the SHA-256 of the lock hash and the item id, or by exam or slide;
+never by score (ordering by score teaches the reviewer what the product thinks; pathology medical
+review §4.4). The rule is shown above the list. Products are "Product 1", "Product 2", by their place
+in the plan, never by their names.
+
+**Reviewing.** Blind first look is on by default: an item's kind, product, score and marks are hidden
+until a first impression is recorded (finding present, no finding, cannot tell). Then the categories of
+the medical reviews are offered, for radiology (medical review §3) or pathology (pathology medical
+review §4.4), each with "needs a second opinion"; controls get "reference correct" or "reference
+wrong". J and K move to the next and previous item, 1 to 9 choose. Each decision is a `review.decided`
+record in the study's audit chain (`recordReviewDecision`: item id, lock hash, decision, category),
+restored from it after a reload once the study's files are loaded again.
+
+**Review is not evaluation.** A decision never changes a locked version, its fingerprint or any number
+of its results; `tests/review-queue.test.ts` checks the versions are the same bytes and the results
+digest is the same after every item is reviewed. The "after review (secondary, not pre-specified)"
+table counts the decisions per product and kind, and how many references the reviewer called wrong in
+each direction. It recomputes nothing: a corrected reference is a new dataset, which needs a new study.
+
+**Opening an item** ("Open in Radiology" or "Open in Pathology"; the bar over the viewer has the item,
+its categories, Previous (K), Next (J), each of which opens the item at once, and "Back to the review
+queue"):
+- Radiology, on the exam's images open in Review › Radiology (the study keeps no images: open them
+  first), at the slice of the item's first box, reference first. A box file's `z` column is kept on the
+  image as its slice; a box on a DICOM instance opens there, found by the pseudonym of the series' own
+  SOP Instance UIDs under the profile's salt. The reference and each product are drawn as the
+  read-only overlays of #258 V1, in their colours and dash patterns, after the first look.
+- Pathology, on the slide open in Review › Pathology when its SHA-256 is the item's slide in the locked
+  slide list (otherwise the bar says it is another slide). The view fits the item's region: its
+  finding, or every finding of the slide, padded by a quarter of its size and at least 0.5 mm across
+  (about a 20× field); the whole slide when the study has no region for it. The slide's findings
+  replace the overlay layers (#258 V2) after the first look; a slide with no findings in the study
+  keeps the layers opened by hand.
+
+An open that has not finished after 10 s (a viewer that did not start, a jump that never ends) is reported in the bar as
+not shown; J, K and the categories work all the while.
+
+Known limits: the control share (10 %) and blind first look are not plan fields yet. Exam-level
+radiology studies have no lesion-level items (the engine does no box matching for radiology). The
+pathology import does not put findings on slide units yet, so a pathology item opens at a region only
+for units that carry findings. Keys pressed inside the radiology viewer's frame stay with the viewer:
+click outside it, or on the bar, before J or K.
+
+## 11. Scored endpoints: agreement at the cut-off, on the continuous scale and over ordinal levels (#288 E1, E2, E3)
+
+A locked plan can score slides instead of calling them yes or no (`scoring`, #288 E1): the reference and
+each product give a number on a continuous scale (Ki-67 as the percent of positive tumour cells, the
+H-score from 0 to 300, PD-L1 TPS or CPS) with the plan's cut-offs, or a level on an ordinal scale. The
+slide import reads every value on the plan's scale and refuses one off it. For a continuous scale
+`src/lib/results/scored.ts` computes, per product (`StudyResults.scored`; the key is absent for a yes/no
+plan, so those results are unchanged to the byte):
+
+- **Primary: agreement at the plan's primary cut-off** (`scoring.primaryCutoff`), then, as secondary, at
+  each other cut-off. A cut-off's `equalGoes` says which side a score equal to it is on ("30% or more",
+  "5% or less"). The 2 × 2 table of the reference's side against the product's, and **sensitivity**
+  (slides the product puts on the upper side, of those the reference puts there), **specificity** (the
+  same for the lower side) and **overall agreement** (same side, of all slides with a reference score).
+  Each has a cluster bootstrap interval, shown first (whole patients, or single slides, as
+  `bootstrap.cluster` says, with the plan's B, seed and α), and a Wilson interval beside it, labelled as
+  assuming independent slides when a patient has more than one.
+- **Secondary: agreement on the continuous scale**, on the slides with both scores, from the
+  continuous-agreement engine `src/lib/agreement/continuous.ts` (the same code as H1's count agreement,
+  section 9):
+  - Bland–Altman (1986): the bias (product − reference) with its Student-t interval, and the limits of
+    agreement bias ± z·SD with the Bland & Altman (1999) interval limit ± t·SD·√(1/n + z²/(2(n − 1))).
+    The plan's `scale.differences` says how a difference is taken: `absolute` (in percentage points or
+    H-score points) or `log`, log(score + `logOffset`) of product minus reference, read back as a ratio;
+    every scale here can read 0, so the log needs an offset above 0. Changing it after the lock is an
+    amendment.
+  - Lin's concordance correlation coefficient with its Fisher-z interval (Lin's standard error, with
+    the 2000 correction).
+  - **ICC(A,1)**: two-way random effects, absolute agreement, single measure (McGraw & Wong 1996; the
+    same as Shrout & Fleiss ICC(2,1)), from the two-way ANOVA of `agreement/icc.ts`, with its F-based
+    interval (Satterthwaite's degrees of freedom). The result states this form next to the number. A
+    constant offset between product and reference lowers it; ICC(C,1) (consistency) would not, so it is
+    not the one reported.
+  Each also has a cluster bootstrap interval. The CCC and the ICC read the scores as they are, whatever
+  `scale.differences` says.
+
+**The plan's endpoints and the verdict.** The plan's endpoints (sensitivity or specificity of a product)
+are read at the primary cut-off, so the verdict on the results page comes from the plan's primary
+endpoint and its target, by the rule of section 8, and from nothing else. No verdict is given on the
+other cut-offs or on the continuous scale. An AUC or false-alarm endpoint is not computed on a scored
+plan and the page says why.
+
+**Failures and missing references.** A slide with no reference score is left out and counted. A slide
+with no product score is on the wrong side of every cut-off under intention-to-diagnose, and left out
+under exclusion (the sensitivity analysis when the plan asks for one); it has no value on the continuous
+scale, so the continuous statistics always leave it out and say how many. Below 2 slides with both
+scores nothing on the continuous scale is estimated; below 3 the limits and the CCC have no analytic
+interval. Shuffled slides give the same numbers to the last digit.
+
+**On the results page** each product gets a block after the scope line, worded by
+`src/lib/results/format-scored.ts`: agreement at the primary cut-off first, in a frame and labelled
+"Primary", then the other cut-offs and the continuous scale, each labelled "Secondary". Every number has
+its unit (slides, percentage points, H-score points, the coefficient), its interval with the method
+named, the other interval beside it, and its n ("1 of 3 slides at 30% or more by the reference", "6 slides
+with both scores, from 5 patients").
+
+**Ordinal scales (#288 E3).** On an ordinal scale (HER2 0, 1+, 2+, 3+; Grade Groups 1 to 5; lymph-node
+categories) a grade is its level's rank, 0 for the lowest, and each cut-off is a level: its upper side is
+that level and those above ("1+ or higher" against "0"; "2 or higher" against "1" for GG1 against
+≥GG2). Agreement at the cut-offs is computed as above, the primary cut-off first and labelled primary.
+In place of the continuous scale's statistics the secondary section, on the slides with both grades,
+gives:
+- the **confusion table** over every level of the plan, the reference's grade down and the product's
+  across, a level nobody used included, so it still counts in the weights;
+- **exact agreement**, the same grade from both, with its patient bootstrap and Wilson intervals;
+- **weighted kappa** with the plan's declared weights (`scale.weights`: `linear`, a disagreement of d
+  levels out of k counts d/(k − 1), or `quadratic`, (d/(k − 1))²), and **unweighted kappa** beside it.
+  Each has a patient-cluster bootstrap interval (primary; whole patients or single slides as the plan
+  says, with its B, seed and α) and the asymptotic interval κ ± z·SE (secondary), with the
+  Fleiss, Cohen & Everitt (1969) variance as statsmodels and SAS give it, bounded at ±1 (as psych's
+  `cohen.kappa` does). The page names the method of both.
+
+The kappa code (`src/lib/stats/kappa.ts`) is the one Monitor uses: it moved there from
+`monitor/concordance.ts` unchanged, and `tests/monitor.kappa-pin.test.ts` pins Monitor's agreement
+outputs on `examples/monitoring/sample.ndjson` to the byte, as computed before the move.
+
+**What a scored plan can be locked with.** `validatePlan` (and so the lock checklist and the lock
+itself) accepts a scored plan only when it can give its results in this version: a continuous or ordinal
+scale, counted per slide, with sensitivity or specificity endpoints. It refuses, each with a plain message
+naming the plan field, combining slides into cases or patients (`aggregation`), vendor pairs, a
+pre-specified subgroup, the site case-mix standardisation (`caseMix`, #258 S5), and an AUC or false-alarm
+endpoint. A study can therefore never lock a scored plan that cannot produce its results; the engine
+keeps the same refusals as a guard. Yes/no plans are not affected.
+
+Not here yet: a plan form for the scoring fields.
+
+## 12. PPV and NPV at a declared prevalence (#288 E10)
+
+PPV and NPV depend on the prevalence, so the study's own values hold only for a population with the
+study's case mix. A plan can declare up to five prevalences before the lock (`prevalences`): each has a
+short label (40 characters at most, each label once), a value strictly between 0 and 1, and a source
+note in free text (a registry, a paper, the department's own audit; required). It is an amendment-class
+field: adding, changing or removing it after the lock is an amendment, never a new study. A plan that
+declares none has no `prevalences` key at all, so it hashes as before and its results are unchanged to
+the byte (`validatePlan` refuses `null` and an empty list). It needs a threshold or a scored endpoint's
+cut-offs, as PPV and NPV come from sensitivity and specificity there. The plan form has it under "More
+plan settings".
+
+For every analysis with sensitivity and specificity at an operating point (each product with a
+threshold under each failure rule; on a scored plan each cut-off under each failure rule, the upper side
+counted as positive, on a continuous scale and on an ordinal one alike, where a cut-off is a level and
+that level or higher is positive, for example HER2 1+ or higher against 0), `src/lib/results/predictive.ts` computes (`predictive` on the product analysis or
+the cut-off analysis):
+
+- **In the study**: PPV = TP / (TP + FP) and NPV = TN / (TN + FN), with the Wilson interval and the
+  plan's cluster bootstrap, the primary one chosen as for sensitivity (section 8), and the study's
+  prevalence, reference-positive units of all units in the table.
+- **Secondary: at each declared prevalence p**, by Bayes' theorem from the study's sensitivity Se and
+  specificity Sp: PPV = Se·p / (Se·p + (1 − Sp)(1 − p)) and NPV = Sp(1 − p) / (Sp(1 − p) + (1 − Se)·p).
+  Two intervals, both named on the page:
+  - primary: the plan's cluster bootstrap (whole patients, or single units; B, seed and α from the plan),
+    each resample's Se and Sp put through the same formula; a resample with no reference-positive or no
+    reference-negative unit, or a 0/0, is dropped and counted as degenerate;
+  - second: the logit interval of Mercaldo, Lau & Zhou (2007): logit(PPV) = log(Se·p / ((1 − Sp)(1 − p)))
+    with Var = (1 − Se)/(Se·n₁) + Sp/((1 − Sp)·n₀), logit(NPV) = log(Sp(1 − p) / ((1 − Se)·p)) with
+    Var = Se/((1 − Se)·n₁) + (1 − Sp)/(Sp·n₀), n₁ and n₀ the reference-positive and reference-negative
+    units. When a count of the 2 × 2 table is 0 it is their adjusted logit interval (Se and Sp as
+    (x + z²/2)/(n + z²), n as n + z²), as bdpv's `BDtest` does; the page says so. Like Wilson, it
+    assumes independent units, and says so when a patient has more than one.
+
+A value that is 0/0 (Se = 0 and Sp = 1 for PPV; Se = 1 and Sp = 0 for NPV) is not estimable and the page
+says why; it is never shown as 0.
+
+**On the results page** each analysis's block ends with "Predictive values": the study's prevalence in
+a sentence and its own PPV and NPV, then "Secondary: PPV and NPV at prevalences declared in the plan",
+with the statement that the prevalences were declared in the plan before the lock and are not estimated
+from the study, the formulas, each prevalence's label, value and source, and one row per PPV and NPV:
+the value, the bootstrap interval, the logit interval and the n behind it ("Sensitivity 7 of 8
+reference-positive exams; specificity 14 of 15 reference-negative exams"). A percentage that would read
+0.0% or 100.0% without being 0 or 1 gets more decimals (an NPV of 99.73%). No verdict comes from these
+rows.
+
+## 13. Scoring region check: did scoring stay inside the locked region? (#288 E6)
+
+A scored pathology plan locks where slides are scored (`scoring.region`): the whole slide, or one region
+of an annotation file named by its SHA-256 and the region's class (E1). For an annotated region the
+study takes that file and, for the reference and each product, an optional file of the positions they
+scored, and the results check each slide's positions against its region
+(`src/lib/results/region-check.ts`).
+
+**Files.** Both are GeoJSON FeatureCollections in level-0 pixels (origin at the top-left corner, y down),
+read by the shared GeoJSON reader (`geometry/geojson.ts`; `pathology/eval/scored-positions.ts`). One
+file covers the whole study, so each feature names its slide in `properties.slide_id` with the slide
+list's pseudonymous ids, which are replaced by the same salted pseudonyms at once. The region file's
+features of the plan's class (`properties.classification.name`, case and spacing ignored) are the
+region, polygons with holes, boxes or MultiPolygons, a slide's region being the union of its features;
+features of other classes are counted and not used. A positions file gives one item per feature point
+(Point, MultiPoint) or per shape (the centre of its box, the centre the matcher uses). The region file
+must be the one the plan locks: a file with another SHA-256 is refused, and a plan with an annotated
+region cannot be joined without it. All of them are part of the data fingerprint (roles
+`scoring-region`, `reference-positions`, `output-positions`), so they are loaded again on the results
+page and a changed file is refused.
+
+**The check.** Per slide and per source: the items, how many are inside, the share inside, and the
+largest distance outside, in µm from the slide list's µm per pixel along x and y, or in level-0 pixels
+when the slide list gives none. Inside means at distance 0 from the region, from the matcher's
+`pointPolygonDistance` (`geometry/match.ts`): a point on the boundary is inside, a point in a hole is
+outside at its distance from the hole's edge. A slide with no region drawn has every item outside. A
+slide breaks the plan when more items lie outside than its rule allows: `scoring.region.outside`
+(`maxItems`, and `handling` `report` or `exclude-slide`), an amendment-class field. A plan that states
+no rule has no `outside` key, so it hashes as before, and it gets the default: no item outside, reported
+as a deviation.
+
+**What it changes.** It is a reported check, never a silent exclusion: with `report` (and by default)
+the results are computed as planned on every slide and the page says so. Only with `exclude-slide` are
+the slides that break the rule left out of that product's results (each cut-off, its PPV and NPV at the
+plan's declared prevalences (section 12), which come from the same 2 × 2, and the secondary statistics),
+and the check names them. A source with no positions file (for example a product that only
+gives a slide-level Ki-67 %) is shown as not checked, never as a pass. A plan that scores the whole slide
+has no region to check, and the page says that.
+
+**On the results page** a "Scoring region" block sits above the scored results
+(`src/lib/results/format-region.ts`): the region and the rule in a sentence, then one line per reader or
+product, and for a source with slides that break the rule a table of those slides (slide key, items,
+inside with its share, outside, the farthest distance outside).
+## 14. Cell classes of an immunostain: positive, negative and excluded cells (#288 E5)
+
+On a Ki-67 or ER slide every cell the reference marks and every cell a product marks is one of three
+classes: **positive** (a stained tumour cell), **negative** (an unstained tumour cell) or **excluded** (a
+cell the plan's rule does not count, such as a lymphocyte or a stromal cell). A detection plan (section
+9) can say so in `detection.cellClasses` (`src/lib/plan/cell-classes.ts`):
+
+- `property`: the key of each GeoJSON feature's `properties` the class is read from; a dot reads inside
+  an object, so `classification.name` is QuPath's class name.
+- `values`: the file values of each class (`positive` and `negative` need at least one, `excluded` may
+  have none). A value belongs to one class only, and it cannot also be an area to ignore
+  (`matching.ignoreLabels`).
+- `matching`: how a product cell is paired with a reference cell.
+  - `class-blind` (the default): by position only, with the plan's matching rule exactly as in section 9;
+    the class agreement of the matched pairs is reported beside it. A cell found in the right place with
+    the wrong class is one match with a class error, counted once.
+  - `same-class`: a pair must also agree on class. A cell found with the wrong class is then both a
+    missed reference cell and a false positive, so one error is counted twice, and the matched pairs
+    agree on class by construction (class agreement is not computed, and cannot be the primary part).
+    Classes split both sides into disjoint sets and neither assignment rule lets a cell of one class
+    compete for a cell of another, so this is computed by matching each class on its own (areas to
+    ignore apply to every class). The whole detection analysis of the plan, its finding sensitivity, false
+    positives and the review queue's misses included, follows the plan's class rule.
+  Class-blind is the default because it keeps localisation and classification apart: its sensitivity is
+  the class-free sensitivity of section 9, and every classification error shows once, in the confusion
+  table, where a reader can see which way it goes.
+- `index`: `positive-of-positive-and-negative`, the only rule in this version: a slide's index is its
+  positive cells over its positive and negative cells, in percent; excluded cells are left out of both
+  counts. It is written in the plan so the rule is part of what is locked.
+- `primary`: which part of the results is primary: `index-agreement`, `class-agreement` or
+  `detection-by-class`. No verdict comes from these results; the page's verdict stays the plan's primary
+  endpoint (section 8).
+
+The field is optional: a plan whose points have no class has no `cellClasses` key at all, so it hashes as
+before and its results are unchanged to the byte (H1's pinned digests and `PINNED_DIGEST` still hold).
+Adding, changing or removing it after the lock is an amendment.
+
+**Files.** The reference's cells and each product's are one GeoJSON FeatureCollection each for the whole
+study (`src/lib/pathology/eval/cell-points.ts`; roles `reference-cells` and `output-cells` in the data
+fingerprint), read like section 13's positions files: every feature names its slide in
+`properties.slide_id` with the slide list's pseudonymous ids, which are replaced by salted pseudonyms at
+once; a Point is a cell, a MultiPoint several cells of one class, an outline a cell at the centre of its
+bounding box; a product cell's score is `properties.score` (or `measurements`). A cell with no class, or
+a class value the plan lists for no class, refuses the file by feature, naming the plan's key and not
+the value. With a tolerance in µm each slide needs its µm per pixel in the slide list.
+
+**Results** (`src/lib/results/cell-classes.ts`, `classes` on each detection analysis), per product and
+failure rule, at the product's operating point:
+
+- **By class**: detection sensitivity (reference cells of the class that are matched, of the reference
+  cells of the class), PPV (product cells of the class that are matched, of the product's true and false
+  positives of the class; duplicates the plan ignores and cells on areas to ignore are neither) and
+  false positives of the class per `areaMm2` of tissue as in section 9, with the per-slide median and the
+  Garwood interval as a check; per slide when the plan has no tissue source.
+- **Among the matched pairs**: the 3 × 3 table of the reference cell's class (down) against the product
+  cell's (across), and class agreement, the pairs on the diagonal of all pairs.
+- **The index**: per slide from the reference's cells and from the product's (its true and false
+  positives and duplicates at the operating point, as section 9 counts them), and their agreement on the
+  slides with both, from the continuous-agreement engine (`agreement/continuous.ts`, through
+  `continuousAgreementResult` in `results/scored.ts`, the code of section 11): Bland–Altman bias and
+  limits in percentage points with the Student-t and Bland & Altman (1999) intervals, Lin's CCC with its
+  Fisher-z interval and ICC(A,1) with its F interval. A slide with no positive or negative reference
+  cell, with no output from the product, or with no positive or negative product cell has no index pair:
+  it is left out of the index agreement and counted by reason.
+
+Every proportion has the plan's cluster bootstrap interval first (whole patients, or single slides, with
+the plan's B, seed and α) and the Wilson interval beside it, which assumes independent cells (cells on
+one slide, and the slides of one patient, are not); every agreement statistic the bootstrap first and its
+analytic interval beside it. Each number shows its n: cells or pairs, slides and patients.
+
+**On the results page** each product with cell classes gets a "By cell class" block after its detection
+metrics (`src/lib/results/format-cell-classes.ts`): the plan's class rule in words, then the plan's
+primary part, framed and labelled primary, then the other two, labelled secondary, in the order index
+agreement, class agreement (with its table), detection by class (per failure rule).
+
+**With slide QC (section 15).** When the plan also has a `slideQc` section, each of its two views of the
+main endpoint (every slide, and the slides the QC reference does not flag) also carries the results by
+cell class of its own slides, from the same engine run, primary analysis (`cellClasses` on the view), and
+the page gives the plan's primary part by cell class in both views. A study whose main quantity is the
+index thus sees it with and without the flagged slides; the verdict is still read from the plan's primary
+endpoint in the view the plan names. The "By cell class" block itself stays on every slide.
+
+Not here yet: a plan form for these settings (as for the rest of `detection`), cut-offs on the index
+(agreement at a declared Ki-67 cut-off comes from a scored plan, section 11), and other index rules
+(H-score from intensity classes, PD-L1 TPS and CPS).
+
+## 15. Slide-QC flag evaluation (#288 E7)
+
+A slide-QC product flags slides, or tiles of slides, for artefacts: blur, folds, pen marks, missing
+tissue. TAMIAS does not flag anything itself. It compares a QC product's flags with the study's QC
+reference and shows how the main endpoint changes when the flagged slides are left out.
+
+**The plan.** An optional `slideQc` section, for pathology plans only. It has:
+
+- the QC products under test (`products`), each with its own id, not one of the main endpoint's products;
+- the flag classes they may give (`flagClasses`, at most 12): lower-case words joined by hyphens, for
+  example `blur`, `fold`, `pen-mark` or `tissue-missing`;
+- the unit (`unit`): `slide` for whole-slide flags, or `tile` with the tile edge in level-0 pixels
+  (`tileSizePx`, null for whole slides);
+- who made the QC reference (`reference.description`);
+- which view of the main endpoint is primary (`mainEndpoint.primary`): `all-slides` or `without-flagged`.
+
+The section is amendment-class. A plan without it has no `slideQc` key, so it hashes as before: the
+pinned digests of the results engine, of H1 and of every fixture are unchanged. `validatePlan` refuses
+`null`, a radiology plan, an id shared with a main product, a class that is not a hyphenated lower-case
+word (or is `none` or `any`), a class given twice, and a tile size that does not fit the unit. The plan
+form and the locked plan show the section under "Slide QC".
+
+**The files** (`src/lib/pathology/eval/slide-qc.ts`). The study's QC reference file and one flag file per
+QC product, read as tables like the other files of a pathology study. Each row is one assessed slide, or
+one tile (`x` and `y`, its top-left corner in level-0 pixels on the plan's tile grid), and one class. An
+empty class cell, or `none`, means the slide or tile was assessed and not flagged. A slide or tile with
+several flags has one row per class. A slide or tile that a file does not list was not assessed. For a
+product, that means no output; it is never read as "no flag". A product column, if present, must name
+the QC product. Slide ids get the slide list's salted pseudonyms, as in the D2 and E6 readers. An id
+that looks like an accession number, a barcode or a name refuses the whole file, by row, and the message
+does not repeat the id. So do a class the plan does not have and a tile off the grid. Both files are
+part of the locked data, under the data-fingerprint roles `qc-reference` and `qc-output` (with the QC
+product's id). A study without them has the same fingerprint as before.
+
+**The results** (`src/lib/results/slide-qc.ts`, `slideQc` in the results; absent without the section).
+For each QC product, for any flag and for each class:
+
+- sensitivity: units both flag, of the units the reference flags;
+- specificity: units neither flags, of the units the reference does not flag;
+- PPV: units both flag, of the units the product flags.
+
+Each has its n and two named intervals: the cluster bootstrap first (the plan's B, seed and α) and the
+Wilson interval second. Wilson notes that it assumes independent units when a cluster has more than one.
+Results are given per slide and, with tile flags, per tile:
+
+- **Per slide.** A slide carries a class when the file flags the slide, or any of its tiles, with it.
+  Resampling follows the plan: whole patients, or single slides.
+- **Per tile, clustered by slide.** One unit per tile the reference assessed. The product's flag is the
+  one at the same position. The tiles of a slide are resampled together, so a slide with many tiles cannot
+  narrow the interval.
+
+These are left out and counted: slides or tiles the reference has no line for, slides or tiles the
+product has no line for, and the product's tiles that are not among the reference's.
+
+**The main endpoint with and without flagged slides.** The results engine runs twice on the same locked
+analysis: once on every slide (the study's own results), and once on the slides the QC reference does
+not flag with any class on any tile. There is no second copy of the engine. Both views of the plan's
+primary endpoint, primary analysis, are shown side by side, and the plan's primary is named. The verdict
+is read from that view. If the reference flags every slide, the second view says so and gives no
+numbers.
+
+**The blur test on the example slide** (`tests/fixtures/pathology-qc`, `e2e/fixtures/qc-blur.ts`). Eight
+slides are 1280 × 768 px windows of `examples/pathology/colon_he_cptac_coad.jpg` (CPTAC-COAD via NCI IDC,
+CC BY 4.0). On four of them, eight 256-px tiles are blurred by a declared method: a separable Gaussian
+of σ = 4 px of the unblurred window, kernel radius 12, edges clamped, then JPEG at quality 90. The copies
+are made when a test runs, and only their SHA-256 values are committed, in the slide list. So the QC
+reference is known by construction. A test checks that each blurred tile's sharpness (the variance of
+the Laplacian) falls below 5% of the original's while every other tile stays within 20%. A made-up QC
+product misses one blurred tile, raises one false blur and one false fold, and has no output for one
+slide. Its counts are worked by hand in the fixture's README. The e2e opens a blurred copy in the viewer,
+where it matches the locked slide list. It then loads the study's files on the results page and reads
+back the Slide QC block that the unit test pins.
+
+**On the results page** the with-and-without view sits right after the scope line. The "Slide QC" block
+follows the products' results. It gives the plan's QC section in words, what the reference assessed and
+flags, and, per QC product, per slide and then per tile, one row per class and measure: the value, the
+bootstrap interval, the Wilson interval and the n ("7 of 8 tiles the QC reference flags for blur").
+
+## 16. Readers against the product on a scored endpoint (#288 E4)
+
+A scored plan can declare readers who scored the same slides (`scoring.readers`: each reader a plan id
+and a label such as "Reader 1", never a person's name) and its pre-specified comparison: Lin's CCC or
+ICC(A,1) on a continuous scale, weighted kappa (with the scale's weights) on an ordinal one. The field
+is left out of a plan that compares no readers, so such a plan hashes as before; changing it after the
+lock is an amendment. Each reader's scores come in through the slide import like a product's (role
+`reader-output`, the reader's id in place of a product id), read on the plan's scale, with the slide
+ids replaced by the slide list's pseudonyms; a declared reader without a file blocks the join.
+
+The results (`src/lib/results/scored.ts` and `scored-readers.ts`, with the E2 and E3 engines, no second
+copy) add, after the product's scored results:
+- **Primary: the plan's primary endpoint metric at the primary cut-off**, product against the readers,
+  as Readers vs AI does it for yes/no reads: the product's sensitivity (or specificity) minus the mean of
+  the readers', with the readers' own values and range beside it; the other metric at the cut-off is
+  secondary.
+- **Secondary: the plan's pre-specified comparison**: the product's CCC, ICC(A,1) or weighted kappa minus
+  the readers' mean.
+- Each difference is taken on the slides with a reference, the product's score and every reader's, and
+  its interval is a patient-cluster bootstrap (single slides when the plan resamples slides) that draws
+  the patients once for the product and every reader together, so the correlation between them is kept;
+  `tests/exhaustive-bootstrap.test.ts` checks it against E9's exhaustive reference, by patient and by
+  slide, for Ki-67 and HER2. No p-value and no verdict: the differences are reported with their
+  intervals, as the plan's pre-specified comparison.
+- **Each reader against the reference**, on the slides that reader scored, as the product: agreement at
+  the primary cut-off, and Bland–Altman, CCC and ICC(A,1), or the confusion table and kappa.
+- **Agreement between the readers**, as context, on the slides every reader scored: ICC(A,1) across the
+  readers (two-way random, absolute agreement, single measure) with its F-based interval on a continuous
+  scale; Fleiss' kappa, unweighted, in Gwet's form (which is Fleiss's when every rating is present), with
+  Gwet's linearised interval, on an ordinal one.
+- **With slide QC** (section 15): each of the two views (every slide, and without the slides the QC
+  reference flags) also carries the product − readers' mean comparisons, from the same engine run on
+  that view's slides, as the cell-class results do. The verdict is still read from the plan's primary
+  view only.
 
 ## Verification
 
@@ -1129,11 +1709,129 @@ Reference values are hardcoded in the unit tests:
   mid-p from `scipy.stats.binom`, AUC from `mannwhitneyu`, paired DeLong from a NumPy Heaviside-kernel
   implementation, and every bootstrap bound (proportions, AUC, ΔAUC) from an independent Python port,
   to the last digit.
+- `tests/stats-standardise.test.ts` and `tests/casemix-results.test.ts`: the site case-mix
+  standardisation. The Mantel-Haenszel risk difference with the Sato variance is pinned to R 4.3.3
+  (`scripts/stats_refs_s5.R`): epiR 3.0.3's own `zMHRD.Sato`, the function behind `epi.2by2`'s
+  `ARisk.mh.sato`, read from the CRAN source package, and the formula in base R, which agree to 1e-14.
+  The engine is checked on the Simpson fixture (`tests/fixtures/casemix`) against
+  `scripts/stats_refs_s5.py`: Wilson per site from statsmodels, the standardised values, Wald intervals
+  and Mantel-Haenszel difference from the published formulas, and the patient bootstrap from an
+  independent Python port, to the last digit.
+- `tests/subgroup-results.test.ts`: the pre-specified subgroup on the same fixture, against
+  `scripts/stats_refs_s4.py`: Newcombe method 10 from statsmodels
+  `confint_proportions_2indep(method='newcomb')`, Wilson per group from statsmodels, and the bootstrap
+  of B − A (stratified by group, and across groups when patients are in both) from an independent Python
+  port, to the last digit. `tests/stats-proportions.test.ts` also pins `newcombeDiff` to R 4.3.3
+  (`scripts/stats_refs_s4.R`: Wilson limits from `prop.test(correct = FALSE)`, checked against
+  PropCIs::scoreci, combined by method 10) and to a hand computation.
 - `tests/results-format.test.ts`: the results page's wording: Wilson bounds from statsmodels
   `proportion_confint(method='wilson')`, the sample-size line against Buderer (1996) (sensitivity 0.90,
   half-width 0.05 → 139), and the fixed verdict vocabulary.
 - `tests/reader-band.test.ts`: the band over shared cases, the paired difference and its
   t interval (`scipy.stats.t.ppf`), and the case above reported as below.
+- `tests/detection-metrics.test.ts`: false positives per slide and per 2 mm², finding sensitivity, the
+  FROC curve and score (per slide and per area, linear and step readers), Bland-Altman and Lin's CCC on
+  22 slides of 12 patients with 0.5 × 0.25 µm pixels, against `scripts/stats_refs_h1.py`: Garwood from
+  `scipy.stats.chi2.ppf` (also the pins k = 0, 1, 10, 37: 0–3.6889, 0.0253–5.5716, 4.7954–18.3904,
+  26.0514–50.9996), the curve from counts at every threshold and `numpy.interp`, Bland-Altman with
+  `scipy.stats.norm.ppf` and `scipy.stats.t.ppf`, Lin's CCC and its Fisher-z interval in NumPy, and every
+  bootstrap bound from an independent Python port. Hand-worked: the CAMELYON16-style fixture of
+  sprint-patho-eval §4.4 (step score 0.833333, linear 0.875; the duplicate and the ITC hit change
+  nothing), ρc = 1 for y = x and 0.8 for y = x + 1, no detections, no reference objects, all false
+  positives, and a duplicate matched once.
+- `tests/exhaustive-bootstrap.test.ts` (#288 E9): every bootstrap in the app against an exhaustive
+  reference (`tests/exhaustive-bootstrap.ts`). On 5 to 7 clusters it lists all C(2n − 1, n) resamples
+  with their multinomial weights (Fisher & Hall 1991), which gives the B = ∞ bootstrap distribution
+  exactly, so no random number generator has to match. Checked: the patient, stratified and single-unit
+  bootstraps of `stats/cluster-bootstrap.ts`; every interval of the results engine (sensitivity,
+  specificity, false alarms, AUC, ΔAUC and its p, both failure rules, by patient and by unit); every
+  interval of the H1 detection metrics (finding sensitivity, false positives per slide and per mm²,
+  FROC score, Bland-Altman bias and limits, Lin's CCC); `bootstrapDiffCI` and `pairedClusterBootstrap`
+  (Evaluate's paired comparison); the Readers vs AI interval, percentile and BCa; and the benchmark
+  median interval and rank figure. A run with B = 20 000 to 100 000 and a fixed seed must return a value
+  of the exact distribution between its limits at p − ε and p + ε, with ε six binomial standard errors
+  at p (0.0066 at B = 20 000, p = 2.5 %); where that holds a single value it must be that value.
+  Degenerate draws and bootstrap p-values are within 6 standard errors. Quantile rules, pinned on the
+  draws: nearest rank, index round(p · (N − 1)) of the sorted finite draws, everywhere except the
+  benchmark median interval (floor and ceil of p · (B − 1)) and the rank figure (linear
+  interpolation, Hyndman & Fan type 7); all three have the same B = ∞ limit, the smallest value with
+  F > p. The Readers vs AI BCa counts a resample equal to the estimate as half below; R's `boot` counts
+  it as not below. Pinned to R 4.3.3 (an independent enumeration, and `boot` 1.3-30 with R = 999 999):
+  for the mean of 1.3, 2.1, 2.9, 4.6, 6.2 and 9.7, percentile 2.3833 to 6.8667 and BCa 2.5167 to
+  7.1667 (`boot`'s tie rule; 2.65 to 7.30 with the half weight); for ΣTP / Σpositives over 6 patients,
+  percentile 0.2222 to 0.8571. The Monitor has no bootstrap (its drift tests are permutation tests).
+  Since #288 E2 also every interval of a scored endpoint: sensitivity, specificity and overall agreement
+  at both Ki-67 cut-offs under both failure rules, and the Bland–Altman bias and limits (log scale), Lin's
+  CCC and ICC(A,1), by patient (6 patients, 462 resamples) and by slide (7 slides, 1716 resamples).
+- `tests/scored-readers.test.ts` (#288 E4): readers against the product for Ki-67 (CCC and ICC(A,1)
+  comparisons) and HER2 (quadratic weighted kappa), on made-up tables of a reference, a product and three
+  readers (`tests/fixtures/readers-scored`), against R 4.3.3 by `scripts/stats_refs_e4.R`: each source's
+  CCC (epiR 3.0.3's `epi.ccc`, sourced), ICC(A,1) (irr 0.85 `icc`), Bland–Altman bias and SD, weighted and
+  unweighted kappa (irr `kappa2`); the product − readers' mean differences; ICC(A,1) across the readers
+  (irr `icc`) and Fleiss' kappa (irr `kappam.fleiss`).
+- `tests/scoring-region.test.ts` (#288 E6): the region check on made-up annotations
+  (`tests/fixtures/pathology-ki67-region`), by hand: a point on an edge or a vertex is inside, a point in a
+  hole is outside at its distance from the hole, a MultiPolygon is one region, distances scale by the µm
+  per pixel along x and y (0.25 µm/px: 500 px is 125 µm), and the default and stated rules.
+  `tests/results-worker.test.ts` checks the worker gives the page's results to the byte.
+- `tests/scored-ordinal.test.ts` (#288 E3): agreement at the cut-offs, the confusion table and kappa for
+  HER2 (quadratic weights) and Grade Groups (linear), on made-up tables of grades
+  (`tests/fixtures/ordinal-agreement`), against R 4.3.3 by `scripts/stats_refs_e3.R`: kappa unweighted
+  and with linear ("equal") and quadratic ("squared") weights from irr 0.85 `kappa2`, checked against
+  psych 2.6.9 `cohen.kappa` (its R/kappa.R sourced, as psych needs mnormt and nlme, which would not
+  build here), whose `var.kappa` and `var.weighted` pin the asymptotic SE; Wilson from `prop.test`.
+  `tests/exhaustive-bootstrap.test.ts` checks every ordinal bootstrap interval (both cut-offs, both
+  failure rules, exact agreement and both kappas, by patient and by slide) against E9's reference.
+- `tests/scored-continuous.test.ts` (#288 E2): agreement at the cut-offs and on the continuous scale for
+  Ki-67, the H-score and PD-L1 TPS (made-up tables of scores, `tests/fixtures/continuous-agreement`),
+  against R 4.3.3 by `scripts/stats_refs_e2.R`: Bland–Altman bias and limits from base R (checked against
+  BlandAltmanLeh 0.3.1), their Student-t and Bland & Altman (1999) intervals by hand in base R
+  (BlandAltmanLeh's own limit intervals use the older SD·√(3/n) approximation); Lin's CCC and its Fisher-z
+  interval from epiR 3.0.3's `epi.ccc` (its R/epi.ccc.R sourced, as epiR needs sf, which would not
+  install); ICC(A,1) and its F interval from irr 0.85 `icc(model = "twoway", type = "agreement",
+  unit = "single")`; Wilson from `prop.test(correct = FALSE)`. What depends on the app's normal quantile
+  agrees to about 1e-9, as with SciPy. `tests/detection-metrics.test.ts` pins H1's whole results digest
+  in four plans, computed before its count agreement moved onto the shared engine.
+- `tests/predictive-values.test.ts` (#288 E10): PPV and NPV at a declared prevalence, against R 4.3.3 by
+  `scripts/stats_refs_e10.R` (bdpv 1.4, jsonlite 2.1.0): the point values from Bayes' theorem in base R,
+  the logit and adjusted logit intervals of Mercaldo, Lau & Zhou (2007) from bdpv's `BDtest` (two-sided),
+  checked in the script against the paper's formulas by hand to 1e-12, and the study's own PPV and NPV
+  with Wilson from `prop.test(correct = FALSE)`. The tables: the results engine's fixture (Product A at
+  0.5 and Product B at 0.4), the Ki-67 table at 5% and 30% and the HER2 table of
+  `tests/fixtures/ordinal-agreement` at 1+ and 3+ (an ordinal scale), both failure rules, and hand-made tables
+  with a count of 0, at prevalences 0.5%, 8% and 25% (one at 90%). DTComPair would not install (its
+  dependency gee needs gfortran) and is not needed: bdpv implements the paper. The bootstrap intervals of
+  the study's PPV and NPV and of every declared value, yes/no, continuous and ordinal, by patient and by unit, are
+  checked against the exhaustive reference in `tests/exhaustive-bootstrap.test.ts`, and the results
+  worker gives the page's digest (`tests/results-worker.test.ts`).
+- `tests/slide-qc.test.ts` and `tests/pathology.slide-qc.test.ts` (#288 E7): slide-QC flags, on a small
+  case and on the blur test of the example slide, both worked by hand. Wilson is checked against R 4.3.3
+  by `scripts/stats_refs_e7.R` (base R `prop.test(correct = FALSE)`, at 95% and 90%), within 5e-9
+  as the app's normal quantile allows. `tests/exhaustive-bootstrap.test.ts` checks every QC bootstrap
+  interval (any flag, blur and fold; sensitivity, specificity and PPV) against E9's exhaustive
+  reference: per tile clustered by slide (7 slides, 1716 resamples), and per slide by patient (5
+  patients, 126) and by slide (7 slides, 1716). The results worker gives the page's digest
+  (`tests/results-worker.test.ts`).
+
+- `tests/cell-classes.test.ts` (#288 E5): cell classes on a made-up fixture of 7 slides of 5 patients
+  (`tests/fixtures/cell-classes`, written by `scripts/make_fixture_e5.py`) whose matching is known by
+  construction, against R 4.3.3 by `scripts/stats_refs_e5.R`, which reads only the counts the
+  construction gives (irr 0.85, BlandAltmanLeh 0.3.1, jsonlite 2.1.0, epiR 3.0.3's R/epi.ccc.R sourced,
+  as epiR needs sf, which would not install): per-class sensitivity and PPV and class agreement with
+  Wilson from `prop.test(correct = FALSE)`, false positives per mm² with the per-slide median and
+  Garwood from `qchisq`, class-blind and same-class, both failure rules; the index agreement as for E2
+  (Bland–Altman in base R checked against BlandAltmanLeh, `epi.ccc`, `irr::icc`). Wilson and the limits
+  depend on the app's normal quantile and agree to about 1e-10 and 1e-8. Hand-worked: a positive cell on
+  a negative reference cell (class-blind a match with a class error, same-class a miss and a false
+  positive), same-class matching passing over a nearer cell of another class, excluded cells left out
+  of the index, slides with no index counted by reason, a duplicate counted in the index and not in PPV,
+  areas to ignore, and refused classes. A plan without cell classes hashes as on the base branch. The
+  bootstrap intervals (per class, class agreement and the index agreement, both failure rules, by
+  patient and by slide) are checked against the exhaustive reference in
+  `tests/exhaustive-bootstrap.test.ts`, the results worker gives the page's digest
+  (`tests/results-worker.test.ts`), and `tests/pathology.slide-cells.test.ts` pins the import and the
+  page model of the e2e study. With a slide-QC section, each QC view's class results are checked against
+  the engine run on that view's slides, to the byte.
 
 ## References
 
@@ -1141,6 +1839,7 @@ Reference values are hardcoded in the unit tests:
 - Schuirmann, D. J. (1987). A comparison of the two one-sided tests procedure and the power approach for assessing the equivalence of average bioavailability. *J Pharmacokinet Biopharm* 15, 657–680.
 - Holm, S. (1979). A simple sequentially rejective multiple test procedure. *Scand J Stat* 6, 65–70.
 - Benjamini, Y. & Hochberg, Y. (1995). Controlling the false discovery rate. *JRSS B* 57, 289–300.
+- Mercaldo, N. D., Lau, K. F. & Zhou, X. H. (2007). Confidence intervals for predictive values with an emphasis to case–control designs. *Stat Med* 26, 2170–2183.
 - Schervish, M. J. (1989). A general method for comparing probability assessors. *Ann Stat* 17, 1856–1879.
 - Gneiting, T. & Ranjan, R. (2011). Comparing density forecasts using threshold- and quantile-weighted scoring rules. *J Bus Econ Stat* 29, 411–422.
 - Cox, D. R. (1958). Two further applications of a model for binary regression. *Biometrika* 45, 562–565.
@@ -1160,3 +1859,9 @@ Reference values are hardcoded in the unit tests:
 - Shrout, P. E. & Fleiss, J. L. (1979). Intraclass correlations: uses in assessing rater reliability. *Psychol Bull* 86, 420–428.
 - McGraw, K. O. & Wong, S. P. (1996). Forming inferences about some intraclass correlation coefficients. *Psychol Methods* 1, 30–46.
 - Warfield, S. K., Zou, K. H. & Wells, W. M. (2004). Simultaneous truth and performance level estimation (STAPLE). *IEEE Trans Med Imaging* 23, 903–921.
+- Garwood, F. (1936). Fiducial limits for the Poisson distribution. *Biometrika* 28, 437–442.
+- Bland, J. M. & Altman, D. G. (1999). Measuring agreement in method comparison studies. *Stat Methods Med Res* 8, 135–160.
+- Lin, L. I. (1989). A concordance correlation coefficient to evaluate reproducibility. *Biometrics* 45, 255–268; correction (2000) *Biometrics* 56, 324–325.
+- Ehteshami Bejnordi, B. et al. (2017). Diagnostic assessment of deep learning algorithms for detection of lymph node metastases in women with breast cancer. *JAMA* 318, 2199–2210.
+- Newcombe, R. G. (1998). Interval estimation for the difference between independent proportions: comparison of eleven methods. *Stat Med* 17, 873–890.
+- Sato, T. (1989). On the variance estimator for the Mantel-Haenszel risk difference. *Biometrics* 45, 1323–1324.

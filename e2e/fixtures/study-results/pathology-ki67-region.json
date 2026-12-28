@@ -1,0 +1,35 @@
+{
+  "regionCheck": {
+    "heading": "Scoring region",
+    "rule": "The plan locks the annotated region “Invasive tumour”. No scored item may lie outside the region on a slide; a slide past that is reported as a deviation, and the results are computed as planned (the default: the plan states no rule).",
+    "allInside": false,
+    "sources": [
+      {
+        "name": "Reference",
+        "status": "inside",
+        "line": "Reference: every scored item is inside the region (9 items on 8 slides).",
+        "rows": []
+      },
+      {
+        "name": "Product A",
+        "status": "outside",
+        "line": "Product A: 1 slide of 8 breaks the rule (2 of 18 items outside the region); reported as a deviation; the results are computed as planned.",
+        "rows": [
+          {
+            "slideKey": "slide-5d4d0a889248c937",
+            "items": "5",
+            "inside": "3 (60.0%)",
+            "outside": "2",
+            "distance": "125.0 µm",
+            "excluded": false
+          }
+        ]
+      }
+    ]
+  },
+  "verdict": {
+    "kind": "no-target",
+    "headline": "No target was set in the plan, so no verdict is given",
+    "detail": null
+  }
+}

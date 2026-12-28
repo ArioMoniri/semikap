@@ -82,6 +82,7 @@ const NEW_STUDY_WORDS: Partial<Record<string, string>> = {
   population: 'the population or site set changed',
   productUnderTest: 'the product under test changed',
   'endpoints.primary': 'the primary endpoint changed',
+  scoring: 'the endpoint changed between a yes/no and a scored endpoint',
 };
 
 /**
@@ -118,6 +119,20 @@ export function classifyChange(prev: { plan: AnalysisPlan; data: DataFingerprint
     if (key === 'dataSha256' || key === 'appVersion' || key === 'statsVersion' || key === 'schema') continue;
     const a = prev.plan[key];
     const b = next.plan[key];
+    if (key === 'scoring' && (a === undefined) !== (b === undefined)) {
+      // A yes/no endpoint became a scored one, or the other way round.
+      changed.push(key);
+      bump('new-study');
+      because.push(NEW_STUDY_WORDS[key]!);
+      continue;
+    }
+    if (a === undefined && b === undefined) continue;
+    if ((a === undefined) !== (b === undefined)) {
+      // Another optional field (`prevalences`, #288 E10) added or removed: by its class, an amendment.
+      changed.push(key);
+      bump(changeClassOfPath([key]) as ChangeKind);
+      continue;
+    }
     if (same(a, b)) continue;
     if (key === 'products') {
       const before = new Map(prev.plan.products.map((p) => [p.id, p]));

@@ -42,6 +42,12 @@ import { validateSamDecodeRequest, validateSamEncodeRequest } from '../lib/sam/v
 export interface SamApi {
   encode(req: SamEncodeRequest): Promise<SamSliceEmbedding & { provider: Provider }>;
   decode(req: SamDecodeRequest): Promise<SamMaskResult & { provider: Provider }>;
+  /**
+   * Make the decoder's session now, while the person places the first prompt,
+   * so the first preview does not wait for it (#127). A decode that comes
+   * meanwhile waits for the same session.
+   */
+  prepareDecoder(req: Pick<SamDecodeRequest, 'manifest' | 'decoderBytes' | 'decoderExternalData'>): Promise<void>;
   /** Drop both sessions + cached embedding. Call when the user unloads
    *  the SAM model from the panel so we don't pin GPU memory. */
   reset(): Promise<void>;
@@ -54,6 +60,8 @@ let decoderSession: SamDecoderSession | null = null;
  *  so we re-create when the user swaps SAM models. */
 let encoderBytesId: string | null = null;
 let decoderBytesId: string | null = null;
+/** The decoder session being made, and for which bytes: a decode and prepareDecoder share it. */
+let decoderMaking: { id: string; ready: Promise<SamDecoderSession> } | null = null;
 
 /** Cheap byte-identity hash used to know when to rebuild a session.
  *  Hashes byte length + first / last 32 bytes — no collision resistance
@@ -64,6 +72,29 @@ function bytesId(b: Uint8Array): string {
       .map((n) => n.toString(16).padStart(2, '0'))
       .join('');
   return `${b.byteLength}-${hex(b.slice(0, 32))}-${hex(b.slice(Math.max(0, b.byteLength - 32)))}`;
+}
+
+/** The decoder session for these bytes: the one there, the one being made, or a new one. */
+function decoderFor(req: Pick<SamDecodeRequest, 'manifest' | 'decoderBytes' | 'decoderExternalData'>): Promise<SamDecoderSession> {
+  const newId = bytesId(req.decoderBytes);
+  if (decoderSession && decoderBytesId === newId) return Promise.resolve(decoderSession);
+  if (decoderMaking?.id === newId) return decoderMaking.ready;
+  const making: { id: string; ready: Promise<SamDecoderSession> } = { id: newId, ready: Promise.resolve(null as never) };
+  making.ready = (async () => {
+    const made = await createSamDecoderSession(req.decoderBytes, req.manifest.preferredEP ?? 'webgpu', req.decoderExternalData);
+    // Reset, or other bytes asked for meanwhile: this one serves the calls that waited for it, and is not kept.
+    if (decoderMaking !== making) return made;
+    (decoderSession?.session as { release?: () => void } | undefined)?.release?.();
+    decoderSession = made;
+    decoderBytesId = newId;
+    decoderMaking = null;
+    return made;
+  })();
+  decoderMaking = making;
+  making.ready.catch(() => {
+    if (decoderMaking === making) decoderMaking = null;
+  });
+  return making.ready;
 }
 
 const api: SamApi = {
@@ -139,17 +170,7 @@ const api: SamApi = {
     validateSamDecodeRequest(req);
     const t0 = performance.now();
 
-    const newId = bytesId(req.decoderBytes);
-    if (!decoderSession || decoderBytesId !== newId) {
-      const old = decoderSession?.session as { release?: () => void } | undefined;
-      old?.release?.();
-      decoderSession = await createSamDecoderSession(
-        req.decoderBytes,
-        req.manifest.preferredEP ?? 'webgpu',
-        req.decoderExternalData
-      );
-      decoderBytesId = newId;
-    }
+    const session = await decoderFor(req);
 
     // Map prompts from source-slice coords into 1024² model coords.
     const [inputH, inputW] = req.manifest.size.input;
@@ -171,7 +192,7 @@ const api: SamApi = {
     const { coords, labels, n } = packSamPointPrompts(mapped);
     const embeddings = unpackEmbeddings(req.embedding);
     const meta = new Map(
-      decoderSession.session.inputMetadata.map((m) => [
+      session.session.inputMetadata.map((m) => [
         m.name,
         m.isTensor ? { rank: m.shape.length, type: m.type } : { rank: 0, type: '' },
       ])
@@ -187,10 +208,10 @@ const api: SamApi = {
     // (three image_embeddings.N feature maps, separate input_boxes). Boxes
     // are always sent as two corner points with labels 2 and 3, which every
     // SAM prompt encoder understands, so input_boxes gets an empty tensor.
-    const pointsInput = decoderSession.inputs.find((name) => /point_coord|input_point/i.test(name));
+    const pointsInput = session.inputs.find((name) => /point_coord|input_point/i.test(name));
     const shapes = pointShapes((pointsInput && meta.get(pointsInput)?.rank) || 3, n);
     const feeds: Record<string, ort.Tensor> = {};
-    for (const inputName of decoderSession.inputs) {
+    for (const inputName of session.inputs) {
       const lower = inputName.toLowerCase();
       const info = meta.get(inputName) ?? { rank: 0, type: 'float32' };
       const emb = embeddingFor(inputName, embeddings);
@@ -221,17 +242,17 @@ const api: SamApi = {
       }
     }
 
-    const decoderOut = await decoderSession.session.run(feeds);
+    const decoderOut = await session.session.run(feeds);
 
     // Pull masks + iou predictions out — names vary between exports, so
     // do a substring match instead of hardcoding.
     const maskOutName =
-      decoderSession.outputs.find((n) => n.toLowerCase().includes('mask')) ??
-      decoderSession.outputs[0]!;
+      session.outputs.find((n) => n.toLowerCase().includes('mask')) ??
+      session.outputs[0]!;
     const iouOutName =
-      decoderSession.outputs.find((n) => n.toLowerCase().includes('iou')) ??
-      decoderSession.outputs[1] ??
-      decoderSession.outputs[0]!;
+      session.outputs.find((n) => n.toLowerCase().includes('iou')) ??
+      session.outputs[1] ??
+      session.outputs[0]!;
     const masksOut = decoderOut[maskOutName]!;
     const iouOut = decoderOut[iouOutName];
     const masksF32 = masksOut.data as Float32Array;
@@ -247,8 +268,13 @@ const api: SamApi = {
       mask: post.mask,
       score,
       decodeMs: performance.now() - t0,
-      provider: decoderSession.provider,
+      provider: session.provider,
     };
+  },
+
+  async prepareDecoder(req) {
+    if (!(req?.decoderBytes instanceof Uint8Array) || req.decoderBytes.byteLength === 0) return;
+    await decoderFor(req);
   },
 
   async reset() {
@@ -258,6 +284,7 @@ const api: SamApi = {
     d?.release?.();
     encoderSession = null;
     decoderSession = null;
+    decoderMaking = null;
     encoderBytesId = null;
     decoderBytesId = null;
   },

@@ -5,6 +5,7 @@
  */
 import type { CaseEntry } from './report';
 import { count } from '../ui/format';
+import { marginText } from '../inference/margins';
 
 /** The parts of a run's result the summary reads. */
 export interface RunOutcome {
@@ -64,4 +65,35 @@ export function imagesText(f: { folder: string; images: number; skipped: number;
   const notRead = [f.subfolders > 0 ? count(f.subfolders, 'subfolder') : '', f.dicom > 0 ? count(f.dicom, 'DICOM file') : ''].filter(Boolean);
   if (notRead.length) parts.push(`${notRead.join(' and ')} not read: only NIfTI images at the top of the folder are.`);
   return parts.join(' ');
+}
+
+/** The mean margin of a done case, or null (not done, not available, or nothing labelled). */
+function marginOf(e: CaseEntry): number | null {
+  return e.status === 'done' && e.margin?.available ? e.margin.mean : null;
+}
+
+/** Whether "least sure first" can sort these cases: at least one has a margin. */
+export function canSortLeastSure(entries: readonly CaseEntry[]): boolean {
+  return entries.some((e) => marginOf(e) !== null);
+}
+
+/**
+ * The cases least sure first: by the case's mean margin between the top two class scores,
+ * lowest first (ties in run order), then every case without one, in run order.
+ */
+export function leastSureFirst<T extends CaseEntry>(entries: readonly T[]): T[] {
+  const withIndex = entries.map((e, i) => ({ e, i, m: marginOf(e) }));
+  return withIndex
+    .sort((a, b) => (a.m === null ? (b.m === null ? a.i - b.i : 1) : b.m === null ? -1 : a.m - b.m || a.i - b.i))
+    .map((x) => x.e);
+}
+
+/** A row's margin in words: the score and the least sure slice, or why there is none; '' when the run did not ask. */
+export function marginRowText(e: CaseEntry): string {
+  if (e.status !== 'done' || !e.margin) return '';
+  const m = e.margin;
+  if (!m.available) return 'margin not available';
+  if (m.mean === null) return 'nothing labelled, so no margin';
+  const v = marginText(m.mean);
+  return m.leastSureSlice !== null ? `margin ${v}, least sure on slice ${m.leastSureSlice}` : `margin ${v}`;
 }

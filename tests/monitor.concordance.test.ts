@@ -5,14 +5,13 @@
 import { describe, expect, it } from 'vitest';
 import {
   binaryPairs,
-  cohenKappa,
   concordanceSeries,
   monitorConcordance,
   ordinalAgreement,
   periodKey,
-  weightedKappa,
 } from '../src/lib/monitor/concordance';
 import type { MonitorRecord } from '../src/lib/monitor/schema';
+import { cohenKappa, weightedKappa } from '../src/lib/stats/kappa';
 
 const AI = [1, 1, 0, 0, 1, 0, 1, 0, 0, 0, 1, 1, 0, 0, 0, 1, 0, 0, 0, 0];
 const REP = [1, 1, 0, 0, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 1];

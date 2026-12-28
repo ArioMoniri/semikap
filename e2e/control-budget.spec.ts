@@ -1,4 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { openChestCt, waitForViewer } from './fixtures/ohif';
+import { loadSamStub } from './fixtures/sam-stub';
 
 /**
  * Density rule (docs/design/UX_SIMPLIFICATION.md §10, rule 2): an empty page
@@ -147,4 +149,49 @@ test('Home renders without the viewer, within its byte and blocking-time budget'
   expect(m.viewerAt, 'the viewer starts with the pre-warm, not before').toBeGreaterThan(m.warmAt);
   expect(m.bytes, 'bytes fetched before the pre-warm').toBeLessThan(HOME_BYTES);
   expect(m.blocking, 'blocking time before the pre-warm (ms)').toBeLessThan(HOME_BLOCKING_MS);
+});
+
+/**
+ * Review › Radiology › Segment (#127 item 8): the same density rule, in each
+ * state the step goes through while a structure is outlined: no model yet, a
+ * model loaded, started on a slice with a preview of one prompt, after
+ * Keep, and after Propagate with slices to check. With the stand-in SAM pair (examples/sam-stub/), on the chest CT.
+ */
+test('the Segment step stays within the control budget in each of its states', async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.goto('/#/radiology');
+  await waitForViewer(page);
+  const frame = await openChestCt(page);
+  await page.getByRole('tab', { name: 'Segment' }).click();
+  const step = page.locator('#rad-panel-segment');
+  const counted: Record<string, { controls: number; disabled: number }> = {};
+  const check = async (state: string) => {
+    const counts = await countControls(step);
+    counted[state] = counts;
+    expect(counts.controls, `Segment, ${state}: controls`).toBeLessThanOrEqual(12);
+    expect(counts.disabled, `Segment, ${state}: disabled controls`).toBeLessThanOrEqual(1);
+  };
+  await expect(step.getByRole('button', { name: 'Choose model files' })).toBeVisible();
+  await check('no model');
+  await loadSamStub(page);
+  await check('model loaded');
+  await step.getByRole('button', { name: 'Start on this slice' }).click();
+  await expect(step.getByText(/^Axial slice \d+\./)).toBeVisible({ timeout: 60_000 });
+  await check('started');
+  // One include point (a Probe) in the middle of the image: the preview comes, with Keep.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  await frame.evaluate(() => (window as any).commandsManager.runCommand('setToolActiveToolbar', { toolName: 'Probe' }));
+  const canvas = (await frame.locator('.cornerstone-canvas').first().boundingBox())!;
+  await page.mouse.click(canvas.x + canvas.width / 2, canvas.y + canvas.height / 2);
+  const keep = step.getByRole('button', { name: 'Keep', exact: true });
+  await expect(keep).toBeEnabled({ timeout: 10_000 });
+  await check('preview');
+  await keep.click();
+  await expect(step.getByText(/^Kept in /)).toBeVisible();
+  await check('kept');
+  // After Propagate (#130): the slices to check, with Accept all and Remove from this slice on, in place of Propagate.
+  await step.getByRole('button', { name: '±5 slices' }).click();
+  await expect(step.getByText(/^\d+ slices to check$/)).toBeVisible({ timeout: 60_000 });
+  await check('to check');
+  console.log(`Segment step controls by state: ${JSON.stringify(counted)}`);
 });

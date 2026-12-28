@@ -9,6 +9,108 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Added
 
 - A launch video at the top of the README (about a minute, the real app on its own examples), with a poster and a looping preview; recorded by video/capture.mjs and edited with Remotion in video/, outside the app build.
+- Pathology: "Apply the slide's colour profile" shows a slide through the ICC profile its scanner
+  embedded (converted to sRGB with LittleCMS), and brightness, contrast and gamma sliders work on any
+  slide, with a Reset button. All of it is for display only: models and data exports use the stored
+  pixels. The Current view PNG's caption states the settings, a locked study plan sets the colour
+  profile switch, and a review decision records the settings in use (#286).
+- Evaluate › Product evaluation: site case-mix standardisation (#258, S5). The plan names the site
+  column, the case-mix column (or a cross of two), the standard case mix (all sites pooled, or one named
+  site), sensitivity or specificity, and optionally two sites to compare, shown in words before the
+  lock; changing it is an amendment. The results lead with each site's stratum rows, then each site's
+  crude and directly standardised value side by side, with a patient bootstrap resampled within site
+  and stratum as the primary interval and the Wald interval beside it, and the difference of two sites
+  with the Mantel-Haenszel risk difference (Sato variance) as a labelled cross-check, pinned to R. A
+  stratum a site has none of is named and makes its standardised value not estimable; nothing is
+  dropped silently.
+- Evaluate › Product evaluation: the review queue under a locked study's results (#258, Q1). It holds
+  every miss and false alarm the locked result counts, per product at its operating point under the
+  plan's primary failure rule (and, with detection metrics, every missed reference object and unmatched
+  finding), plus 10 % of the concordant units as controls, chosen by the lock hash; random order fixed by
+  the lock hash, or by exam or slide, never by score. Products are "Product 1, 2…". Blind first look hides
+  an item's kind and marks until a first impression is recorded; J and K move, 1 to 9 record a category
+  (the medical reviews' miss and false-alarm categories). Each decision is a `review.decided` record in
+  the study's audit chain, apart from the locked result, which does not change; an "after review
+  (secondary, not pre-specified)" table counts them.
+- Opening a queue item in the viewer (#258, Q2): in Radiology on the exam's images at the slice of its
+  first box (a box file's `z`, now kept on the image) with the reference and product outlines of V1; in
+  Pathology on the slide shown when its SHA-256 is the item's in the locked slide list, at the item's
+  region (at least 0.5 mm across, the whole slide when the study has none) with the findings as V2's
+  layers. A bar over the viewer has the item, J/K (each opens the next item at once), the categories and
+  "Back to the review queue". An open that does not finish within 10 s says so in the bar; J/K keep working.
+- Review › Segment: propagation you can trust (#130). Each way goes on its own and stops where nothing is found or the outline changes size more than 3 times (a Stop rule option), and the panel says where and why for each way ("Towards slice 41: stopped at slice 25: nothing found."). Slices that already hold the label are left as drawn and prompt the slices after them. The slices written are marked "to check" on the slice map; each leaves the list once it has been shown for a second, and the panel offers Accept all and Remove from this slice on. Cancel keeps what is done and says how many slices were kept. Axial, coronal and sagittal; an oblique view is refused.
+- Evaluate › Product evaluation: scored endpoints in the locked plan and the slide import (#288, E1).
+  A plan can score slides on a continuous scale (percent of positive cells, H-score, TPS, CPS) or an
+  ordinal one (HER2 0 to 3+, Grade Group 1 to 5, lymph-node categories), with its cut-offs, the
+  locked scoring region, the antibody clone, platform, tissue, global or hot-spot scoring, and the
+  guideline with its year from a closed list (HER2: ASCO/CAP 2018 and the 2023 update with HER2-low
+  and ultralow; ER/PR: ASCO/CAP 2020 with ER low positive; Ki-67: IKWG 2021; Gleason: ISUP 2014 or
+  2019, GUPS 2019; lymph nodes: AJCC 8th edition). The plan form shows them in words before the lock;
+  changing one after it is an amendment. The slide import reads the reference and the scores on the
+  plan's scale and refuses a value off it, by row. Yes/no plans are unchanged and hash as before.
+- Evaluate › Product evaluation: results of a scored endpoint on a continuous scale (Ki-67 %, H-score,
+  PD-L1 TPS) (#288, E2). Primary: sensitivity, specificity and overall agreement at the plan's primary
+  cut-off, with a patient (or slide) bootstrap interval first and the Wilson interval beside it; the same
+  at the other cut-offs as secondary. Secondary on the continuous scale: Bland–Altman bias and limits of
+  agreement with their Student-t and Bland & Altman (1999) intervals, absolute or on the log scale as the
+  plan's new `scale.differences` says; Lin's CCC with its Fisher-z interval; and ICC(A,1) (two-way random
+  effects, absolute agreement, single measure, form stated) with its F-based interval. Every number has
+  its n, unit and method on the results page, the primary cut-off first; the only verdict is the plan's
+  primary endpoint at the primary cut-off. Pinned against R (irr, epiR's epi.ccc, BlandAltmanLeh, base R)
+  and the exhaustive bootstrap. H1's count agreement runs on the same engine, its results unchanged.
+  A scored plan that could not give its results cannot be locked: slides combined into cases or
+  patients, vendor pairs, a subgroup, a site case-mix standardisation, or an AUC or false-alarm endpoint
+  are refused in the plan's lock checklist with the reason.
+- Evaluate › Product evaluation: slide-QC flag evaluation (#288, E7). A pathology plan can name QC products, their flag classes, whole-slide or tile flags and the QC reference; the QC reference and flag files are locked data. The results give each QC product's sensitivity, specificity and PPV for any flag and per class, per slide and per tile with tiles resampled by slide (bootstrap first, Wilson beside it, pinned to R and the exhaustive bootstrap), and the primary endpoint with and without the slides the QC reference flags, the plan's primary named. A blur test on blurred copies of the example slide checks it end to end. A plan without it hashes and computes as before.
+- Evaluate › Product evaluation: PPV and NPV at prevalences declared in the plan (#288, E10). Up to five, each with a label, a value and its source, set before the lock (an amendment after it); next to the study's own PPV and NPV, labelled secondary, with a patient bootstrap of sensitivity and specificity first and the Mercaldo, Lau & Zhou (2007) logit interval beside it, pinned to R's bdpv. A plan that declares none hashes and computes as before.
+- Evaluate › Product evaluation: results of a scored endpoint on an ordinal scale (HER2 0 to 3+, Grade
+  Groups, lymph-node categories) (#288, E3). Such a plan can now be locked. Primary: sensitivity,
+  specificity and overall agreement at the plan's primary cut-off (for example HER2 0 against 1+ or
+  higher), then at the other cut-offs. Secondary: the confusion table over every level, exact agreement,
+  and weighted kappa with the plan's new `scale.weights` (linear or quadratic) beside unweighted kappa,
+  each with a patient bootstrap interval first and the asymptotic interval beside it, the method named.
+  Kappa moves from Monitor into `stats/kappa.ts`; Monitor's numbers are unchanged. Pinned against R
+  (irr kappa2, psych cohen.kappa, base R) and the exhaustive bootstrap.
+- Evaluate › Product evaluation: a "Scoring region" check above a scored endpoint's results (#288, E6).
+  With an annotated region locked in the plan, the study takes the region's annotation file and, for the
+  reference and each product, the positions they scored (GeoJSON, each feature naming its slide); per
+  slide it gives the share of items inside, the count outside and the farthest distance outside (in µm
+  from the slide list, else pixels), and names the slides that break the plan's new optional rule
+  `scoring.region.outside` (by default: none outside, reported as a deviation; or leave such slides out of
+  that product's results). A source with no positions is shown as not checked. Plans without the rule
+  hash as before.
+- Evaluate › Product evaluation: readers against the product on a scored endpoint (#288, E4). A scored
+  plan can name readers ("Reader 1") and a pre-specified comparison (CCC or ICC(A,1), or weighted kappa on
+  an ordinal scale); each reader's scores load like a product's. The results give the product minus the
+  readers' mean for sensitivity and specificity at the primary cut-off (the plan's primary metric
+  first) and for the comparison, each with a patient bootstrap that draws the product and every reader
+  together, every reader against the reference, and agreement between the readers (ICC(A,1) or Fleiss'
+  kappa) as context. No p-value. Plans without readers hash as before.
+- Evaluate › Product evaluation: cell classes for immunostain detection (#288, E5). A detection plan can say each cell is positive, negative or excluded, read from a properties key of the cell files with its values, and whether matching is class-blind (the default) or needs the same class; a plan without it hashes and computes as before. The results give, per class, detection sensitivity, PPV and false positives per mm², the class table and class agreement of the matched cells, and the per-slide index (positive of positive and negative cells, excluded cells left out) against the reference on the continuous-agreement engine, each with a patient bootstrap first and Wilson or the analytic interval beside it, in a "By cell class" block on the results page; with slide QC, the primary class result is also given without the flagged slides. Pinned against R and the exhaustive bootstrap.
+- Evaluate › Product evaluation: the one pre-specified subgroup comparison (#258, S4). The plan names a
+  case-list column, its two groups, sensitivity or specificity, a margin and the fewest per group, with
+  the fixed rule shown in words before the lock; changing it is an amendment. The results give each
+  group with its Wilson interval and the difference with the Newcombe interval for independent groups
+  and a patient bootstrap (stratified by group when no patient is in both), and a verdict from the
+  fixed rule order: not enough data, lower by more than the margin, no shortfall larger than the
+  margin, or inconclusive. Only the declared subgroup gets a verdict.
+- README download buttons for the macOS (Apple silicon, Intel), Windows and Linux builds, drawn as
+  SVG in light and dark versions (docs/assets/buttons), centred, one width, with the Apple, Windows and
+  Tux marks from Simple Icons (CC0-1.0), and a line on what TAMIAS is
+  and the platforms it runs on. `scripts/check-downloads.mjs` checks every download link against the names
+  the release workflow uploads.
+- A project page for GitHub Pages (site/), deployed by `.github/workflows/pages.yml` on each
+  release, on changes to site/ or README.md on main, and by hand. It loads nothing from other
+  sites; its two small animations (lottie-web, MIT, served from the page) show a still frame when
+  the system asks for reduced motion.
+- An install page on the project page (site/install.html, linked as "See how installing works" under
+  the download buttons): a practice run of the Mac install step. Drag the TAMIAS icon onto the
+  Applications folder, or click or press Enter, and the folder takes it; the download button for this
+  computer is then ringed once, picked from the platform alone (no graphics-card probe). With reduced
+  motion it shows three still steps. It makes no request outside the site; `scripts/build-site.mjs`
+  now checks every page and its stylesheets for that, and each site button carries a `data-target`.
+- Pathology › Open › Overlays: the reference's and up to three products' boxes, points and polygons from GeoJSON or TAMIAS box files, in level-0 pixels or µm (x and y by their own µm per pixel), drawn as outlines over the slide through the same view transform, so they stay on the tissue when the slide is turned or mirrored. Read off the main thread, only what is on screen is drawn, with dots and density cells when zoomed out. A key names the layers "Reference", "Product 1", … with a check box each to show or hide it. Read-only: never unsaved work (#258, V2).
+- Review › Segment: a test stand-in for SAM (`examples/sam-stub/`, built by `scripts/build_sam_stub_onnx.py`) that draws the prompts, so the live preview, Keep, Discard, the overwrite rule, keys 1 to 9 and Undo/Redo are checked on the real chest CT with no download. Propagate is offered once a mask is kept, instead of as disabled buttons, so the step stays within the control budget; the preview shows a busy mark while it is worked out, and the SAM decoder is made at Start, so the first preview does not wait for it (#127).
 - Evaluate › Product evaluation: the results page of a locked study (#258, S3). Per version, in the
   order of the primacy rule: a verdict from a fixed vocabulary against the plan's target, a scope line,
   sensitivity, specificity and false alarms per negative exam and per 100 exams with both intervals, n
@@ -18,6 +120,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   for the primary endpoint and the DeLong minimum per class; pathology plans can combine slides into
   cases or patients.
 - Pathology: turn the slide 90° left or right and mirror it, with buttons and the `[`, `]` and `M` keys on the focused slide. Every layer (model mask, outlines, heatmaps, SAM, brush, ruler, cursor readout) is drawn through one view transform, so it stays on the tissue (#287, PV1).
+- Evaluate › Product evaluation, results engine: detection metrics on pathology slides (#258, H1).
+  False positives per slide and per mm² (or per 2 mm²) of analysed tissue, measured from each slide's
+  µm per pixel along x and y with the tissue source locked in the plan (a mask from another tissue model
+  or threshold is refused); the FROC curve against false positives per slide or per area, read at the
+  plan's rates with the linear or step reader, with a CAMELYON16-style preset; and count agreement per
+  slide (Bland-Altman bias and limits with their intervals, Lin's CCC with its Fisher-z interval). Each
+  comes with its unit, n and a patient-cluster bootstrap interval from the plan's seed; false positives
+  per area also with the Garwood exact Poisson interval as a check. Shown on the results page as a
+  detection block per product; there is no plan form for these settings yet.
 - Box detectors (RF-DETR, Deformable DETR, DETR) from local files, in Review and Pathology: boxes drawn locked in the viewer and saved as box JSON for Evaluate › Detection.
 - Instance segmentation (SOLO, Decoupled SOLO, SOLOv2) from local files, in Review and Pathology: one segment per instance in the viewer, outlines on slides.
 - Evaluate › Product evaluation: load a case list, reference labels and the exam-level outputs of
@@ -74,9 +185,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   them "Reference", "Product 1", … and never by product name. Also for a single DX or MG image. Overlays
   are not measurements, so they are not unsaved work; a box model's boxes in Review are drawn the same
   way. No screen shows reference and products yet (the review queue will).
+- Tests: an exhaustive-bootstrap reference that lists every resample of 5 to 7 clusters with its exact
+  weight, and checks each bootstrap in the app against it (results engine, detection metrics, paired
+  comparison, Readers vs AI, benchmark report), by patient and by single unit, within a stated Monte
+  Carlo tolerance; pinned to R `boot` (#288, E9).
+- Margin between the top two class scores, optional in Review › Run and Label a folder (#135): per
+  slice and label, from the sliding-window step. Review says "Least sure around slices a to b" and marks
+  those slices on the slice map; prelabel.json gets per-case and per-slice scores, and the image list can
+  be sorted least sure first, each row stating its score and least sure slice. The scores are not
+  calibrated, so they rank cases of one model only. Models run on the whole volume or with one class say
+  "not available". Off, the mask is the same bytes as before.
 
 ### Changed
 
+- Evaluate › Product evaluation: the results page computes a study's results in a background worker, so a
+  study of thousands of exams with bootstraps of B 20 000 and more no longer stops the page. A bar shows each
+  bootstrap's draws ("Bootstrap 12 000 of 20 000") with Cancel; a cancelled run shows no result, and a reload
+  mid-run asks for the files again and starts over. Where no worker can start, the results are computed in
+  the page, with a note. The numbers and the results digest are the same either way (S3 follow-up).
+- The macOS installer window is redrawn and a little larger (720 × 420): flat and light, "Drag TAMIAS to Applications" centred above the icons, a line with an arrowhead from the app to a framed Applications folder, and one slate band under both icons so Finder's labels read in light and dark mode (4.58:1 for black and for white). The art and its renderer are in `src-tauri/dmg/` (`gen.mjs`); `node scripts/build-dmg-background.mjs --preview` renders the window for the README.
 - Updates: a one-line banner above the status bar says "TAMIAS x.y.z is available" with What's new, Install and restart and Later (Later puts off that version only); the web app's says "A new version of the web app is ready" with Reload. Settings › About › Updates shows this version and the new one, the release notes as written, the download's progress, and a plain error with Try again. Updates still come only from the signed GitHub releases.
 - The top bar, the rail, the status bar, menus, popovers, the command palette, dialogs and sheets
   are frosted glass. Menus, popovers, the palette and dialogs are solid while a viewer is on screen,
@@ -100,6 +227,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- Readers vs AI: Cancel on "Working out the interval…" stops the interval shown, even when pressed just as the comparison changed, before its new interval had started (it stopped the previous one, and the new one ran on). A new interval, from "Work it out" or another table, never shows that Cancel.
+- Pathology: slide tiles are decoded in background workers, and tiles that leave the view are not
+  decoded, so zooming and panning a large slide no longer holds the page (#285).
+- Review › Segment and Pathology › SAM: "Choose model files" opens one file dialog that takes the manifest, the encoder and the decoder at once, in any order, instead of three dialogs in a row, which a browser may refuse to open without a fresh click. A missing file is named, and "Choose the missing file" asks for it from a click. Propagate no longer has a path that started straight from a preview: the panel offers it only once a mask is kept (#127).
+- Collapsible sections (Review › Details and others): a button pressed while its section was still opening
+  could miss the press, so Measurements › Download (JSON) sometimes downloaded nothing; and the More menu
+  of Measurements no longer scrolls the section up to show itself, it drops over what follows (#274).
+- New comparison: the example opened again from Home while the first one was still being added no longer
+  leaves Run comparison disabled, saying the results are still being read.
+- An address typed or a link opened just as a page tidied its own address (New comparison dropping
+  `?kind=foundation`) is no longer undone: the app kept showing the earlier page.
+- Monitor: a change to a limit or a stop rule made just before a reload or a closed tab is no longer
+  lost, nor is its audit record. Each change is kept at once and, on the next load, logged and saved
+  before anything else, with exactly one `settings.change` record even if the page went away part-way (#309).
 - Home's recent files say "5 min ago", not "yesterday", for something opened a few minutes before midnight. Under an hour, minutes are shown whatever the day.
 - Evaluate › Product evaluation: an edit to the analysis plan draft made just before a reload or a
   closed tab is no longer lost. Each edit is kept at once and saved to the study store after a reload,

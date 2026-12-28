@@ -22,6 +22,7 @@ import { readPlaneFromSlices, writePlaneIntoSlices, type PlaneWriteMode, type Vi
 import type { BridgeEvent } from '../src/lib/ohif/bridge';
 import type { OhifVolume, SegmentSpec, VoxelPrompt } from '../src/lib/ohif/bridge-core';
 import type { SamDecodeRequest, SamEncodeRequest, SamManifest, SamPrompt } from '../src/lib/sam/types';
+import { clearSliceMarks, sliceMarksFor } from '../src/lib/review/slice-marks';
 
 type Vec3 = [number, number, number];
 
@@ -52,6 +53,8 @@ function fakeViewer(dims: Vec3) {
   const redoStack: typeof history = [];
   const calls: string[] = [];
   let n = 0;
+  /** What the active viewport shows: a plane of the grid, or the refusal of an oblique view. */
+  let view: ViewPlane | Error = { axis: 2, index: Z, orientation: 'axial' };
   const snapshot = (s: FakeSeg) => ({ segments: new Map(s.segments), slices: s.slices.map((x) => x.slice()) });
   const seg = (id: string) => {
     const s = segs.get(id);
@@ -139,7 +142,8 @@ function fakeViewer(dims: Vec3) {
     },
     renameSegment: () => false,
     async getViewPlane(): Promise<ViewPlane> {
-      return { axis: 2, index: Z, orientation: 'axial' };
+      if (view instanceof Error) throw view;
+      return view;
     },
   };
   return {
@@ -160,6 +164,16 @@ function fakeViewer(dims: Vec3) {
       return [...segs.values()].find((s) => s.scratch);
     },
     hasPrompt: (uid: string) => prompts.has(uid),
+    /** A Probe at voxel (x, y, z). */
+    probeAt(uid: string, at: Vec3) {
+      prompts.set(uid, { uid, toolName: 'Probe', kind: 'point', points: [at] });
+      emit({ type: 'measurements-changed' });
+    },
+    /** The viewport shows this plane (the viewer tells, as it does when a person scrolls). */
+    show(plane: ViewPlane | Error) {
+      view = plane;
+      if (!(plane instanceof Error)) emit({ type: 'slice-changed', index: plane.index, axis: plane.axis, viewportId: 'vp' });
+    },
   };
 }
 
@@ -190,6 +204,8 @@ function fakeWorker() {
     hold: false,
     /** Masks are empty on planes below this index (the structure ends there). */
     emptyBelow: -1,
+    /** Masks are empty on these axial planes. */
+    emptyOn: new Set<number>(),
     decodes,
     encodes,
     stopped: 0,
@@ -206,7 +222,7 @@ function fakeWorker() {
         return new Promise((resolve, reject) => {
           const done = () => {
             const emb = req.embedding as unknown as { z?: number };
-            const empty = emb.z !== undefined && emb.z < w.emptyBelow;
+            const empty = emb.z !== undefined && (emb.z < w.emptyBelow || w.emptyOn.has(emb.z));
             resolve({ mask: empty ? new Uint8Array(req.width * req.height) : maskFor(req.prompts, req.width, req.height), width: req.width, height: req.height, score: 0.9, decodeMs: 1, provider: 'wasm' });
           };
           decodes.push({ req, resolve: done, reject });
@@ -363,9 +379,11 @@ describe('the preview follows the prompts, and Keep waits while it is worked out
   });
 });
 
-describe('Propagate waits for the preview too (M1)', () => {
-  it('does not start from a preview while a new one is being worked out', async () => {
+describe('Propagate carries what was kept, never a preview (M1, #127)', () => {
+  it('a preview is not carried, while it is worked out or once it is there: Keep it first', async () => {
     await previewOf('p1', 100, 100);
+    await t.session.propagate(5);
+    expect(t.errors.at(-1)).toMatch(/Keep a mask first/);
     t.worker.hold = true;
     t.viewer.probe('p1', 150, 90);
     expect(t.session.getState().updating).toBe(true);
@@ -530,5 +548,213 @@ describe('the working segmentation', () => {
     expect(note).toMatch(/Kept in Structure 2 .* 5 voxels of another label were left as they are/);
     expect(w.slices[Z]![161 + 256 * 100]).toBe(9);
     expect(countOn(w, Z, 2)).toBe(21 * 21 - 5);
+  });
+});
+
+describe('the first preview does not wait for the decoder to be made (#127)', () => {
+  it('Start asks the worker to make the decoder once the slice is encoded, before any prompt', async () => {
+    const prepared: Array<{ manifest: unknown; decoderBytes: unknown }> = [];
+    Object.assign(t.worker.api, {
+      prepareDecoder: (req: { manifest: unknown; decoderBytes: unknown }) => {
+        prepared.push(req);
+        return Promise.resolve();
+      },
+    });
+    await t.session.start();
+    await settle();
+    expect(t.worker.encodes).toHaveLength(1);
+    expect(prepared).toHaveLength(1);
+    expect(prepared[0]!.manifest).toBe(MANIFEST);
+    expect(prepared[0]!.decoderBytes).toBe(useAppStore.getState().sam.decoderBytes);
+    expect(t.worker.decodes).toHaveLength(0);
+  });
+
+  it('a decoder that fails to be made is not an error at Start (the first decode says why)', async () => {
+    Object.assign(t.worker.api, { prepareDecoder: () => Promise.reject(new Error('no provider')) });
+    await t.session.start();
+    await settle();
+    expect(t.errors).toEqual([]);
+    expect(useAppStore.getState().sam.embedding).not.toBeNull();
+  });
+});
+
+/* ------------------------- propagation you can trust (#130) ------------------------- */
+
+describe('propagation you can trust (#130)', () => {
+  /** Keep the preview of one probe at (100, 100) on the started axial slice Z. */
+  async function kept() {
+    await previewOf('p1', 100, 100);
+    await t.session.keep();
+    await settle();
+    return t.viewer.working()!;
+  }
+  const workingId = () => [...t.viewer.segs.entries()].find(([, s]) => !s.scratch)![0];
+  const marked = () => sliceMarksFor(workingId(), 1, 2)?.slices ?? null;
+  afterEach(() => clearSliceMarks());
+
+  it('item 1: an empty mask at slice +3 ends that way only; slices -1 to -5 are still filled', async () => {
+    const w = await kept();
+    t.worker.emptyOn.add(Z + 3);
+    await t.session.propagate(5);
+    for (const z of [Z - 1, Z - 2, Z - 3, Z - 4, Z - 5, Z + 1, Z + 2]) expect(countOn(w, z), `slice ${z}`).toBe(21 * 21);
+    for (const z of [Z + 3, Z + 4]) expect(countOn(w, z)).toBe(0);
+    // Slices +4 and +5 are not asked for once +3 came back empty.
+    expect(t.worker.encodes.map((e) => zOf(e.req.pixels as Float32Array))).not.toContain(Z + 4);
+  });
+
+  it('item 2: each way is prompted from its own previous slice', async () => {
+    await kept();
+    await t.session.propagate(2);
+    // The stand-in model gives back the box it is given, so every prompt is the kept square.
+    const boxes = t.worker.decodes.slice(-4).map((d) => (d.req.prompts[0] as { xyxy: number[] }).xyxy);
+    for (const b of boxes) expect(b).toEqual([90, 90, 110, 110]);
+  });
+
+  it('item 3: the note says where and why each way stopped, with the slice numbers the viewer shows', async () => {
+    await kept();
+    t.worker.emptyOn.add(Z + 3);
+    await t.session.propagate(5);
+    expect(t.session.getState().note).toBe(
+      `7 slices kept in Structure 1. Towards slice 41: stopped at slice ${Z + 4}: nothing found. Towards slice 1: stopped at slice ${Z - 4}, 5 slices out.`
+    );
+  });
+
+  it('item 3: the area factor is an option', async () => {
+    await kept();
+    // A smaller factor than any change is never met: with 1, the same area still goes on.
+    await t.session.propagate(1, { areaFactor: 1 });
+    expect(t.session.getState().note).toMatch(/^2 slices kept in/);
+  });
+
+  it('item 4: Cancel stops within the slice under way; what was written stays, and the panel says how many', async () => {
+    const w = await kept();
+    t.worker.hold = true;
+    const run = t.session.propagate(5);
+    await settle();
+    // Slices Z+1 and Z-1 done, Z+2 under way.
+    for (let i = 0; i < 2; i++) {
+      t.worker.encodes.at(-1)!.resolve();
+      await settle();
+      t.worker.decodes.at(-1)!.resolve();
+      await settle();
+    }
+    expect(t.worker.encodes).toHaveLength(3);
+    t.session.cancel();
+    await run;
+    expect(t.worker.encodes).toHaveLength(3);
+    expect(countOn(w, Z + 1)).toBe(21 * 21);
+    expect(countOn(w, Z - 1)).toBe(21 * 21);
+    expect(countOn(w, Z + 2)).toBe(0);
+    expect(t.session.getState().note).toBe('Stopped after 2 of 10 slices. 2 slices kept in Structure 1.');
+    expect(useAppStore.getState().sam.busy).toBeNull();
+  });
+
+  it('item 5: a slice that holds hand-drawn voxels of the label is not overwritten and prompts the slices after it', async () => {
+    const w = await kept();
+    // Drawn by hand on Z+2: a 6 x 4 patch away from the kept square.
+    const per = vol.dims[0];
+    for (let y = 40; y < 44; y++) for (let x = 30; x < 36; x++) w.slices[Z + 2]![x + per * y] = 1;
+    await t.session.propagate(3);
+    expect(countOn(w, Z + 2)).toBe(24);
+    const asked = t.worker.decodes.slice(-5).map((d) => ({ z: (d.req.embedding as unknown as { z: number }).z, box: (d.req.prompts[0] as { xyxy: number[] }).xyxy }));
+    expect(asked.map((a) => a.z)).not.toContain(Z + 2);
+    expect(asked.find((a) => a.z === Z + 3)!.box).toEqual([30, 40, 35, 43]);
+    expect(t.session.getState().note).toMatch(/1 slice that already held Structure 1 was left as drawn\./);
+    expect(marked()).not.toContain(Z + 2);
+  });
+
+  it('item 6: the slices go into the same label of the working segmentation; no segmentation is added', async () => {
+    await kept();
+    const before = t.viewer.bridge.listSegmentations();
+    await t.session.propagate(2);
+    const after = t.viewer.bridge.listSegmentations();
+    expect(after).toHaveLength(before.length);
+    expect(after[0]!.segments).toEqual(before[0]!.segments);
+  });
+
+  it('item 7: written slices are marked to check; a slice shown for 1 s leaves the list', async () => {
+    await kept();
+    await t.session.propagate(2);
+    expect(marked()).toEqual([Z - 2, Z - 1, Z + 1, Z + 2]);
+    expect(t.session.getState().toCheck?.slices).toEqual([Z - 2, Z - 1, Z + 1, Z + 2]);
+    t.viewer.show({ axis: 2, index: Z + 1, orientation: 'axial' });
+    await vi.advanceTimersByTimeAsync(900);
+    expect(marked()).toContain(Z + 1);
+    // Moved on before 1 s: not counted as seen.
+    t.viewer.show({ axis: 2, index: Z + 2, orientation: 'axial' });
+    await vi.advanceTimersByTimeAsync(900);
+    expect(marked()).toEqual([Z - 2, Z - 1, Z + 1, Z + 2]);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(marked()).toEqual([Z - 2, Z - 1, Z + 1]);
+  });
+
+  it('item 7: "Accept all" clears the list', async () => {
+    await kept();
+    await t.session.propagate(2);
+    t.session.acceptAll();
+    expect(marked()).toBeNull();
+    expect(t.session.getState().toCheck).toBeNull();
+  });
+
+  it('item 7: "Remove from this slice on" clears the label on the pending slices from the one shown outward, that way only', async () => {
+    const w = await kept();
+    await t.session.propagate(3);
+    t.viewer.show({ axis: 2, index: Z + 2, orientation: 'axial' });
+    await t.session.removeFromHere();
+    for (const z of [Z + 2, Z + 3]) expect(countOn(w, z), `slice ${z}`).toBe(0);
+    for (const z of [Z - 3, Z - 2, Z - 1, Z, Z + 1]) expect(countOn(w, z), `slice ${z}`).toBe(21 * 21);
+    expect(marked()).toEqual([Z - 3, Z - 2, Z - 1, Z + 1]);
+    expect(t.session.getState().note).toBe(`Removed from 2 slices (slices ${Z + 3} to ${Z + 4}).`);
+    // One undo step takes it back.
+    expect(t.viewer.bridge.undo()).toBe(true);
+    expect(countOn(w, Z + 3)).toBe(21 * 21);
+  });
+
+  it('item 7: on the slice it was carried from, "Remove from this slice on" asks for a side first', async () => {
+    await kept();
+    await t.session.propagate(1);
+    await t.session.removeFromHere();
+    expect(t.session.getState().note).toBe(`Go to a slice on one side of slice ${Z + 1} first.`);
+    expect(marked()).toEqual([Z - 1, Z + 1]);
+  });
+
+  for (const [orientation, axis, index] of [
+    ['coronal', 1, 98],
+    ['sagittal', 0, 128],
+  ] as const) {
+    it(`item 8: works on a ${orientation} plane`, async () => {
+      t.viewer.show({ axis, index, orientation });
+      await t.session.start();
+      await settle();
+      // A Probe at in-plane (100, 20): the other two voxel axes of the plane.
+      const at: Vec3 = axis === 1 ? [100, index, 20] : [index, 100, 20];
+      t.viewer.probeAt('p1', at);
+      await pastDebounce();
+      expect(preview()).not.toBeNull();
+      await t.session.keep();
+      await settle();
+      await t.session.propagate(2);
+      const w = t.viewer.working()!;
+      const onPlane = (k: number) => readPlaneFromSlices(w.slices, vol.dims as Vec3, { axis, index: k, orientation }, 1).reduce((a, v) => a + v, 0);
+      for (const k of [index - 2, index - 1, index, index + 1, index + 2]) expect(onPlane(k), `${orientation} ${k}`).toBe(21 * 21);
+      expect(onPlane(index + 3)).toBe(0);
+      expect(sliceMarksFor(workingId(), 1, axis)?.slices).toEqual([index - 2, index - 1, index + 1, index + 2]);
+    });
+  }
+
+  it('item 8: an oblique view gets the viewer\'s refusal, and nothing is carried', async () => {
+    const w = await kept();
+    t.viewer.show(new Error('The viewport shows an oblique plane; SAM runs on axial, coronal or sagittal planes only'));
+    await t.session.propagate(2);
+    expect(t.errors.at(-1)).toBe('SAM: The viewport shows an oblique plane; SAM runs on axial, coronal or sagittal planes only');
+    expect(countOn(w, Z + 1)).toBe(0);
+  });
+
+  it('Forget clears the slices to check', async () => {
+    await kept();
+    await t.session.propagate(1);
+    const id = workingId();
+    t.session.forget();
+    expect(sliceMarksFor(id, 1, 2)).toBeNull();
   });
 });

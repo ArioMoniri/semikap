@@ -17,7 +17,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Lock } from 'lucide-react';
 import type { AuditRecord } from '../../lib/monitor/audit-log';
-import { importFingerprint, planProductsFromImport } from '../../lib/plan/from-import';
+import { importFingerprint, planProductsFromImport, subgroupFields, type SubgroupField } from '../../lib/plan/from-import';
 import { dataSha256, type DataFingerprint } from '../../lib/plan/fingerprint';
 import { preLockChecklist, resultsView, resultsVisible, studyPhase } from '../../lib/plan/gate';
 import { MIN_REASON_LENGTH, NewStudyRequiredError } from '../../lib/plan/lock';
@@ -38,6 +38,8 @@ import { InlineMessage } from '../ui/Panel';
 import { Table, Td, Th, THead, Tr } from '../ui/Table';
 import { HashLine } from './HashLine';
 import { PlanEditor } from './PlanEditor';
+import { ScoringSummary } from './ScoringSummary';
+import { SlideQcSummary } from './SlideQcSummary';
 import { StudyResults } from './results/StudyResults';
 import { StudyBlock } from './StudyBlock';
 
@@ -148,11 +150,13 @@ function Versions({ study }: { study: Study }) {
 function Amendment({
   study,
   profileId,
+  fields,
   onDone,
   onCancel,
 }: {
   study: Study;
   profileId: string;
+  fields: SubgroupField[] | null;
   onDone(s: Study): void;
   onCancel(): void;
 }) {
@@ -200,7 +204,7 @@ function Amendment({
           were opened stays primary.
         </InlineMessage>
       )}
-      <PlanEditor plan={plan} onChange={setPlan} idPrefix="amend" />
+      <PlanEditor plan={plan} onChange={setPlan} idPrefix="amend" subgroupFields={fields} />
       <Field label="Reason for the amendment" help={`At least ${MIN_REASON_LENGTH} characters. It is kept with the version.`}>
         <textarea
           className="min-h-16 w-full rounded-sm border border-line-control bg-raised px-2 py-1 text-body text-fg hover:border-muted focus:border-muted"
@@ -353,6 +357,7 @@ function Draft({ study, profileId, live, onStudy }: { study: Study; profileId: s
   }, [live, profileId, study.id, persist, write]);
 
   const checks = useMemo(() => (live ? { files: live.files, report: live.report, checkedAt: '' } : saved), [live, saved]);
+  const fields = useMemo(() => (live ? subgroupFields(live.units) : null), [live]);
 
   // The data fingerprint the lock would record.
   useEffect(() => {
@@ -405,7 +410,7 @@ function Draft({ study, profileId, live, onStudy }: { study: Study; profileId: s
       <p className="text-caption text-subtle" role="status" data-testid="draft-status" data-state={saveState}>
         {saveState === 'saved' ? 'Draft saved.' : saveState === 'saving' ? 'Saving the draft…' : 'The draft could not be saved.'}
       </p>
-      <PlanEditor plan={plan} onChange={change} />
+      <PlanEditor plan={plan} onChange={change} subgroupFields={fields} />
       <div className="space-y-2 border-t border-line pt-3" data-testid="pre-lock">
         <h3 className="text-body font-medium text-fg">Before the lock</h3>
         {checks && <ChecksSummary report={checks.report} checkedAt={checks.checkedAt} live={!!live} />}
@@ -450,6 +455,7 @@ function Locked({ study, profileId, live, onStudy }: { study: Study; profileId: 
   const [buildChanged, setBuildChanged] = useState<string | null>(null);
   const [checks, setChecks] = useState<StudyChecks | null>(null);
   const head = headVersion(study)!;
+  const fields = useMemo(() => (live ? subgroupFields(live.units) : null), [live]);
 
   useEffect(() => {
     let alive = true;
@@ -482,6 +488,8 @@ function Locked({ study, profileId, live, onStudy }: { study: Study; profileId: 
         testId="study-plan"
       >
         <Versions study={study} />
+        {head.plan.scoring && <ScoringSummary scoring={head.plan.scoring} />}
+        {head.plan.slideQc && <SlideQcSummary qc={head.plan.slideQc} />}
         <HashLine label="Lock hash" hash={head.lockSha256} testId="lock-sha" />
         {auditHead && <HashLine label="Audit head" hash={auditHead.hash} testId="audit-head" />}
         <p className="text-body-sm text-muted">Record these hashes outside TAMIAS, for example in the protocol. A later change to this study can then be detected.</p>
@@ -509,6 +517,7 @@ function Locked({ study, profileId, live, onStudy }: { study: Study; profileId: 
           <Amendment
             study={study}
             profileId={profileId}
+            fields={fields}
             onCancel={() => setAmending(false)}
             onDone={(s) => {
               setAmending(false);

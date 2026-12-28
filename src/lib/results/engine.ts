@@ -15,11 +15,21 @@
  *   patient-cluster bootstrap interval (plan B, seed and α);
  * - the AUC, when the plan has an AUC endpoint, with a DeLong interval and a
  *   patient-cluster bootstrap interval;
+ * for the plan's one pre-specified subgroup, when it declares one (slice S4):
+ * - the measure in group A and in group B, each with a Wilson interval, and
+ *   the difference B − A with the Newcombe hybrid score interval for
+ *   independent groups (method 10) and a patient-cluster bootstrap interval
+ *   (stratified by group when no patient is in both); the plan's `interval`
+ *   says which is primary. No verdict text: `format-subgroup.ts` applies the
+ *   fixed rule. A plan without a subgroup gives results without the key;
  * and per vendor pair in the plan:
  * - exact McNemar on reference-positive units (paired sensitivity) and on
  *   reference-negative units (paired specificity) separately, never on
  *   accuracy, with the mid-p and the Newcombe paired difference;
- * - a guarded paired DeLong test, and a patient-cluster bootstrap of ΔAUC.
+ * - a guarded paired DeLong test, and a patient-cluster bootstrap of ΔAUC;
+ * and, when the plan evaluates a slide-QC product (#288 E7, `slide-qc.ts`):
+ * - the product's flags against the QC reference, and the primary endpoint
+ *   computed again by this engine without the slides the reference flags.
  *
  * Rules:
  * - Every parameter comes from the locked plan (a {@link strictPlan} view
@@ -47,9 +57,12 @@ import { byCodePoint, canonicalV2 } from '../plan/canonical';
 import { sha256Text } from '../plan/fingerprint';
 import type {
   AnalysisPlan,
+  DeclaredPrevalence,
   EndpointMetric,
   ProductRef,
+  CaseMixPlan,
   ThresholdRule,
+  SubgroupPlan,
   VendorPair,
 } from '../plan/plan';
 import {
@@ -62,13 +75,25 @@ import {
   type VersionStatus,
 } from '../plan/study';
 import {
+  clusterBootstrap,
   clusterRatioBootstrap,
   clusterRowsBootstrap,
-  type ClusterBootstrapStat,
 } from '../stats/cluster-bootstrap';
 import { mcNemarMidP, mcNemarSensSpec } from '../stats/paired-tests';
-import { newcombePairedDiff, wilson } from '../stats/proportions';
+import { newcombeDiff, newcombePairedDiff, wilson } from '../stats/proportions';
 import { deLongTest } from '../stats/roc-compare';
+import {
+  mhRiskDifference,
+  standardisedDifference,
+  standardisedProportion,
+  standardWeights,
+  type StratumCount,
+} from '../stats/standardise';
+import { DetectionInputError, detectionResults, type DetectionResults } from './detection';
+import { bootInterval } from './boot-interval';
+import { slideQcResults, type SlideQcResults } from './slide-qc';
+import { ScoredInputError, scoredResults, type ScoredResults } from './scored';
+import { predictiveValues, type PredictiveValues } from './predictive';
 import { STATS_MODULE_VERSION } from '../stats/version';
 import type { EvalUnit, EvalUnitLevel } from '../study/eval-unit';
 import { aggregateSlides } from '../pathology/eval/slide-study';
@@ -78,9 +103,10 @@ export const RESULTS_SCHEMA = 'tamias.results.v1' as const;
 
 /**
  * What one counted unit is: an exam or a slide, or, when the plan combines
- * slides, a case (part) or a patient.
+ * slides, a case (part) or a patient; or a tile of a slide, for a slide-QC
+ * product's tile flags (#288 E7).
  */
-export type ResultUnit = EvalUnitLevel | 'case' | 'patient';
+export type ResultUnit = EvalUnitLevel | 'case' | 'patient' | 'tile';
 
 export type FailureRule = 'intention-to-diagnose' | 'exclude';
 export type AnalysisRole = 'primary' | 'sensitivity-analysis';
@@ -96,8 +122,8 @@ export class ResultsInputError extends Error {
 /** A patient-cluster (or unit) bootstrap interval. Null bounds when not estimable. */
 export interface BootstrapInterval {
   method: 'cluster-bootstrap';
-  /** What was resampled, from the plan: whole patients, or single units. */
-  resampled: 'patient' | 'unit';
+  /** What was resampled, from the plan: whole patients, or single units; whole slides for tiles (#288 E7). */
+  resampled: 'patient' | 'unit' | 'slide';
   low: number | null;
   high: number | null;
   B: number;
@@ -133,7 +159,11 @@ export type ProportionMetric =
 /** A proportion of units, scaled (×100 for false alarms per 100 units). */
 export interface ProportionMeasure {
   kind: 'proportion';
-  metric: ProportionMetric;
+  /**
+   * `overall-agreement` (#288 E2): units on the same side of a scored endpoint's cut-off by product and
+   * reference, of all units. `ppv` and `npv` (#288 E10): the study's own predictive values.
+   */
+  metric: ProportionMetric | 'overall-agreement' | 'ppv' | 'npv';
   /** For example "Sensitivity", "False alarms per 100 exams". */
   label: string;
   /** What the denominator counts, for example "reference-positive exams". */
@@ -205,6 +235,12 @@ export interface ProductAnalysis {
   falseAlarmsPer100: ProportionMeasure | null;
   /** Null unless the plan has an AUC endpoint on this product. */
   auc: AucMeasure | null;
+  /**
+   * PPV and NPV in the study and at each prevalence the plan declares (#288
+   * E10). The key is absent when the plan declares none, or gives this
+   * product no threshold, so those results are as before, to the byte.
+   */
+  predictive?: PredictiveValues;
 }
 
 export interface ProductResults {
@@ -286,6 +322,177 @@ export interface PairResults {
   analyses: PairAnalysis[];
 }
 
+/** One group of the pre-specified subgroup comparison. */
+export interface SubgroupGroupResult {
+  /** The plan's value of the subgroup field for this group. */
+  value: string;
+  /** Units in the group, and their patients. */
+  units: number;
+  clusters: number;
+  /** The measure's numerator and denominator (true positives of reference-positive units, for sensitivity). */
+  numerator: number;
+  denominator: number;
+  /** numerator / denominator; null when the denominator is 0. */
+  estimate: number | null;
+  wilson: { method: 'wilson'; low: number | null; high: number | null; note: string | null };
+}
+
+export interface SubgroupAnalysis {
+  failureRule: FailureRule;
+  role: AnalysisRole;
+  label: string;
+  /** Units in this analysis (with a usable reference; with an output when failures are left out). */
+  units: number;
+  /** Units in neither group: another value of the field, or no value. Left out of both. */
+  otherUnits: number;
+  /** Patients with units in both groups. */
+  clustersInBothGroups: number;
+  groupA: SubgroupGroupResult;
+  groupB: SubgroupGroupResult;
+  /** The difference B − A. */
+  difference: {
+    /** pB − pA; null when a group's denominator is 0. */
+    estimate: number | null;
+    /** Newcombe 1998 method 10, which treats the two groups' units as independent. */
+    newcombe: { method: 'newcombe-independent'; low: number | null; high: number | null; note: string | null };
+    /** Patient-cluster (or unit) bootstrap of pB − pA. */
+    bootstrap: BootstrapInterval;
+    /** Patients were resampled within each group (true), or across both because some patient is in both (false). */
+    stratifiedByGroup: boolean;
+    /** The plan's interval, the one the verdict reads. */
+    primaryInterval: SubgroupPlan['interval'];
+  };
+}
+
+/** The plan's one pre-specified subgroup comparison, computed (no verdict text). */
+export interface SubgroupResults {
+  productId: string;
+  field: string;
+  groupA: string;
+  groupB: string;
+  metric: SubgroupPlan['metric'];
+  margin: number;
+  minN: number;
+  interval: SubgroupPlan['interval'];
+  verdictRule: SubgroupPlan['verdictRule'];
+  unit: ResultUnit;
+  /** What the measure's denominator counts, for example "reference-positive exams". */
+  denominatorLabel: string;
+  /** The primary analysis first, then the sensitivity analysis when the plan asks for one. */
+  analyses: SubgroupAnalysis[];
+}
+
+/** One case-mix stratum: a value (or a pair of values) of the plan's stratum fields. */
+export interface CaseMixStratum {
+  /** The values, in the order of the plan's `strata` fields. */
+  values: string[];
+  /** For example "lesion_size = small", or "lesion_size = small, sex = F". */
+  label: string;
+  /** Units of the standard population in this stratum (in the measure's denominator). */
+  standardCount: number;
+  /** standardCount over the standard's total; 0 when the standard has none here. */
+  weight: number;
+}
+
+/** The measure in one site and stratum, or in one site overall (crude). */
+export interface CaseMixCell {
+  numerator: number;
+  denominator: number;
+  /** null when the denominator is 0. */
+  estimate: number | null;
+  wilson: WilsonInterval;
+}
+
+/** One site: its crude measure, its strata and its directly standardised measure. */
+export interface CaseMixSite {
+  /** The site's value of the plan's site field. */
+  site: string;
+  /** Units of the site in the measure's denominator, and their patients. */
+  units: number;
+  clusters: number;
+  crude: CaseMixCell;
+  /** One per stratum, in the order of `CaseMixAnalysis.strata`. */
+  cells: CaseMixCell[];
+  /** Null when nothing is standardised (one site, or an empty standard): see `CaseMixAnalysis.reason`. */
+  standardised: {
+    /** Σ w_k p̂_k; null when a stratum with weight above 0 has no units here. */
+    estimate: number | null;
+    /** Delta-method (Wald) interval, secondary. */
+    wald: { method: 'wald-delta'; se: number | null; low: number | null; high: number | null };
+    /** The plan's primary interval; null when the estimate is null. */
+    bootstrap: BootstrapInterval | null;
+    /** Patients resampled within each stratum of the site, or across the site's strata (a patient is in two). */
+    bootstrapStrata: 'site-and-stratum' | 'site';
+    /** Labels of strata with weight above 0 that this site has no units in. Never dropped. */
+    emptyStrata: string[];
+    reason: string | null;
+  } | null;
+}
+
+/** The plan's comparison of two sites' standardised measures, a − b. */
+export interface CaseMixDifference {
+  a: string;
+  b: string;
+  estimate: number | null;
+  wald: { method: 'wald-delta'; se: number | null; low: number | null; high: number | null };
+  bootstrap: BootstrapInterval | null;
+  /** Patients resampled within site × stratum, within site, or across both sites (a patient is at both). */
+  bootstrapStrata: 'site-and-stratum' | 'site' | 'none';
+  reason: string | null;
+}
+
+/** The Mantel-Haenszel risk difference a − b with the Sato variance: a cross-check, its weights come from the data. */
+export interface CaseMixMantelHaenszel {
+  method: 'mantel-haenszel-sato';
+  estimate: number | null;
+  variance: number | null;
+  low: number | null;
+  high: number | null;
+  /** Strata with units from both sites. */
+  strataUsed: string[];
+  /** Strata only one of the two sites has units in: they add nothing, and are named. */
+  oneSidedStrata: string[];
+  reason: string | null;
+}
+
+export interface CaseMixAnalysis {
+  failureRule: FailureRule;
+  role: AnalysisRole;
+  label: string;
+  /** Units in the measure's denominator in this analysis. */
+  units: number;
+  /** Of those, units without a site or stratum value: left out, and counted. */
+  leftOut: number;
+  strata: CaseMixStratum[];
+  /** Units of the standard population. */
+  standardTotal: number;
+  sites: CaseMixSite[];
+  /** Why nothing is standardised (one site, an empty standard), else null. */
+  reason: string | null;
+  /** Null when the plan compares no two sites. */
+  difference: CaseMixDifference | null;
+  /** Null when the plan asks for no cross-check. */
+  mantelHaenszel: CaseMixMantelHaenszel | null;
+}
+
+/** The plan's site case-mix standardisation, computed, with no verdict (#258 S5). */
+export interface CaseMixResults {
+  productId: string;
+  siteField: string;
+  strata: string[];
+  standard: CaseMixPlan['standard'];
+  standardSite: string | null;
+  metric: CaseMixPlan['metric'];
+  interval: CaseMixPlan['interval'];
+  unit: ResultUnit;
+  /** What the measure's denominator counts, for example "reference-positive exams". */
+  denominatorLabel: string;
+  comparison: { a: string; b: string } | null;
+  crossCheck: CaseMixPlan['crossCheck'];
+  /** The primary analysis first, then the sensitivity analysis when the plan asks for one. */
+  analyses: CaseMixAnalysis[];
+}
+
 export interface StudyResults {
   schema: typeof RESULTS_SCHEMA;
   studyId: string;
@@ -322,6 +529,34 @@ export interface StudyResults {
   products: ProductResults[];
   endpoints: EndpointResult[];
   vendorPairs: PairResults[];
+  /**
+   * Finding-level detection metrics on slides (#258 H1: false positives per
+   * slide and per area of tissue, FROC, count agreement); null when the plan
+   * has no `detection` settings.
+   */
+  detection: DetectionResults | null;
+  /**
+   * The plan's pre-specified subgroup comparison (#258 S4). The key is absent
+   * when the plan declares none: no other subgroup is ever computed here.
+   */
+  subgroup?: SubgroupResults;
+  /**
+   * A scored endpoint on a continuous scale (#288 E2): agreement at the plan's
+   * cut-offs (the primary one first) and on the continuous scale. The key is
+   * absent for a yes/no plan, so its results are as before, to the byte.
+   */
+  scored?: ScoredResults;
+  /**
+   * The plan's site case-mix standardisation (#258 S5). The key is absent
+   * when the plan declares none: nothing is standardised otherwise.
+   */
+  caseMix?: CaseMixResults;
+  /**
+   * A slide-QC product's flags against the QC reference, and the primary
+   * endpoint with and without the slides the reference flags (#288 E7). The
+   * key is absent when the plan evaluates no slide-QC product.
+   */
+  slideQc?: SlideQcResults;
 }
 
 // ---------------------------------------------------------------------------
@@ -332,6 +567,8 @@ interface Row {
   cluster: string;
   positive: boolean;
   scores: Record<string, number | null>;
+  /** Stratum and subgroup values by field, NFC. */
+  strata: Record<string, string>;
 }
 
 interface Ctx {
@@ -343,6 +580,8 @@ interface Ctx {
   B: number;
   seed: number;
   alpha: number;
+  /** The plan's declared prevalences (#288 E10); null when it declares none. */
+  prevalences: readonly DeclaredPrevalence[] | null;
 }
 
 const finite = (x: number): number | null => (Number.isFinite(x) ? x : null);
@@ -369,6 +608,7 @@ interface UnitIn {
   level: ResultUnit;
   reference: { positive: boolean | null };
   scores: Record<string, number | null>;
+  strata?: Record<string, string>;
 }
 
 function prepare(
@@ -415,36 +655,13 @@ function prepare(
     }
     if (typeof pos !== 'boolean')
       throw new ResultsInputError('A reference is neither positive, negative nor missing.');
-    rows.push({ id, cluster: u.clusterId.normalize('NFC'), positive: pos, scores });
+    const strata: Record<string, string> = {};
+    for (const [k, v] of Object.entries(u.strata ?? {}))
+      if (typeof v === 'string') strata[k.normalize('NFC')] = v.normalize('NFC');
+    rows.push({ id, cluster: u.clusterId.normalize('NFC'), positive: pos, scores, strata });
   }
   rows.sort((a, b) => byCodePoint(a.id, b.id));
   return { rows, noReference };
-}
-
-function bootInterval(
-  s: ClusterBootstrapStat,
-  resampled: 'patient' | 'unit',
-  scale = 1
-): BootstrapInterval {
-  return {
-    method: 'cluster-bootstrap',
-    resampled,
-    low: s.estimable ? finite(s.low * scale) : null,
-    high: s.estimable ? finite(s.high * scale) : null,
-    B: s.B,
-    seed: s.seed,
-    prng: s.prng,
-    alpha: s.alpha,
-    clusters: s.clusters,
-    units: s.units,
-    validDraws: s.validDraws,
-    degenerateDraws: s.degenerateDraws,
-    pValue: s.pValue,
-    pBelow: s.pBelow,
-    estimable: s.estimable,
-    reason: s.reason,
-    warnings: [...s.warnings],
-  };
 }
 
 function isPositiveCall(score: number, t: ThresholdRule): boolean {
@@ -705,6 +922,35 @@ function productAnalysis(
       falseAlarmsPer100: proportion(c, rows, 'false-alarms-per-100', fp, () => 1),
     };
   }
+  const u = plural(c.unit);
+  const predictive =
+    t && c.prevalences
+      ? predictiveValues(
+          rows,
+          (r) => r.positive,
+          (r) => callOf(r, p.id, t),
+          {
+            alpha: c.alpha,
+            B: c.B,
+            seed: c.seed,
+            clusterOf: c.clusterOf,
+            resampled: c.plan.bootstrap.cluster,
+            several: c.several,
+            primaryInterval:
+              c.several && c.plan.bootstrap.cluster === 'patient' ? 'cluster-bootstrap' : 'wilson',
+            unit: c.unit,
+            at: '',
+            words: {
+              positive: `reference-positive ${u}`,
+              negative: `reference-negative ${u}`,
+              calledPositive: `${u} called positive by the product`,
+              calledNegative: `${u} called negative by the product`,
+              positiveIs: 'reference-positive',
+            },
+          },
+          c.prevalences
+        )
+      : null;
   return {
     failureRule: rule,
     role,
@@ -712,6 +958,7 @@ function productAnalysis(
     table,
     ...measures,
     auc: wantAuc ? aucMeasure(c, rows, p.id) : null,
+    ...(predictive ? { predictive } : {}),
   };
 }
 
@@ -835,6 +1082,424 @@ function pairedAuc(c: Ctx, rows: readonly Row[], pair: VendorPair): PairedAuc {
   };
 }
 
+/**
+ * The pre-specified subgroup under one failure rule: the measure in each
+ * group, and B − A with Newcombe (independent groups) and the cluster
+ * bootstrap. Units outside both groups are counted and left out.
+ */
+function subgroupAnalysis(
+  c: Ctx,
+  all: readonly Row[],
+  sg: SubgroupPlan,
+  t: ThresholdRule,
+  rule: FailureRule,
+  role: AnalysisRole
+): SubgroupAnalysis {
+  const rows = rowsFor(all, [sg.productId], rule);
+  const field = sg.field.normalize('NFC');
+  const valueA = sg.groupA.normalize('NFC');
+  const valueB = sg.groupB.normalize('NFC');
+  const sens = sg.metric === 'sensitivity';
+  const num = (r: Row) => (r.positive === sens && callOf(r, sg.productId, t) === sens ? 1 : 0);
+  const den = (r: Row) => (r.positive === sens ? 1 : 0);
+  const groupOf = (r: Row): 'a' | 'b' | null => {
+    const v = r.strata[field];
+    return v === valueA ? 'a' : v === valueB ? 'b' : null;
+  };
+  const inGroups = rows.filter((r) => groupOf(r) !== null);
+  const groupsOfCluster = new Map<string, Set<'a' | 'b'>>();
+  for (const r of inGroups) {
+    const k = c.clusterOf(r);
+    const g = groupsOfCluster.get(k) ?? new Set<'a' | 'b'>();
+    g.add(groupOf(r)!);
+    groupsOfCluster.set(k, g);
+  }
+  const inBoth = [...groupsOfCluster.values()].filter((g) => g.size > 1).length;
+  const group = (which: 'a' | 'b', value: string): SubgroupGroupResult => {
+    const rs = inGroups.filter((r) => groupOf(r) === which);
+    let x = 0;
+    let n = 0;
+    for (const r of rs) {
+      x += num(r);
+      n += den(r);
+    }
+    const w = wilson(x, n, c.alpha);
+    return {
+      value,
+      units: rs.length,
+      clusters: new Set(rs.map(c.clusterOf)).size,
+      numerator: x,
+      denominator: n,
+      estimate: n === 0 ? null : x / n,
+      wilson: {
+        method: 'wilson',
+        low: finite(w.low),
+        high: finite(w.high),
+        note: c.several
+          ? `Assumes the ${plural(c.unit)} are independent; some patients have more than one ${c.unit}.`
+          : null,
+      },
+    };
+  };
+  const a = group('a', sg.groupA);
+  const b = group('b', sg.groupB);
+  const nc = newcombeDiff(b.numerator, b.denominator, a.numerator, a.denominator, c.alpha);
+  const independenceNote =
+    c.several || inBoth > 0
+      ? `Assumes independent ${plural(c.unit)}; some patients have more than one ${c.unit}${inBoth > 0 ? `, and ${inBoth} ${inBoth === 1 ? 'patient is' : 'patients are'} in both groups` : ''}.`
+      : null;
+  // Resample within each group when every patient is in one; otherwise both groups move together.
+  const stratified = inBoth === 0;
+  const boot = clusterBootstrap(
+    inGroups,
+    (r) => (groupOf(r) === 'b' ? [num(r), den(r), 0, 0] : [0, 0, num(r), den(r)]),
+    (s) => s[0]! / s[1]! - s[2]! / s[3]!,
+    {
+      clusterOf: c.clusterOf,
+      ...(stratified ? { stratumOf: (r: Row) => groupOf(r)! } : {}),
+      B: c.B,
+      seed: c.seed,
+      alpha: c.alpha,
+    }
+  );
+  return {
+    failureRule: rule,
+    role,
+    label: ruleLabel(c, rule, role),
+    units: rows.length,
+    otherUnits: rows.length - inGroups.length,
+    clustersInBothGroups: inBoth,
+    groupA: a,
+    groupB: b,
+    difference: {
+      estimate: finite(nc.estimate),
+      newcombe: {
+        method: 'newcombe-independent',
+        low: finite(nc.low),
+        high: finite(nc.high),
+        note: independenceNote,
+      },
+      bootstrap: bootInterval(boot, c.plan.bootstrap.cluster),
+      stratifiedByGroup: stratified,
+      primaryInterval: sg.interval,
+    },
+  };
+}
+
+function subgroupResults(
+  c: Ctx,
+  rows: readonly Row[],
+  sg: SubgroupPlan,
+  t: ThresholdRule | undefined,
+  runs: readonly { failureRule: FailureRule; role: AnalysisRole }[]
+): SubgroupResults {
+  // validatePlan refuses a subgroup on a product without a threshold; a hand-built plan is refused here.
+  if (!t)
+    throw new ResultsInputError('The pre-specified subgroup needs a threshold for its product.');
+  return {
+    productId: sg.productId,
+    field: sg.field,
+    groupA: sg.groupA,
+    groupB: sg.groupB,
+    metric: sg.metric,
+    margin: sg.margin,
+    minN: sg.minN,
+    interval: sg.interval,
+    verdictRule: sg.verdictRule,
+    unit: c.unit,
+    denominatorLabel: `reference-${sg.metric === 'sensitivity' ? 'positive' : 'negative'} ${plural(c.unit)}`,
+    analyses: runs.map((x) => subgroupAnalysis(c, rows, sg, t, x.failureRule, x.role)),
+  };
+}
+
+/** The fields every result starts with: the version, its hashes, its status and build. */
+function header(analysis: LockedAnalysis): Pick<StudyResults, 'schema' | 'studyId' | 'version' | 'lockSha256' | 'planSha256' | 'dataSha256' | 'status' | 'build' | 'statsVersion'> {
+  return {
+    schema: RESULTS_SCHEMA,
+    studyId: analysis.studyId,
+    version: analysis.version,
+    lockSha256: analysis.lockSha256,
+    planSha256: analysis.planSha256,
+    dataSha256: analysis.dataSha256,
+    status: { ...analysis.status },
+    build: { ...analysis.build },
+    statsVersion: STATS_MODULE_VERSION,
+  };
+}
+
+/** "site = site-a". */
+const fieldIs = (field: string, value: string) => `${field} = ${value}`;
+const pct1 = (w: number) => `${(w * 100).toFixed(1)}%`;
+
+/**
+ * The plan's site case-mix standardisation under one failure rule (#258 S5;
+ * evaluation review §2.4). Units are the measure's denominator (reference
+ * positives for sensitivity); those without a site or stratum value are left
+ * out and counted. The standard's weights are fixed from the data as
+ * observed (pooled over all sites, or the named site) and held fixed in the
+ * bootstrap, as in the Wald variance.
+ */
+function caseMixAnalysis(
+  c: Ctx,
+  all: readonly Row[],
+  cm: CaseMixPlan,
+  t: ThresholdRule,
+  rule: FailureRule,
+  role: AnalysisRole
+): CaseMixAnalysis {
+  const sens = cm.metric === 'sensitivity';
+  const den = `reference-${sens ? 'positive' : 'negative'} ${plural(c.unit)}`;
+  const rows = rowsFor(all, [cm.productId], rule).filter((r) => r.positive === sens);
+  const siteField = cm.siteField.normalize('NFC');
+  const fields = cm.strata.map((f) => f.normalize('NFC'));
+  const hit = (r: Row) => (callOf(r, cm.productId, t) === sens ? 1 : 0);
+  const valuesOf = (r: Row): string[] | null => {
+    const out: string[] = [];
+    for (const f of fields) {
+      const v = r.strata[f];
+      if (v === undefined || v === '') return null;
+      out.push(v);
+    }
+    return out;
+  };
+  type In = { row: Row; site: string; key: string; values: string[] };
+  const used: In[] = [];
+  for (const r of rows) {
+    const site = r.strata[siteField];
+    const values = valuesOf(r);
+    if (site === undefined || site === '' || values === null) continue;
+    used.push({ row: r, site, key: JSON.stringify(values), values });
+  }
+  const keys = [...new Set(used.map((u) => u.key))].sort(byCodePoint);
+  const valuesOfKey = (k: string) => JSON.parse(k) as string[];
+  const stratumLabel = (values: readonly string[]) => values.map((v, i) => fieldIs(cm.strata[i]!, v)).join(', ');
+  const labels = keys.map((k) => stratumLabel(valuesOfKey(k)));
+  const standardSite = cm.standard === 'site' ? cm.standardSite!.normalize('NFC') : null;
+  const counts = keys.map(
+    (k) => used.filter((u) => u.key === k && (standardSite === null || u.site === standardSite)).length
+  );
+  const standardTotal = counts.reduce((a, b) => a + b, 0);
+  const weights = standardTotal > 0 ? standardWeights(counts) : keys.map(() => 0);
+  const strata: CaseMixStratum[] = keys.map((k, i) => ({
+    values: valuesOfKey(k),
+    label: labels[i]!,
+    standardCount: counts[i]!,
+    weight: weights[i]!,
+  }));
+
+  const siteNames = new Set(used.map((u) => u.site));
+  const withUnits = siteNames.size;
+  if (cm.comparison) [cm.comparison.a, cm.comparison.b].forEach((s) => siteNames.add(s.normalize('NFC')));
+  if (standardSite !== null) siteNames.add(standardSite);
+  const sites = [...siteNames].sort(byCodePoint);
+  const reason =
+    standardTotal === 0
+      ? `Not estimable: the standard case mix (${standardSite === null ? 'all sites' : fieldIs(cm.siteField, standardSite)}) has no ${den}.`
+      : withUnits < 2
+        ? 'One site: standardisation compares sites, so only the crude value is given.'
+        : null;
+
+  const independenceNote = c.several
+    ? `Assumes the ${plural(c.unit)} are independent; some patients have more than one ${c.unit}.`
+    : null;
+  const cell = (rs: readonly In[]): CaseMixCell => {
+    let x = 0;
+    for (const u of rs) x += hit(u.row);
+    const n = rs.length;
+    const w = wilson(x, n, c.alpha);
+    return {
+      numerator: x,
+      denominator: n,
+      estimate: n === 0 ? null : x / n,
+      wilson: { method: 'wilson', low: finite(w.low), high: finite(w.high), note: independenceNote },
+    };
+  };
+  const countsOf = (rs: readonly In[]): StratumCount[] =>
+    keys.map((k) => {
+      const inK = rs.filter((u) => u.key === k);
+      let x = 0;
+      for (const u of inK) x += hit(u.row);
+      return { x, n: inK.length };
+    });
+  const emptyLabels = (idx: readonly number[]) => idx.map((k) => labels[k]!);
+  const emptyReason = (empty: readonly number[]) =>
+    empty.length === 1
+      ? `Not estimable: no ${den} in ${labels[empty[0]!]}, which has weight ${pct1(weights[empty[0]!]!)} in the standard.`
+      : `Not estimable: no ${den} in ${emptyLabels(empty).join(' or ')}, which have weight above 0 in the standard.`;
+
+  /** Components of a unit: [x, n] in its (site, stratum) slot. */
+  const slotsOf = (siteList: readonly string[]) => {
+    const slot = new Map<string, number>();
+    siteList.forEach((s, i) => keys.forEach((k, j) => slot.set(JSON.stringify([s, ...valuesOfKey(k)]), i * keys.length + j)));
+    return slot;
+  };
+  const cellKey = (u: In) => JSON.stringify([u.site, ...u.values]);
+  /** Σ w_k x_k / n_k of one site's slots; NaN when a weighted slot is empty. */
+  const standardOf = (sums: readonly number[], i: number) => {
+    let v = 0;
+    for (let k = 0; k < keys.length; k++) {
+      const w = weights[k]!;
+      if (w === 0) continue;
+      const n = sums[2 * (i * keys.length + k) + 1]!;
+      if (n === 0) return NaN;
+      v += w * (sums[2 * (i * keys.length + k)]! / n);
+    }
+    return v;
+  };
+  const strataMode = (rs: readonly In[]): 'site-and-stratum' | 'site' | 'none' => {
+    const cellsOf = new Map<string, Set<string>>();
+    const sitesOf = new Map<string, Set<string>>();
+    for (const u of rs) {
+      const k = c.clusterOf(u.row);
+      (cellsOf.get(k) ?? cellsOf.set(k, new Set()).get(k)!).add(cellKey(u));
+      (sitesOf.get(k) ?? sitesOf.set(k, new Set()).get(k)!).add(u.site);
+    }
+    if ([...cellsOf.values()].every((s) => s.size === 1)) return 'site-and-stratum';
+    if ([...sitesOf.values()].every((s) => s.size === 1)) return 'site';
+    return 'none';
+  };
+  const bootstrapOf = (rs: readonly In[], siteList: readonly string[], mode: 'site-and-stratum' | 'site' | 'none') => {
+    const slot = slotsOf(siteList);
+    const width = 2 * siteList.length * keys.length;
+    const boot = clusterBootstrap(
+      rs,
+      (u) => {
+        const v = new Array<number>(width).fill(0);
+        const j = slot.get(cellKey(u))!;
+        v[2 * j] = hit(u.row);
+        v[2 * j + 1] = 1;
+        return v;
+      },
+      (sums) => (siteList.length === 1 ? standardOf(sums, 0) : standardOf(sums, 0) - standardOf(sums, 1)),
+      {
+        clusterOf: (u) => c.clusterOf(u.row),
+        ...(mode === 'site-and-stratum' ? { stratumOf: cellKey } : mode === 'site' ? { stratumOf: (u: In) => u.site } : {}),
+        B: c.B,
+        seed: c.seed,
+        alpha: c.alpha,
+      }
+    );
+    return bootInterval(boot, c.plan.bootstrap.cluster);
+  };
+
+  const bySite = new Map(sites.map((s) => [s, used.filter((u) => u.site === s)]));
+  const siteResults: CaseMixSite[] = sites.map((s) => {
+    const rs = bySite.get(s)!;
+    const cells = keys.map((k) => cell(rs.filter((u) => u.key === k)));
+    let standardised: CaseMixSite['standardised'] = null;
+    if (reason === null) {
+      const st = standardisedProportion(countsOf(rs), weights, c.alpha);
+      const ok = st.emptyStrata.length === 0;
+      const mode = strataMode(rs) === 'site-and-stratum' ? 'site-and-stratum' : 'site';
+      standardised = {
+        estimate: ok ? st.estimate : null,
+        wald: { method: 'wald-delta', se: ok ? st.se : null, low: ok ? st.low : null, high: ok ? st.high : null },
+        bootstrap: ok ? bootstrapOf(rs, [s], mode) : null,
+        bootstrapStrata: mode,
+        emptyStrata: emptyLabels(st.emptyStrata),
+        reason: ok ? null : emptyReason(st.emptyStrata),
+      };
+    }
+    return {
+      site: s,
+      units: rs.length,
+      clusters: new Set(rs.map((u) => c.clusterOf(u.row))).size,
+      crude: cell(rs),
+      cells,
+      standardised,
+    };
+  });
+
+  let difference: CaseMixDifference | null = null;
+  let mantelHaenszel: CaseMixMantelHaenszel | null = null;
+  if (cm.comparison) {
+    const a = cm.comparison.a.normalize('NFC');
+    const b = cm.comparison.b.normalize('NFC');
+    const ra = bySite.get(a)!;
+    const rb = bySite.get(b)!;
+    const both = [...ra, ...rb];
+    const mode = strataMode(both);
+    const none = { method: 'wald-delta' as const, se: null, low: null, high: null };
+    if (reason !== null) {
+      difference = { a: cm.comparison.a, b: cm.comparison.b, estimate: null, wald: none, bootstrap: null, bootstrapStrata: mode, reason };
+    } else {
+      const d = standardisedDifference(countsOf(ra), countsOf(rb), weights, c.alpha);
+      const ok = d.emptyStrataA.length === 0 && d.emptyStrataB.length === 0;
+      const why = [
+        ...(d.emptyStrataA.length ? [`${fieldIs(cm.siteField, a)} has no ${den} in ${emptyLabels(d.emptyStrataA).join(' or ')}`] : []),
+        ...(d.emptyStrataB.length ? [`${fieldIs(cm.siteField, b)} has no ${den} in ${emptyLabels(d.emptyStrataB).join(' or ')}`] : []),
+      ];
+      difference = {
+        a: cm.comparison.a,
+        b: cm.comparison.b,
+        estimate: ok ? d.estimate : null,
+        wald: ok ? { method: 'wald-delta', se: d.se, low: d.low, high: d.high } : none,
+        bootstrap: ok ? bootstrapOf(both, [a, b], mode) : null,
+        bootstrapStrata: mode,
+        reason: ok ? null : `Not estimable: ${why.join('; ')}.`,
+      };
+    }
+    if (cm.crossCheck === 'mantel-haenszel') {
+      const ca = countsOf(ra);
+      const cb = countsOf(rb);
+      const m = mhRiskDifference(
+        keys.map((_, k) => ({ a: ca[k]!.x, n1: ca[k]!.n, c: cb[k]!.x, n0: cb[k]!.n })),
+        c.alpha
+      );
+      const ok = m.used.length > 0;
+      mantelHaenszel = {
+        method: 'mantel-haenszel-sato',
+        estimate: ok ? m.estimate : null,
+        variance: ok ? m.variance : null,
+        low: ok ? finite(m.low) : null,
+        high: ok ? finite(m.high) : null,
+        strataUsed: emptyLabels(m.used),
+        oneSidedStrata: emptyLabels(m.oneSided),
+        reason: ok ? null : `Not estimable: no stratum has ${den} from both sites.`,
+      };
+    }
+  }
+
+  return {
+    failureRule: rule,
+    role,
+    label: ruleLabel(c, rule, role),
+    units: rows.length,
+    leftOut: rows.length - used.length,
+    strata,
+    standardTotal,
+    sites: siteResults,
+    reason,
+    difference,
+    mantelHaenszel,
+  };
+}
+
+function caseMixResults(
+  c: Ctx,
+  rows: readonly Row[],
+  cm: CaseMixPlan,
+  t: ThresholdRule | undefined,
+  runs: readonly { failureRule: FailureRule; role: AnalysisRole }[]
+): CaseMixResults {
+  // validatePlan refuses a case mix on a product without a threshold; a hand-built plan is refused here.
+  if (!t) throw new ResultsInputError('The case-mix standardisation needs a threshold for its product.');
+  return {
+    productId: cm.productId,
+    siteField: cm.siteField,
+    strata: [...cm.strata],
+    standard: cm.standard,
+    standardSite: cm.standardSite,
+    metric: cm.metric,
+    interval: cm.interval,
+    unit: c.unit,
+    denominatorLabel: `reference-${cm.metric === 'sensitivity' ? 'positive' : 'negative'} ${plural(c.unit)}`,
+    comparison: cm.comparison ? { a: cm.comparison.a, b: cm.comparison.b } : null,
+    crossCheck: cm.crossCheck,
+    analyses: runs.map((x) => caseMixAnalysis(c, rows, cm, t, x.failureRule, x.role)),
+  };
+}
+
 const FINDING_METRICS: ReadonlySet<EndpointMetric> = new Set([
   'finding-sensitivity',
   'false-findings-per-unit',
@@ -853,6 +1518,24 @@ export function computeResults(
   units: readonly EvalUnit[],
   opts: ComputeOptions = {}
 ): StudyResults {
+  const results = engineResults(analysis, units, opts);
+  // Slide QC (#288 E7): the QC product's flags against the QC reference, and
+  // the main endpoint again, by this same engine, without the flagged slides.
+  // `in`, not a read: a plan without it has no `slideQc` key, and the strict
+  // plan view throws on a read of a key it lacks.
+  if (!('slideQc' in analysis.plan)) return results;
+  return {
+    ...results,
+    slideQc: slideQcResults(analysis.plan, units, results, (slides) => engineResults(analysis, slides, opts)),
+  };
+}
+
+/** Every result of one locked version but the slide-QC block: the engine proper. */
+function engineResults(
+  analysis: LockedAnalysis,
+  units: readonly EvalUnit[],
+  opts: ComputeOptions
+): StudyResults {
   if (!isLockedAnalysis(analysis)) throw new NotLockedError();
   const b = analysis.build;
   if (!b.buildMatches && !opts.acceptBuildChange)
@@ -861,31 +1544,35 @@ export function computeResults(
       { app: b.app, stats: b.stats }
     );
   const plan = analysis.plan;
-  const agg = plan.aggregation;
-  let counted: readonly UnitIn[] = units;
-  let unit: ResultUnit = plan.unitLevel;
-  if (agg !== null) {
-    if (plan.unitLevel !== 'slide')
-      throw new ResultsInputError('Only slides can be combined into cases or patients.');
-    if (!opts.slides)
-      throw new ResultsInputError(
-        'This plan combines slides into cases or patients: the slide list is needed to group them.'
-      );
-    const ids = new Set<string>();
-    for (const u of units) {
-      if (u.level !== 'slide')
-        throw new ResultsInputError(`The plan counts slides, but a unit is ${article(u.level)}.`);
-      if (ids.has(u.unitId))
-        throw new ResultsInputError('A slide id appears twice. Each slide must be one unit.');
-      ids.add(u.unitId);
-    }
+  // A scored endpoint (#288 E2, E3), continuous or ordinal, is computed in
+  // scored.ts. `in`, not a read: a yes/no plan has no `scoring` key, and the
+  // strict plan view throws on a read of a key it lacks.
+  if ('scoring' in plan) {
+    let parts: ReturnType<typeof scoredResults>;
     try {
-      counted = aggregateSlides(units, opts.slides, { to: agg.to, rule: agg.rule });
+      parts = scoredResults(plan, units);
     } catch (e) {
-      throw new ResultsInputError((e as Error).message);
+      if (e instanceof ScoredInputError) throw new ResultsInputError(e.message);
+      throw e;
     }
-    unit = agg.to;
+    return {
+      ...header(analysis),
+      unitLevel: 'slide',
+      aggregation: null,
+      delongMinPerClass: plan.delongMinPerClass,
+      alpha: plan.alpha,
+      bootstrap: { resamples: plan.bootstrap.resamples, seed: plan.bootstrap.seed, cluster: plan.bootstrap.cluster, prng: 'mulberry32' },
+      units: parts.units,
+      intervalNote: parts.intervalNote,
+      products: [],
+      endpoints: parts.endpoints,
+      vendorPairs: [],
+      detection: null,
+      scored: parts.scored,
+    };
   }
+  const agg = plan.aggregation;
+  const { counted, unit } = countedUnits(plan, units, opts);
   const endpoints = [
     { e: plan.endpoints.primary, primary: true },
     ...plan.endpoints.secondary.map((e) => ({ e, primary: false })),
@@ -896,10 +1583,13 @@ export function computeResults(
     endpoints.filter((x) => x.e.metric === 'auc').map((x) => x.e.productId)
   );
   const pairs = [...plan.vendorPairs];
+  const sg = plan.subgroup;
   const needed = new Set<string>([
     ...thresholds.keys(),
     ...aucProducts,
     ...pairs.flatMap((p) => [p.a, p.b]),
+    ...(sg ? [sg.productId] : []),
+    ...(plan.caseMix ? [plan.caseMix.productId] : []),
   ]);
 
   const { rows, noReference } = prepare(plan, unit, counted, needed);
@@ -916,6 +1606,8 @@ export function computeResults(
     B: plan.bootstrap.resamples,
     seed: plan.bootstrap.seed,
     alpha: plan.alpha,
+    // `in`, not a read: a plan that declares no prevalence has no key, and the strict view throws on it.
+    prevalences: 'prevalences' in plan ? plan.prevalences! : null,
   };
   const runs = analysesOf(plan);
 
@@ -992,6 +1684,18 @@ export function computeResults(
     };
   });
 
+  const subgroup = sg ? subgroupResults(c, rows, sg, thresholds.get(sg.productId), runs) : null;
+  const cm = plan.caseMix;
+  const caseMix = cm ? caseMixResults(c, rows, cm, thresholds.get(cm.productId), runs) : null;
+
+  let detection: DetectionResults | null;
+  try {
+    detection = detectionResults(plan, units);
+  } catch (e) {
+    if (e instanceof DetectionInputError) throw new ResultsInputError(e.message);
+    throw e;
+  }
+
   const positive = rows.filter((r) => r.positive).length;
   const u = plural(unit);
   const intervalNote =
@@ -1001,15 +1705,7 @@ export function computeResults(
         ? `Some patients have more than one ${unit}, so the patient-level bootstrap interval is primary; Wilson and DeLong assume independent ${u}.`
         : `One ${unit} per patient, so the Wilson and DeLong intervals are primary.`;
   return {
-    schema: RESULTS_SCHEMA,
-    studyId: analysis.studyId,
-    version: analysis.version,
-    lockSha256: analysis.lockSha256,
-    planSha256: analysis.planSha256,
-    dataSha256: analysis.dataSha256,
-    status: { ...analysis.status },
-    build: { ...analysis.build },
-    statsVersion: STATS_MODULE_VERSION,
+    ...header(analysis),
     unitLevel: unit,
     aggregation: agg ? { to: agg.to, rule: agg.rule, slides: units.length } : null,
     delongMinPerClass: plan.delongMinPerClass,
@@ -1033,14 +1729,112 @@ export function computeResults(
     products,
     endpoints: endpointResults,
     vendorPairs,
+    detection,
+    ...(subgroup ? { subgroup } : {}),
+    ...(caseMix ? { caseMix } : {}),
   };
+}
+
+/** The units the plan counts: the study's units, or the cases or patients its aggregation rule makes of slides. */
+function countedUnits(
+  plan: AnalysisPlan,
+  units: readonly EvalUnit[],
+  opts: ComputeOptions
+): { counted: readonly UnitIn[]; unit: ResultUnit } {
+  const agg = plan.aggregation;
+  if (agg === null) return { counted: units, unit: plan.unitLevel };
+  if (plan.unitLevel !== 'slide')
+    throw new ResultsInputError('Only slides can be combined into cases or patients.');
+  if (!opts.slides)
+    throw new ResultsInputError(
+      'This plan combines slides into cases or patients: the slide list is needed to group them.'
+    );
+  const ids = new Set<string>();
+  for (const u of units) {
+    if (u.level !== 'slide')
+      throw new ResultsInputError(`The plan counts slides, but a unit is ${article(u.level)}.`);
+    if (ids.has(u.unitId))
+      throw new ResultsInputError('A slide id appears twice. Each slide must be one unit.');
+    ids.add(u.unitId);
+  }
+  try {
+    return { counted: aggregateSlides(units, opts.slides, { to: agg.to, rule: agg.rule }), unit: agg.to };
+  } catch (e) {
+    throw new ResultsInputError((e as Error).message);
+  }
+}
+
+/** One counted unit's call by one product at the plan's operating point, under the plan's primary failure rule. */
+export interface UnitCall {
+  unitId: string;
+  clusterId: string;
+  /** The reference: only units with a usable reference are listed. */
+  positive: boolean;
+  /** The product's score; null when it gave no output (a failure). */
+  score: number | null;
+  /** The call the locked analysis counts: a failure under intention-to-diagnose is the wrong call. */
+  call: boolean;
+  /** The slide units of a case or patient made from slides; null for a unit that is not combined. */
+  slideIds: string[] | null;
+}
+
+export interface ProductCalls {
+  productId: string;
+  threshold: { value: number; positiveWhen: ThresholdRule['positiveWhen'] };
+  /** In the engine's order (by NFC unit id). Under exclusion, units without an output are left out, as in the table. */
+  calls: UnitCall[];
+}
+
+/**
+ * The per-unit calls behind each product's primary 2×2 table
+ * ({@link ProductAnalysis.table}): the same units, aggregation, threshold and
+ * failure rule as {@link computeResults}, so counting the wrong calls gives
+ * the table's false negatives and false positives exactly. For the review
+ * queue (`study/review-queue.ts`). Products the plan gives no threshold are
+ * left out. Takes the plan only from the gate, as the engine does.
+ */
+export function unitCalls(
+  analysis: LockedAnalysis,
+  units: readonly EvalUnit[],
+  opts: Pick<ComputeOptions, 'slides'> = {}
+): { unit: ResultUnit; noReference: number; products: ProductCalls[] } {
+  if (!isLockedAnalysis(analysis)) throw new NotLockedError();
+  const plan = analysis.plan;
+  const { counted, unit } = countedUnits(plan, units, opts);
+  const thresholds = new Map<string, ThresholdRule>();
+  for (const t of plan.thresholds) thresholds.set(t.productId, t);
+  const { rows, noReference } = prepare(plan, unit, counted, new Set(thresholds.keys()));
+  const members = new Map<string, string[]>();
+  for (const u of counted) {
+    const s = (u as { slideIds?: unknown }).slideIds;
+    if (Array.isArray(s)) members.set(u.unitId.normalize('NFC'), [...(s as string[])]);
+  }
+  const rule = plan.failureHandling.primary;
+  const products: ProductCalls[] = [];
+  for (const p of plan.products) {
+    const t = thresholds.get(p.id);
+    if (!t) continue;
+    products.push({
+      productId: p.id,
+      threshold: { value: t.threshold, positiveWhen: t.positiveWhen },
+      calls: rowsFor(rows, [p.id], rule).map((r) => ({
+        unitId: r.id,
+        clusterId: r.cluster,
+        positive: r.positive,
+        score: r.scores[p.id] ?? null,
+        call: callOf(r, p.id, t),
+        slideIds: members.get(r.id) ?? null,
+      })),
+    });
+  }
+  return { unit, noReference, products };
 }
 
 export interface ComputeOptions {
   /** Compute under another build than the lock's (after `openResults` recorded it). */
   acceptBuildChange?: boolean;
-  /** The slides behind slide units (from `joinSlideStudy`); needed when the plan aggregates. */
-  slides?: readonly SlideRecord[];
+  /** The slides behind slide units (from `joinSlideStudy`); needed when the plan aggregates. Only their keys are read. */
+  slides?: readonly Pick<SlideRecord, 'slideKey' | 'partKey'>[];
 }
 
 /**

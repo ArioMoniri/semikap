@@ -32,6 +32,28 @@ import { fewClustersNote, mulberry32 } from './paired-tests';
 /** Share of degenerate draws above which the interval is flagged. */
 export const MAX_DEGENERATE_FRACTION = 0.01;
 
+/** Draws between two progress reports. */
+const REPORT_EVERY = 1024;
+
+let onDraws: ((done: number, total: number) => void) | null = null;
+
+/**
+ * Run `run` and hear how far each bootstrap in it is: `report(done, B)` at
+ * the start of a bootstrap (done 0), every {@link REPORT_EVERY} draws, and at
+ * its end (done B). For the results worker's progress bar (S3 follow-up). The
+ * report only reads counters: the draws, and so every number, are the same
+ * with or without it. Not re-entrant across threads; each worker has its own.
+ */
+export function withBootstrapProgress<T>(report: (done: number, total: number) => void, run: () => T): T {
+  const before = onDraws;
+  onDraws = report;
+  try {
+    return run();
+  } finally {
+    onDraws = before;
+  }
+}
+
 export interface ClusterBootstrapOptions<T> {
   /** Patient (cluster) id of a unit. Must be non-empty; give a unit without a patient its own id. */
   clusterOf: (row: T) => string;
@@ -215,7 +237,9 @@ export function clusterBootstrap<T>(
   const values: number[] = [];
   let degenerate = 0;
   const acc = new Array<number>(width);
+  const report = onDraws;
   for (let b = 0; b < B; b++) {
+    if (report !== null && b % REPORT_EVERY === 0) report(b, B);
     acc.fill(0);
     for (const g of groups) {
       const m = g.length;
@@ -228,6 +252,7 @@ export function clusterBootstrap<T>(
     if (Number.isFinite(v)) values.push(v);
     else degenerate++;
   }
+  report?.(B, B);
   return summarise(base, observed, values, degenerate, warnings, notEstimable, opts.nullValue);
 }
 
@@ -430,7 +455,9 @@ export function clusterRowsBootstrap<T>(
   const rng = mulberry32(opts.seed);
   const values: number[] = [];
   let degenerate = 0;
+  const report = onDraws;
   for (let b = 0; b < B; b++) {
+    if (report !== null && b % REPORT_EVERY === 0) report(b, B);
     const draw: T[] = [];
     for (const g of groups) {
       const m = g.length;
@@ -440,6 +467,7 @@ export function clusterRowsBootstrap<T>(
     if (Number.isFinite(v)) values.push(v);
     else degenerate++;
   }
+  report?.(B, B);
   return summarise(
     base,
     observed,

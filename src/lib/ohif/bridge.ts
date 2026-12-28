@@ -4141,6 +4141,18 @@ export class OhifBridge {
     return { drawn: plan.drawn, notShown: plan.notShown, slice, layers: layers.map(({ key, name, style }) => ({ key, name, style })) };
   }
 
+  /**
+   * SOP Instance UID of each image of the series shown, by index (undefined
+   * for an image without one). The review queue pseudonymises these with the
+   * profile's salt to find the image a pseudonymous finding names; they stay
+   * in memory.
+   */
+  sopInstanceUids(displaySetInstanceUID?: string): (string | undefined)[] {
+    const ds = this.displaySet(displaySetInstanceUID);
+    const cs = this.win().cornerstone!;
+    return (ds.imageIds ?? []).map((id) => (cs.metaData.get('sopCommonModule', id) as { sopInstanceUID?: string } | undefined)?.sopInstanceUID);
+  }
+
   /** Take the findings shown by {@link showFindings} and their key out of the viewer. */
   clearFindings(): void {
     this.removeReadOnly(this.shownFindings);

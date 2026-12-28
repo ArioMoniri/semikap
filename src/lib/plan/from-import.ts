@@ -8,6 +8,7 @@
  * belong to a plan product of that name, and each plan product must have an
  * outputs file. Nothing is guessed.
  */
+import { byCodePoint } from './canonical';
 import { buildDataFingerprint, PRODUCT_ROLES, type DataFingerprint, type FileFingerprint } from './fingerprint';
 import type { ProductRef } from './plan';
 import type { StudyFileHash } from '../study/import';
@@ -71,4 +72,27 @@ export function importFingerprint(files: readonly StudyFileHash[], products: rea
     if (!out.some((f) => f.role === 'output' && f.productId === p.id)) throw new Error(`${p.name} in the plan has no outputs file.`);
   }
   return buildDataFingerprint(out);
+}
+
+/** A field a pre-specified subgroup can be read from, with the values the case list has for it. */
+export interface SubgroupField {
+  field: string;
+  values: string[];
+}
+
+/**
+ * The stratum fields of the imported units, each with its values in
+ * code-point order, for the plan's subgroup choice. Values only: no counts,
+ * so nothing about the outcome is shown before the lock.
+ */
+export function subgroupFields(units: readonly { strata: Record<string, string> }[]): SubgroupField[] {
+  const by = new Map<string, Set<string>>();
+  for (const u of units) {
+    for (const [k, v] of Object.entries(u.strata)) {
+      const set = by.get(k) ?? new Set<string>();
+      set.add(v);
+      by.set(k, set);
+    }
+  }
+  return [...by.keys()].sort(byCodePoint).map((field) => ({ field, values: [...by.get(field)!].sort(byCodePoint) }));
 }

@@ -4,6 +4,89 @@
     "headline": "Inconclusive",
     "detail": "Target: sensitivity at least 80.0%. The 95% interval is 60.0% to 100.0% (patient bootstrap): it crosses the target. About 67 more reference-positive exams would be needed for an interval of ±7.5 points, if the estimate stayed at 87.5% (normal approximation)."
   },
+  "subgroup": {
+    "heading": "Pre-specified subgroup: sensitivity of Product A, site = site-b compared with site = site-a",
+    "verdict": {
+      "kind": "inconclusive",
+      "headline": "Inconclusive for site = site-b",
+      "detail": "The 95% interval of site = site-b − site = site-a is −69.9 to +28.1 percentage points (Newcombe hybrid score, independent groups, assumes independent exams): it crosses −10 percentage points.",
+      "note": null
+    },
+    "rule": [
+      "Sensitivity of Product A in site = site-b (group B) compared with site = site-a (group A): the difference B − A, with its two-sided 95 percent interval (Newcombe hybrid score, independent groups) and a margin of 10 percentage points.",
+      "Not enough data, if either group has fewer than 4 reference-positive exams.",
+      "Lower in site = site-b by more than 10 percentage points, if the whole interval is below −10 percentage points.",
+      "No shortfall larger than 10 percentage points in site = site-b, if the whole interval is above −10 percentage points.",
+      "Inconclusive for site = site-b, otherwise: the interval crosses −10 percentage points, so the data can neither confirm nor rule out a shortfall of 10 percentage points.",
+      "The first rule that applies is the verdict. If the interval also excludes 0, that is noted; it never changes the verdict."
+    ]
+  },
+  "caseMix": {
+    "heading": "Site case mix: specificity of Product A by site, standardised to the pooled case mix of all sites",
+    "caution": "Standardisation answers what each site’s specificity would be with the same case mix. It does not fix a product that fails in one stratum: read the stratum rows first.",
+    "plan": [
+      "Specificity of Product A at each value of site, standardised directly over careSetting to the pooled case mix of all sites (counted in reference-negative exams), with its crude value beside it.",
+      "Primary interval: two-sided 95 percent patient bootstrap, patients resampled within site and stratum (within site, or across sites, when one patient is in more than one; the result says which), the standard weights held fixed. The Wald (delta-method) interval is shown as secondary.",
+      "Compared: site = site-a minus site = site-b, with the Mantel-Haenszel risk difference (Sato variance) as a cross-check; its weights come from the data, so it is not the pre-specified analysis.",
+      "A stratum a site has none of is named, and that site’s standardised value is not estimable. Nothing is imputed or dropped."
+    ],
+    "notes": [
+      [
+        "site = site-a: specificity is 0% or 100% in careSetting = inpatient, careSetting = outpatient, so those strata add no Wald variance; the bootstrap interval is the primary one.",
+        "site = site-b: specificity is 0% or 100% in careSetting = outpatient, so that stratum adds no Wald variance; the bootstrap interval is the primary one."
+      ],
+      [
+        "site = site-a: specificity is 0% or 100% in careSetting = inpatient, careSetting = outpatient, so those strata add no Wald variance; the bootstrap interval is the primary one.",
+        "site = site-b: specificity is 0% or 100% in careSetting = inpatient, careSetting = outpatient, so those strata add no Wald variance; the bootstrap interval is the primary one."
+      ]
+    ]
+  },
+  "predictive": [
+    {
+      "id": "A:intention-to-diagnose",
+      "heading": "Predictive values",
+      "studyNote": "In this study 8 of 23 exams are reference-positive, a prevalence of 34.8%. The study’s own PPV and NPV hold at that prevalence only.",
+      "declaredHeading": "Secondary: PPV and NPV at prevalences declared in the plan",
+      "declaredNote": "These prevalences were declared in the plan before the lock; they are not estimated from this study. Each value comes from this study’s sensitivity (Se) and specificity (Sp) at the prevalence p: PPV = Se·p / (Se·p + (1 − Sp)(1 − p)), NPV = Sp(1 − p) / (Sp(1 − p) + (1 − Se)·p). The first interval is the bootstrap, each resample’s sensitivity and specificity put through the same formula; the second is the logit interval of Mercaldo, Lau & Zhou (2007).",
+      "sources": [
+        "outpatient, 2%: Department audit of 2025 head CT reports",
+        "emergency department, 8%: Published emergency department cohort cited in the protocol"
+      ]
+    },
+    {
+      "id": "A:exclude",
+      "heading": "Predictive values",
+      "studyNote": "In this study 7 of 21 exams are reference-positive, a prevalence of 33.3%. The study’s own PPV and NPV hold at that prevalence only.",
+      "declaredHeading": "Secondary: PPV and NPV at prevalences declared in the plan",
+      "declaredNote": "These prevalences were declared in the plan before the lock; they are not estimated from this study. Each value comes from this study’s sensitivity (Se) and specificity (Sp) at the prevalence p: PPV = Se·p / (Se·p + (1 − Sp)(1 − p)), NPV = Sp(1 − p) / (Sp(1 − p) + (1 − Se)·p). The first interval is the bootstrap, each resample’s sensitivity and specificity put through the same formula; the second is the logit interval of Mercaldo, Lau & Zhou (2007).",
+      "sources": [
+        "outpatient, 2%: Department audit of 2025 head CT reports",
+        "emergency department, 8%: Published emergency department cohort cited in the protocol"
+      ]
+    },
+    {
+      "id": "B:intention-to-diagnose",
+      "heading": "Predictive values",
+      "studyNote": "In this study 8 of 23 exams are reference-positive, a prevalence of 34.8%. The study’s own PPV and NPV hold at that prevalence only.",
+      "declaredHeading": "Secondary: PPV and NPV at prevalences declared in the plan",
+      "declaredNote": "These prevalences were declared in the plan before the lock; they are not estimated from this study. Each value comes from this study’s sensitivity (Se) and specificity (Sp) at the prevalence p: PPV = Se·p / (Se·p + (1 − Sp)(1 − p)), NPV = Sp(1 − p) / (Sp(1 − p) + (1 − Se)·p). The first interval is the bootstrap, each resample’s sensitivity and specificity put through the same formula; the second is the logit interval of Mercaldo, Lau & Zhou (2007).",
+      "sources": [
+        "outpatient, 2%: Department audit of 2025 head CT reports",
+        "emergency department, 8%: Published emergency department cohort cited in the protocol"
+      ]
+    },
+    {
+      "id": "B:exclude",
+      "heading": "Predictive values",
+      "studyNote": "In this study 8 of 23 exams are reference-positive, a prevalence of 34.8%. The study’s own PPV and NPV hold at that prevalence only.",
+      "declaredHeading": "Secondary: PPV and NPV at prevalences declared in the plan",
+      "declaredNote": "These prevalences were declared in the plan before the lock; they are not estimated from this study. Each value comes from this study’s sensitivity (Se) and specificity (Sp) at the prevalence p: PPV = Se·p / (Se·p + (1 − Sp)(1 − p)), NPV = Sp(1 − p) / (Sp(1 − p) + (1 − Se)·p). The first interval is the bootstrap, each resample’s sensitivity and specificity put through the same formula; the second is the logit interval of Mercaldo, Lau & Zhou (2007).",
+      "sources": [
+        "outpatient, 2%: Department audit of 2025 head CT reports",
+        "emergency department, 8%: Published emergency department cohort cited in the protocol"
+      ]
+    }
+  ],
   "measures": {
     "A:intention-to-diagnose:sensitivity": {
       "label": "Sensitivity",
@@ -40,6 +123,48 @@
       "other": "No DeLong interval: DeLong needs at least 10 reference-positive and 10 reference-negative exams; this has 8 and 15.",
       "n": "8 reference-positive and 15 reference-negative exams"
     },
+    "A:intention-to-diagnose:ppv": {
+      "label": "PPV in this study",
+      "value": "87.5%",
+      "interval": "95% CI 66.7% to 100.0% (patient bootstrap)",
+      "other": "95% CI 52.9% to 97.8% (Wilson, assumes independent exams)",
+      "n": "7 of 8 exams called positive by the product"
+    },
+    "A:intention-to-diagnose:npv": {
+      "label": "NPV in this study",
+      "value": "93.3%",
+      "interval": "95% CI 80.0% to 100.0% (patient bootstrap)",
+      "other": "95% CI 70.2% to 98.8% (Wilson, assumes independent exams)",
+      "n": "14 of 15 exams called negative by the product"
+    },
+    "A:intention-to-diagnose:ppv:declared-0": {
+      "label": "PPV at 2% (outpatient)",
+      "value": "21.1%",
+      "interval": "95% CI 7.4% to 100.0% (patient bootstrap of sensitivity and specificity, transformed)",
+      "other": "95% CI 3.8% to 64.4% (logit, Mercaldo, Lau & Zhou 2007; assumes independent exams)",
+      "n": "Sensitivity 7 of 8 reference-positive exams; specificity 14 of 15 reference-negative exams"
+    },
+    "A:intention-to-diagnose:npv:declared-0": {
+      "label": "NPV at 2% (outpatient)",
+      "value": "99.73%",
+      "interval": "95% CI 99.14% to 100.00% (patient bootstrap of sensitivity and specificity, transformed)",
+      "other": "95% CI 98.31% to 99.96% (logit, Mercaldo, Lau & Zhou 2007; assumes independent exams)",
+      "n": "Sensitivity 7 of 8 reference-positive exams; specificity 14 of 15 reference-negative exams"
+    },
+    "A:intention-to-diagnose:ppv:declared-1": {
+      "label": "PPV at 8% (emergency department)",
+      "value": "53.3%",
+      "interval": "95% CI 25.3% to 100.0% (patient bootstrap of sensitivity and specificity, transformed)",
+      "other": "95% CI 14.4% to 88.5% (logit, Mercaldo, Lau & Zhou 2007; assumes independent exams)",
+      "n": "Sensitivity 7 of 8 reference-positive exams; specificity 14 of 15 reference-negative exams"
+    },
+    "A:intention-to-diagnose:npv:declared-1": {
+      "label": "NPV at 8% (emergency department)",
+      "value": "98.8%",
+      "interval": "95% CI 96.4% to 100.0% (patient bootstrap of sensitivity and specificity, transformed)",
+      "other": "95% CI 93.2% to 99.8% (logit, Mercaldo, Lau & Zhou 2007; assumes independent exams)",
+      "n": "Sensitivity 7 of 8 reference-positive exams; specificity 14 of 15 reference-negative exams"
+    },
     "A:exclude:sensitivity": {
       "label": "Sensitivity",
       "value": "100.0%",
@@ -75,6 +200,48 @@
       "other": "No DeLong interval: DeLong needs at least 10 reference-positive and 10 reference-negative exams; this has 7 and 14.",
       "n": "7 reference-positive and 14 reference-negative exams"
     },
+    "A:exclude:ppv": {
+      "label": "PPV in this study",
+      "value": "100.0%",
+      "interval": "95% CI 100.0% to 100.0% (patient bootstrap)",
+      "other": "95% CI 64.6% to 100.0% (Wilson, assumes independent exams)",
+      "n": "7 of 7 exams called positive by the product"
+    },
+    "A:exclude:npv": {
+      "label": "NPV in this study",
+      "value": "100.0%",
+      "interval": "95% CI 100.0% to 100.0% (patient bootstrap)",
+      "other": "95% CI 78.5% to 100.0% (Wilson, assumes independent exams)",
+      "n": "14 of 14 exams called negative by the product"
+    },
+    "A:exclude:ppv:declared-0": {
+      "label": "PPV at 2% (outpatient)",
+      "value": "100.0%",
+      "interval": "95% CI 100.0% to 100.0% (patient bootstrap of sensitivity and specificity, transformed)",
+      "other": "95% CI 3.8% to 37.9% (adjusted logit, Mercaldo, Lau & Zhou 2007, as a count in the table is 0; assumes independent exams)",
+      "n": "Sensitivity 7 of 7 reference-positive exams; specificity 14 of 14 reference-negative exams"
+    },
+    "A:exclude:npv:declared-0": {
+      "label": "NPV at 2% (outpatient)",
+      "value": "100.0%",
+      "interval": "95% CI 100.0% to 100.0% (patient bootstrap of sensitivity and specificity, transformed)",
+      "other": "95% CI 98.5% to 99.9% (adjusted logit, Mercaldo, Lau & Zhou 2007, as a count in the table is 0; assumes independent exams)",
+      "n": "Sensitivity 7 of 7 reference-positive exams; specificity 14 of 14 reference-negative exams"
+    },
+    "A:exclude:ppv:declared-1": {
+      "label": "PPV at 8% (emergency department)",
+      "value": "100.0%",
+      "interval": "95% CI 100.0% to 100.0% (patient bootstrap of sensitivity and specificity, transformed)",
+      "other": "95% CI 14.5% to 72.2% (adjusted logit, Mercaldo, Lau & Zhou 2007, as a count in the table is 0; assumes independent exams)",
+      "n": "Sensitivity 7 of 7 reference-positive exams; specificity 14 of 14 reference-negative exams"
+    },
+    "A:exclude:npv:declared-1": {
+      "label": "NPV at 8% (emergency department)",
+      "value": "100.0%",
+      "interval": "95% CI 100.0% to 100.0% (patient bootstrap of sensitivity and specificity, transformed)",
+      "other": "95% CI 94.1% to 99.5% (adjusted logit, Mercaldo, Lau & Zhou 2007, as a count in the table is 0; assumes independent exams)",
+      "n": "Sensitivity 7 of 7 reference-positive exams; specificity 14 of 14 reference-negative exams"
+    },
     "B:intention-to-diagnose:sensitivity": {
       "label": "Sensitivity",
       "value": "100.0%",
@@ -103,6 +270,48 @@
       "other": "95% CI 9.7 to 41.9 per 100 exams (Wilson, assumes independent exams)",
       "n": "5 of 23 exams"
     },
+    "B:intention-to-diagnose:ppv": {
+      "label": "PPV in this study",
+      "value": "61.5%",
+      "interval": "95% CI 37.5% to 83.3% (patient bootstrap)",
+      "other": "95% CI 35.5% to 82.3% (Wilson, assumes independent exams)",
+      "n": "8 of 13 exams called positive by the product"
+    },
+    "B:intention-to-diagnose:npv": {
+      "label": "NPV in this study",
+      "value": "100.0%",
+      "interval": "95% CI 100.0% to 100.0% (patient bootstrap)",
+      "other": "95% CI 72.2% to 100.0% (Wilson, assumes independent exams)",
+      "n": "10 of 10 exams called negative by the product"
+    },
+    "B:intention-to-diagnose:ppv:declared-0": {
+      "label": "PPV at 2% (outpatient)",
+      "value": "5.8%",
+      "interval": "95% CI 3.2% to 15.5% (patient bootstrap of sensitivity and specificity, transformed)",
+      "other": "95% CI 2.4% to 8.1% (adjusted logit, Mercaldo, Lau & Zhou 2007, as a count in the table is 0; assumes independent exams)",
+      "n": "Sensitivity 8 of 8 reference-positive exams; specificity 10 of 15 reference-negative exams"
+    },
+    "B:intention-to-diagnose:npv:declared-0": {
+      "label": "NPV at 2% (outpatient)",
+      "value": "100.0%",
+      "interval": "95% CI 100.0% to 100.0% (patient bootstrap of sensitivity and specificity, transformed)",
+      "other": "95% CI 98.0% to 99.9% (adjusted logit, Mercaldo, Lau & Zhou 2007, as a count in the table is 0; assumes independent exams)",
+      "n": "Sensitivity 8 of 8 reference-positive exams; specificity 10 of 15 reference-negative exams"
+    },
+    "B:intention-to-diagnose:ppv:declared-1": {
+      "label": "PPV at 8% (emergency department)",
+      "value": "20.7%",
+      "interval": "95% CI 12.4% to 43.9% (patient bootstrap of sensitivity and specificity, transformed)",
+      "other": "95% CI 9.4% to 27.4% (adjusted logit, Mercaldo, Lau & Zhou 2007, as a count in the table is 0; assumes independent exams)",
+      "n": "Sensitivity 8 of 8 reference-positive exams; specificity 10 of 15 reference-negative exams"
+    },
+    "B:intention-to-diagnose:npv:declared-1": {
+      "label": "NPV at 8% (emergency department)",
+      "value": "100.0%",
+      "interval": "95% CI 100.0% to 100.0% (patient bootstrap of sensitivity and specificity, transformed)",
+      "other": "95% CI 92.2% to 99.4% (adjusted logit, Mercaldo, Lau & Zhou 2007, as a count in the table is 0; assumes independent exams)",
+      "n": "Sensitivity 8 of 8 reference-positive exams; specificity 10 of 15 reference-negative exams"
+    },
     "B:exclude:sensitivity": {
       "label": "Sensitivity",
       "value": "100.0%",
@@ -130,6 +339,48 @@
       "interval": "95% CI 8.0 to 40.0 per 100 exams (patient bootstrap)",
       "other": "95% CI 9.7 to 41.9 per 100 exams (Wilson, assumes independent exams)",
       "n": "5 of 23 exams"
+    },
+    "B:exclude:ppv": {
+      "label": "PPV in this study",
+      "value": "61.5%",
+      "interval": "95% CI 37.5% to 83.3% (patient bootstrap)",
+      "other": "95% CI 35.5% to 82.3% (Wilson, assumes independent exams)",
+      "n": "8 of 13 exams called positive by the product"
+    },
+    "B:exclude:npv": {
+      "label": "NPV in this study",
+      "value": "100.0%",
+      "interval": "95% CI 100.0% to 100.0% (patient bootstrap)",
+      "other": "95% CI 72.2% to 100.0% (Wilson, assumes independent exams)",
+      "n": "10 of 10 exams called negative by the product"
+    },
+    "B:exclude:ppv:declared-0": {
+      "label": "PPV at 2% (outpatient)",
+      "value": "5.8%",
+      "interval": "95% CI 3.2% to 15.5% (patient bootstrap of sensitivity and specificity, transformed)",
+      "other": "95% CI 2.4% to 8.1% (adjusted logit, Mercaldo, Lau & Zhou 2007, as a count in the table is 0; assumes independent exams)",
+      "n": "Sensitivity 8 of 8 reference-positive exams; specificity 10 of 15 reference-negative exams"
+    },
+    "B:exclude:npv:declared-0": {
+      "label": "NPV at 2% (outpatient)",
+      "value": "100.0%",
+      "interval": "95% CI 100.0% to 100.0% (patient bootstrap of sensitivity and specificity, transformed)",
+      "other": "95% CI 98.0% to 99.9% (adjusted logit, Mercaldo, Lau & Zhou 2007, as a count in the table is 0; assumes independent exams)",
+      "n": "Sensitivity 8 of 8 reference-positive exams; specificity 10 of 15 reference-negative exams"
+    },
+    "B:exclude:ppv:declared-1": {
+      "label": "PPV at 8% (emergency department)",
+      "value": "20.7%",
+      "interval": "95% CI 12.4% to 43.9% (patient bootstrap of sensitivity and specificity, transformed)",
+      "other": "95% CI 9.4% to 27.4% (adjusted logit, Mercaldo, Lau & Zhou 2007, as a count in the table is 0; assumes independent exams)",
+      "n": "Sensitivity 8 of 8 reference-positive exams; specificity 10 of 15 reference-negative exams"
+    },
+    "B:exclude:npv:declared-1": {
+      "label": "NPV at 8% (emergency department)",
+      "value": "100.0%",
+      "interval": "95% CI 100.0% to 100.0% (patient bootstrap of sensitivity and specificity, transformed)",
+      "other": "95% CI 92.2% to 99.4% (adjusted logit, Mercaldo, Lau & Zhou 2007, as a count in the table is 0; assumes independent exams)",
+      "n": "Sensitivity 8 of 8 reference-positive exams; specificity 10 of 15 reference-negative exams"
     },
     "A-B:intention-to-diagnose:mcnemar-positives": {
       "label": "Sensitivity, paired",
@@ -172,6 +423,188 @@
       "interval": "95% CI 0.000 to 0.000, p = 1.000 (patient bootstrap)",
       "other": "Paired DeLong not tested: DeLong needs at least 10 reference-positive and 10 reference-negative exams; this has 7 and 14.",
       "n": "7 reference-positive and 14 reference-negative exams"
+    },
+    "subgroup:intention-to-diagnose:group-b": {
+      "label": "Sensitivity, site = site-b",
+      "value": "75.0%",
+      "interval": "95% CI 30.1% to 95.4% (Wilson, assumes independent exams)",
+      "other": null,
+      "n": "3 of 4 reference-positive exams in site = site-b; the group has 11 exams from 11 patients"
+    },
+    "subgroup:intention-to-diagnose:group-a": {
+      "label": "Sensitivity, site = site-a",
+      "value": "100.0%",
+      "interval": "95% CI 51.0% to 100.0% (Wilson, assumes independent exams)",
+      "other": null,
+      "n": "4 of 4 reference-positive exams in site = site-a; the group has 12 exams from 12 patients"
+    },
+    "subgroup:intention-to-diagnose:difference": {
+      "label": "Difference, site = site-b − site = site-a",
+      "value": "−25.0 percentage points",
+      "interval": "95% CI −69.9 to +28.1 percentage points (Newcombe hybrid score, independent groups, assumes independent exams)",
+      "other": "95% CI −100.0 to 0.0 percentage points (patient bootstrap)",
+      "n": "4 and 4 reference-positive exams in site = site-b and site = site-a; 23 exams from 17 patients in the two groups"
+    },
+    "subgroup:exclude:group-b": {
+      "label": "Sensitivity, site = site-b",
+      "value": "100.0%",
+      "interval": "95% CI 43.9% to 100.0% (Wilson, assumes independent exams)",
+      "other": null,
+      "n": "3 of 3 reference-positive exams in site = site-b; the group has 9 exams from 9 patients"
+    },
+    "subgroup:exclude:group-a": {
+      "label": "Sensitivity, site = site-a",
+      "value": "100.0%",
+      "interval": "95% CI 51.0% to 100.0% (Wilson, assumes independent exams)",
+      "other": null,
+      "n": "4 of 4 reference-positive exams in site = site-a; the group has 12 exams from 12 patients"
+    },
+    "subgroup:exclude:difference": {
+      "label": "Difference, site = site-b − site = site-a",
+      "value": "0.0 percentage points",
+      "interval": "95% CI −56.1 to +49.0 percentage points (Newcombe hybrid score, independent groups, assumes independent exams)",
+      "other": "95% CI 0.0 to 0.0 percentage points (patient bootstrap)",
+      "n": "3 and 4 reference-positive exams in site = site-b and site = site-a; 21 exams from 17 patients in the two groups"
+    },
+    "casemix:intention-to-diagnose:site-a:stratum:inpatient": {
+      "label": "Specificity, site = site-a, careSetting = inpatient",
+      "value": "100.0%",
+      "interval": "95% CI 51.0% to 100.0% (Wilson, assumes independent exams)",
+      "other": null,
+      "n": "4 of 4 reference-negative exams in site = site-a, careSetting = inpatient; standard weight 53.3%"
+    },
+    "casemix:intention-to-diagnose:site-a:stratum:outpatient": {
+      "label": "Specificity, site = site-a, careSetting = outpatient",
+      "value": "100.0%",
+      "interval": "95% CI 51.0% to 100.0% (Wilson, assumes independent exams)",
+      "other": null,
+      "n": "4 of 4 reference-negative exams in site = site-a, careSetting = outpatient; standard weight 46.7%"
+    },
+    "casemix:intention-to-diagnose:site-b:stratum:inpatient": {
+      "label": "Specificity, site = site-b, careSetting = inpatient",
+      "value": "75.0%",
+      "interval": "95% CI 30.1% to 95.4% (Wilson, assumes independent exams)",
+      "other": null,
+      "n": "3 of 4 reference-negative exams in site = site-b, careSetting = inpatient; standard weight 53.3%"
+    },
+    "casemix:intention-to-diagnose:site-b:stratum:outpatient": {
+      "label": "Specificity, site = site-b, careSetting = outpatient",
+      "value": "100.0%",
+      "interval": "95% CI 43.9% to 100.0% (Wilson, assumes independent exams)",
+      "other": null,
+      "n": "3 of 3 reference-negative exams in site = site-b, careSetting = outpatient; standard weight 46.7%"
+    },
+    "casemix:intention-to-diagnose:site-a:crude": {
+      "label": "Crude specificity, site = site-a",
+      "value": "100.0%",
+      "interval": "95% CI 67.6% to 100.0% (Wilson, assumes independent exams)",
+      "other": null,
+      "n": "8 of 8 reference-negative exams at site = site-a, from 8 patients"
+    },
+    "casemix:intention-to-diagnose:site-a:standardised": {
+      "label": "Standardised specificity, site = site-a",
+      "value": "100.0%",
+      "interval": "95% CI 100.0% to 100.0% (patient bootstrap, resampled within site and stratum, 2000 resamples)",
+      "other": "95% CI 100.0% to 100.0% (Wald, delta method)",
+      "n": "8 reference-negative exams at site = site-a in 2 strata, from 8 patients"
+    },
+    "casemix:intention-to-diagnose:site-b:crude": {
+      "label": "Crude specificity, site = site-b",
+      "value": "85.7%",
+      "interval": "95% CI 48.7% to 97.4% (Wilson, assumes independent exams)",
+      "other": null,
+      "n": "6 of 7 reference-negative exams at site = site-b, from 7 patients"
+    },
+    "casemix:intention-to-diagnose:site-b:standardised": {
+      "label": "Standardised specificity, site = site-b",
+      "value": "86.7%",
+      "interval": "95% CI 60.0% to 100.0% (patient bootstrap, resampled within site and stratum, 2000 resamples)",
+      "other": "95% CI 64.0% to 100.0% (Wald, delta method)",
+      "n": "7 reference-negative exams at site = site-b in 2 strata, from 7 patients"
+    },
+    "casemix:intention-to-diagnose:difference": {
+      "label": "Difference of standardised specificity, site = site-a − site = site-b",
+      "value": "+13.3 percentage points",
+      "interval": "95% CI 0.0 to +42.7 percentage points (patient bootstrap, resampled across both sites, 2000 resamples)",
+      "other": "95% CI −9.3 to +36.0 percentage points (Wald, delta method)",
+      "n": "8 and 7 reference-negative exams at site = site-a and site = site-b, from 13 patients"
+    },
+    "casemix:intention-to-diagnose:mantel-haenszel": {
+      "label": "Cross-check: Mantel-Haenszel risk difference, site = site-a − site = site-b",
+      "value": "+13.5 percentage points",
+      "interval": "95% CI −12.0 to +38.9 percentage points (Mantel-Haenszel, Sato variance; weights from the data, not pre-specified)",
+      "other": null,
+      "n": "8 and 7 reference-negative exams at site = site-a and site = site-b, over 2 strata"
+    },
+    "casemix:exclude:site-a:stratum:inpatient": {
+      "label": "Specificity, site = site-a, careSetting = inpatient",
+      "value": "100.0%",
+      "interval": "95% CI 51.0% to 100.0% (Wilson, assumes independent exams)",
+      "other": null,
+      "n": "4 of 4 reference-negative exams in site = site-a, careSetting = inpatient; standard weight 50.0%"
+    },
+    "casemix:exclude:site-a:stratum:outpatient": {
+      "label": "Specificity, site = site-a, careSetting = outpatient",
+      "value": "100.0%",
+      "interval": "95% CI 51.0% to 100.0% (Wilson, assumes independent exams)",
+      "other": null,
+      "n": "4 of 4 reference-negative exams in site = site-a, careSetting = outpatient; standard weight 50.0%"
+    },
+    "casemix:exclude:site-b:stratum:inpatient": {
+      "label": "Specificity, site = site-b, careSetting = inpatient",
+      "value": "100.0%",
+      "interval": "95% CI 43.9% to 100.0% (Wilson, assumes independent exams)",
+      "other": null,
+      "n": "3 of 3 reference-negative exams in site = site-b, careSetting = inpatient; standard weight 50.0%"
+    },
+    "casemix:exclude:site-b:stratum:outpatient": {
+      "label": "Specificity, site = site-b, careSetting = outpatient",
+      "value": "100.0%",
+      "interval": "95% CI 43.9% to 100.0% (Wilson, assumes independent exams)",
+      "other": null,
+      "n": "3 of 3 reference-negative exams in site = site-b, careSetting = outpatient; standard weight 50.0%"
+    },
+    "casemix:exclude:site-a:crude": {
+      "label": "Crude specificity, site = site-a",
+      "value": "100.0%",
+      "interval": "95% CI 67.6% to 100.0% (Wilson, assumes independent exams)",
+      "other": null,
+      "n": "8 of 8 reference-negative exams at site = site-a, from 8 patients"
+    },
+    "casemix:exclude:site-a:standardised": {
+      "label": "Standardised specificity, site = site-a",
+      "value": "100.0%",
+      "interval": "95% CI 100.0% to 100.0% (patient bootstrap, resampled within site and stratum, 2000 resamples)",
+      "other": "95% CI 100.0% to 100.0% (Wald, delta method)",
+      "n": "8 reference-negative exams at site = site-a in 2 strata, from 8 patients"
+    },
+    "casemix:exclude:site-b:crude": {
+      "label": "Crude specificity, site = site-b",
+      "value": "100.0%",
+      "interval": "95% CI 61.0% to 100.0% (Wilson, assumes independent exams)",
+      "other": null,
+      "n": "6 of 6 reference-negative exams at site = site-b, from 6 patients"
+    },
+    "casemix:exclude:site-b:standardised": {
+      "label": "Standardised specificity, site = site-b",
+      "value": "100.0%",
+      "interval": "95% CI 100.0% to 100.0% (patient bootstrap, resampled within site and stratum, 2000 resamples)",
+      "other": "95% CI 100.0% to 100.0% (Wald, delta method)",
+      "n": "6 reference-negative exams at site = site-b in 2 strata, from 6 patients"
+    },
+    "casemix:exclude:difference": {
+      "label": "Difference of standardised specificity, site = site-a − site = site-b",
+      "value": "0.0 percentage points",
+      "interval": "95% CI 0.0 to 0.0 percentage points (patient bootstrap, resampled across both sites, 2000 resamples)",
+      "other": "95% CI 0.0 to 0.0 percentage points (Wald, delta method)",
+      "n": "8 and 6 reference-negative exams at site = site-a and site = site-b, from 12 patients"
+    },
+    "casemix:exclude:mantel-haenszel": {
+      "label": "Cross-check: Mantel-Haenszel risk difference, site = site-a − site = site-b",
+      "value": "0.0 percentage points",
+      "interval": "95% CI 0.0 to 0.0 percentage points (Mantel-Haenszel, Sato variance; weights from the data, not pre-specified)",
+      "other": null,
+      "n": "8 and 6 reference-negative exams at site = site-a and site = site-b, over 2 strata"
     }
   }
 }

@@ -2,7 +2,7 @@
   "name": "tamias-empty-stub",
   "version": "0.0.0",
   "private": true,
-  "description": "Stands in for Node-only optional backends of @huggingface/transformers (onnxruntime-node, sharp) via package.json overrides. The browser build never imports them.",
+  "description": "Stands in for packages the app never runs, via package.json overrides: the Node-only backends of @huggingface/transformers (onnxruntime-node, sharp) and the test runner lcms-wasm lists as a dependency (tape). The browser build never imports them.",
   "main": "index.js",
   "license": "Apache-2.0"
 }
