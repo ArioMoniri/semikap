@@ -45,6 +45,8 @@ export interface SlideStudyInput {
   scoringRegion?: ParsedScoringRegion | null;
   /** Where the reference and the products scored (#288 E6), each optional. */
   positions?: ParsedScoredPositions[];
+  /** One score file per reader the scored plan declares (#288 E4), read on its scale. */
+  readerOutputs?: ParsedSlideScores[];
 }
 
 /** Counts per product. No score, call or result. */
@@ -278,6 +280,27 @@ export function joinSlideStudy(input: SlideStudyInput, plan: Pick<AnalysisPlan, 
     return { scoredPositions: { ...(ref ? { reference: [...(ref.positions.get(s.slideKey) ?? [])] } : {}), products } };
   };
 
+  // Readers (#288 E4): one score file each, on the plan's scale, for exactly the readers the plan declares.
+  const declaredReaders = plan.scoring?.readers?.readers ?? [];
+  const readerFiles = input.readerOutputs ?? [];
+  const readerIds = new Set(declaredReaders.map((r) => r.id));
+  const seenReaders = new Set<string>();
+  for (const o of readerFiles) {
+    const who = declaredReaders.find((r) => r.id === o.productId)?.name ?? JSON.stringify(o.productId);
+    if (!readerIds.has(o.productId)) problems.push(`Reader score file for ${who}: the plan has no such reader.`);
+    if (seenReaders.has(o.productId)) problems.push(`Two score files are for ${who}. Give one file per reader.`);
+    if (!onScale(o.scale)) problems.push(`Reader score file for ${who}: ${OTHER_SCALE}`);
+    if (o.duplicates.length > 0) problems.push(`Reader score file for ${who}: ${o.duplicates.map((d) => rowList(d.rows)).join('; ')} give one slide twice.`);
+    seenReaders.add(o.productId);
+  }
+  for (const r of declaredReaders) if (!seenReaders.has(r.id)) problems.push(`Reader score file for ${r.name}: the plan compares this reader; load the reader’s scores.`);
+  const readersOf = (s: SlideRecord): Pick<EvalUnit, 'readerScores'> => {
+    if (declaredReaders.length === 0) return {};
+    const out: Record<string, number | null> = {};
+    for (const o of readerFiles) out[o.productId] = o.duplicates.some((d) => d.slideKey === s.slideKey) ? null : (o.values.get(s.slideKey)?.value ?? null);
+    return { readerScores: out };
+  };
+
   const slides = [...kept].sort((a, b) => byCodePoint(a.slideKey, b.slideKey));
   const units: EvalUnit[] = slides.map((s) => {
     const scores: Record<string, number | null> = {};
@@ -285,7 +308,7 @@ export function joinSlideStudy(input: SlideStudyInput, plan: Pick<AnalysisPlan, 
       const dup = o.duplicates.some((d) => d.slideKey === s.slideKey);
       scores[o.productId] = dup ? null : (o.values.get(s.slideKey)?.value ?? null);
     }
-    return { unitId: s.slideKey, clusterId: s.clusterKey, level: 'slide', strata: strataOf(s), reference: referenceOf(s.slideKey), scores, ...regionOf(s), ...positionsOf(s) };
+    return { unitId: s.slideKey, clusterId: s.clusterKey, level: 'slide', strata: strataOf(s), reference: referenceOf(s.slideKey), scores, ...regionOf(s), ...positionsOf(s), ...readersOf(s) };
   });
 
   const fileFps = [
@@ -295,6 +318,7 @@ export function joinSlideStudy(input: SlideStudyInput, plan: Pick<AnalysisPlan, 
     ...(input.exclusions ? [input.exclusions.file] : []),
     ...(regionFile ? [regionFile.file] : []),
     ...positions.map((p) => p.file),
+    ...readerFiles.map((o) => o.file),
   ];
   let fingerprint: DataFingerprint | null = null;
   if (problems.length === 0) {

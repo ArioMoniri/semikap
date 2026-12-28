@@ -87,4 +87,10 @@ export interface EvalUnit {
    * file is absent; one whose file has nothing on this slide has [].
    */
   scoredPositions?: { reference?: Point2D[]; products: Record<string, Point2D[]> };
+  /**
+   * The plan's readers' scores of this slide (#288 E4), by reader id, on the
+   * plan's scale; null where a reader gave none. Absent when the plan compares
+   * no readers.
+   */
+  readerScores?: Record<string, number | null>;
 }

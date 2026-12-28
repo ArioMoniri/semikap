@@ -1,0 +1,176 @@
+{
+  "verdict": {
+    "kind": "no-target",
+    "headline": "No target was set in the plan, so no verdict is given",
+    "detail": null
+  },
+  "readers": {
+    "heading": "Readers against the product",
+    "note": "The comparison was pre-specified in the plan: each difference is the product minus the mean of the 3 readers, on the slides every one of them and the product scored, with an interval from resampling patients for the product and the readers together. It is reported with its interval; no test is made and no verdict is given.",
+    "comparisons": [
+      {
+        "role": "primary",
+        "title": "Primary: the plan’s primary endpoint at the 30% cut-off, product against the readers",
+        "measures": [
+          {
+            "id": "readers:A:sensitivity",
+            "label": "Sensitivity at the 30% cut-off: Product A − readers’ mean",
+            "shown": {
+              "value": "−33.3 points (Product A 50.0% − readers’ mean 83.3%)",
+              "interval": "95% CI −66.7 points to 0.0 points (patient bootstrap, the product and every reader drawn together, B = 2000, seed 20261227)",
+              "other": "Readers: Reader 1 100.0%, Reader 2 50.0%, Reader 3 100.0%; range 50.0% to 100.0%",
+              "n": "5 slides with a reference, Product A’s score and every reader’s, from 4 patients",
+              "unit": "difference in sensitivity at the 30% cut-off, percentage points"
+            }
+          }
+        ]
+      },
+      {
+        "role": "secondary",
+        "title": "Secondary: the other measure at the 30% cut-off",
+        "measures": [
+          {
+            "id": "readers:A:specificity",
+            "label": "Specificity at the 30% cut-off: Product A − readers’ mean",
+            "shown": {
+              "value": "−22.2 points (Product A 66.7% − readers’ mean 88.9%)",
+              "interval": "95% CI −66.7 points to 0.0 points (patient bootstrap, the product and every reader drawn together, B = 2000, seed 20261227)",
+              "other": "Readers: Reader 1 100.0%, Reader 2 66.7%, Reader 3 100.0%; range 66.7% to 100.0%",
+              "n": "5 slides with a reference, Product A’s score and every reader’s, from 4 patients",
+              "unit": "difference in specificity at the 30% cut-off, percentage points"
+            }
+          }
+        ]
+      },
+      {
+        "role": "pre-specified",
+        "title": "Secondary: the plan’s pre-specified comparison, Lin’s CCC",
+        "measures": [
+          {
+            "id": "readers:A:ccc",
+            "label": "Lin’s CCC: Product A − readers’ mean",
+            "shown": {
+              "value": "−0.016 (Product A 0.972 − readers’ mean 0.988)",
+              "interval": "95% CI −0.094 to −0.007 (patient bootstrap, the product and every reader drawn together, B = 2000, seed 20261227)",
+              "other": "Readers: Reader 1 0.989, Reader 2 0.988, Reader 3 0.986; range 0.986 to 0.989",
+              "n": "5 slides with a reference, Product A’s score and every reader’s, from 4 patients",
+              "unit": "difference in Lin’s CCC"
+            }
+          }
+        ]
+      }
+    ],
+    "readers": [
+      {
+        "id": "readers:R1:sensitivity",
+        "label": "Reader 1: sensitivity at the 30% cut-off",
+        "shown": {
+          "value": "100.0%",
+          "interval": "95% CI 100.0% to 100.0% (patient bootstrap)",
+          "other": "95% CI 43.9% to 100.0% (Wilson, assumes independent slides)",
+          "n": "3 of 3 slides at 30% or more by the reference",
+          "unit": "slide"
+        }
+      },
+      {
+        "id": "readers:R1:specificity",
+        "label": "Reader 1: specificity at the 30% cut-off",
+        "shown": {
+          "value": "100.0%",
+          "interval": "95% CI 100.0% to 100.0% (patient bootstrap)",
+          "other": "95% CI 51.0% to 100.0% (Wilson, assumes independent slides)",
+          "n": "4 of 4 slides below 30% by the reference",
+          "unit": "slide"
+        }
+      },
+      {
+        "id": "readers:R1:ccc",
+        "label": "Reader 1: Lin’s CCC with the reference",
+        "shown": {
+          "value": "0.995",
+          "interval": "95% CI 0.966 to 0.998 (patient bootstrap, B = 2000, seed 20261227)",
+          "other": null,
+          "n": "7 slides with both scores",
+          "unit": "coefficient"
+        }
+      },
+      {
+        "id": "readers:R2:sensitivity",
+        "label": "Reader 2: sensitivity at the 30% cut-off",
+        "shown": {
+          "value": "66.7%",
+          "interval": "95% CI 0.0% to 100.0% (patient bootstrap)",
+          "other": "95% CI 20.8% to 93.9% (Wilson, assumes independent slides)",
+          "n": "2 of 3 slides at 30% or more by the reference",
+          "unit": "slide"
+        }
+      },
+      {
+        "id": "readers:R2:specificity",
+        "label": "Reader 2: specificity at the 30% cut-off",
+        "shown": {
+          "value": "75.0%",
+          "interval": "95% CI 25.0% to 100.0% (patient bootstrap)",
+          "other": "95% CI 30.1% to 95.4% (Wilson, assumes independent slides)",
+          "n": "3 of 4 slides below 30% by the reference",
+          "unit": "slide"
+        }
+      },
+      {
+        "id": "readers:R2:ccc",
+        "label": "Reader 2: Lin’s CCC with the reference",
+        "shown": {
+          "value": "0.994",
+          "interval": "95% CI 0.948 to 0.997 (patient bootstrap, B = 2000, seed 20261227)",
+          "other": null,
+          "n": "7 slides with both scores",
+          "unit": "coefficient"
+        }
+      },
+      {
+        "id": "readers:R3:sensitivity",
+        "label": "Reader 3: sensitivity at the 30% cut-off",
+        "shown": {
+          "value": "100.0%",
+          "interval": "95% CI 100.0% to 100.0% (patient bootstrap)",
+          "other": "95% CI 43.9% to 100.0% (Wilson, assumes independent slides)",
+          "n": "3 of 3 slides at 30% or more by the reference",
+          "unit": "slide"
+        }
+      },
+      {
+        "id": "readers:R3:specificity",
+        "label": "Reader 3: specificity at the 30% cut-off",
+        "shown": {
+          "value": "100.0%",
+          "interval": "95% CI 100.0% to 100.0% (patient bootstrap)",
+          "other": "95% CI 43.9% to 100.0% (Wilson, assumes independent slides)",
+          "n": "3 of 3 slides below 30% by the reference",
+          "unit": "slide"
+        }
+      },
+      {
+        "id": "readers:R3:ccc",
+        "label": "Reader 3: Lin’s CCC with the reference",
+        "shown": {
+          "value": "0.990",
+          "interval": "95% CI 0.934 to 0.998 (patient bootstrap, B = 2000, seed 20261227)",
+          "other": null,
+          "n": "6 slides with both scores",
+          "unit": "coefficient"
+        }
+      }
+    ],
+    "interReader": {
+      "id": "readers:inter-reader",
+      "label": "Between the readers: ICC(A,1)",
+      "shown": {
+        "value": "0.983",
+        "interval": "95% CI 0.942 to 0.997 (F-based, McGraw & Wong 1996)",
+        "other": "ICC(A,1) across the readers: two-way random effects, absolute agreement, single measure (McGraw & Wong 1996), on the slides every reader scored.",
+        "n": "7 slides every reader scored",
+        "unit": "coefficient"
+      }
+    }
+  }
+}

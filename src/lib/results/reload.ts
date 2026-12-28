@@ -76,21 +76,28 @@ function labelOf(role: FileRole, product: string | null, domain: AnalysisPlan['d
       return 'Reference positions';
     case 'output-positions':
       return `Positions of ${product}`;
+    case 'reader-output':
+      return `Scores of ${product}`;
   }
 }
 
-const ORDER: FileRole[] = ['cases', 'slide-manifest', 'reference', 'reference-boxes', 'output', 'output-boxes', 'exclusions', 'scoring-region', 'reference-positions', 'output-positions'];
+const ORDER: FileRole[] = ['cases', 'slide-manifest', 'reference', 'reference-boxes', 'output', 'output-boxes', 'exclusions', 'scoring-region', 'reference-positions', 'output-positions', 'reader-output'];
 
 /** The files a locked study needs again, in the order the page asks for them. */
-export function expectedFiles(fp: DataFingerprint, plan: Pick<AnalysisPlan, 'products' | 'domain'>): ExpectedFile[] {
+export function expectedFiles(fp: DataFingerprint, plan: Pick<AnalysisPlan, 'products' | 'domain' | 'scoring'>): ExpectedFile[] {
   const name = new Map(plan.products.map((p) => [p.id, p.name]));
+  // A reader's file is named by the reader's label (#288 E4).
+  const readers = ('scoring' in plan ? plan.scoring?.readers?.readers : undefined) ?? [];
+  const readerName = new Map(readers.map((r) => [r.id, r.name]));
+  const order = (f: { role: FileRole; productId: string | null }) =>
+    f.role === 'reader-output' ? readers.findIndex((r) => r.id === f.productId) : plan.products.findIndex((p) => p.id === f.productId);
   return [...fp.files]
-    .sort((a, b) => ORDER.indexOf(a.role) - ORDER.indexOf(b.role) || plan.products.findIndex((p) => p.id === a.productId) - plan.products.findIndex((p) => p.id === b.productId))
+    .sort((a, b) => ORDER.indexOf(a.role) - ORDER.indexOf(b.role) || order(a) - order(b))
     .map((f) => ({
       key: fileKey(f.role, f.productId),
       role: f.role,
       productId: f.productId,
-      label: labelOf(f.role, f.productId ? (name.get(f.productId) ?? f.productId) : null, plan.domain),
+      label: labelOf(f.role, f.productId ? ((f.role === 'reader-output' ? readerName : name).get(f.productId) ?? f.productId) : null, plan.domain),
       size: f.size,
       bytesSha256: f.bytesSha256,
       contentSha256: f.contentSha256,
@@ -180,8 +187,8 @@ export async function readLockedFile(e: ExpectedFile, file: PickedFile, salt: st
           ? await parseSlideManifest(picked, salt, ids)
           : e.role === 'reference'
             ? await parseSlideReference(picked, salt, plan.scoring?.scale ?? null)
-            : e.role === 'output'
-              ? await parseSlideScores(picked, salt, e.productId!, plan.scoring?.scale ?? null)
+            : e.role === 'output' || e.role === 'reader-output'
+              ? await parseSlideScores(picked, salt, e.productId!, plan.scoring?.scale ?? null, e.role)
               : e.role === 'scoring-region'
                 ? await parseScoringRegion(picked, salt, plan.scoring!.region)
                 : e.role === 'reference-positions' || e.role === 'output-positions'
@@ -228,7 +235,18 @@ export function joinLockedFiles(plan: AnalysisPlan, locked: DataFingerprint, fil
         (x): x is ParsedScoredPositions => !!x,
       );
       const s = joinSlideStudy(
-        { manifest, reference, outputs, exclusions: get<ParsedExclusions>('exclusions') ?? null, scoringRegion: get<ParsedScoringRegion>('scoring-region') ?? null, positions },
+        {
+          manifest,
+          reference,
+          outputs,
+          exclusions: get<ParsedExclusions>('exclusions') ?? null,
+          scoringRegion: get<ParsedScoringRegion>('scoring-region') ?? null,
+          positions,
+          readerOutputs: (plan.scoring?.readers?.readers ?? []).flatMap((r) => {
+            const o = get<ParsedSlideScores>(fileKey('reader-output', r.id));
+            return o ? [o] : [];
+          }),
+        },
         plan,
       );
       if (s.check.problems.length > 0) return { problem: s.check.problems.join(' ') };

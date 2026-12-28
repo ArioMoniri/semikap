@@ -47,10 +47,12 @@ export type FileRole =
   | 'exclusions'
   | 'scoring-region'
   | 'reference-positions'
-  | 'output-positions';
+  | 'output-positions'
+  /** A reader's scores on a scored pathology plan (#288 E4); its `productId` is the plan's reader id. */
+  | 'reader-output';
 
-/** Roles whose files belong to one product. */
-export const PRODUCT_ROLES: ReadonlySet<FileRole> = new Set(['output', 'output-boxes', 'output-positions']);
+/** Roles whose files belong to one product (or, for `reader-output`, one reader). */
+export const PRODUCT_ROLES: ReadonlySet<FileRole> = new Set(['output', 'output-boxes', 'output-positions', 'reader-output']);
 
 /**
  * How the content hash is formed. `csv` and `tsv` are tables, `json` any JSON
@@ -234,6 +236,7 @@ const ROLE_ORDER: Record<FileRole, number> = {
   'scoring-region': 7,
   'reference-positions': 8,
   'output-positions': 9,
+  'reader-output': 10,
 };
 const SHA256 = /^[0-9a-f]{64}$/;
 

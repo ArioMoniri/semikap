@@ -11,6 +11,7 @@
  */
 import type { PageAnalysis, PageCaseMix, PageMeasure, PagePair, PageProduct, PageSubgroup, PageVersion } from '../../../lib/results/page';
 import type { Verdict } from '../../../lib/results/format';
+import type { PageReaders } from '../../../lib/results/format-readers';
 import type { PageRegionCheck } from '../../../lib/results/format-region';
 import type { PageScoredProduct } from '../../../lib/results/format-scored';
 import type { PagePredictive } from '../../../lib/results/format-predictive';
@@ -116,6 +117,45 @@ function ProductBlock({ p }: { p: PageProduct }) {
       {p.analyses.map((a) => (
         <AnalysisBlock key={a.failureRule} a={a} />
       ))}
+    </section>
+  );
+}
+
+/** Readers against the product (#288 E4): the comparisons first (the primary one framed), then each reader, then inter-reader agreement. */
+function ReadersBlock({ r }: { r: PageReaders }) {
+  return (
+    <section className="space-y-3" data-result="readers" aria-label={r.heading}>
+      <h4 className="text-body font-medium text-fg">{r.heading}</h4>
+      <p className="text-caption text-subtle">{r.note}</p>
+      {r.comparisons.map((c) => (
+        <div
+          key={c.role}
+          className={c.role === 'primary' ? 'space-y-1 rounded-sm border border-line-strong p-2' : 'space-y-1'}
+          data-result="readers-comparison"
+          data-role={c.role}
+        >
+          <h5 className={c.role === 'primary' ? 'text-body font-semibold text-fg' : 'text-body-sm font-medium text-muted'}>{c.title}</h5>
+          <div className="rounded-sm border border-line px-2">
+            {c.measures.map((m) => (
+              <MeasureRow key={m.id} m={m} />
+            ))}
+          </div>
+        </div>
+      ))}
+      <div className="space-y-1" data-result="readers-each">
+        <h5 className="text-body-sm font-medium text-muted">Secondary: each reader against the reference</h5>
+        <div className="rounded-sm border border-line px-2">
+          {r.readers.map((m) => (
+            <MeasureRow key={m.id} m={m} />
+          ))}
+        </div>
+      </div>
+      <div className="space-y-1" data-result="readers-between">
+        <h5 className="text-body-sm font-medium text-muted">Context: agreement between the readers</h5>
+        <div className="rounded-sm border border-line px-2">
+          <MeasureRow m={r.interReader} />
+        </div>
+      </div>
     </section>
   );
 }
@@ -366,6 +406,7 @@ export function VersionResults({ page, digest }: { page: PageVersion; digest: st
       {page.scored.map((p) => (
         <ScoredBlock key={p.id} p={p} />
       ))}
+      {page.readers && <ReadersBlock r={page.readers} />}
       {page.products.map((p) => (
         <ProductBlock key={p.id} p={p} />
       ))}

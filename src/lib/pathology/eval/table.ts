@@ -11,7 +11,7 @@ import { fingerprintFile, type FileFingerprint, type FileRole } from '../../plan
 import { normalizeHeader, readTableFile, TableImportError, type Table } from '../../stats/table-import';
 
 /** What a file is to a pathology study. */
-export type SlideFileRole = 'slide-manifest' | 'reference' | 'output' | 'exclusions';
+export type SlideFileRole = 'slide-manifest' | 'reference' | 'output' | 'exclusions' | 'reader-output';
 
 /**
  * The two hashes of one imported file, in the same shape as the radiology
@@ -47,6 +47,7 @@ const ROLE_WORDS: Record<SlideFileRole, string> = {
   reference: 'Reference file',
   output: 'Score file',
   exclusions: 'Exclusion list',
+  'reader-output': 'Reader score file',
 };
 
 /** How a role is named in messages. */
