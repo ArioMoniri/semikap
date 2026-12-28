@@ -496,8 +496,15 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
   function startJob(layer: VectorLayer, v: VectorView): VectorJob {
     const canvas = layer.spare ?? document.createElement('canvas');
     layer.spare = null;
-    canvas.width = v.bw;
-    canvas.height = v.bh;
+    if (canvas.width !== v.bw || canvas.height !== v.bh) {
+      canvas.width = v.bw;
+      canvas.height = v.bh;
+    } else {
+      // Same size: clear it, rather than give it a new backing store for every job.
+      const c = vectorContext(canvas);
+      c?.setTransform(1, 0, 0, 1, 0, 0);
+      c?.clearRect(0, 0, v.bw, v.bh);
+    }
     const draw = new ShapeDraw(layer.shapes.packed, layer.index, v.m, { width: v.w, height: v.h }, layer.style.marker);
     return { canvas, view: v, draw };
   }
