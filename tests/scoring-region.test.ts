@@ -234,6 +234,29 @@ describe('the region check in the results (#288 E6)', () => {
     expect(strict.scored!.regionCheck.sources[0]!.excludedFromResults).toEqual([]);
   });
 
+  it('exclude-slide also takes the slide out of the PPV and NPV at declared prevalences (#288 E10): they come from the same 2 × 2', async () => {
+    const prevalences = [{ label: 'screening', value: 0.1, source: 'Made-up registry figure' }];
+    const strictPlan = { ...plan({ ...KI67.region, outside: { maxItems: 0, handling: 'exclude-slide' } }), prevalences };
+    const { r } = await results(strictPlan);
+    const [itd] = r.scored!.products[0]!.cutoffs[0]!.analyses;
+    const pv = itd!.predictive!;
+    // SL-0103 (reference 28 %, product 33 %: a false call at 30 %) is left out: 6 slides, 3 at 30 % or more by the reference.
+    expect(pv.table).toEqual({ tp: 1, fn: 2, fp: 0, tn: 3 });
+    expect([pv.sensitivity.numerator, pv.sensitivity.denominator, pv.specificity.numerator, pv.specificity.denominator]).toEqual([1, 3, 3, 3]);
+    expect([pv.studyPrevalence.numerator, pv.studyPrevalence.denominator]).toEqual([3, 6]);
+    // The same numbers as a study without SL-0103 at all, under the report rule.
+    const s = await study({ ...plan(), prevalences });
+    const key = await keyOf('SL-0103');
+    const locked = await lockStudy(await createStudy({ ...plan(), prevalences }, { ...ctx, id: 'study_e6_b' }), s.fingerprint!, ctx);
+    const without = computeResults((await openResults(locked, ctx)).analysis, s.units.filter((u) => u.unitId !== key), { slides: s.slides });
+    const pw = without.scored!.products[0]!.cutoffs[0]!.analyses[0]!.predictive!;
+    expect(pv.declared).toEqual(pw.declared);
+    expect(pv.ppv.estimate).toBe(pw.ppv.estimate);
+    // Under the report rule nothing is left out: 7 slides.
+    const reported = (await results({ ...plan(), prevalences })).r;
+    expect(reported.scored!.products[0]!.cutoffs[0]!.analyses[0]!.predictive!.table).toEqual({ tp: 1, fn: 2, fp: 1, tn: 3 });
+  });
+
   it('a plan that scores the whole slide has no region to check', async () => {
     const whole = plan({ source: 'whole-slide', label: null, annotationSha256: null });
     const { r } = await results(whole);

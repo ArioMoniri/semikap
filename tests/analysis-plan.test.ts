@@ -215,8 +215,9 @@ describe('T3: the plan holds every parameter, and the hash covers them', () => {
 
   it('every top-level schema field is in a full plan, so every field enters the hash', () => {
     const p = plan();
-    // `scoring` (#288 E1) is the one field a yes/no plan leaves out, so yes/no plans hash as before.
-    expect(OPTIONAL_PLAN_FIELDS).toEqual(['scoring']);
+    // `scoring` (#288 E1) and `prevalences` (#288 E10) are the fields a plan may leave out, so plans
+    // without them hash as before.
+    expect(OPTIONAL_PLAN_FIELDS).toEqual(['scoring', 'prevalences']);
     const required = Object.keys(PLAN_SCHEMA_TABLE).filter((k) => !OPTIONAL_PLAN_FIELDS.includes(k as keyof AnalysisPlan));
     for (const k of required) expect(k in p, k).toBe(true);
     expect(Object.keys(p).sort()).toEqual(required.sort());

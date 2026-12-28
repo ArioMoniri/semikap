@@ -17,7 +17,9 @@
  * - a Ki-67 study with a locked scoring region and scored positions (#288 E6):
  *   the region check (tests/fixtures/pathology-ki67-region);
  * - the site case-mix standardisation (#258 S5) on its Simpson fixture
- *   (tests/fixtures/casemix).
+ *   (tests/fixtures/casemix);
+ * - PPV and NPV at the plan's declared prevalences (#288 E10), yes/no and
+ *   scored.
  *
  * Also: the progress hook leaves every number as it is; what crosses to the
  * worker carries no file name and no profile name; the runner's cancel,
@@ -297,6 +299,38 @@ describe('the worker computes the in-page engine’s results, to the byte', () =
     expect(w!.results.scored!.products[0]!.continuous.icc.form).toBe('A,1');
     expect(w!.digest).toBe(page.digests[0]);
     expect(JSON.stringify(w!.results)).toBe(page.json[0]);
+  });
+
+  it('PPV and NPV at the plan’s declared prevalences (#288 E10): yes/no, continuous and ordinal, the same to the byte', async () => {
+    const prevalences = [
+      { label: 'screening', value: 0.005, source: 'Regional cancer registry' },
+      { label: 'referral', value: 0.08, source: 'Department audit' },
+    ];
+    const yesNo = await lockedStudy({ ...plan(), prevalences });
+    const page = await inPage(yesNo, { units: UNITS, slides: null }, [1]);
+    const [w] = await inWorker(page.study, { units: UNITS, slides: null }, [1]);
+    expect(w!.results.products[0]!.analyses[0]!.predictive!.declared.map((d) => d.label)).toEqual(['screening', 'referral']);
+    expect(w!.digest).toBe(page.digests[0]);
+    expect(w!.digest).not.toBe(PINNED_DIGEST);
+    expect(JSON.stringify(w!.results)).toBe(page.json[0]);
+
+    const k = await ki67Rows();
+    const scored = await lockStudy(await createStudy({ ...k.plan, prevalences }, { ...ctx, id: 'study_e10_ki67' }), k.fingerprint, ctx);
+    const sPage = await inPage(scored, k.rows, [1]);
+    const [sw] = await inWorker(sPage.study, k.rows, [1]);
+    expect(sw!.results.scored!.products[0]!.cutoffs[0]!.analyses[0]!.predictive!.declared).toHaveLength(2);
+    expect(sw!.digest).toBe(sPage.digests[0]);
+    expect(JSON.stringify(sw!.results)).toBe(sPage.json[0]);
+
+    // An ordinal scale (#288 E3): the same at each level cut-off.
+    const h = await her2Rows();
+    const ordinal = await lockStudy(await createStudy({ ...h.plan, prevalences }, { ...ctx, id: 'study_e10_her2' }), h.fingerprint, ctx);
+    const oPage = await inPage(ordinal, h.rows, [1]);
+    const [ow] = await inWorker(oPage.study, h.rows, [1]);
+    expect(ow!.results.scored!.kind).toBe('ordinal');
+    expect(ow!.results.scored!.products[0]!.cutoffs.every((c) => c.analyses.every((a) => a.predictive!.declared.length === 2))).toBe(true);
+    expect(ow!.digest).toBe(oPage.digests[0]);
+    expect(JSON.stringify(ow!.results)).toBe(oPage.json[0]);
   });
 
   it('a HER2 study on an ordinal scale: cut-offs, the confusion table and kappa, the same to the byte (#288 E3)', async () => {

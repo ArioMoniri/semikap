@@ -52,7 +52,7 @@
  */
 import { continuousAgreement, ICC_A1_FORM } from '../agreement/continuous';
 import { byCodePoint } from '../plan/canonical';
-import type { AnalysisPlan, Endpoint } from '../plan/plan';
+import type { AnalysisPlan, DeclaredPrevalence, Endpoint } from '../plan/plan';
 import { scoreUnit, type ContinuousCutoff, type ContinuousScale, type OrdinalScale, type ScoreDifferences } from '../plan/scoring';
 import { clusterRowsBootstrap } from '../stats/cluster-bootstrap';
 import { cohenKappa, weightedKappa } from '../stats/kappa';
@@ -63,6 +63,7 @@ import type { EvalUnit } from '../study/eval-unit';
 import { bootInterval } from './boot-interval';
 import { regionCheck, type RegionCheck } from './region-check';
 import type { MethodInterval } from './detection';
+import { predictiveValues, type PredictiveValues } from './predictive';
 import type { AnalysisRole, BootstrapInterval, FailureRule, NotComputedMeasure, ProportionMeasure } from './engine';
 
 /** Scored data or a plan the scored results cannot use. The engine re-throws it as its `ResultsInputError`. */
@@ -94,6 +95,12 @@ export interface CutoffAnalysis {
   sensitivity: ProportionMeasure;
   specificity: ProportionMeasure;
   overallAgreement: ProportionMeasure;
+  /**
+   * PPV and NPV at this cut-off, in the study and at each prevalence the
+   * plan declares (#288 E10); the upper side is "positive". Absent when the
+   * plan declares none.
+   */
+  predictive?: PredictiveValues;
 }
 
 export interface CutoffResult {
@@ -227,6 +234,8 @@ interface Ctx {
   clusterOf: (r: { id: string; cluster: string }) => string;
   several: boolean;
   unit: string;
+  /** The plan's declared prevalences (#288 E10); null when it declares none. */
+  prevalences: readonly DeclaredPrevalence[] | null;
 }
 
 const finite = (x: number): number | null => (Number.isFinite(x) ? x : null);
@@ -331,6 +340,34 @@ function cutoffAnalysis(c: Ctx, all: readonly Row[], pid: string, cut: Continuou
     sensitivity: proportion(c, rows, 'sensitivity', `Sensitivity ${at}`, `${u} ${sideAt(words.upper)} by the reference`, (r) => (refUp(r) && prodUp(r) ? 1 : 0), (r) => (refUp(r) ? 1 : 0)),
     specificity: proportion(c, rows, 'specificity', `Specificity ${at}`, `${u} ${sideAt(words.lower)} by the reference`, (r) => (!refUp(r) && !prodUp(r) ? 1 : 0), (r) => (refUp(r) ? 0 : 1)),
     overallAgreement: proportion(c, rows, 'overall-agreement', `Overall agreement ${at}`, `${u} with a reference score`, (r) => (refUp(r) === prodUp(r) ? 1 : 0), () => 1),
+    ...(c.prevalences
+      ? {
+          predictive: predictiveValues(
+            rows,
+            refUp,
+            prodUp,
+            {
+              alpha: c.alpha,
+              B: c.B,
+              seed: c.seed,
+              clusterOf: c.clusterOf,
+              resampled: c.resampled,
+              several: c.several,
+              primaryInterval: 'cluster-bootstrap',
+              unit: 'slide',
+              at: ` ${at}`,
+              words: {
+                positive: `${u} ${sideAt(words.upper)} by the reference`,
+                negative: `${u} ${sideAt(words.lower)} by the reference`,
+                calledPositive: `${u} ${sideAt(words.upper)} by the product`,
+                calledNegative: `${u} ${sideAt(words.lower)} by the product`,
+                positiveIs: `${sideAt(words.upper)} by the reference`,
+              },
+            },
+            c.prevalences,
+          ),
+        }
+      : {}),
   };
 }
 
@@ -540,6 +577,8 @@ export function scoredResults(plan: AnalysisPlan, units: readonly EvalUnit[]): S
     clusterOf: resampled === 'patient' ? (r) => r.cluster : (r) => r.id,
     several,
     unit: 'slide',
+    // `in`, not a read: a plan that declares no prevalence has no key, and the strict view throws on it.
+    prevalences: 'prevalences' in plan ? plan.prevalences! : null,
   };
   const runs = runsOf(plan);
   // Each cut-off as a value with its side for a tie, and in words.

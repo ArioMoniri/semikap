@@ -54,6 +54,7 @@ import { byCodePoint, canonicalV2 } from '../plan/canonical';
 import { sha256Text } from '../plan/fingerprint';
 import type {
   AnalysisPlan,
+  DeclaredPrevalence,
   EndpointMetric,
   ProductRef,
   CaseMixPlan,
@@ -88,6 +89,7 @@ import {
 import { DetectionInputError, detectionResults, type DetectionResults } from './detection';
 import { bootInterval } from './boot-interval';
 import { ScoredInputError, scoredResults, type ScoredResults } from './scored';
+import { predictiveValues, type PredictiveValues } from './predictive';
 import { STATS_MODULE_VERSION } from '../stats/version';
 import type { EvalUnit, EvalUnitLevel } from '../study/eval-unit';
 import { aggregateSlides } from '../pathology/eval/slide-study';
@@ -152,8 +154,11 @@ export type ProportionMetric =
 /** A proportion of units, scaled (×100 for false alarms per 100 units). */
 export interface ProportionMeasure {
   kind: 'proportion';
-  /** `overall-agreement` (#288 E2): units on the same side of a scored endpoint's cut-off by product and reference, of all units. */
-  metric: ProportionMetric | 'overall-agreement';
+  /**
+   * `overall-agreement` (#288 E2): units on the same side of a scored endpoint's cut-off by product and
+   * reference, of all units. `ppv` and `npv` (#288 E10): the study's own predictive values.
+   */
+  metric: ProportionMetric | 'overall-agreement' | 'ppv' | 'npv';
   /** For example "Sensitivity", "False alarms per 100 exams". */
   label: string;
   /** What the denominator counts, for example "reference-positive exams". */
@@ -225,6 +230,12 @@ export interface ProductAnalysis {
   falseAlarmsPer100: ProportionMeasure | null;
   /** Null unless the plan has an AUC endpoint on this product. */
   auc: AucMeasure | null;
+  /**
+   * PPV and NPV in the study and at each prevalence the plan declares (#288
+   * E10). The key is absent when the plan declares none, or gives this
+   * product no threshold, so those results are as before, to the byte.
+   */
+  predictive?: PredictiveValues;
 }
 
 export interface ProductResults {
@@ -558,6 +569,8 @@ interface Ctx {
   B: number;
   seed: number;
   alpha: number;
+  /** The plan's declared prevalences (#288 E10); null when it declares none. */
+  prevalences: readonly DeclaredPrevalence[] | null;
 }
 
 const finite = (x: number): number | null => (Number.isFinite(x) ? x : null);
@@ -898,6 +911,35 @@ function productAnalysis(
       falseAlarmsPer100: proportion(c, rows, 'false-alarms-per-100', fp, () => 1),
     };
   }
+  const u = plural(c.unit);
+  const predictive =
+    t && c.prevalences
+      ? predictiveValues(
+          rows,
+          (r) => r.positive,
+          (r) => callOf(r, p.id, t),
+          {
+            alpha: c.alpha,
+            B: c.B,
+            seed: c.seed,
+            clusterOf: c.clusterOf,
+            resampled: c.plan.bootstrap.cluster,
+            several: c.several,
+            primaryInterval:
+              c.several && c.plan.bootstrap.cluster === 'patient' ? 'cluster-bootstrap' : 'wilson',
+            unit: c.unit,
+            at: '',
+            words: {
+              positive: `reference-positive ${u}`,
+              negative: `reference-negative ${u}`,
+              calledPositive: `${u} called positive by the product`,
+              calledNegative: `${u} called negative by the product`,
+              positiveIs: 'reference-positive',
+            },
+          },
+          c.prevalences
+        )
+      : null;
   return {
     failureRule: rule,
     role,
@@ -905,6 +947,7 @@ function productAnalysis(
     table,
     ...measures,
     auc: wantAuc ? aucMeasure(c, rows, p.id) : null,
+    ...(predictive ? { predictive } : {}),
   };
 }
 
@@ -1534,6 +1577,8 @@ export function computeResults(
     B: plan.bootstrap.resamples,
     seed: plan.bootstrap.seed,
     alpha: plan.alpha,
+    // `in`, not a read: a plan that declares no prevalence has no key, and the strict view throws on it.
+    prevalences: 'prevalences' in plan ? plan.prevalences! : null,
   };
   const runs = analysesOf(plan);
 

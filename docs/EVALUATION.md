@@ -1369,6 +1369,52 @@ keeps the same refusals as a guard. Yes/no plans are not affected.
 
 Not here yet: a plan form for the scoring fields.
 
+## 12. PPV and NPV at a declared prevalence (#288 E10)
+
+PPV and NPV depend on the prevalence, so the study's own values hold only for a population with the
+study's case mix. A plan can declare up to five prevalences before the lock (`prevalences`): each has a
+short label (40 characters at most, each label once), a value strictly between 0 and 1, and a source
+note in free text (a registry, a paper, the department's own audit; required). It is an amendment-class
+field: adding, changing or removing it after the lock is an amendment, never a new study. A plan that
+declares none has no `prevalences` key at all, so it hashes as before and its results are unchanged to
+the byte (`validatePlan` refuses `null` and an empty list). It needs a threshold or a scored endpoint's
+cut-offs, as PPV and NPV come from sensitivity and specificity there. The plan form has it under "More
+plan settings".
+
+For every analysis with sensitivity and specificity at an operating point (each product with a
+threshold under each failure rule; on a scored plan each cut-off under each failure rule, the upper side
+counted as positive, on a continuous scale and on an ordinal one alike, where a cut-off is a level and
+that level or higher is positive, for example HER2 1+ or higher against 0), `src/lib/results/predictive.ts` computes (`predictive` on the product analysis or
+the cut-off analysis):
+
+- **In the study**: PPV = TP / (TP + FP) and NPV = TN / (TN + FN), with the Wilson interval and the
+  plan's cluster bootstrap, the primary one chosen as for sensitivity (section 8), and the study's
+  prevalence, reference-positive units of all units in the table.
+- **Secondary: at each declared prevalence p**, by Bayes' theorem from the study's sensitivity Se and
+  specificity Sp: PPV = Se·p / (Se·p + (1 − Sp)(1 − p)) and NPV = Sp(1 − p) / (Sp(1 − p) + (1 − Se)·p).
+  Two intervals, both named on the page:
+  - primary: the plan's cluster bootstrap (whole patients, or single units; B, seed and α from the plan),
+    each resample's Se and Sp put through the same formula; a resample with no reference-positive or no
+    reference-negative unit, or a 0/0, is dropped and counted as degenerate;
+  - second: the logit interval of Mercaldo, Lau & Zhou (2007): logit(PPV) = log(Se·p / ((1 − Sp)(1 − p)))
+    with Var = (1 − Se)/(Se·n₁) + Sp/((1 − Sp)·n₀), logit(NPV) = log(Sp(1 − p) / ((1 − Se)·p)) with
+    Var = Se/((1 − Se)·n₁) + (1 − Sp)/(Sp·n₀), n₁ and n₀ the reference-positive and reference-negative
+    units. When a count of the 2 × 2 table is 0 it is their adjusted logit interval (Se and Sp as
+    (x + z²/2)/(n + z²), n as n + z²), as bdpv's `BDtest` does; the page says so. Like Wilson, it
+    assumes independent units, and says so when a patient has more than one.
+
+A value that is 0/0 (Se = 0 and Sp = 1 for PPV; Se = 1 and Sp = 0 for NPV) is not estimable and the page
+says why; it is never shown as 0.
+
+**On the results page** each analysis's block ends with "Predictive values": the study's prevalence in
+a sentence and its own PPV and NPV, then "Secondary: PPV and NPV at prevalences declared in the plan",
+with the statement that the prevalences were declared in the plan before the lock and are not estimated
+from the study, the formulas, each prevalence's label, value and source, and one row per PPV and NPV:
+the value, the bootstrap interval, the logit interval and the n behind it ("Sensitivity 7 of 8
+reference-positive exams; specificity 14 of 15 reference-negative exams"). A percentage that would read
+0.0% or 100.0% without being 0 or 1 gets more decimals (an NPV of 99.73%). No verdict comes from these
+rows.
+
 ## 13. Scoring region check: did scoring stay inside the locked region? (#288 E6)
 
 A scored pathology plan locks where slides are scored (`scoring.region`): the whole slide, or one region
@@ -1402,8 +1448,9 @@ as a deviation.
 
 **What it changes.** It is a reported check, never a silent exclusion: with `report` (and by default)
 the results are computed as planned on every slide and the page says so. Only with `exclude-slide` are
-the slides that break the rule left out of that product's results (each cut-off and the secondary
-statistics), and the check names them. A source with no positions file (for example a product that only
+the slides that break the rule left out of that product's results (each cut-off, its PPV and NPV at the
+plan's declared prevalences (section 12), which come from the same 2 × 2, and the secondary statistics),
+and the check names them. A source with no positions file (for example a product that only
 gives a slide-level Ki-67 %) is shown as not checked, never as a pass. A plan that scores the whole slide
 has no region to check, and the page says that.
 
@@ -1541,6 +1588,18 @@ Reference values are hardcoded in the unit tests:
   unit = "single")`; Wilson from `prop.test(correct = FALSE)`. What depends on the app's normal quantile
   agrees to about 1e-9, as with SciPy. `tests/detection-metrics.test.ts` pins H1's whole results digest
   in four plans, computed before its count agreement moved onto the shared engine.
+- `tests/predictive-values.test.ts` (#288 E10): PPV and NPV at a declared prevalence, against R 4.3.3 by
+  `scripts/stats_refs_e10.R` (bdpv 1.4, jsonlite 2.1.0): the point values from Bayes' theorem in base R,
+  the logit and adjusted logit intervals of Mercaldo, Lau & Zhou (2007) from bdpv's `BDtest` (two-sided),
+  checked in the script against the paper's formulas by hand to 1e-12, and the study's own PPV and NPV
+  with Wilson from `prop.test(correct = FALSE)`. The tables: the results engine's fixture (Product A at
+  0.5 and Product B at 0.4), the Ki-67 table at 5% and 30% and the HER2 table of
+  `tests/fixtures/ordinal-agreement` at 1+ and 3+ (an ordinal scale), both failure rules, and hand-made tables
+  with a count of 0, at prevalences 0.5%, 8% and 25% (one at 90%). DTComPair would not install (its
+  dependency gee needs gfortran) and is not needed: bdpv implements the paper. The bootstrap intervals of
+  the study's PPV and NPV and of every declared value, yes/no, continuous and ordinal, by patient and by unit, are
+  checked against the exhaustive reference in `tests/exhaustive-bootstrap.test.ts`, and the results
+  worker gives the page's digest (`tests/results-worker.test.ts`).
 
 ## References
 
@@ -1548,6 +1607,7 @@ Reference values are hardcoded in the unit tests:
 - Schuirmann, D. J. (1987). A comparison of the two one-sided tests procedure and the power approach for assessing the equivalence of average bioavailability. *J Pharmacokinet Biopharm* 15, 657–680.
 - Holm, S. (1979). A simple sequentially rejective multiple test procedure. *Scand J Stat* 6, 65–70.
 - Benjamini, Y. & Hochberg, Y. (1995). Controlling the false discovery rate. *JRSS B* 57, 289–300.
+- Mercaldo, N. D., Lau, K. F. & Zhou, X. H. (2007). Confidence intervals for predictive values with an emphasis to case–control designs. *Stat Med* 26, 2170–2183.
 - Schervish, M. J. (1989). A general method for comparing probability assessors. *Ann Stat* 17, 1856–1879.
 - Gneiting, T. & Ranjan, R. (2011). Comparing density forecasts using threshold- and quantile-weighted scoring rules. *J Bus Econ Stat* 29, 411–422.
 - Cox, D. R. (1958). Two further applications of a model for binary regression. *Biometrika* 45, 562–565.

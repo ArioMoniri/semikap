@@ -13,6 +13,7 @@ import type { AnalysisRole, FailureRule, ProductAnalysis, ResultUnit, StudyResul
 import { detectionMeasures } from './format-detection';
 import { regionPage, type PageRegionCheck } from './format-region';
 import { scoredPage, type PageScoredProduct } from './format-scored';
+import { predictivePage, type PagePredictive } from './format-predictive';
 import { sideAt } from './scored';
 import { showAuc, showDeltaAuc, showMcNemar, showProportion, toleranceText, verdictFor, type Shown, type Verdict } from './format';
 import {
@@ -43,6 +44,8 @@ export interface PageAnalysis {
   /** What the rule does, in a sentence; empty when the title says it all. */
   rule: string;
   measures: PageMeasure[];
+  /** PPV and NPV in the study and at the plan's declared prevalences (#288 E10); absent when the plan declares none. */
+  predictive?: PagePredictive;
 }
 
 export interface PageProduct {
@@ -198,6 +201,7 @@ export function pageVersion(
       title: analysisTitle(a.role, a.failureRule, u),
       rule: ruleSentence(a.label),
       measures: productMeasures(a, p.productId, r.alpha),
+      ...(a.predictive ? { predictive: predictivePage(a.predictive, `${p.productId}:${a.failureRule}`, r.alpha) } : {}),
     })),
   }));
 
