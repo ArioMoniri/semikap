@@ -2,7 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { EXAMPLE_CT } from './fixtures/example-ct';
-import { openShippedExample } from './fixtures/ohif';
+import { openShippedExample, waitForViewer } from './fixtures/ohif';
 
 /**
  * Review (UX spec §3.2, §13 PR 12): Radiology and Pathology are one rail
@@ -28,7 +28,7 @@ const study = (page: Page) => page.getByRole('status', { name: 'Study' });
 const slideMeta = (page: Page) => page.getByRole('status', { name: 'Slide metadata' });
 
 async function waitForOhif(page: Page): Promise<void> {
-  await expect(study(page)).toContainText(new RegExp(`No study open|${EXAMPLE_CT.fileName.replace(/\./g, '\\.')}`), { timeout: 90_000 });
+  await waitForViewer(page, new RegExp(`No study open|${EXAMPLE_CT.fileName.replace(/\./g, '\\.')}`));
 }
 
 /** The example that comes with the app: a real CT (e2e/fixtures/example-ct.ts). */

@@ -23,6 +23,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   region (at least 0.5 mm across, the whole slide when the study has none) with the findings as V2's
   layers. A bar over the viewer has the item, J/K (each opens the next item at once), the categories and
   "Back to the review queue".
+- Review › Segment: propagation you can trust (#130). Each way goes on its own and stops where nothing is found or the outline changes size more than 3 times (a Stop rule option), and the panel says where and why for each way ("Towards slice 41: stopped at slice 25: nothing found."). Slices that already hold the label are left as drawn and prompt the slices after them. The slices written are marked "to check" on the slice map; each leaves the list once it has been shown for a second, and the panel offers Accept all and Remove from this slice on. Cancel keeps what is done and says how many slices were kept. Axial, coronal and sagittal; an oblique view is refused.
 - Evaluate › Product evaluation: the one pre-specified subgroup comparison (#258, S4). The plan names a
   case-list column, its two groups, sensitivity or specificity, a margin and the fewest per group, with
   the fixed rule shown in words before the lock; changing it is an amendment. The results give each
@@ -121,6 +122,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   them "Reference", "Product 1", … and never by product name. Also for a single DX or MG image. Overlays
   are not measurements, so they are not unsaved work; a box model's boxes in Review are drawn the same
   way. No screen shows reference and products yet (the review queue will).
+- Tests: an exhaustive-bootstrap reference that lists every resample of 5 to 7 clusters with its exact
+  weight, and checks each bootstrap in the app against it (results engine, detection metrics, paired
+  comparison, Readers vs AI, benchmark report), by patient and by single unit, within a stated Monte
+  Carlo tolerance; pinned to R `boot` (#288, E9).
 - Margin between the top two class scores, optional in Review › Run and Label a folder (#135): per
   slice and label, from the sliding-window step. Review says "Least sure around slices a to b" and marks
   those slices on the slice map; prelabel.json gets per-case and per-slice scores, and the image list can
@@ -159,6 +164,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- Review › Segment and Pathology › SAM: "Choose model files" opens one file dialog that takes the manifest, the encoder and the decoder at once, in any order, instead of three dialogs in a row, which a browser may refuse to open without a fresh click. A missing file is named, and "Choose the missing file" asks for it from a click. Propagate no longer has a path that started straight from a preview: the panel offers it only once a mask is kept (#127).
+- Collapsible sections (Review › Details and others): a button pressed while its section was still opening
+  could miss the press, so Measurements › Download (JSON) sometimes downloaded nothing; and the More menu
+  of Measurements no longer scrolls the section up to show itself, it drops over what follows (#274).
+- New comparison: the example opened again from Home while the first one was still being added no longer
+  leaves Run comparison disabled, saying the results are still being read.
+- An address typed or a link opened just as a page tidied its own address (New comparison dropping
+  `?kind=foundation`) is no longer undone: the app kept showing the earlier page.
 - Monitor: a change to a limit or a stop rule made just before a reload or a closed tab is no longer
   lost, nor is its audit record. Each change is kept at once and, on the next load, logged and saved
   before anything else, with exactly one `settings.change` record even if the page went away part-way (#309).
