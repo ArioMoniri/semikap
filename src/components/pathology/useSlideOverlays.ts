@@ -16,6 +16,7 @@ import type { LevelRect, OsdViewer, VectorShapes, VectorStyle } from '../../lib/
 import { PRODUCT_STYLES, REFERENCE_STYLE } from '../../lib/overlays/styles';
 import type { Marker } from '../../lib/pathology/vector-layer';
 import type { CoordinateUnits, OverlaySlide } from '../../lib/pathology/vector-load';
+import type { Finding } from '../../lib/geometry/types';
 import { runVectorJob } from '../../lib/pathology/vector-runner';
 import type { MppSource } from '../../lib/pathology/mpp-source';
 import type { PickedSlide, SlideMetadata } from '../../types';
@@ -73,6 +74,13 @@ export interface SlideOverlays {
   setVisible(key: string, visible: boolean): void;
   /** Fit the view to every layer that is on. */
   fitAll(): void;
+  /**
+   * Show a review item's findings (#258 Q2) in place of the layers open: the
+   * reference and each product, in plan order, as "Reference", "Product 1", …
+   * Findings name the slide by `slideKey`; those on another slide are not
+   * drawn. Resolves with the shapes drawn per layer.
+   */
+  showFindings(reference: readonly Finding[], products: readonly (readonly Finding[])[], slideKey: string): Promise<Record<string, number>>;
 }
 
 export function useSlideOverlays(
@@ -210,7 +218,42 @@ export function useSlideOverlays(
     viewer()?.goToRegion({ x: x0, y: y0, width: x1 - x0, height: y1 - y0 }, 0.05);
   }, [layers, viewer]);
 
-  return { layers, open, remove, setVisible, fitAll };
+  const layersRef = useRef(layers);
+  layersRef.current = layers;
+  const showFindings = useCallback(
+    async (reference: readonly Finding[], products: readonly (readonly Finding[])[], slideKey: string) => {
+      const slideNow = target.current;
+      if (!slideNow) return {};
+      const gen = ++generation.current;
+      files.current.clear();
+      for (const l of layersRef.current) viewer()?.setShapes(l.key, null);
+      const all = [
+        { key: 'reference', index: 0, findings: reference },
+        ...products.map((f, i) => ({ key: `product-${i + 1}`, index: i + 1, findings: f })),
+      ].filter((x) => x.findings.length > 0 && x.index <= MAX_PRODUCTS);
+      setLayers(
+        all.map((x) => ({ key: x.key, name: x.index === 0 ? 'Reference' : `Product ${x.index}`, style: styleFor(x.index), visible: true, status: 'reading', issues: [], notShown: 0, bounds: null })),
+      );
+      const drawn: Record<string, number> = {};
+      for (const x of all) {
+        try {
+          const layer = await runVectorJob({ kind: 'findings', findings: x.findings, slide: { ...slideNow, slideKey } });
+          if (gen !== generation.current) return drawn;
+          viewer()?.setShapes(x.key, { packed: layer.packed, grid: layer.grid }, styleFor(x.index));
+          drawn[x.key] = layer.packed.count;
+          const n = layer.packed.notShown;
+          patch(x.key, { status: 'shown', notShown: n.otherImage + n.shape, bounds: boundsOf(layer.packed.bounds, layer.packed.count) });
+        } catch (e) {
+          if (gen !== generation.current) return drawn;
+          patch(x.key, { status: 'refused', error: (e as Error).message, bounds: null });
+        }
+      }
+      return drawn;
+    },
+    [patch, viewer],
+  );
+
+  return { layers, open, remove, setVisible, fitAll, showFindings };
 }
 
 const order = (key: string) => (key === 'reference' ? 0 : Number(key.slice('product-'.length)));
