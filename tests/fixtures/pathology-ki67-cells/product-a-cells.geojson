@@ -1,0 +1,5904 @@
+{
+ "type": "FeatureCollection",
+ "features": [
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     3,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0501",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     7,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0501",
+    "classification": {
+     "name": "Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     11,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0501",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     15,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0501",
+    "classification": {
+     "name": "Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     19,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0501",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     23,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0501",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     27,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0501",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     31,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0501",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     3,
+     6
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0501",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     7,
+     6
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0501",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     11,
+     6
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0501",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     15,
+     6
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0501",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     19,
+     6
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0501",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     23,
+     6
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0501",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     27,
+     6
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0501",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     31,
+     6
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0501",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     3,
+     10
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0501",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     11,
+     10
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0501",
+    "classification": {
+     "name": "Stroma"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     15,
+     10
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0501",
+    "classification": {
+     "name": "Immune cells"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     22,
+     10
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0501",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.8
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     26,
+     10
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0501",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.8
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     30,
+     10
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0501",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.1
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     3,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0502",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     7,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0502",
+    "classification": {
+     "name": "Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     11,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0502",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     15,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0502",
+    "classification": {
+     "name": "Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     19,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0502",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     23,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0502",
+    "classification": {
+     "name": "Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     27,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0502",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     31,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0502",
+    "classification": {
+     "name": "Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     3,
+     6
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0502",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     7,
+     6
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0502",
+    "classification": {
+     "name": "Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     11,
+     6
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0502",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     15,
+     6
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0502",
+    "classification": {
+     "name": "Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     19,
+     6
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0502",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     27,
+     6
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0502",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     31,
+     6
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0502",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     3,
+     10
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0502",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     7,
+     10
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0502",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     11,
+     10
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0502",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     15,
+     10
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0502",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     19,
+     10
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0502",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     27,
+     10
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0502",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     31,
+     10
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0502",
+    "classification": {
+     "name": "Immune cells"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0502",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.7
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     2,
+     14
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0502",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.8
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     6,
+     14
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0502",
+    "classification": {
+     "name": "Stroma"
+    },
+    "score": 0.8
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     3,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0503",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     7,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0503",
+    "classification": {
+     "name": "Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     15,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0503",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     19,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0503",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     23,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0503",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     27,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0503",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     31,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0503",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     3,
+     6
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0503",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     7,
+     6
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0503",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     11,
+     6
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0503",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     15,
+     6
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0503",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     19,
+     6
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0503",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     23,
+     6
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0503",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     27,
+     6
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0503",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     31,
+     6
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0503",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     3,
+     10
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0503",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     7,
+     10
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0503",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     11,
+     10
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0503",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     15,
+     10
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0503",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     19,
+     10
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0503",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     23,
+     10
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0503",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     31,
+     10
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0503",
+    "classification": {
+     "name": "Stroma"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     3,
+     14
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0503",
+    "classification": {
+     "name": "Immune cells"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     7,
+     14
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0503",
+    "classification": {
+     "name": "Stroma"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     14,
+     14
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0503",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.8
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     18,
+     14
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0503",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.8
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     22,
+     14
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0503",
+    "classification": {
+     "name": "Stroma"
+    },
+    "score": 0.8
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     26,
+     14
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0503",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.1
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     30,
+     14
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0503",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.1
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     3,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0504",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     7,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0504",
+    "classification": {
+     "name": "Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     11,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0504",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     15,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0504",
+    "classification": {
+     "name": "Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     19,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0504",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     23,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0504",
+    "classification": {
+     "name": "Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     27,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0504",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     31,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0504",
+    "classification": {
+     "name": "Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     3,
+     6
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0504",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     7,
+     6
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0504",
+    "classification": {
+     "name": "Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     11,
+     6
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0504",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     15,
+     6
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0504",
+    "classification": {
+     "name": "Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     19,
+     6
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0504",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     23,
+     6
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0504",
+    "classification": {
+     "name": "Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     27,
+     6
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0504",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     31,
+     6
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0504",
+    "classification": {
+     "name": "Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     3,
+     10
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0504",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     11,
+     10
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0504",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     15,
+     10
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0504",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     19,
+     10
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0504",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     23,
+     10
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0504",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     27,
+     10
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0504",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     31,
+     10
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0504",
+    "classification": {
+     "name": "Stroma"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1,
+     10
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0504",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.7
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     2,
+     14
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0504",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.8
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     6,
+     14
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0504",
+    "classification": {
+     "name": "Positive"
+    },
+    "score": 0.8
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     10,
+     14
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0504",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.1
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     3,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0506",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     7,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0506",
+    "classification": {
+     "name": "Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     11,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0506",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     15,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0506",
+    "classification": {
+     "name": "Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     23,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0506",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     27,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0506",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     31,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0506",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     3,
+     6
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0506",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     7,
+     6
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0506",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     11,
+     6
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0506",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     15,
+     6
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0506",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     19,
+     6
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0506",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     23,
+     6
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0506",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     27,
+     6
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0506",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     31,
+     6
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0506",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     3,
+     10
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0506",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     7,
+     10
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0506",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     11,
+     10
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0506",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     15,
+     10
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0506",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     19,
+     10
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0506",
+    "classification": {
+     "name": "Stroma"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     23,
+     10
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0506",
+    "classification": {
+     "name": "Immune cells"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     26,
+     10
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0506",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.8
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     30,
+     10
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0506",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.8
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     3,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0507",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     7,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0507",
+    "classification": {
+     "name": "Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     11,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0507",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     15,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0507",
+    "classification": {
+     "name": "Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     19,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0507",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     23,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0507",
+    "classification": {
+     "name": "Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     27,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0507",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     31,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0507",
+    "classification": {
+     "name": "Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     3,
+     6
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0507",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     7,
+     6
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0507",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     11,
+     6
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0507",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     15,
+     6
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0507",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     19,
+     6
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0507",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     23,
+     6
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0507",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     27,
+     6
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0507",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     31,
+     6
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0507",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     3,
+     10
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0507",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     10,
+     10
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0507",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.8
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     14,
+     10
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0507",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.1
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     3,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0508",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     7,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0508",
+    "classification": {
+     "name": "Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     11,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0508",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     15,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0508",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     19,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0508",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     23,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0508",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     27,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0508",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     31,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0508",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     3,
+     6
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0508",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     7,
+     6
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0508",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     11,
+     6
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0508",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     15,
+     6
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0508",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     19,
+     6
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0508",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     23,
+     6
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0508",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     27,
+     6
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0508",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     31,
+     6
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0508",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     3,
+     10
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0508",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     7,
+     10
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0508",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     11,
+     10
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0508",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     19,
+     10
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0508",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     23,
+     10
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0508",
+    "classification": {
+     "name": "Immune cells"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     27,
+     10
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0508",
+    "classification": {
+     "name": "Stroma"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     31,
+     10
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0508",
+    "classification": {
+     "name": "Immune cells"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     6,
+     14
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0508",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.8
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     3,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     23,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     43,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     63,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     83,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     103,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     123,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     143,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     163,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     183,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     203,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     223,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     243,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     263,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     283,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     303,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     323,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     343,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     363,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     383,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     403,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     423,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     443,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     463,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     483,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     503,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     523,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     543,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     563,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     583,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     603,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     623,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     643,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     663,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     683,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     703,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     723,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     743,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     763,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     783,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     803,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     823,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     843,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     863,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     883,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     903,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     923,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     943,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     963,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     983,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1003,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1023,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1043,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1063,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1083,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1103,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1123,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1143,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1163,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Stroma"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1203,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1223,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1243,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1263,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1283,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1303,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1323,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1343,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1363,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1383,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1403,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1423,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1443,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1463,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1483,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1503,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1523,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1543,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1563,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1583,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1603,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1623,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1643,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1663,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1683,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1703,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1723,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1743,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1763,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1783,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1803,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1823,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1843,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1863,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1883,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1903,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1923,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1943,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1963,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1983,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     2003,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     2023,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     2043,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     2063,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     2083,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     2103,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     2123,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     2143,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     2163,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     2183,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     2203,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     2223,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     2243,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     2263,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     2283,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     2303,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     2323,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     2343,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     2363,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     2383,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     2403,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     2423,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     2443,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     2463,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     2483,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     2503,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     2523,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     2543,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     3,
+     22
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     23,
+     22
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     43,
+     22
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     63,
+     22
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     83,
+     22
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     103,
+     22
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     123,
+     22
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     143,
+     22
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     163,
+     22
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     183,
+     22
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     203,
+     22
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     223,
+     22
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     243,
+     22
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     263,
+     22
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     283,
+     22
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     303,
+     22
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     323,
+     22
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     343,
+     22
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     363,
+     22
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Stroma"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     443,
+     22
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     463,
+     22
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     483,
+     22
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     503,
+     22
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Immune cells"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     523,
+     22
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Stroma"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     543,
+     22
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Immune cells"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     563,
+     22
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Stroma"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     583,
+     22
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Immune cells"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     603,
+     22
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Stroma"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     623,
+     22
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Immune cells"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     643,
+     22
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Stroma"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     663,
+     22
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Immune cells"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     683,
+     22
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Stroma"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     703,
+     22
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Immune cells"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     723,
+     22
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Stroma"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     743,
+     22
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Immune cells"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     763,
+     22
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Stroma"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     783,
+     22
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Immune cells"
+    },
+    "score": 0.9
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.7
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1101,
+     2
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.7
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     842,
+     22
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.8
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     862,
+     22
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Positive"
+    },
+    "score": 0.8
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     882,
+     22
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.8
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     902,
+     22
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Positive"
+    },
+    "score": 0.8
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     922,
+     22
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.8
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     942,
+     22
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.8
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     962,
+     22
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.8
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     982,
+     22
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Stroma"
+    },
+    "score": 0.8
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1002,
+     22
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Immune cells"
+    },
+    "score": 0.8
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1022,
+     22
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Positive"
+    },
+    "score": 0.1
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1042,
+     22
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Tumor: Negative"
+    },
+    "score": 0.1
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1062,
+     22
+    ]
+   },
+   "properties": {
+    "slide_id": "SL-0509",
+    "classification": {
+     "name": "Stroma"
+    },
+    "score": 0.1
+   }
+  }
+ ]
+}

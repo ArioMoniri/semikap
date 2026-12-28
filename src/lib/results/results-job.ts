@@ -11,7 +11,8 @@
  *   primary), with no actor;
  * - the units' pseudonymous keys, strata, references, scores, findings,
  *   tissue areas, scoring regions and scored positions (#288 E6), and
- *   readers' scores (#288 E4);
+ *   readers' scores (#288 E4),
+ *   slide-QC flags with their tile positions (#288 E7);
  * - for slide studies, each slide's pseudonymous slide and part key.
  * No file names, no file bytes and no profile name.
  *
@@ -72,6 +73,7 @@ function unitOf(u: EvalUnit): EvalUnit {
     ...(u.scoringRegion ? { scoringRegion: u.scoringRegion } : {}),
     ...(u.scoredPositions ? { scoredPositions: u.scoredPositions } : {}),
     ...(u.readerScores ? { readerScores: u.readerScores } : {}),
+    ...(u.slideQc ? { slideQc: u.slideQc } : {}),
   };
 }
 

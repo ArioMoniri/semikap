@@ -1,0 +1,10 @@
+slide_id,patient_id,case_id,block_id,site,scanner,stain,specimen,mpp,slide_sha256
+SL-0501,P-51,C-51,A1,site-1,scanner-1,Ki-67,biopsy,4,1b05cf91b347318c98ce817863081e87539f4273e69a53de58b74733d8a68dd6
+SL-0502,P-51,C-51,A2,site-1,scanner-1,Ki-67,biopsy,4,2803156198789c8bc5944f0288a94cb82d6160945ef9b284b537fa7ae686522c
+SL-0503,P-52,C-52,A1,site-1,scanner-1,Ki-67,biopsy,4,a3b0975c357c952c2e54ee08d11ae37c0ef69df3a5a89dec386e8a33c9422425
+SL-0504,P-53,C-53,A1,site-2,scanner-1,Ki-67,biopsy,4,05f2a568315553f74e872a2c582ca803b9dec08f3eba7e99c388265ed7f58156
+SL-0505,P-53,C-54,B1,site-2,scanner-1,Ki-67,biopsy,4,e8ed7fcff964295b8c09abb445a066ad22c1d5534c2dcdc9dedf6adcd74884aa
+SL-0506,P-54,C-55,A1,site-2,scanner-1,Ki-67,biopsy,4,fa308693198447bf0d62d9f95808fe7eb8849ef43af4ac9fe1bf1fbd85b122b7
+SL-0507,P-55,C-56,A1,site-1,scanner-1,Ki-67,biopsy,4,c3a05183e955ed754242ae89d4fbfb5edb10d259351373c1db277584b4a7cddf
+SL-0508,P-55,C-56,A2,site-1,scanner-1,Ki-67,biopsy,4,e12e29cd07e7683b50216e11e96917b8338de80bca4c81e3691b229467d59a34
+SL-0509,P-56,C-57,A1,site-2,scanner-1,Ki-67,biopsy,4,1c9ab3217dfbb760918e9cbdfb4d77e47d732f05db0abcffa84e29f9e7b93dea

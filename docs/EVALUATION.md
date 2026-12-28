@@ -1458,6 +1458,169 @@ has no region to check, and the page says that.
 (`src/lib/results/format-region.ts`): the region and the rule in a sentence, then one line per reader or
 product, and for a source with slides that break the rule a table of those slides (slide key, items,
 inside with its share, outside, the farthest distance outside).
+## 14. Cell classes of an immunostain: positive, negative and excluded cells (#288 E5)
+
+On a Ki-67 or ER slide every cell the reference marks and every cell a product marks is one of three
+classes: **positive** (a stained tumour cell), **negative** (an unstained tumour cell) or **excluded** (a
+cell the plan's rule does not count, such as a lymphocyte or a stromal cell). A detection plan (section
+9) can say so in `detection.cellClasses` (`src/lib/plan/cell-classes.ts`):
+
+- `property`: the key of each GeoJSON feature's `properties` the class is read from; a dot reads inside
+  an object, so `classification.name` is QuPath's class name.
+- `values`: the file values of each class (`positive` and `negative` need at least one, `excluded` may
+  have none). A value belongs to one class only, and it cannot also be an area to ignore
+  (`matching.ignoreLabels`).
+- `matching`: how a product cell is paired with a reference cell.
+  - `class-blind` (the default): by position only, with the plan's matching rule exactly as in section 9;
+    the class agreement of the matched pairs is reported beside it. A cell found in the right place with
+    the wrong class is one match with a class error, counted once.
+  - `same-class`: a pair must also agree on class. A cell found with the wrong class is then both a
+    missed reference cell and a false positive, so one error is counted twice, and the matched pairs
+    agree on class by construction (class agreement is not computed, and cannot be the primary part).
+    Classes split both sides into disjoint sets and neither assignment rule lets a cell of one class
+    compete for a cell of another, so this is computed by matching each class on its own (areas to
+    ignore apply to every class). The whole detection analysis of the plan, its finding sensitivity, false
+    positives and the review queue's misses included, follows the plan's class rule.
+  Class-blind is the default because it keeps localisation and classification apart: its sensitivity is
+  the class-free sensitivity of section 9, and every classification error shows once, in the confusion
+  table, where a reader can see which way it goes.
+- `index`: `positive-of-positive-and-negative`, the only rule in this version: a slide's index is its
+  positive cells over its positive and negative cells, in percent; excluded cells are left out of both
+  counts. It is written in the plan so the rule is part of what is locked.
+- `primary`: which part of the results is primary: `index-agreement`, `class-agreement` or
+  `detection-by-class`. No verdict comes from these results; the page's verdict stays the plan's primary
+  endpoint (section 8).
+
+The field is optional: a plan whose points have no class has no `cellClasses` key at all, so it hashes as
+before and its results are unchanged to the byte (H1's pinned digests and `PINNED_DIGEST` still hold).
+Adding, changing or removing it after the lock is an amendment.
+
+**Files.** The reference's cells and each product's are one GeoJSON FeatureCollection each for the whole
+study (`src/lib/pathology/eval/cell-points.ts`; roles `reference-cells` and `output-cells` in the data
+fingerprint), read like section 13's positions files: every feature names its slide in
+`properties.slide_id` with the slide list's pseudonymous ids, which are replaced by salted pseudonyms at
+once; a Point is a cell, a MultiPoint several cells of one class, an outline a cell at the centre of its
+bounding box; a product cell's score is `properties.score` (or `measurements`). A cell with no class, or
+a class value the plan lists for no class, refuses the file by feature, naming the plan's key and not
+the value. With a tolerance in µm each slide needs its µm per pixel in the slide list.
+
+**Results** (`src/lib/results/cell-classes.ts`, `classes` on each detection analysis), per product and
+failure rule, at the product's operating point:
+
+- **By class**: detection sensitivity (reference cells of the class that are matched, of the reference
+  cells of the class), PPV (product cells of the class that are matched, of the product's true and false
+  positives of the class; duplicates the plan ignores and cells on areas to ignore are neither) and
+  false positives of the class per `areaMm2` of tissue as in section 9, with the per-slide median and the
+  Garwood interval as a check; per slide when the plan has no tissue source.
+- **Among the matched pairs**: the 3 × 3 table of the reference cell's class (down) against the product
+  cell's (across), and class agreement, the pairs on the diagonal of all pairs.
+- **The index**: per slide from the reference's cells and from the product's (its true and false
+  positives and duplicates at the operating point, as section 9 counts them), and their agreement on the
+  slides with both, from the continuous-agreement engine (`agreement/continuous.ts`, through
+  `continuousAgreementResult` in `results/scored.ts`, the code of section 11): Bland–Altman bias and
+  limits in percentage points with the Student-t and Bland & Altman (1999) intervals, Lin's CCC with its
+  Fisher-z interval and ICC(A,1) with its F interval. A slide with no positive or negative reference
+  cell, with no output from the product, or with no positive or negative product cell has no index pair:
+  it is left out of the index agreement and counted by reason.
+
+Every proportion has the plan's cluster bootstrap interval first (whole patients, or single slides, with
+the plan's B, seed and α) and the Wilson interval beside it, which assumes independent cells (cells on
+one slide, and the slides of one patient, are not); every agreement statistic the bootstrap first and its
+analytic interval beside it. Each number shows its n: cells or pairs, slides and patients.
+
+**On the results page** each product with cell classes gets a "By cell class" block after its detection
+metrics (`src/lib/results/format-cell-classes.ts`): the plan's class rule in words, then the plan's
+primary part, framed and labelled primary, then the other two, labelled secondary, in the order index
+agreement, class agreement (with its table), detection by class (per failure rule).
+
+**With slide QC (section 15).** When the plan also has a `slideQc` section, each of its two views of the
+main endpoint (every slide, and the slides the QC reference does not flag) also carries the results by
+cell class of its own slides, from the same engine run, primary analysis (`cellClasses` on the view), and
+the page gives the plan's primary part by cell class in both views. A study whose main quantity is the
+index thus sees it with and without the flagged slides; the verdict is still read from the plan's primary
+endpoint in the view the plan names. The "By cell class" block itself stays on every slide.
+
+Not here yet: a plan form for these settings (as for the rest of `detection`), cut-offs on the index
+(agreement at a declared Ki-67 cut-off comes from a scored plan, section 11), and other index rules
+(H-score from intensity classes, PD-L1 TPS and CPS).
+
+## 15. Slide-QC flag evaluation (#288 E7)
+
+A slide-QC product flags slides, or tiles of slides, for artefacts: blur, folds, pen marks, missing
+tissue. TAMIAS does not flag anything itself. It compares a QC product's flags with the study's QC
+reference and shows how the main endpoint changes when the flagged slides are left out.
+
+**The plan.** An optional `slideQc` section, for pathology plans only. It has:
+
+- the QC products under test (`products`), each with its own id, not one of the main endpoint's products;
+- the flag classes they may give (`flagClasses`, at most 12): lower-case words joined by hyphens, for
+  example `blur`, `fold`, `pen-mark` or `tissue-missing`;
+- the unit (`unit`): `slide` for whole-slide flags, or `tile` with the tile edge in level-0 pixels
+  (`tileSizePx`, null for whole slides);
+- who made the QC reference (`reference.description`);
+- which view of the main endpoint is primary (`mainEndpoint.primary`): `all-slides` or `without-flagged`.
+
+The section is amendment-class. A plan without it has no `slideQc` key, so it hashes as before: the
+pinned digests of the results engine, of H1 and of every fixture are unchanged. `validatePlan` refuses
+`null`, a radiology plan, an id shared with a main product, a class that is not a hyphenated lower-case
+word (or is `none` or `any`), a class given twice, and a tile size that does not fit the unit. The plan
+form and the locked plan show the section under "Slide QC".
+
+**The files** (`src/lib/pathology/eval/slide-qc.ts`). The study's QC reference file and one flag file per
+QC product, read as tables like the other files of a pathology study. Each row is one assessed slide, or
+one tile (`x` and `y`, its top-left corner in level-0 pixels on the plan's tile grid), and one class. An
+empty class cell, or `none`, means the slide or tile was assessed and not flagged. A slide or tile with
+several flags has one row per class. A slide or tile that a file does not list was not assessed. For a
+product, that means no output; it is never read as "no flag". A product column, if present, must name
+the QC product. Slide ids get the slide list's salted pseudonyms, as in the D2 and E6 readers. An id
+that looks like an accession number, a barcode or a name refuses the whole file, by row, and the message
+does not repeat the id. So do a class the plan does not have and a tile off the grid. Both files are
+part of the locked data, under the data-fingerprint roles `qc-reference` and `qc-output` (with the QC
+product's id). A study without them has the same fingerprint as before.
+
+**The results** (`src/lib/results/slide-qc.ts`, `slideQc` in the results; absent without the section).
+For each QC product, for any flag and for each class:
+
+- sensitivity: units both flag, of the units the reference flags;
+- specificity: units neither flags, of the units the reference does not flag;
+- PPV: units both flag, of the units the product flags.
+
+Each has its n and two named intervals: the cluster bootstrap first (the plan's B, seed and α) and the
+Wilson interval second. Wilson notes that it assumes independent units when a cluster has more than one.
+Results are given per slide and, with tile flags, per tile:
+
+- **Per slide.** A slide carries a class when the file flags the slide, or any of its tiles, with it.
+  Resampling follows the plan: whole patients, or single slides.
+- **Per tile, clustered by slide.** One unit per tile the reference assessed. The product's flag is the
+  one at the same position. The tiles of a slide are resampled together, so a slide with many tiles cannot
+  narrow the interval.
+
+These are left out and counted: slides or tiles the reference has no line for, slides or tiles the
+product has no line for, and the product's tiles that are not among the reference's.
+
+**The main endpoint with and without flagged slides.** The results engine runs twice on the same locked
+analysis: once on every slide (the study's own results), and once on the slides the QC reference does
+not flag with any class on any tile. There is no second copy of the engine. Both views of the plan's
+primary endpoint, primary analysis, are shown side by side, and the plan's primary is named. The verdict
+is read from that view. If the reference flags every slide, the second view says so and gives no
+numbers.
+
+**The blur test on the example slide** (`tests/fixtures/pathology-qc`, `e2e/fixtures/qc-blur.ts`). Eight
+slides are 1280 × 768 px windows of `examples/pathology/colon_he_cptac_coad.jpg` (CPTAC-COAD via NCI IDC,
+CC BY 4.0). On four of them, eight 256-px tiles are blurred by a declared method: a separable Gaussian
+of σ = 4 px of the unblurred window, kernel radius 12, edges clamped, then JPEG at quality 90. The copies
+are made when a test runs, and only their SHA-256 values are committed, in the slide list. So the QC
+reference is known by construction. A test checks that each blurred tile's sharpness (the variance of
+the Laplacian) falls below 5% of the original's while every other tile stays within 20%. A made-up QC
+product misses one blurred tile, raises one false blur and one false fold, and has no output for one
+slide. Its counts are worked by hand in the fixture's README. The e2e opens a blurred copy in the viewer,
+where it matches the locked slide list. It then loads the study's files on the results page and reads
+back the Slide QC block that the unit test pins.
+
+**On the results page** the with-and-without view sits right after the scope line. The "Slide QC" block
+follows the products' results. It gives the plan's QC section in words, what the reference assessed and
+flags, and, per QC product, per slide and then per tile, one row per class and measure: the value, the
+bootstrap interval, the Wilson interval and the n ("7 of 8 tiles the QC reference flags for blur").
 
 ## 16. Readers against the product on a scored endpoint (#288 E4)
 
@@ -1489,6 +1652,10 @@ copy) add, after the product's scored results:
   readers (two-way random, absolute agreement, single measure) with its F-based interval on a continuous
   scale; Fleiss' kappa, unweighted, in Gwet's form (which is Fleiss's when every rating is present), with
   Gwet's linearised interval, on an ordinal one.
+- **With slide QC** (section 15): each of the two views (every slide, and without the slides the QC
+  reference flags) also carries the product − readers' mean comparisons, from the same engine run on
+  that view's slides, as the cell-class results do. The verdict is still read from the plan's primary
+  view only.
 
 ## Verification
 
@@ -1637,6 +1804,34 @@ Reference values are hardcoded in the unit tests:
   the study's PPV and NPV and of every declared value, yes/no, continuous and ordinal, by patient and by unit, are
   checked against the exhaustive reference in `tests/exhaustive-bootstrap.test.ts`, and the results
   worker gives the page's digest (`tests/results-worker.test.ts`).
+- `tests/slide-qc.test.ts` and `tests/pathology.slide-qc.test.ts` (#288 E7): slide-QC flags, on a small
+  case and on the blur test of the example slide, both worked by hand. Wilson is checked against R 4.3.3
+  by `scripts/stats_refs_e7.R` (base R `prop.test(correct = FALSE)`, at 95% and 90%), within 5e-9
+  as the app's normal quantile allows. `tests/exhaustive-bootstrap.test.ts` checks every QC bootstrap
+  interval (any flag, blur and fold; sensitivity, specificity and PPV) against E9's exhaustive
+  reference: per tile clustered by slide (7 slides, 1716 resamples), and per slide by patient (5
+  patients, 126) and by slide (7 slides, 1716). The results worker gives the page's digest
+  (`tests/results-worker.test.ts`).
+
+- `tests/cell-classes.test.ts` (#288 E5): cell classes on a made-up fixture of 7 slides of 5 patients
+  (`tests/fixtures/cell-classes`, written by `scripts/make_fixture_e5.py`) whose matching is known by
+  construction, against R 4.3.3 by `scripts/stats_refs_e5.R`, which reads only the counts the
+  construction gives (irr 0.85, BlandAltmanLeh 0.3.1, jsonlite 2.1.0, epiR 3.0.3's R/epi.ccc.R sourced,
+  as epiR needs sf, which would not install): per-class sensitivity and PPV and class agreement with
+  Wilson from `prop.test(correct = FALSE)`, false positives per mm² with the per-slide median and
+  Garwood from `qchisq`, class-blind and same-class, both failure rules; the index agreement as for E2
+  (Bland–Altman in base R checked against BlandAltmanLeh, `epi.ccc`, `irr::icc`). Wilson and the limits
+  depend on the app's normal quantile and agree to about 1e-10 and 1e-8. Hand-worked: a positive cell on
+  a negative reference cell (class-blind a match with a class error, same-class a miss and a false
+  positive), same-class matching passing over a nearer cell of another class, excluded cells left out
+  of the index, slides with no index counted by reason, a duplicate counted in the index and not in PPV,
+  areas to ignore, and refused classes. A plan without cell classes hashes as on the base branch. The
+  bootstrap intervals (per class, class agreement and the index agreement, both failure rules, by
+  patient and by slide) are checked against the exhaustive reference in
+  `tests/exhaustive-bootstrap.test.ts`, the results worker gives the page's digest
+  (`tests/results-worker.test.ts`), and `tests/pathology.slide-cells.test.ts` pins the import and the
+  page model of the e2e study. With a slide-QC section, each QC view's class results are checked against
+  the engine run on that view's slides, to the byte.
 
 ## References
 

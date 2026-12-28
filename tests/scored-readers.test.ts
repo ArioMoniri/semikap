@@ -25,6 +25,7 @@ import { draftPlan, validatePlan, type AnalysisPlan } from '../src/lib/plan/plan
 import { scoringWords, type ReaderComparisonPlan, type ScoringPlan } from '../src/lib/plan/scoring';
 import { createStudy, lockStudy, type StudyContext } from '../src/lib/plan/study';
 import { computeStudyResults, resultsDigest, type StudyResults } from '../src/lib/results/engine';
+import { slideQcPage } from '../src/lib/results/format-slide-qc';
 import { STATS_MODULE_VERSION } from '../src/lib/stats/version';
 import type { EvalUnit } from '../src/lib/study/eval-unit';
 
@@ -222,5 +223,42 @@ describe('the plan and the results', () => {
     expect(b).toStrictEqual(a);
     expect(await resultsDigest(b)).toBe(await resultsDigest(a));
     expect(a.scored!.readers!.comparisons.every((x) => x.bootstrap.pValue === null)).toBe(true);
+  });
+});
+
+describe('with slide QC (#288 E7): readers against the product with and without the flagged slides', () => {
+  it('each QC view carries the comparison computed by the same engine run on its slides; the verdict rule is unchanged', async () => {
+    // The QC reference flags S11 to S14 (blur); a QC product Q gives no flags. Every slide is assessed.
+    const flaggedIds = new Set(['S11', 'S12', 'S13', 'S14']);
+    const withQc = units('ki67').map((u) => ({
+      ...u,
+      slideQc: { reference: [{ tile: null, flags: flaggedIds.has(u.unitId) ? ['blur'] : [] }], products: { Q: [{ tile: null, flags: [] }] } },
+    }));
+    const p = plan(KI67, {
+      slideQc: { products: [{ id: 'Q', name: 'QC product', version: '1' }], flagClasses: ['blur'], unit: 'slide', tileSizePx: null, reference: { description: 'one pathologist' }, mainEndpoint: { primary: 'all-slides' } },
+    });
+    const r = await results(p, withQc);
+    const [all, without] = r.slideQc!.mainEndpoint.views;
+    // The all-slides view is the study's own run: its comparison is the readers section's, to the digit.
+    expect(all!.readers).toEqual(r.scored!.readers!.comparisons);
+    // Without the flagged slides: the same as a study of the other slides alone.
+    const alone = await results(plan(KI67), units('ki67').filter((u) => !flaggedIds.has(u.unitId)));
+    expect(without!.readers).toEqual(alone.scored!.readers!.comparisons);
+    expect(without!.readers![0]!.n).toBe(REFS.ki67.common - 4);
+    // The verdict is read from the plan's primary view, as before; the views add no verdict of their own.
+    expect(all!.primary).toBe(true);
+    expect(r.endpoints).toEqual((await results(plan(KI67), units('ki67'))).endpoints);
+    // A plan without readers: the views carry none.
+    const none = { ...KI67 };
+    delete none.readers;
+    const nr = await results(plan(none, { slideQc: p.slideQc }), withQc);
+    expect(nr.slideQc!.mainEndpoint.views.every((v) => !('readers' in v))).toBe(true);
+    // On the page, each view lists the comparison as the readers section words it.
+    const pageQc = slideQcPage(r.slideQc!, r.alpha, { names: new Map([['A', 'Product A']]), cutText: ' at the 30% cut-off' });
+    expect(pageQc.main.views.map((v) => v.readers!.measures.map((m) => m.id))).toEqual([
+      ['qc:main:all-slides:readers:A:sensitivity', 'qc:main:all-slides:readers:A:specificity', 'qc:main:all-slides:readers:A:ccc'],
+      ['qc:main:without-flagged:readers:A:sensitivity', 'qc:main:without-flagged:readers:A:specificity', 'qc:main:without-flagged:readers:A:ccc'],
+    ]);
+    expect(pageQc.main.views[1]!.readers!.measures[0]!.shown.n).toMatch(/^15 slides with a reference, Product A’s score and every reader’s/);
   });
 });

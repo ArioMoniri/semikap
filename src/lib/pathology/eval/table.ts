@@ -10,16 +10,16 @@
 import { fingerprintFile, type FileFingerprint, type FileRole } from '../../plan/fingerprint';
 import { normalizeHeader, readTableFile, TableImportError, type Table } from '../../stats/table-import';
 
-/** What a file is to a pathology study. */
-export type SlideFileRole = 'slide-manifest' | 'reference' | 'output' | 'exclusions' | 'reader-output';
+/** What a file is to a pathology study; `qc-reference` and `qc-output` are a slide-QC evaluation's flag files (#288 E7); `reader-output` a reader's scores (#288 E4). */
+export type SlideFileRole = 'slide-manifest' | 'reference' | 'output' | 'exclusions' | 'qc-reference' | 'qc-output' | 'reader-output';
 
 /**
  * The two hashes of one imported file, in the same shape as the radiology
  * import's `StudyFileHash` (slice D1).
  */
 export interface StudyFileHash {
-  /** A table's role, or (#288 E6) the scoring region or a positions file. */
-  role: SlideFileRole | 'scoring-region' | 'reference-positions' | 'output-positions';
+  /** A table's role, or (#288 E6) the scoring region or a positions file, or (#288 E5) a cell points file. */
+  role: SlideFileRole | 'scoring-region' | 'reference-positions' | 'output-positions' | 'reference-cells' | 'output-cells';
   /** The product an output file belongs to; absent for the other roles. */
   product?: string;
   /** SHA-256 of the file's bytes, lower-case hex. */
@@ -48,6 +48,8 @@ const ROLE_WORDS: Record<SlideFileRole, string> = {
   output: 'Score file',
   exclusions: 'Exclusion list',
   'reader-output': 'Reader score file',
+  'qc-reference': 'QC reference file',
+  'qc-output': 'QC flag file',
 };
 
 /** How a role is named in messages. */

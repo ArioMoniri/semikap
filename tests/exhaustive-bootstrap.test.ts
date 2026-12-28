@@ -69,7 +69,7 @@ import {
 import { normalQuantile } from '../src/lib/stats/normal';
 import { bootstrapDiffCI, mulberry32, pairedClusterBootstrap } from '../src/lib/stats/paired-tests';
 import { STATS_MODULE_VERSION } from '../src/lib/stats/version';
-import type { EvalUnit } from '../src/lib/study/eval-unit';
+import type { EvalUnit, QcAssessed } from '../src/lib/study/eval-unit';
 import {
   acceleration,
   bcaLevel,
@@ -859,6 +859,80 @@ describe('H1 detection metrics against the exhaustive reference', () => {
 });
 
 // ---------------------------------------------------------------------------
+// Cell classes of an immunostain (#288 E5, src/lib/results/cell-classes.ts)
+// ---------------------------------------------------------------------------
+
+/** The made-up fixture of tests/fixtures/cell-classes: 7 slides of 5 patients, one with no product output. */
+const CELL_UNITS = JSON.parse(readFileSync(join(__dirname, 'fixtures', 'cell-classes', 'units.json'), 'utf8')) as EvalUnit[];
+
+function cellPlan(B: number, seed: number, cluster: 'patient' | 'unit'): AnalysisPlan {
+  const p = detectionPlan(B, seed, cluster);
+  return {
+    ...p,
+    matching: { ...p.matching!, threshold: 4, mpp: { x: 0.5, y: 0.5, source: 'file' }, ignoreLabels: [] },
+    detection: {
+      ...p.detection!,
+      froc: null,
+      counts: null,
+      cellClasses: {
+        property: 'classification.name',
+        values: { positive: ['Positive', 'Tumor: Positive'], negative: ['Negative'], excluded: ['Stroma', 'Lymphocyte'] },
+        matching: 'class-blind',
+        index: 'positive-of-positive-and-negative',
+        primary: 'index-agreement',
+      },
+    },
+  };
+}
+
+type CellStat = { name: string; index: boolean; read: (a: DetectionAnalysis) => { estimate: number | null; boot: BootstrapInterval } };
+const CELL_STATS: CellStat[] = [
+  ...[0, 1, 2].flatMap((k) =>
+    (['sensitivity', 'ppv', 'falsePositives'] as const).map((m) => ({
+      name: `${m} of class ${k}`,
+      index: false,
+      read: (a: DetectionAnalysis) => ({ estimate: a.classes!.byClass[k]![m].estimate, boot: a.classes!.byClass[k]![m].bootstrap }),
+    })),
+  ),
+  { name: 'class agreement', index: false, read: (a) => ({ estimate: a.classes!.classAgreement!.estimate, boot: a.classes!.classAgreement!.bootstrap }) },
+  ...(['bias', 'loaLow', 'loaHigh', 'ccc', 'icc'] as const).map((k) => ({
+    name: `index ${k}`,
+    index: true,
+    read: (a: DetectionAnalysis) => ({ estimate: a.classes!.index.agreement[k].estimate, boot: a.classes!.index.agreement[k].bootstrap }),
+  })),
+];
+
+describe('cell classes (E5) against the exhaustive reference', () => {
+  for (const cluster of ['patient', 'unit'] as const) {
+    it(`per-class detection, class agreement and the index agreement, both failure rules, resampling by ${cluster}`, () => {
+      // 5 patients (126 multisets), or 7 slides (1716); the index resamples only the 6 slides with both indices.
+      const B = 20_000;
+      const big = detectionResults(cellPlan(B, 288, cluster), CELL_UNITS)!.products[0]!;
+      const onePlan = cellPlan(1, 1, cluster);
+      const key = cluster === 'patient' ? (u: EvalUnit) => u.clusterId : (u: EvalUnit) => u.unitId;
+      const both = CELL_UNITS.filter((u) => u.scores['A'] !== null);
+      for (const [i, rule] of (['intention-to-diagnose', 'exclude'] as const).entries()) {
+        const analysis = big.analyses[i]!;
+        expect(analysis.failureRule).toBe(rule);
+        const kept = rule === 'exclude' ? both : CELL_UNITS;
+        const stats = (draw: EvalUnit[]) => {
+          const a = detectionResults(onePlan, draw)!.products[0]!.analyses[i];
+          return CELL_STATS.map((s) => (a ? num(s.read(a).estimate) : NaN));
+        };
+        const exactKept = plugIn(kept, key, stats);
+        const exactBoth = plugIn(both, key, stats);
+        CELL_STATS.forEach((s, j) => {
+          const got = s.read(analysis);
+          expect(got.boot.resampled, s.name).toBe(cluster);
+          expect(got.boot.clusters, s.name).toBe(groups(s.index ? both : kept, key).length);
+          expectBoot((s.index ? exactBoth : exactKept)[j]!, got.boot);
+        });
+      }
+    }, 120_000);
+  }
+});
+
+// ---------------------------------------------------------------------------
 // Scored endpoints on a continuous scale (#288 E2, src/lib/results/scored.ts)
 // ---------------------------------------------------------------------------
 
@@ -1411,4 +1485,108 @@ describe('benchmark bootstraps against the exhaustive reference', () => {
     expect(r.observed).toEqual(ranks([1, 1, 1, 1, 1, 1]));
     exact.forEach((e, j) => expectLimits(e, r.lo[j]!, r.hi[j]!, B));
   });
+});
+
+// ---------------------------------------------------------------------------
+// Slide-QC flags (#288 E7, src/lib/results/slide-qc.ts): per slide, and per tile clustered by slide
+// ---------------------------------------------------------------------------
+
+const qt = (x: number, y: number, ...flags: string[]): QcAssessed => ({ tile: { x, y }, flags });
+/**
+ * Seven slides of five patients, two to three tiles each. On s7 the product
+ * has no line for one tile (left out of the tile level). Every class has
+ * reference-flagged, unflagged and product-flagged units at both levels.
+ */
+const QC_UNITS: EvalUnit[] = [
+  ['s1', 'P1', [qt(0, 0, 'blur'), qt(16, 0), qt(0, 16, 'fold')], [qt(0, 0, 'blur'), qt(16, 0, 'fold'), qt(0, 16, 'fold')], true, 0.8],
+  ['s2', 'P1', [qt(0, 0), qt(16, 0, 'blur')], [qt(0, 0), qt(16, 0)], false, 0.3],
+  ['s3', 'P2', [qt(0, 0, 'fold'), qt(16, 0), qt(0, 16)], [qt(0, 0), qt(16, 0, 'blur'), qt(0, 16)], true, 0.4],
+  ['s4', 'P3', [qt(0, 0), qt(16, 0)], [qt(0, 0), qt(16, 0)], false, 0.6],
+  ['s5', 'P3', [qt(0, 0, 'blur'), qt(16, 0, 'fold')], [qt(0, 0, 'blur'), qt(16, 0, 'fold')], true, 0.9],
+  ['s6', 'P4', [qt(0, 0)], [qt(0, 0, 'blur')], false, 0.1],
+  ['s7', 'P5', [qt(0, 0), qt(16, 0)], [qt(0, 0)], true, 0.7],
+].map(([unitId, clusterId, ref, out, positive, score]) => ({
+  unitId: unitId as string,
+  clusterId: clusterId as string,
+  level: 'slide' as const,
+  strata: {},
+  reference: { positive: positive as boolean },
+  scores: { A: score as number },
+  slideQc: { reference: ref as QcAssessed[], products: { Q: out as QcAssessed[] } },
+}));
+
+async function qcEngine(B: number, seed: number, cluster: 'patient' | 'unit') {
+  const p = draftPlan({
+    title: 'Slide QC',
+    domain: 'pathology',
+    intendedUse: 'Detect tumour on H&E slides.',
+    population: { description: 'Made-up', sites: ['site-1'] },
+    products: [{ id: 'A', name: 'Product A', version: '1.0' }],
+    productUnderTest: 'A',
+  });
+  const plan: AnalysisPlan = {
+    ...p,
+    thresholds: [{ productId: 'A', threshold: 0.5, positiveWhen: 'score>=threshold' }],
+    failureHandling: { ...p.failureHandling, sensitivityAnalysis: 'none' },
+    bootstrap: { resamples: B, seed, cluster },
+    slideQc: {
+      products: [{ id: 'Q', name: 'QC product Q', version: '1' }],
+      flagClasses: ['blur', 'fold'],
+      unit: 'tile',
+      tileSizePx: 16,
+      reference: { description: 'Consensus' },
+      mainEndpoint: { primary: 'all-slides' },
+    },
+  };
+  const data = buildDataFingerprint([file('slide-manifest', 'a'), file('reference', 'b'), file('output', 'c', 'A'), file('qc-reference', 'd'), file('qc-output', 'e', 'Q')], []);
+  const s = await lockStudy(await createStudy(plan, { ...ctx, id: 'study_e7' }), data, ctx);
+  const a = lockedAnalysis(s, ctx);
+  return (units: readonly EvalUnit[]) => computeResults(a, units);
+}
+
+type QcStat = { name: string; read: (r: StudyResults) => { estimate: number | null; boot: BootstrapInterval } };
+const QC_STATS = (level: 0 | 1): QcStat[] =>
+  [0, 1, 2].flatMap((k) =>
+    (['sensitivity', 'specificity', 'ppv'] as const).map((m) => ({
+      name: `${level === 0 ? 'slide' : 'tile'} ${['any', 'blur', 'fold'][k]} ${m}`,
+      read: (r: StudyResults) => {
+        const x = r.slideQc!.products[0]!.levels[level]!.classes[k]![m];
+        return { estimate: x.estimate, boot: x.bootstrap };
+      },
+    })),
+  );
+
+describe('slide-QC flags (E7) against the exhaustive reference', () => {
+  const B = 20_000;
+  it('per tile, the tiles of a slide resampled together (7 slides, 1716 multisets)', async () => {
+    const got = (await qcEngine(B, 288, 'patient'))(QC_UNITS);
+    const one = await qcEngine(1, 1, 'patient');
+    const stats = QC_STATS(1);
+    // Every estimate is defined on the data as observed.
+    for (const s of stats) expect(s.read(got).estimate, s.name).not.toBeNull();
+    const exact = plugIn(QC_UNITS, (u) => u.unitId, (draw) => stats.map((s) => num(s.read(one(draw)).estimate)));
+    stats.forEach((s, i) => {
+      const b = s.read(got).boot;
+      expect(b.resampled, s.name).toBe('slide');
+      expect(b.clusters, s.name).toBe(7);
+      expectBoot(exact[i]!, b);
+    });
+  }, 60_000);
+
+  for (const cluster of ['patient', 'unit'] as const) {
+    it(`per slide, resampling by ${cluster} (${cluster === 'patient' ? '5 patients, 126' : '7 slides, 1716'} multisets)`, async () => {
+      const got = (await qcEngine(B, 288, cluster))(QC_UNITS);
+      const one = await qcEngine(1, 1, cluster);
+      const stats = QC_STATS(0);
+      for (const s of stats) expect(s.read(got).estimate, s.name).not.toBeNull();
+      const key = cluster === 'patient' ? (u: EvalUnit) => u.clusterId : (u: EvalUnit) => u.unitId;
+      const exact = plugIn(QC_UNITS, key, (draw) => stats.map((s) => num(s.read(one(draw)).estimate)));
+      stats.forEach((s, i) => {
+        const b = s.read(got).boot;
+        expect(b.resampled, s.name).toBe(cluster);
+        expect(b.clusters, s.name).toBe(groups(QC_UNITS, key).length);
+        expectBoot(exact[i]!, b);
+      });
+    }, 60_000);
+  }
 });

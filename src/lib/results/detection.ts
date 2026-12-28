@@ -42,6 +42,8 @@
  * Pure: no DOM, no storage, no network, no platform branch.
  */
 import { continuousAgreement } from '../agreement/continuous';
+import type { CellClassPlan } from '../plan/cell-classes';
+import { cellClassAnalysis, matchCells, slideCells, type CellClassResults, type CellRow, type SlideCells } from './cell-classes';
 import { matchCase, matchRule, type CaseOutcome, type MatchRule } from '../geometry/match';
 import type { Finding } from '../geometry/types';
 import { maskAreaMm2 } from '../pathology/mpp-source';
@@ -64,7 +66,7 @@ export class DetectionInputError extends Error {
 
 /** An interval with the method that made it. Null bounds are never shown as 0. */
 export interface MethodInterval {
-  method: 'student-t' | 'bland-altman-1999' | 'fisher-z-lin' | 'garwood-exact-poisson' | 'f-mcgraw-wong' | 'asymptotic-kappa' | 'gwet-linearised';
+  method: 'student-t' | 'bland-altman-1999' | 'fisher-z-lin' | 'garwood-exact-poisson' | 'f-mcgraw-wong' | 'asymptotic-kappa' | 'wilson' | 'gwet-linearised';
   low: number | null;
   high: number | null;
   /** What the method assumes, when it matters for reading it. */
@@ -163,6 +165,12 @@ export interface DetectionAnalysis {
   froc: FrocResult | null;
   /** Null when the plan asks for no count agreement. */
   counts: CountAgreement | null;
+  /**
+   * By cell class (#288 E5): per-class detection, the class confusion of the
+   * matched cells and the per-slide index. The key is absent when the plan
+   * has no cell classes, so those results are as before, to the byte.
+   */
+  classes?: CellClassResults;
 }
 
 export interface DetectionProduct {
@@ -205,10 +213,14 @@ interface Row {
   area: number;
   failed: boolean;
   events: FrocEvent[];
+  /** Counts by cell class (#288 E5); null when the plan has no cell classes. */
+  cells: SlideCells | null;
 }
 
 interface Ctx {
   d: DetectionPlan;
+  /** The plan's cell classes (#288 E5), or null. */
+  cellClasses: CellClassPlan | null;
   alpha: number;
   B: number;
   seed: number;
@@ -246,18 +258,27 @@ function tissueArea(u: EvalUnit, d: DetectionPlan, plan: AnalysisPlan): number {
   return a;
 }
 
-function matched(caseId: string, refs: readonly Finding[], preds: readonly Finding[], rule: MatchRule): CaseOutcome {
+/** One slide's matching; with cell classes (#288 E5), under the plan's class rule. */
+function matched(caseId: string, refs: readonly Finding[], preds: readonly Finding[], rule: MatchRule, cells: CellClassPlan | null = null): CaseOutcome {
   try {
-    return matchCase({ caseId, refs, preds }, rule);
+    return cells ? matchCells(caseId, refs, preds, rule, cells) : matchCase({ caseId, refs, preds }, rule);
   } catch (e) {
     throw new DetectionInputError((e as Error).message);
   }
 }
 
-function rowOf(u: EvalUnit, cluster: string, refs: readonly Finding[], preds: readonly Finding[], failed: boolean, area: number, op: MatchRule, all: MatchRule): Row {
+function rowOf(u: EvalUnit, cluster: string, refs: readonly Finding[], preds: readonly Finding[], failed: boolean, area: number, op: MatchRule, all: MatchRule, cellPlan: CellClassPlan | null): Row {
   const id = u.unitId.normalize('NFC');
-  const a = matched(id, refs, preds, op);
-  const b = matched(id, refs, preds, all);
+  const a = matched(id, refs, preds, op, cellPlan);
+  const b = matched(id, refs, preds, all, cellPlan);
+  let cells: SlideCells | null = null;
+  if (cellPlan) {
+    try {
+      cells = slideCells(a, refs, preds, op, cellPlan);
+    } catch (e) {
+      throw new DetectionInputError((e as Error).message);
+    }
+  }
   const score = new Map(preds.map((f) => [f.id, f.score ?? 1]));
   const events: FrocEvent[] = [...b.tp.map((p) => ({ score: score.get(p.pred)!, truePositive: true })), ...b.fp.map((f) => ({ score: score.get(f)!, truePositive: false }))];
   return {
@@ -274,6 +295,7 @@ function rowOf(u: EvalUnit, cluster: string, refs: readonly Finding[], preds: re
     area,
     failed,
     events,
+    cells,
   };
 }
 
@@ -519,7 +541,29 @@ function analysisOf(c: Ctx, rows: readonly Row[], rule: FailureRule, role: Analy
     falsePositivesPerArea: perArea,
     froc: c.d.froc ? froc(c, rows, scored) : null,
     counts: c.d.counts ? counts(c, rows) : null,
+    ...(c.cellClasses ? { classes: classesOf(c, c.cellClasses, rows) } : {}),
   };
+}
+
+function classesOf(c: Ctx, plan: CellClassPlan, rows: readonly Row[]): CellClassResults {
+  const t = c.d.tissue;
+  const cellRows: CellRow[] = rows.map((r) => ({ id: r.id, cluster: r.cluster, area: r.area, failed: r.failed, cells: r.cells! }));
+  const keyOfRow = new Map(rows.map((r, i) => [cellRows[i]!, c.clusterOf(r)]));
+  return cellClassAnalysis(
+    {
+      alpha: c.alpha,
+      B: c.B,
+      seed: c.seed,
+      resampled: c.resampled,
+      clusterOf: (r) => keyOfRow.get(r)!,
+      areaMm2: c.d.areaMm2,
+      areaText: c.areaText,
+      withArea: t.source !== 'none',
+      tissueLabel: t.source === 'tissue-model' ? `mm² of tissue (tissue model ${t.modelSha256!.slice(0, 12)}…, threshold ${t.modelThreshold})` : 'mm² of tissue (reference annotation)',
+    },
+    plan,
+    cellRows,
+  );
 }
 
 /**
@@ -560,7 +604,9 @@ export function detectionResults(plan: AnalysisPlan, units: readonly EvalUnit[],
   for (const u of usable) areas.set(u, d.tissue.source === 'none' ? NaN : tissueArea(u, d, plan));
 
   const areaText = d.areaMm2 === 1 ? 'mm²' : `${d.areaMm2} mm²`;
-  const c: Ctx = { d, alpha: plan.alpha, B: plan.bootstrap.resamples, seed: plan.bootstrap.seed, resampled, clusterOf, areaText };
+  // `in`, not a read: a plan without cell classes has no key, and the strict view throws on it.
+  const cellPlan = 'cellClasses' in d ? d.cellClasses! : null;
+  const c: Ctx = { d, cellClasses: cellPlan, alpha: plan.alpha, B: plan.bootstrap.resamples, seed: plan.bootstrap.seed, resampled, clusterOf, areaText };
   const fh = plan.failureHandling;
   const runs: { rule: FailureRule; role: AnalysisRole }[] = [{ rule: fh.primary, role: 'primary' }];
   if (fh.sensitivityAnalysis !== 'none') runs.push({ rule: fh.primary === 'exclude' ? 'intention-to-diagnose' : 'exclude', role: 'sensitivity-analysis' });
@@ -597,7 +643,7 @@ export function detectionResults(plan: AnalysisPlan, units: readonly EvalUnit[],
           withScore++;
         }
       }
-      return rowOf(u, u.clusterId.normalize('NFC'), u.reference.findings ?? [], preds, failed, areas.get(u)!, op, all);
+      return rowOf(u, u.clusterId.normalize('NFC'), u.reference.findings ?? [], preds, failed, areas.get(u)!, op, all, cellPlan);
     });
     if (withScore > 0 && withScore < total) {
       throw new DetectionInputError(`${total - withScore} of ${total} product findings have no score. Give every finding a score, or none, so they can be ranked.`);
@@ -655,6 +701,7 @@ export function findingOutcomes(plan: AnalysisPlan, units: readonly EvalUnit[]):
   const sorted = [...units].sort((a, b) => byCodePoint(a.unitId.normalize('NFC'), b.unitId.normalize('NFC')));
   const usable = sorted.filter((u) => u.reference.positive !== null && u.reference.positive !== undefined && !(u.reference.positive === true && u.reference.findings === undefined));
   const out: { productId: string; slides: SlideFindingOutcome[] }[] = [];
+  const cellPlan = 'cellClasses' in plan.detection ? plan.detection.cellClasses! : null;
   for (const p of plan.products) {
     const t = plan.thresholds.find((x) => x.productId === p.id);
     const fkey = keyOf(
@@ -678,7 +725,7 @@ export function findingOutcomes(plan: AnalysisPlan, units: readonly EvalUnit[]):
       const failed = skey !== null && u.scores[skey] === null;
       if (failed && plan.failureHandling.primary === 'exclude') continue;
       const id = u.unitId.normalize('NFC');
-      const a = matched(id, u.reference.findings ?? [], failed ? [] : (u.findings?.[fkey] ?? []), op);
+      const a = matched(id, u.reference.findings ?? [], failed ? [] : (u.findings?.[fkey] ?? []), op, cellPlan);
       slides.push({ unitId: id, clusterId: u.clusterId.normalize('NFC'), failed, missed: [...a.fn], falseAlarms: [...a.fp] });
     }
     out.push({ productId: p.id, slides });

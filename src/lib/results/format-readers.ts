@@ -67,6 +67,19 @@ function methodText(i: MethodInterval | null, alpha: number, why: string, name: 
   return `${ciLevel(alpha)} CI ${c3(i.low)} to ${c3(i.high)} (${name})`;
 }
 
+/**
+ * The page rows of readers-against-the-product comparisons, as the readers
+ * section shows them; also used by the slide-QC views (#288 E7) for the
+ * slides of each view.
+ */
+export function readerComparisonMeasures(cs: readonly ReaderComparison[], name: ReadonlyMap<string, string>, cutText: string, idPrefix: string): ScoredMeasure[] {
+  return cs.map((x) => ({
+    id: `${idPrefix}:${x.productId}:${x.measure}`,
+    label: `${MEASURE_WORDS[x.measure]}${isProportion(x.measure) ? cutText : ''}: ${name.get(x.productId) ?? x.productId} − readers’ mean`,
+    shown: comparisonShown(x, name.get(x.productId) ?? x.productId, isProportion(x.measure) ? cutText : ''),
+  }));
+}
+
 /** The readers section of a version's scored results; null when the plan compares no readers. */
 export function readersPage(r: StudyResults): PageReaders | null {
   const rd = r.scored?.readers;
@@ -86,11 +99,7 @@ export function readersPage(r: StudyResults): PageReaders | null {
       {
         role,
         title: titles[role],
-        measures: xs.map((x) => ({
-          id: `readers:${x.productId}:${x.measure}`,
-          label: `${MEASURE_WORDS[x.measure]}${isProportion(x.measure) ? cutText : ''}: ${name.get(x.productId) ?? x.productId} − readers’ mean`,
-          shown: comparisonShown(x, name.get(x.productId) ?? x.productId, isProportion(x.measure) ? cutText : ''),
-        })),
+        measures: readerComparisonMeasures(xs, name, cutText, 'readers'),
       },
     ];
   });

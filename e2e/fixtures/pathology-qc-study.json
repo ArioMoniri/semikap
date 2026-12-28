@@ -1,0 +1,364 @@
+{
+  "salt": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+  "draft": {
+    "schema": "tamias.study.v1",
+    "id": "study_e2e_slide_qc_draft",
+    "createdAt": "2026-12-28T10:00:00.000Z",
+    "follows": null,
+    "draft": {
+      "schema": "tamias.plan.v1",
+      "title": "Tumour detection with a slide-QC product, local check",
+      "notes": "",
+      "domain": "pathology",
+      "unitLevel": "slide",
+      "intendedUse": "Detect tumour on H&E resection slides; a QC product flags blurred or folded tissue.",
+      "population": {
+        "description": "Made-up resections",
+        "sites": [
+          "site-1",
+          "site-2"
+        ]
+      },
+      "productUnderTest": "A",
+      "products": [
+        {
+          "id": "A",
+          "name": "Product A",
+          "version": "1.0"
+        }
+      ],
+      "endpoints": {
+        "primary": {
+          "id": "primary",
+          "metric": "sensitivity",
+          "productId": "A",
+          "target": null
+        },
+        "secondary": [
+          {
+            "id": "specificity",
+            "metric": "specificity",
+            "productId": "A",
+            "target": null
+          }
+        ]
+      },
+      "thresholds": [
+        {
+          "productId": "A",
+          "threshold": 0.5,
+          "positiveWhen": "score>=threshold"
+        }
+      ],
+      "failureHandling": {
+        "primary": "intention-to-diagnose",
+        "sensitivityAnalysis": "exclude",
+        "missingReference": "exclude"
+      },
+      "subgroup": null,
+      "caseMix": null,
+      "vendorPairs": [],
+      "matching": null,
+      "detection": null,
+      "aggregation": null,
+      "slideIds": {
+        "patientIdScope": "global",
+        "slidesWithoutPatient": "refuse"
+      },
+      "slideDisplay": {
+        "colourProfile": "not-applied"
+      },
+      "bootstrap": {
+        "resamples": 2000,
+        "seed": 20261227,
+        "cluster": "patient"
+      },
+      "delongMinPerClass": 10,
+      "alpha": 0.05,
+      "appVersion": null,
+      "statsVersion": null,
+      "dataSha256": null,
+      "slideQc": {
+        "products": [
+          {
+            "id": "Q",
+            "name": "QC product Q",
+            "version": "2.0"
+          }
+        ],
+        "flagClasses": [
+          "blur",
+          "fold"
+        ],
+        "unit": "tile",
+        "tileSizePx": 256,
+        "reference": {
+          "description": "blurred tiles known by construction (the fixture’s declared Gaussian blur)"
+        },
+        "mainEndpoint": {
+          "primary": "all-slides"
+        }
+      }
+    },
+    "versions": [],
+    "supersededBy": null,
+    "tombstone": null,
+    "audit": [
+      {
+        "v": 1,
+        "seq": 0,
+        "ts": "2026-12-28T10:00:00.000Z",
+        "kind": "plan.created",
+        "actor": "e2e",
+        "data": {
+          "follows": null,
+          "studyId": "study_e2e_slide_qc_draft"
+        },
+        "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+        "hash": "462af18797e5a48b38569aa39a7abf2b50581ace715ed3ce35709dcba783fe85"
+      }
+    ]
+  },
+  "locked": {
+    "schema": "tamias.study.v1",
+    "id": "study_e2e_slide_qc",
+    "createdAt": "2026-12-28T10:00:00.000Z",
+    "follows": null,
+    "draft": null,
+    "versions": [
+      {
+        "schema": "tamias.lock.v1",
+        "version": 1,
+        "classification": "initial",
+        "dataSha256": "1fce2028d8ff6f6a71752d33769ffe4588b34f45ac7c437a3f3adb5a8be367b6",
+        "prevLockSha256": null,
+        "reason": null,
+        "amendedAfterResultsOpened": false,
+        "changedFields": [],
+        "lockedAt": "2026-12-28T10:00:00.000Z",
+        "sameDataInOtherStudies": [],
+        "planSha256": "60df23f022e40e9a1900cf6b3d4369f0599237f07147bb541edb657c999581c2",
+        "plan": {
+          "schema": "tamias.plan.v1",
+          "title": "Tumour detection with a slide-QC product, local check",
+          "notes": "",
+          "domain": "pathology",
+          "unitLevel": "slide",
+          "intendedUse": "Detect tumour on H&E resection slides; a QC product flags blurred or folded tissue.",
+          "population": {
+            "description": "Made-up resections",
+            "sites": [
+              "site-1",
+              "site-2"
+            ]
+          },
+          "productUnderTest": "A",
+          "products": [
+            {
+              "id": "A",
+              "name": "Product A",
+              "version": "1.0"
+            }
+          ],
+          "endpoints": {
+            "primary": {
+              "id": "primary",
+              "metric": "sensitivity",
+              "productId": "A",
+              "target": null
+            },
+            "secondary": [
+              {
+                "id": "specificity",
+                "metric": "specificity",
+                "productId": "A",
+                "target": null
+              }
+            ]
+          },
+          "thresholds": [
+            {
+              "productId": "A",
+              "threshold": 0.5,
+              "positiveWhen": "score>=threshold"
+            }
+          ],
+          "failureHandling": {
+            "primary": "intention-to-diagnose",
+            "sensitivityAnalysis": "exclude",
+            "missingReference": "exclude"
+          },
+          "subgroup": null,
+          "caseMix": null,
+          "vendorPairs": [],
+          "matching": null,
+          "detection": null,
+          "aggregation": null,
+          "slideIds": {
+            "patientIdScope": "global",
+            "slidesWithoutPatient": "refuse"
+          },
+          "slideDisplay": {
+            "colourProfile": "not-applied"
+          },
+          "bootstrap": {
+            "resamples": 2000,
+            "seed": 20261227,
+            "cluster": "patient"
+          },
+          "delongMinPerClass": 10,
+          "alpha": 0.05,
+          "appVersion": "0.21.1",
+          "statsVersion": "tamias-stats-1",
+          "dataSha256": "1fce2028d8ff6f6a71752d33769ffe4588b34f45ac7c437a3f3adb5a8be367b6",
+          "slideQc": {
+            "products": [
+              {
+                "id": "Q",
+                "name": "QC product Q",
+                "version": "2.0"
+              }
+            ],
+            "flagClasses": [
+              "blur",
+              "fold"
+            ],
+            "unit": "tile",
+            "tileSizePx": 256,
+            "reference": {
+              "description": "blurred tiles known by construction (the fixture’s declared Gaussian blur)"
+            },
+            "mainEndpoint": {
+              "primary": "all-slides"
+            }
+          }
+        },
+        "data": {
+          "schema": "tamias.data-fingerprint.v1",
+          "files": [
+            {
+              "role": "reference",
+              "productId": null,
+              "format": "csv",
+              "size": 99,
+              "bytesSha256": "535d4831950c079ccd0c77bc652536a3047dfa8a96c4e2df178783c0a9becd56",
+              "contentSha256": "ac54b14ef5cb84937ac827928f986af615e4bdd66bfd95ead07bb58ed926dadf"
+            },
+            {
+              "role": "output",
+              "productId": "A",
+              "format": "csv",
+              "size": 143,
+              "bytesSha256": "0d15467d5deca6ba7f61e235811b629fd8d862f1d644c4ed8e520b208a704377",
+              "contentSha256": "5df89edb835ec3df416067c27b1737806ad56050d0e3b5f918da818849da8e49"
+            },
+            {
+              "role": "slide-manifest",
+              "productId": null,
+              "format": "csv",
+              "size": 946,
+              "bytesSha256": "6ee48bd36519bc6bac40d8a245ee98456b7746e5c2f9b82bac00a1d272d83a88",
+              "contentSha256": "60184c44ecaadafe55309e637a7b2f478531c4bce5b57172e9300eddc31d896c"
+            },
+            {
+              "role": "qc-reference",
+              "productId": null,
+              "format": "csv",
+              "size": 1986,
+              "bytesSha256": "ceec2e099005c5c6b24054409e7af8d8b3678e4db182935362ffe5f2e2a069c7",
+              "contentSha256": "61b6f61e42f76f201e56ecc4ad0303ecba9c14c127bdbd3d612fe14d154251eb"
+            },
+            {
+              "role": "qc-output",
+              "productId": "Q",
+              "format": "csv",
+              "size": 1748,
+              "bytesSha256": "66b8d7c056456a274b7422afec7abab172716eeea3276f23d9c3f6fd8609e5a2",
+              "contentSha256": "ea2e4bdd3ec4f1fed355c6c160627f823bf7acf30cc8c889455d4ca68f2407a2"
+            }
+          ],
+          "slides": [
+            {
+              "slideKey": "slide-3b1cd4d7423a762b",
+              "size": null,
+              "sha256": "2a69e99a8d9f823b0ce9fd77bb4ed7d360d6a3eb04712cb1450183ae8cac0c85"
+            },
+            {
+              "slideKey": "slide-54f47b95b31208b6",
+              "size": null,
+              "sha256": "85ea6aa9bd0ccd10336afc0ea8f665889c2d12b89b90ed91188535060ad01a5b"
+            },
+            {
+              "slideKey": "slide-63a9eccf0ffb8175",
+              "size": null,
+              "sha256": "25d4fc89ebb322efe4372f8b6717cadc21166acb726d2fe8bfce45bf82561833"
+            },
+            {
+              "slideKey": "slide-6ef370b1cc101fa1",
+              "size": null,
+              "sha256": "d859a9243a3d3e21913259de70fb14bd21d817ea9d5984473eda83b38171a0a0"
+            },
+            {
+              "slideKey": "slide-7746cfd578ea04d7",
+              "size": null,
+              "sha256": "4500d79c49aa383b40d670c6d520ab9be5a05ebb33297f5d89eb8579cbf9f4dd"
+            },
+            {
+              "slideKey": "slide-bc75b59f0a610322",
+              "size": null,
+              "sha256": "100eb301e330bfced64c4781575b43eecd1cf90875bb1fadb3a3cef3cd6c4ad7"
+            },
+            {
+              "slideKey": "slide-db17d39c0e0e47f8",
+              "size": null,
+              "sha256": "83863e285d2f22de0947f3d3facdc3aac0f7ffc65d6228a8d14872d637729e33"
+            },
+            {
+              "slideKey": "slide-e39d084e5babdefb",
+              "size": null,
+              "sha256": "ff6f608577800a821fc4bef80c36a40d35f19ca38f8a4dd50d75a870715a1981"
+            }
+          ],
+          "slideBytes": "manifest-hashes"
+        },
+        "lockSha256": "3b3c1737225dc911a943a6ec03ccf27eee37ae1881eaee04ed85a9cd8496f126"
+      }
+    ],
+    "supersededBy": null,
+    "tombstone": null,
+    "audit": [
+      {
+        "v": 1,
+        "seq": 0,
+        "ts": "2026-12-28T10:00:00.000Z",
+        "kind": "plan.created",
+        "actor": "e2e",
+        "data": {
+          "follows": null,
+          "studyId": "study_e2e_slide_qc"
+        },
+        "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+        "hash": "fe0ded225bb191bd4fbb33f389ffecdd3435b26d40a6af08aac32428dd8da11a"
+      },
+      {
+        "v": 1,
+        "seq": 1,
+        "ts": "2026-12-28T10:00:00.000Z",
+        "kind": "plan.locked",
+        "actor": "e2e",
+        "data": {
+          "appVersion": "0.21.1",
+          "dataSha256": "1fce2028d8ff6f6a71752d33769ffe4588b34f45ac7c437a3f3adb5a8be367b6",
+          "lockSha256": "3b3c1737225dc911a943a6ec03ccf27eee37ae1881eaee04ed85a9cd8496f126",
+          "planSha256": "60df23f022e40e9a1900cf6b3d4369f0599237f07147bb541edb657c999581c2",
+          "sameDataInOtherStudies": [],
+          "statsVersion": "tamias-stats-1",
+          "studyId": "study_e2e_slide_qc",
+          "version": 1
+        },
+        "prev": "fe0ded225bb191bd4fbb33f389ffecdd3435b26d40a6af08aac32428dd8da11a",
+        "hash": "f348f8b765dc514a01f321030ed10745141d73bf843674ea156d07364e6325e8"
+      }
+    ]
+  }
+}

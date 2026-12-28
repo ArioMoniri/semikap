@@ -37,6 +37,7 @@ const METHOD: Record<MethodInterval['method'], string> = {
   'f-mcgraw-wong': 'F-based, McGraw & Wong',
   'asymptotic-kappa': 'asymptotic, Fleiss, Cohen & Everitt',
   'gwet-linearised': 'Gwet linearised',
+  wilson: 'Wilson',
 };
 
 function method(i: MethodInterval | null, alpha: number, f: (v: number) => string, why: string): string {
@@ -44,7 +45,8 @@ function method(i: MethodInterval | null, alpha: number, f: (v: number) => strin
   return `${level(alpha)} CI ${f(i.low)} to ${f(i.high)} (${METHOD[i.method]})`;
 }
 
-function rate(m: DetectionRate, alpha: number): Shown {
+/** A finding sensitivity or a false-positive rate (also a cell class's, #288 E5): the bootstrap first, Garwood and the median beside it. */
+export function showDetectionRate(m: DetectionRate, alpha: number): Shown {
   const isSe = m.metric === 'finding-sensitivity';
   const n = isSe
     ? `${m.numerator} of ${m.denominator} reference objects, on ${m.n} slides`
@@ -112,7 +114,7 @@ export function detectionMeasures(a: DetectionAnalysis, productId: string, alpha
   const id = (m: string) => `${productId}:${a.failureRule}:${m}`;
   const out = [a.findingSensitivity, a.falsePositivesPerSlide, a.falsePositivesPerArea]
     .filter((m): m is DetectionRate => m !== null)
-    .map((m) => ({ id: id(m.metric), label: m.label, shown: rate(m, alpha) }));
+    .map((m) => ({ id: id(m.metric), label: m.label, shown: showDetectionRate(m, alpha) }));
   if (a.froc) out.push({ id: id('froc'), label: 'FROC score', shown: froc(a.froc) });
   if (a.counts) for (const m of agreement(a.counts, alpha)) out.push({ ...m, id: id(m.id) });
   return out;

@@ -13,7 +13,9 @@ import type { AnalysisRole, FailureRule, ProductAnalysis, ResultUnit, StudyResul
 import { detectionMeasures } from './format-detection';
 import { readersPage, type PageReaders } from './format-readers';
 import { regionPage, type PageRegionCheck } from './format-region';
+import { cellClassPage, type PageCellClassProduct } from './format-cell-classes';
 import { scoredPage, type PageScoredProduct } from './format-scored';
+import { slideQcPage, type PageSlideQc } from './format-slide-qc';
 import { predictivePage, type PagePredictive } from './format-predictive';
 import { sideAt } from './scored';
 import { showAuc, showDeltaAuc, showMcNemar, showProportion, toleranceText, verdictFor, type Shown, type Verdict } from './format';
@@ -106,6 +108,18 @@ export interface PageVersion {
   regionCheck: PageRegionCheck | null;
   /** Readers against the product (#288 E4), after the scored results; null when the plan compares no readers. */
   readers: PageReaders | null;
+  /**
+   * The slide-QC block (#288 E7): the QC product's flags against the QC
+   * reference, and the primary endpoint with and without the slides the
+   * reference flags. Null when the plan evaluates no slide-QC product.
+   */
+  slideQc: PageSlideQc | null;
+  /**
+   * By cell class (#288 E5), per product with cell points: the plan's primary
+   * part first, then the others, labelled secondary. The key is absent when
+   * the plan has no cell classes.
+   */
+  cellClasses?: PageCellClassProduct[];
   /** The plan's matching rule in words; null when the plan matches no findings. */
   tolerance: string | null;
   /** The plan's pre-specified subgroup; null when the plan declares none (no other subgroup gets a verdict). */
@@ -187,8 +201,12 @@ export function pageVersion(
   const u = r.unitLevel;
   const names = new Map(plan.products.map((p) => [p.id, p.name]));
   const name = (id: string) => names.get(id) ?? id;
-  const primaryEndpoint = r.endpoints.find((e) => e.primary)!;
-  const primaryMeasure = primaryEndpoint.analyses.find((a) => a.role === 'primary')!.measure;
+  // With slide QC (#288 E7) the verdict is read from the view the plan names primary.
+  const qcPrimary = r.slideQc?.mainEndpoint.views.find((v) => v.primary) ?? null;
+  const primaryEndpoint = qcPrimary ? qcPrimary.endpoint : r.endpoints.find((e) => e.primary)!;
+  const primaryMeasure: Parameters<typeof verdictFor>[0] = primaryEndpoint
+    ? primaryEndpoint.analyses.find((a) => a.role === 'primary')!.measure
+    : { kind: 'not-computed', metric: plan.endpoints.primary.metric, reason: qcPrimary?.reason ?? 'Not computed.' };
   const verdict = verdictFor(primaryMeasure, plan.endpoints.primary, { allowed: status.verdictAllowed, alpha: r.alpha });
 
   const products: PageProduct[] = r.products.map((p) => ({
@@ -318,6 +336,8 @@ export function pageVersion(
     };
   }
 
+  const cellClasses = cellClassPage(r);
+
   const notComputed = r.endpoints.flatMap((e) => {
     const m = e.analyses[0]!.measure;
     return m.kind === 'not-computed' ? [`${capital(metricWords(e.metric, u))} of ${name(e.productId)}: ${m.reason}`] : [];
@@ -329,7 +349,7 @@ export function pageVersion(
     label: status.label,
     banner: status.banner,
     scope: scopeLine(r, plan, { version: status.version, of, lockedAt: status.lockedAt }),
-    endpoint: `Primary endpoint: ${metricWords(plan.endpoints.primary.metric, u)}${atCut} of ${name(plan.endpoints.primary.productId)}, ${analysisTitle('primary', plan.failureHandling.primary, u).replace(/^Primary analysis: /, '')}.`,
+    endpoint: `Primary endpoint: ${metricWords(plan.endpoints.primary.metric, u)}${atCut} of ${name(plan.endpoints.primary.productId)}, ${analysisTitle('primary', plan.failureHandling.primary, u).replace(/^Primary analysis: /, '')}${qcPrimary?.view === 'without-flagged' ? ', on the slides the QC reference does not flag' : ''}.`,
     verdict,
     intervalNote: r.intervalNote,
     products,
@@ -338,6 +358,13 @@ export function pageVersion(
     scored: scoredPage(r),
     regionCheck: r.scored ? regionPage(r.scored.regionCheck) : null,
     readers: readersPage(r),
+    slideQc: r.slideQc
+      ? slideQcPage(r.slideQc, r.alpha, {
+          names: new Map((r.scored?.products ?? []).map((p) => [p.productId, p.name])),
+          cutText: r.scored?.products[0] ? ` at the ${r.scored.products[0].cutoffs[0]!.text} cut-off` : '',
+        })
+      : null,
+    ...(cellClasses.length > 0 ? { cellClasses } : {}),
     subgroup,
     caseMix,
     tolerance: plan.matching ? toleranceText(plan.matching) : null,

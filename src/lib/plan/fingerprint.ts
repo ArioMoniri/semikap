@@ -36,6 +36,12 @@ export const FINGERPRINT_SCHEMA = 'tamias.data-fingerprint.v1' as const;
  * patients. A scored pathology plan (#288 E6) can add the annotation file of
  * its locked scoring region (`scoring-region`) and the positions the
  * reference or a product scored (`reference-positions`, `output-positions`).
+ * A plan that evaluates a slide-QC product (#288 E7) adds the
+ * study's QC reference file (`qc-reference`) and each QC product's flags
+ * (`qc-output`).
+ * An immunostain detection plan with cell classes (#288 E5) adds the
+ * reference's cell points (`reference-cells`) and each product's
+ * (`output-cells`).
  */
 export type FileRole =
   | 'cases'
@@ -48,11 +54,15 @@ export type FileRole =
   | 'scoring-region'
   | 'reference-positions'
   | 'output-positions'
+  | 'qc-reference'
+  | 'qc-output'
+  | 'reference-cells'
+  | 'output-cells'
   /** A reader's scores on a scored pathology plan (#288 E4); its `productId` is the plan's reader id. */
   | 'reader-output';
 
-/** Roles whose files belong to one product (or, for `reader-output`, one reader). */
-export const PRODUCT_ROLES: ReadonlySet<FileRole> = new Set(['output', 'output-boxes', 'output-positions', 'reader-output']);
+/** Roles whose files belong to one product (for `qc-output`, a slide-QC product of the plan's `slideQc`; for `reader-output`, a reader of `scoring.readers`). */
+export const PRODUCT_ROLES: ReadonlySet<FileRole> = new Set(['output', 'output-boxes', 'output-positions', 'qc-output', 'output-cells', 'reader-output']);
 
 /**
  * How the content hash is formed. `csv` and `tsv` are tables, `json` any JSON
@@ -236,7 +246,13 @@ const ROLE_ORDER: Record<FileRole, number> = {
   'scoring-region': 7,
   'reference-positions': 8,
   'output-positions': 9,
-  'reader-output': 10,
+  'qc-reference': 20,
+  'qc-output': 21,
+  // #288 E5, after E7's roles (no merged role is renumbered).
+  'reference-cells': 22,
+  'output-cells': 23,
+  // #288 E4, after E5's roles.
+  'reader-output': 24,
 };
 const SHA256 = /^[0-9a-f]{64}$/;
 

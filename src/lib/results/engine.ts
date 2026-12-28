@@ -26,7 +26,10 @@
  * - exact McNemar on reference-positive units (paired sensitivity) and on
  *   reference-negative units (paired specificity) separately, never on
  *   accuracy, with the mid-p and the Newcombe paired difference;
- * - a guarded paired DeLong test, and a patient-cluster bootstrap of ΔAUC.
+ * - a guarded paired DeLong test, and a patient-cluster bootstrap of ΔAUC;
+ * and, when the plan evaluates a slide-QC product (#288 E7, `slide-qc.ts`):
+ * - the product's flags against the QC reference, and the primary endpoint
+ *   computed again by this engine without the slides the reference flags.
  *
  * Rules:
  * - Every parameter comes from the locked plan (a {@link strictPlan} view
@@ -88,6 +91,7 @@ import {
 } from '../stats/standardise';
 import { DetectionInputError, detectionResults, type DetectionResults } from './detection';
 import { bootInterval } from './boot-interval';
+import { slideQcResults, type SlideQcResults } from './slide-qc';
 import { ScoredInputError, scoredResults, type ScoredResults } from './scored';
 import { predictiveValues, type PredictiveValues } from './predictive';
 import { STATS_MODULE_VERSION } from '../stats/version';
@@ -99,9 +103,10 @@ export const RESULTS_SCHEMA = 'tamias.results.v1' as const;
 
 /**
  * What one counted unit is: an exam or a slide, or, when the plan combines
- * slides, a case (part) or a patient.
+ * slides, a case (part) or a patient; or a tile of a slide, for a slide-QC
+ * product's tile flags (#288 E7).
  */
-export type ResultUnit = EvalUnitLevel | 'case' | 'patient';
+export type ResultUnit = EvalUnitLevel | 'case' | 'patient' | 'tile';
 
 export type FailureRule = 'intention-to-diagnose' | 'exclude';
 export type AnalysisRole = 'primary' | 'sensitivity-analysis';
@@ -117,8 +122,8 @@ export class ResultsInputError extends Error {
 /** A patient-cluster (or unit) bootstrap interval. Null bounds when not estimable. */
 export interface BootstrapInterval {
   method: 'cluster-bootstrap';
-  /** What was resampled, from the plan: whole patients, or single units. */
-  resampled: 'patient' | 'unit';
+  /** What was resampled, from the plan: whole patients, or single units; whole slides for tiles (#288 E7). */
+  resampled: 'patient' | 'unit' | 'slide';
   low: number | null;
   high: number | null;
   B: number;
@@ -546,6 +551,12 @@ export interface StudyResults {
    * when the plan declares none: nothing is standardised otherwise.
    */
   caseMix?: CaseMixResults;
+  /**
+   * A slide-QC product's flags against the QC reference, and the primary
+   * endpoint with and without the slides the reference flags (#288 E7). The
+   * key is absent when the plan evaluates no slide-QC product.
+   */
+  slideQc?: SlideQcResults;
 }
 
 // ---------------------------------------------------------------------------
@@ -1506,6 +1517,24 @@ export function computeResults(
   analysis: LockedAnalysis,
   units: readonly EvalUnit[],
   opts: ComputeOptions = {}
+): StudyResults {
+  const results = engineResults(analysis, units, opts);
+  // Slide QC (#288 E7): the QC product's flags against the QC reference, and
+  // the main endpoint again, by this same engine, without the flagged slides.
+  // `in`, not a read: a plan without it has no `slideQc` key, and the strict
+  // plan view throws on a read of a key it lacks.
+  if (!('slideQc' in analysis.plan)) return results;
+  return {
+    ...results,
+    slideQc: slideQcResults(analysis.plan, units, results, (slides) => engineResults(analysis, slides, opts)),
+  };
+}
+
+/** Every result of one locked version but the slide-QC block: the engine proper. */
+function engineResults(
+  analysis: LockedAnalysis,
+  units: readonly EvalUnit[],
+  opts: ComputeOptions
 ): StudyResults {
   if (!isLockedAnalysis(analysis)) throw new NotLockedError();
   const b = analysis.build;
