@@ -58,7 +58,7 @@ test('a workspace that fails while drawing goes to the app\'s own error screen, 
   await page.route(/\/assets\/LibraryWorkspace-[\w-]+\.js$/, async (route) => {
     const res = await route.fetch();
     const body = (await res.text()).replace(
-      /export\{(\w+) as LibraryWorkspace\}/,
+      /export\{([\w$]+) as LibraryWorkspace\}/,
       'const __drawFails=()=>{throw new Error("Test: Library failed to draw")};export{__drawFails as LibraryWorkspace}'
     );
     expect(body).toContain('__drawFails');
