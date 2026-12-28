@@ -1055,8 +1055,8 @@ export function computeResults(
 export interface ComputeOptions {
   /** Compute under another build than the lock's (after `openResults` recorded it). */
   acceptBuildChange?: boolean;
-  /** The slides behind slide units (from `joinSlideStudy`); needed when the plan aggregates. */
-  slides?: readonly SlideRecord[];
+  /** The slides behind slide units (from `joinSlideStudy`); needed when the plan aggregates. Only their keys are read. */
+  slides?: readonly Pick<SlideRecord, 'slideKey' | 'partKey'>[];
 }
 
 /**

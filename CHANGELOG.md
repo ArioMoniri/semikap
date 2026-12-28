@@ -92,6 +92,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- Evaluate › Product evaluation: the results page computes a study's results in a background worker, so a
+  study of thousands of exams with bootstraps of B 20 000 and more no longer stops the page. A bar shows each
+  bootstrap's draws ("Bootstrap 12 000 of 20 000") with Cancel; a cancelled run shows no result, and a reload
+  mid-run asks for the files again and starts over. Where no worker can start, the results are computed in
+  the page, with a note. The numbers and the results digest are the same either way (S3 follow-up).
 - The macOS installer window is redrawn and a little larger (720 × 420): flat and light, "Drag TAMIAS to Applications" centred above the icons, a line with an arrowhead from the app to a framed Applications folder, and one slate band under both icons so Finder's labels read in light and dark mode (4.58:1 for black and for white). The art and its renderer are in `src-tauri/dmg/` (`gen.mjs`); `node scripts/build-dmg-background.mjs --preview` renders the window for the README.
 - Updates: a one-line banner above the status bar says "TAMIAS x.y.z is available" with What's new, Install and restart and Later (Later puts off that version only); the web app's says "A new version of the web app is ready" with Reload. Settings › About › Updates shows this version and the new one, the release notes as written, the download's progress, and a plain error with Try again. Updates still come only from the signed GitHub releases.
 - The top bar, the rail, the status bar, menus, popovers, the command palette, dialogs and sheets

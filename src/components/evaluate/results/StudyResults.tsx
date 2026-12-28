@@ -8,7 +8,11 @@
  *   again ({@link ReloadFiles}); a file that differs is refused.
  * - Each version is opened through the store first (`openResults`, so
  *   `results.opened` is in the audit chain), then computed by the results
- *   engine (lib/results/engine.ts) from its own locked plan.
+ *   engine (lib/results/engine.ts) from its own locked plan, in the results
+ *   worker (lib/results/results-runner.ts), with a bar per bootstrap and
+ *   Cancel. A cancelled run shows nothing of what it had computed; a reload
+ *   ends the run with the page, and the page asks for the files again. Where
+ *   no worker starts, the engine runs in the page, with a note.
  * - Versions are shown in decision 1's order: the primary version first, then
  *   each other version; one amended after results were seen has its red
  *   banner above its results, and no verdict.
@@ -17,13 +21,14 @@
  * "no [data-result] before the lock" covers it (strict review T2; a unit
  * test fails when a component here forgets it).
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ResultsView } from '../../../lib/plan/gate';
 import { importFingerprint } from '../../../lib/plan/from-import';
 import { BuildChangedError, headVersion, type Study, type StudyContext } from '../../../lib/plan/study';
-import { computeResults, resultsDigest } from '../../../lib/results/engine';
 import { pageVersion, type PageVersion } from '../../../lib/results/page';
 import { fingerprintProblem, type LoadedRows } from '../../../lib/results/reload';
+import { resultsJob, type ResultsProgress } from '../../../lib/results/results-job';
+import { ResultsCancelled, runResults } from '../../../lib/results/results-runner';
 import { studyStore } from '../../../lib/state/study-store';
 import type { EvalUnit } from '../../../lib/study/eval-unit';
 import type { StudyFileHash } from '../../../lib/study/import';
@@ -53,6 +58,36 @@ function AmendmentBanners({ banners }: { banners: readonly string[] }) {
 }
 
 type Computed = { page: PageVersion; digest: string };
+
+/** "20 000": thousands set apart by a no-break space. */
+const spaced = (n: number) => Math.round(n).toLocaleString('en').replace(/,/g, '\u00a0');
+
+/** While the engine runs: how far the current bootstrap is, and Cancel. */
+function Computing({ progress, onCancel }: { progress: ResultsProgress | null; onCancel(): void }) {
+  return (
+    <div className="space-y-1" data-result="progress" data-testid="results-progress">
+      <div className="flex flex-wrap items-center gap-3">
+        <p className="text-body-sm text-muted" role="status">
+          Computing the results from the locked plan…
+          {progress && progress.versions > 1 ? ` Version ${progress.version} of ${progress.versions}.` : ''}
+        </p>
+        <Button size="xs" variant="ghost" onClick={onCancel}>
+          Cancel
+        </Button>
+      </div>
+      {progress ? (
+        <>
+          <progress className="h-1 w-full max-w-[320px] accent-accent" aria-label="Bootstrap progress" max={progress.total} value={progress.done} />
+          <p className="text-body-sm text-muted" data-testid="results-bootstrap">
+            Bootstrap {spaced(progress.done)} of {spaced(progress.total)} (interval {progress.interval})
+          </p>
+        </>
+      ) : (
+        <progress className="h-1 w-full max-w-[320px] accent-accent" aria-label="Bootstrap progress" />
+      )}
+    </div>
+  );
+}
 
 /** The rows of the import still on the page, when its files are the locked files. */
 function liveRows(study: Study, live: LiveRows | null): LoadedRows | null {
@@ -88,44 +123,67 @@ export function StudyResults({
   const [error, setError] = useState<string | null>(null);
   const [buildChanged, setBuildChanged] = useState<string | null>(null);
   const [accept, setAccept] = useState(false);
+  const [progress, setProgress] = useState<ResultsProgress | null>(null);
+  const [inPage, setInPage] = useState(false);
+  const [cancelled, setCancelled] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const cancelRun = useRef<() => void>(() => undefined);
   const onRows = useCallback((r: LoadedRows) => setLoaded(r), []);
   const order = view.order.map((v) => v.version).join(',');
 
   useEffect(() => {
     if (!rows) return;
     let alive = true;
+    let stop: () => void = () => undefined;
     setError(null);
     setBuildChanged(null);
     setComputed(null);
+    setProgress(null);
+    setInPage(false);
+    setCancelled(false);
     // Opened under this build before (with "Open results anyway" if it differs from the lock's).
     const accepted =
       accept || study.audit.some((r) => r.kind === 'results.opened' && r.data.appVersion === ctx.appVersion && r.data.statsVersion === ctx.statsVersion);
+    let s = study;
+    const recorded = () => {
+      if (alive && s.audit.length !== study.audit.length) onStudy(s);
+    };
     void (async () => {
-      // Let the page say "Computing" before the bootstraps run.
-      await new Promise((r) => setTimeout(r, 0));
-      let s = study;
-      const out: Computed[] = [];
       for (const v of view.order) {
         const opened = await studyStore().openResults(profileId, s.id, { ...ctx, version: v.version, acceptBuildChange: accepted });
         s = opened.study;
-        const results = computeResults(opened.analysis, rows.units, { acceptBuildChange: accepted, slides: rows.slides ?? undefined });
-        const plan = s.versions[v.version - 1]!.plan;
-        out.push({ page: pageVersion(results, plan, v, s.versions.length), digest: await resultsDigest(results) });
       }
       if (!alive) return;
-      setComputed(out);
-      if (s.audit.length !== study.audit.length) onStudy(s);
+      const job = resultsJob(s, rows, {
+        appVersion: ctx.appVersion,
+        statsVersion: ctx.statsVersion,
+        versions: view.order.map((v) => v.version),
+        acceptBuildChange: accepted,
+      });
+      const run = runResults(job, {
+        onProgress: (p) => alive && setProgress(p),
+        onInPage: () => alive && setInPage(true),
+      });
+      stop = run.cancel;
+      cancelRun.current = run.cancel;
+      const done = await run.result;
+      if (!alive) return;
+      setComputed(done.map((c, i) => ({ page: pageVersion(c.results, s.versions[view.order[i]!.version - 1]!.plan, view.order[i]!, s.versions.length), digest: c.digest })));
+      recorded();
     })().catch((e: unknown) => {
       if (!alive) return;
-      if (e instanceof BuildChangedError) setBuildChanged(e.message);
+      recorded();
+      if (e instanceof ResultsCancelled) setCancelled(true);
+      else if (e instanceof BuildChangedError) setBuildChanged(e.message);
       else setError((e as Error).message);
     });
     return () => {
       alive = false;
+      stop();
     };
     // The study object changes when an opening is recorded; recompute only when its versions or the rows change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rows, order, study.versions.length, accept]);
+  }, [rows, order, study.versions.length, accept, attempt]);
 
   return (
     <div className="space-y-3" data-result="results" data-testid="study-results">
@@ -140,7 +198,22 @@ export function StudyResults({
         </div>
       )}
       {error && <InlineMessage tone="danger">{error}</InlineMessage>}
-      {rows && !computed && !error && !buildChanged && <p className="text-body-sm text-muted">Computing the results from the locked plan…</p>}
+      {rows && !computed && !error && !buildChanged && !cancelled && <Computing progress={progress} onCancel={() => cancelRun.current()} />}
+      {inPage && (
+        <p className="text-body-sm text-muted" data-testid="results-in-page">
+          This browser could not start a background worker, so the results are computed in the page, which may pause while they are.
+        </p>
+      )}
+      {cancelled && (
+        <div className="flex flex-wrap items-center gap-3" data-testid="results-cancelled">
+          <p className="text-body-sm text-muted" role="status">
+            Stopped. No results are shown.
+          </p>
+          <Button size="xs" variant="secondary" onClick={() => setAttempt((n) => n + 1)}>
+            Compute the results
+          </Button>
+        </div>
+      )}
       {computed
         ? computed.map((c) => <VersionResults key={c.page.version} page={c.page} digest={c.digest} />)
         : view.order.map((v) => <VersionPending key={v.version} version={v.version} label={v.label} banner={v.banner} primary={v.primary} />)}
