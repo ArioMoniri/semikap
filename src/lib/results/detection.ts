@@ -47,7 +47,8 @@ import type { Finding } from '../geometry/types';
 import { maskAreaMm2 } from '../pathology/mpp-source';
 import { byCodePoint } from '../plan/canonical';
 import type { AnalysisPlan, DetectionPlan, ProductRef, ThresholdRule } from '../plan/plan';
-import { clusterRatioBootstrap, clusterRowsBootstrap, type ClusterBootstrapStat } from '../stats/cluster-bootstrap';
+import { clusterRatioBootstrap, clusterRowsBootstrap } from '../stats/cluster-bootstrap';
+import { bootInterval } from './boot-interval';
 import { frocEnvelope, readFroc, type FrocEnvelopePoint, type FrocEvent } from '../stats/froc';
 import { garwoodInterval } from '../stats/poisson';
 import type { EvalUnit } from '../study/eval-unit';
@@ -63,7 +64,7 @@ export class DetectionInputError extends Error {
 
 /** An interval with the method that made it. Null bounds are never shown as 0. */
 export interface MethodInterval {
-  method: 'student-t' | 'bland-altman-1999' | 'fisher-z-lin' | 'garwood-exact-poisson';
+  method: 'student-t' | 'bland-altman-1999' | 'fisher-z-lin' | 'garwood-exact-poisson' | 'f-mcgraw-wong';
   low: number | null;
   high: number | null;
   /** What the method assumes, when it matters for reading it. */
@@ -217,28 +218,6 @@ interface Ctx {
 }
 
 const finite = (x: number): number | null => (Number.isFinite(x) ? x : null);
-
-function bootInterval(s: ClusterBootstrapStat, resampled: 'patient' | 'unit', scale = 1): BootstrapInterval {
-  return {
-    method: 'cluster-bootstrap',
-    resampled,
-    low: s.estimable ? finite(s.low * scale) : null,
-    high: s.estimable ? finite(s.high * scale) : null,
-    B: s.B,
-    seed: s.seed,
-    prng: s.prng,
-    alpha: s.alpha,
-    clusters: s.clusters,
-    units: s.units,
-    validDraws: s.validDraws,
-    degenerateDraws: s.degenerateDraws,
-    pValue: s.pValue,
-    pBelow: s.pBelow,
-    estimable: s.estimable,
-    reason: s.reason,
-    warnings: [...s.warnings],
-  };
-}
 
 /** The key a product is listed under in a record: its plan id or its name (as the engine's scores). */
 function keyOf(p: ProductRef, records: readonly (Record<string, unknown> | undefined)[]): string | null {

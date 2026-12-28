@@ -343,6 +343,7 @@ const scoringSpec = obj({
         min: inner({ t: 'number' }),
         max: inner({ t: 'number' }),
         ...scaleCommon(obj({ value: inner({ t: 'number' }), equalGoes: inner(en('upper', 'lower')) })),
+        differences: inner(obj({ kind: inner(en('absolute', 'log')), logOffset: inner({ t: 'nullable', of: { t: 'number', min: 0 } }) })),
       },
       ordinal: {
         kind: inner(en('ordinal')),

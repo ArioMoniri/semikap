@@ -52,7 +52,7 @@
  */
 import { byCodePoint, canonicalV2 } from '../plan/canonical';
 import { sha256Text } from '../plan/fingerprint';
-import { SCORED_NOT_COMPUTED } from '../plan/scoring';
+import { ORDINAL_NOT_COMPUTED } from '../plan/scoring';
 import type {
   AnalysisPlan,
   EndpointMetric,
@@ -74,12 +74,13 @@ import {
   clusterBootstrap,
   clusterRatioBootstrap,
   clusterRowsBootstrap,
-  type ClusterBootstrapStat,
 } from '../stats/cluster-bootstrap';
 import { mcNemarMidP, mcNemarSensSpec } from '../stats/paired-tests';
 import { newcombeDiff, newcombePairedDiff, wilson } from '../stats/proportions';
 import { deLongTest } from '../stats/roc-compare';
 import { DetectionInputError, detectionResults, type DetectionResults } from './detection';
+import { bootInterval } from './boot-interval';
+import { ScoredInputError, scoredResults, type ScoredResults } from './scored';
 import { STATS_MODULE_VERSION } from '../stats/version';
 import type { EvalUnit, EvalUnitLevel } from '../study/eval-unit';
 import { aggregateSlides } from '../pathology/eval/slide-study';
@@ -144,7 +145,8 @@ export type ProportionMetric =
 /** A proportion of units, scaled (×100 for false alarms per 100 units). */
 export interface ProportionMeasure {
   kind: 'proportion';
-  metric: ProportionMetric;
+  /** `overall-agreement` (#288 E2): units on the same side of a scored endpoint's cut-off by product and reference, of all units. */
+  metric: ProportionMetric | 'overall-agreement';
   /** For example "Sensitivity", "False alarms per 100 exams". */
   label: string;
   /** What the denominator counts, for example "reference-positive exams". */
@@ -404,6 +406,12 @@ export interface StudyResults {
    * when the plan declares none: no other subgroup is ever computed here.
    */
   subgroup?: SubgroupResults;
+  /**
+   * A scored endpoint on a continuous scale (#288 E2): agreement at the plan's
+   * cut-offs (the primary one first) and on the continuous scale. The key is
+   * absent for a yes/no plan, so its results are as before, to the byte.
+   */
+  scored?: ScoredResults;
 }
 
 // ---------------------------------------------------------------------------
@@ -507,32 +515,6 @@ function prepare(
   }
   rows.sort((a, b) => byCodePoint(a.id, b.id));
   return { rows, noReference };
-}
-
-function bootInterval(
-  s: ClusterBootstrapStat,
-  resampled: 'patient' | 'unit',
-  scale = 1
-): BootstrapInterval {
-  return {
-    method: 'cluster-bootstrap',
-    resampled,
-    low: s.estimable ? finite(s.low * scale) : null,
-    high: s.estimable ? finite(s.high * scale) : null,
-    B: s.B,
-    seed: s.seed,
-    prng: s.prng,
-    alpha: s.alpha,
-    clusters: s.clusters,
-    units: s.units,
-    validDraws: s.validDraws,
-    degenerateDraws: s.degenerateDraws,
-    pValue: s.pValue,
-    pBelow: s.pBelow,
-    estimable: s.estimable,
-    reason: s.reason,
-    warnings: [...s.warnings],
-  };
 }
 
 function isPositiveCall(score: number, t: ThresholdRule): boolean {
@@ -1053,6 +1035,21 @@ function subgroupResults(
   };
 }
 
+/** The fields every result starts with: the version, its hashes, its status and build. */
+function header(analysis: LockedAnalysis): Pick<StudyResults, 'schema' | 'studyId' | 'version' | 'lockSha256' | 'planSha256' | 'dataSha256' | 'status' | 'build' | 'statsVersion'> {
+  return {
+    schema: RESULTS_SCHEMA,
+    studyId: analysis.studyId,
+    version: analysis.version,
+    lockSha256: analysis.lockSha256,
+    planSha256: analysis.planSha256,
+    dataSha256: analysis.dataSha256,
+    status: { ...analysis.status },
+    build: { ...analysis.build },
+    statsVersion: STATS_MODULE_VERSION,
+  };
+}
+
 const FINDING_METRICS: ReadonlySet<EndpointMetric> = new Set([
   'finding-sensitivity',
   'false-findings-per-unit',
@@ -1079,11 +1076,36 @@ export function computeResults(
       { app: b.app, stats: b.stats }
     );
   const plan = analysis.plan;
-  // A scored endpoint (#288 E1) is locked and its files are checked, but its
-  // statistics (agreement at the cut-offs, weighted kappa) are later slices.
-  // `in`, not a read: a yes/no plan has no `scoring` key, and the strict plan
-  // view throws on a read of a key it lacks.
-  if ('scoring' in plan) throw new ResultsInputError(SCORED_NOT_COMPUTED);
+  // A scored endpoint (#288): a continuous scale is computed in scored.ts
+  // (E2); an ordinal one is locked and its files are checked, but its
+  // statistics (weighted kappa) are a later slice (E3). `in`, not a read: a
+  // yes/no plan has no `scoring` key, and the strict plan view throws on a
+  // read of a key it lacks.
+  if ('scoring' in plan) {
+    if (plan.scoring!.scale.kind === 'ordinal') throw new ResultsInputError(ORDINAL_NOT_COMPUTED);
+    let parts: ReturnType<typeof scoredResults>;
+    try {
+      parts = scoredResults(plan, units);
+    } catch (e) {
+      if (e instanceof ScoredInputError) throw new ResultsInputError(e.message);
+      throw e;
+    }
+    return {
+      ...header(analysis),
+      unitLevel: 'slide',
+      aggregation: null,
+      delongMinPerClass: plan.delongMinPerClass,
+      alpha: plan.alpha,
+      bootstrap: { resamples: plan.bootstrap.resamples, seed: plan.bootstrap.seed, cluster: plan.bootstrap.cluster, prng: 'mulberry32' },
+      units: parts.units,
+      intervalNote: parts.intervalNote,
+      products: [],
+      endpoints: parts.endpoints,
+      vendorPairs: [],
+      detection: null,
+      scored: parts.scored,
+    };
+  }
   const agg = plan.aggregation;
   let counted: readonly UnitIn[] = units;
   let unit: ResultUnit = plan.unitLevel;
@@ -1236,15 +1258,7 @@ export function computeResults(
         ? `Some patients have more than one ${unit}, so the patient-level bootstrap interval is primary; Wilson and DeLong assume independent ${u}.`
         : `One ${unit} per patient, so the Wilson and DeLong intervals are primary.`;
   return {
-    schema: RESULTS_SCHEMA,
-    studyId: analysis.studyId,
-    version: analysis.version,
-    lockSha256: analysis.lockSha256,
-    planSha256: analysis.planSha256,
-    dataSha256: analysis.dataSha256,
-    status: { ...analysis.status },
-    build: { ...analysis.build },
-    statsVersion: STATS_MODULE_VERSION,
+    ...header(analysis),
     unitLevel: unit,
     aggregation: agg ? { to: agg.to, rule: agg.rule, slides: units.length } : null,
     delongMinPerClass: plan.delongMinPerClass,
