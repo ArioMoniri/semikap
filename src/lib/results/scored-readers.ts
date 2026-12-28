@@ -104,7 +104,7 @@ export function readerComparisons<R extends RowLike>(
   rows: readonly R[],
   productId: string,
   readers: readonly { id: string; name: string }[],
-  plan: { comparison: ReaderComparisonPlan['comparison']; primaryMetric: 'sensitivity' | 'specificity' },
+  wanted: { comparison: ReaderComparisonPlan['comparison']; primaryMetric: 'sensitivity' | 'specificity' },
   upper: (score: number) => boolean,
   stat: (rows: readonly R[], key: string) => number,
 ): ReaderComparison[] {
@@ -155,12 +155,12 @@ export function readerComparisons<R extends RowLike>(
             : 'Not estimable on these slides (a denominator is empty, or the scores do not vary).',
     };
   };
-  const primary = plan.primaryMetric;
+  const primary = wanted.primaryMetric;
   const cut = [
     one('sensitivity', primary === 'sensitivity' ? 'primary' : 'secondary', sens),
     one('specificity', primary === 'specificity' ? 'primary' : 'secondary', spec),
   ].sort((a, b) => (a.role === 'primary' ? -1 : b.role === 'primary' ? 1 : 0));
-  return [...cut, one(plan.comparison, 'pre-specified', stat)];
+  return [...cut, one(wanted.comparison, 'pre-specified', stat)];
 }
 
 /**
