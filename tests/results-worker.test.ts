@@ -13,7 +13,9 @@
  * - a scored Ki-67 study on a continuous scale (#288 E2): agreement at the
  *   cut-offs and on the continuous scale (tests/fixtures/pathology-ki67);
  * - the site case-mix standardisation (#258 S5) on its Simpson fixture
- *   (tests/fixtures/casemix).
+ *   (tests/fixtures/casemix);
+ * - PPV and NPV at the plan's declared prevalences (#288 E10), yes/no and
+ *   scored.
  *
  * Also: the progress hook leaves every number as it is; what crosses to the
  * worker carries no file name and no profile name; the runner's cancel,
@@ -238,6 +240,28 @@ describe('the worker computes the in-page engine’s results, to the byte', () =
     expect(w!.results.scored!.products[0]!.continuous.icc.form).toBe('A,1');
     expect(w!.digest).toBe(page.digests[0]);
     expect(JSON.stringify(w!.results)).toBe(page.json[0]);
+  });
+
+  it('PPV and NPV at the plan’s declared prevalences (#288 E10): yes/no and scored, the same to the byte', async () => {
+    const prevalences = [
+      { label: 'screening', value: 0.005, source: 'Regional cancer registry' },
+      { label: 'referral', value: 0.08, source: 'Department audit' },
+    ];
+    const yesNo = await lockedStudy({ ...plan(), prevalences });
+    const page = await inPage(yesNo, { units: UNITS, slides: null }, [1]);
+    const [w] = await inWorker(page.study, { units: UNITS, slides: null }, [1]);
+    expect(w!.results.products[0]!.analyses[0]!.predictive!.declared.map((d) => d.label)).toEqual(['screening', 'referral']);
+    expect(w!.digest).toBe(page.digests[0]);
+    expect(w!.digest).not.toBe(PINNED_DIGEST);
+    expect(JSON.stringify(w!.results)).toBe(page.json[0]);
+
+    const k = await ki67Rows();
+    const scored = await lockStudy(await createStudy({ ...k.plan, prevalences }, { ...ctx, id: 'study_e10_ki67' }), k.fingerprint, ctx);
+    const sPage = await inPage(scored, k.rows, [1]);
+    const [sw] = await inWorker(sPage.study, k.rows, [1]);
+    expect(sw!.results.scored!.products[0]!.cutoffs[0]!.analyses[0]!.predictive!.declared).toHaveLength(2);
+    expect(sw!.digest).toBe(sPage.digests[0]);
+    expect(JSON.stringify(sw!.results)).toBe(sPage.json[0]);
   });
 
   it('a study amended after its results were opened: both versions, in the page’s order', async () => {

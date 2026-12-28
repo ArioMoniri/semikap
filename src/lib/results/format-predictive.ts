@@ -21,6 +21,8 @@ export interface PredictiveMeasure {
 
 /** PPV and NPV of one analysis, as the page shows them. */
 export interface PagePredictive {
+  /** The analysis's measure-id prefix, for example `A:intention-to-diagnose`. */
+  id: string;
   heading: string;
   /** The study's prevalence, and that its own PPV and NPV hold at it only. */
   studyNote: string;
@@ -106,6 +108,7 @@ export function predictivePage(pv: PredictiveValues, id: string, alpha: number, 
     ];
   });
   return {
+    id,
     heading: `Predictive values${at}`,
     studyNote,
     study: [

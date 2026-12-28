@@ -55,7 +55,7 @@ function MeasureRow({ m }: { m: PageMeasure }) {
  */
 function PredictiveBlock({ p }: { p: PagePredictive }) {
   return (
-    <div className="space-y-1" data-result="predictive">
+    <div className="space-y-1" data-result="predictive" data-predictive={p.id}>
       <h6 className="text-body-sm font-medium text-fg">{p.heading}</h6>
       <p className="text-caption text-subtle" data-result="predictive-study-note">
         {p.studyNote}
