@@ -9,18 +9,17 @@ import { Section } from './ui/Panel';
 import { Button } from './ui/Button';
 import { Badge } from './ui/Badge';
 import { Progress } from './ui/Progress';
-import type { SamPrompt, SamManifest } from '../lib/sam/types';
+import type { SamPrompt } from '../lib/sam/types';
 import type { SamBusy } from '../lib/state/store';
 import type { SamApi } from '../workers/sam.worker';
 import { ExternalLink } from './ExternalLink';
-import { SamModelChooser } from './SamModelChooser';
+import { SamModelChooser, type LocalSamModel } from './SamModelChooser';
 import {
   PRESET_SAM_MODELS,
   loadSamModel,
   buildCustomSamManifest,
   type SamLoadProgress,
 } from '../lib/sam/loader';
-import { pickFile } from '../lib/fs/filesystem';
 import { appendAudit } from '../lib/fs/audit';
 import { ohifBridge } from '../lib/ohif/instance';
 import { ensureStudyDisplayed } from '../lib/ohif/session';
@@ -342,36 +341,16 @@ export function SamPanel() {
     [customUrlForm, closeCustomUrlForm, setSam, pushError, huggingfaceToken, modelDownloadDir]
   );
 
-  const handlePickLocal = useCallback(async () => {
-    try {
-      // 1) manifest.json
-      const manifestFile = await pickFile({ 'application/json': ['.json'] });
-      if (!manifestFile) return;
-      const text = new TextDecoder().decode(manifestFile.bytes);
-      const parsed = JSON.parse(text);
-      if (parsed.kind !== 'sam') {
-        throw new Error('Manifest is not a SAM manifest (missing `kind: "sam"`).');
-      }
-      // Lightweight cast — SAM manifest schema is documented in
-      // src/lib/sam/types.ts and docs/SAM.md. Full schema-validation
-      // lands alongside the existing parseManifest() in a follow-up.
-      const manifest = parsed as SamManifest;
-
-      // 2) encoder.onnx
-      const enc = await pickFile({ 'application/octet-stream': ['.onnx'] });
-      if (!enc) return;
-      // 3) decoder.onnx
-      const dec = await pickFile({ 'application/octet-stream': ['.onnx'] });
-      if (!dec) return;
-
+  /** A model chosen from disk ("Choose model files"): the manifest, the encoder and the decoder, in one dialog. */
+  const handleLocalModel = useCallback(
+    ({ manifest, encoderBytes, decoderBytes }: LocalSamModel) => {
       setSam({
         modelLoaded: true,
         modelName: manifest.name ?? 'SAM (local)',
         manifest,
-        encoderBytes: enc.bytes,
-        decoderBytes: dec.bytes,
-        // v0.8.0 — local picks don't carry external-data sidecars (the
-        // user would need to pick three files instead of two; deferred
+        encoderBytes,
+        decoderBytes,
+        // v0.8.0 — local picks don't carry external-data sidecars (deferred
         // until SAM 3 BYO-from-disk is asked for explicitly).
         encoderExternalData: null,
         decoderExternalData: null,
@@ -384,10 +363,9 @@ export function SamPanel() {
         kind: 'export',
         message: `SAM model loaded from disk: ${manifest.name ?? 'unnamed'}`,
       });
-    } catch (e) {
-      pushError(`SAM load failed: ${(e as Error).message}`);
-    }
-  }, [setSam, pushError]);
+    },
+    [setSam]
+  );
 
   /* ------------------------------------------------------------------
    * The SAM worker: one for the loaded model, kept between encode and
@@ -476,7 +454,7 @@ export function SamPanel() {
   );
   const handleStart = useCallback(() => void session.start(), [session]);
   const handleKeep = useCallback(async () => keptInto(await session.keep()), [session, keptInto]);
-  const handlePropagate = useCallback(async (radius: number) => keptInto(await session.propagate(radius)), [session, keptInto]);
+  const handlePropagate = useCallback((radius: number) => void session.propagate(radius), [session]);
   const handleUndo = useCallback(() => session.undo(), [session]);
   const handleRedo = useCallback(() => session.redo(), [session]);
 
@@ -550,7 +528,7 @@ export function SamPanel() {
               )}
               <SamModelChooser
                 intro="Load a SAM model to start. Downloads come from Hugging Face once and are then kept on this device."
-                onChooseFiles={handlePickLocal}
+                onModelFiles={handleLocalModel}
                 chooseFilesReopen="radiology-segment"
                 onDownload={handleDownloadPreset}
                 onCustomUrl={() => runCustomUrlFlow()}
@@ -595,7 +573,7 @@ export function SamPanel() {
               updating={updating}
               onKeep={handleKeep}
               onDiscard={() => session.discard()}
-              canPropagate={!!sam.preview || !!lastKept}
+              canPropagate={!!lastKept}
               onPropagate={handlePropagate}
               kept={kept}
               onUndo={handleUndo}

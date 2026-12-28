@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, type Frame, type JSHandle, type Locator, type Page } from '@playwright/test';
 import { EXAMPLE_CT } from './example-ct';
+import { attachViewerStartReport, recordViewerStart } from './viewer-start-diagnostics';
 
 /** Helpers shared by the radiology (OHIF) specs. */
 
@@ -61,15 +62,21 @@ export async function viewportInk(frame: Frame): Promise<number> {
   }).catch(() => 0); // the frame is navigating / reloading
 }
 
-export async function waitForViewer(page: Page): Promise<void> {
+/**
+ * Wait until the viewer has started ("No study open" in the top bar, or
+ * `study` when the page reopens one). When it does not start in 90 s, the
+ * test's report gets a "viewer start" attachment, also printed: the start
+ * watchdog's decisions, the viewer frame's state, and the page's and the
+ * frame's console lines, navigations and requests, recorded from this wait
+ * on, and on any page opened later in the same context from when it opens
+ * (e2e/fixtures/viewer-start-diagnostics.ts, #255).
+ */
+export async function waitForViewer(page: Page, study: string | RegExp = 'No study open'): Promise<void> {
+  recordViewerStart(page);
   try {
-    await expect(page.getByRole('status', { name: 'Study' })).toContainText('No study open', { timeout: 90_000 });
+    await expect(page.getByRole('status', { name: 'Study' })).toContainText(study, { timeout: 90_000 });
   } catch (e) {
-    // Why the start waited or gave up (#237): the viewer's watchdog decisions, in the test output.
-    const log = await page
-      .evaluate(() => (window as { __tamiasViewerStartLog?: string[] }).__tamiasViewerStartLog ?? [])
-      .catch(() => [] as string[]);
-    console.log(`waitForViewer: the viewer did not start in 90 s. Its start, as the watchdog saw it:\n${log.join('\n') || '(nothing logged)'}`);
+    await attachViewerStartReport(page, 'waitForViewer: the viewer did not start in 90 s.');
     throw e;
   }
 }

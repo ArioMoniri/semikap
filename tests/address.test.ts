@@ -64,4 +64,37 @@ describe('the address bar', () => {
     a.apply(null);
     expect(a.movedOn('#/home')).toBe(false);
   });
+
+  it("a redirect's state shown after a link was opened does not undo the link (#300 CI)", () => {
+    // New comparison tidies ?kind=foundation away; the state for that reaches the shell only after a
+    // typed address (#/settings/storage) whose hashchange is still to come.
+    const w = fakeWindow('#/evaluate/new/cases?kind=foundation');
+    const a = addressTracker(w.env);
+    expect(a.redirect('#/evaluate/new/cases', '#/evaluate/new/cases?kind=foundation')).toBe(true);
+    w.open('#/settings/storage');
+    expect(a.mirror({ mode: 'push', hash: '#/evaluate/new/cases' }, '#/evaluate/new/cases', false)).toBe(false);
+    expect(w.env.hash()).toBe('#/settings/storage');
+    // Once used, the redirect's address is a user move like any other.
+    a.read();
+    expect(a.mirror({ mode: 'push', hash: '#/evaluate/new/cases' }, '#/evaluate/new/cases', false)).toBe(true);
+    expect(w.env.hash()).toBe('#/evaluate/new/cases');
+  });
+
+  it('a state read from the address is not written back after a redirect replaced that address', () => {
+    const w = fakeWindow('#/evaluate/new/cases?kind=foundation');
+    const a = addressTracker(w.env);
+    // The page's redirect ran before the shell mirrored the state it read from the link.
+    a.redirect('#/evaluate/new/cases', '#/evaluate/new/cases?kind=foundation');
+    expect(a.mirror({ mode: 'push', hash: '#/evaluate/new/cases?kind=foundation' }, '#/evaluate/new/cases?kind=foundation', true)).toBe(false);
+    expect(w.entries).toEqual(['#/evaluate/new/cases']);
+  });
+
+  it('a user move is mirrored even while a hashchange is pending', () => {
+    const w = fakeWindow('#/home');
+    const a = addressTracker(w.env);
+    w.open('#/evaluate');
+    expect(a.mirror({ mode: 'push', hash: '#/library' }, '#/library', false)).toBe(true);
+    expect(w.env.hash()).toBe('#/library');
+  });
 });
+

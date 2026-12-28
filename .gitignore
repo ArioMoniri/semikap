@@ -33,3 +33,4 @@ public/ohif/
 # Python bytecode (e.g. from scripts/vjepa2)
 __pycache__/
 *.pyc
+_site/
