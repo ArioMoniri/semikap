@@ -33,7 +33,9 @@ export const FINGERPRINT_SCHEMA = 'tamias.data-fingerprint.v1' as const;
  * reference's boxes and a product's boxes. `slide-manifest` is the pathology
  * case list (slide, part, block, patient, site, scanner, stain); `exclusions`
  * lists patients left out of the study, for example a product's training
- * patients.
+ * patients. A plan that evaluates a slide-QC product (#288 E7) adds the
+ * study's QC reference file (`qc-reference`) and each QC product's flags
+ * (`qc-output`).
  */
 export type FileRole =
   | 'cases'
@@ -42,10 +44,12 @@ export type FileRole =
   | 'reference-boxes'
   | 'output-boxes'
   | 'slide-manifest'
-  | 'exclusions';
+  | 'exclusions'
+  | 'qc-reference'
+  | 'qc-output';
 
-/** Roles whose files belong to one product. */
-export const PRODUCT_ROLES: ReadonlySet<FileRole> = new Set(['output', 'output-boxes']);
+/** Roles whose files belong to one product (for `qc-output`, a slide-QC product of the plan's `slideQc`). */
+export const PRODUCT_ROLES: ReadonlySet<FileRole> = new Set(['output', 'output-boxes', 'qc-output']);
 
 /**
  * How the content hash is formed. `csv` and `tsv` are tables, `json` any JSON
@@ -226,6 +230,8 @@ const ROLE_ORDER: Record<FileRole, number> = {
   'output-boxes': 4,
   'slide-manifest': 5,
   exclusions: 6,
+  'qc-reference': 20,
+  'qc-output': 21,
 };
 const SHA256 = /^[0-9a-f]{64}$/;
 

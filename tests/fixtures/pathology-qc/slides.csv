@@ -1,0 +1,9 @@
+slide_id,patient_id,case_id,block_id,site,stain,specimen,mpp,slide_sha256
+SL-0301,P-31,C-31,A1,site-1,H&E,resection,4,2a69e99a8d9f823b0ce9fd77bb4ed7d360d6a3eb04712cb1450183ae8cac0c85
+SL-0302,P-31,C-31,A2,site-1,H&E,resection,4,d859a9243a3d3e21913259de70fb14bd21d817ea9d5984473eda83b38171a0a0
+SL-0303,P-32,C-32,A1,site-1,H&E,resection,4,ff6f608577800a821fc4bef80c36a40d35f19ca38f8a4dd50d75a870715a1981
+SL-0304,P-33,C-33,A1,site-2,H&E,resection,4,4500d79c49aa383b40d670c6d520ab9be5a05ebb33297f5d89eb8579cbf9f4dd
+SL-0305,P-33,C-33,A2,site-2,H&E,resection,4,85ea6aa9bd0ccd10336afc0ea8f665889c2d12b89b90ed91188535060ad01a5b
+SL-0306,P-34,C-34,A1,site-2,H&E,resection,4,25d4fc89ebb322efe4372f8b6717cadc21166acb726d2fe8bfce45bf82561833
+SL-0307,P-35,C-35,A1,site-1,H&E,resection,4,83863e285d2f22de0947f3d3facdc3aac0f7ffc65d6228a8d14872d637729e33
+SL-0308,P-36,C-36,A1,site-2,H&E,resection,4,100eb301e330bfced64c4781575b43eecd1cf90875bb1fadb3a3cef3cd6c4ad7
