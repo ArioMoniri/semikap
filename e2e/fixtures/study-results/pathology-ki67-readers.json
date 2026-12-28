@@ -66,7 +66,7 @@
         "label": "Reader 1: sensitivity at the 30% cut-off",
         "shown": {
           "value": "100.0%",
-          "interval": "95% CI 100.0% to 100.0% (patient bootstrap)",
+          "interval": "95% CI 100.0% to 100.0% (patient bootstrap; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
           "other": "95% CI 43.9% to 100.0% (Wilson, assumes independent slides)",
           "n": "3 of 3 slides at 30% or more by the reference",
           "unit": "slide"
@@ -77,7 +77,7 @@
         "label": "Reader 1: specificity at the 30% cut-off",
         "shown": {
           "value": "100.0%",
-          "interval": "95% CI 100.0% to 100.0% (patient bootstrap)",
+          "interval": "95% CI 100.0% to 100.0% (patient bootstrap; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
           "other": "95% CI 51.0% to 100.0% (Wilson, assumes independent slides)",
           "n": "4 of 4 slides below 30% by the reference",
           "unit": "slide"
@@ -132,7 +132,7 @@
         "label": "Reader 3: sensitivity at the 30% cut-off",
         "shown": {
           "value": "100.0%",
-          "interval": "95% CI 100.0% to 100.0% (patient bootstrap)",
+          "interval": "95% CI 100.0% to 100.0% (patient bootstrap; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
           "other": "95% CI 43.9% to 100.0% (Wilson, assumes independent slides)",
           "n": "3 of 3 slides at 30% or more by the reference",
           "unit": "slide"
@@ -143,7 +143,7 @@
         "label": "Reader 3: specificity at the 30% cut-off",
         "shown": {
           "value": "100.0%",
-          "interval": "95% CI 100.0% to 100.0% (patient bootstrap)",
+          "interval": "95% CI 100.0% to 100.0% (patient bootstrap; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
           "other": "95% CI 43.9% to 100.0% (Wilson, assumes independent slides)",
           "n": "3 of 3 slides below 30% by the reference",
           "unit": "slide"

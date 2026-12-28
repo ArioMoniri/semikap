@@ -168,84 +168,84 @@
     "A:exclude:sensitivity": {
       "label": "Sensitivity",
       "value": "100.0%",
-      "interval": "95% CI 100.0% to 100.0% (patient bootstrap)",
+      "interval": "95% CI 100.0% to 100.0% (patient bootstrap; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
       "other": "95% CI 64.6% to 100.0% (Wilson, assumes independent exams)",
       "n": "7 of 7 reference-positive exams"
     },
     "A:exclude:specificity": {
       "label": "Specificity",
       "value": "100.0%",
-      "interval": "95% CI 100.0% to 100.0% (patient bootstrap)",
+      "interval": "95% CI 100.0% to 100.0% (patient bootstrap; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
       "other": "95% CI 78.5% to 100.0% (Wilson, assumes independent exams)",
       "n": "14 of 14 reference-negative exams"
     },
     "A:exclude:false-alarm-rate": {
       "label": "False alarms per negative exam",
       "value": "0.000 per negative exam",
-      "interval": "95% CI 0.000 to 0.000 (patient bootstrap)",
+      "interval": "95% CI 0.000 to 0.000 (patient bootstrap; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
       "other": "95% CI 0.000 to 0.215 (Wilson, assumes independent exams)",
       "n": "0 of 14 reference-negative exams"
     },
     "A:exclude:false-alarms-per-100": {
       "label": "False alarms per 100 exams",
       "value": "0.0 per 100 exams",
-      "interval": "95% CI 0.0 to 0.0 per 100 exams (patient bootstrap)",
+      "interval": "95% CI 0.0 to 0.0 per 100 exams (patient bootstrap; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
       "other": "95% CI 0.0 to 15.5 per 100 exams (Wilson, assumes independent exams)",
       "n": "0 of 21 exams"
     },
     "A:exclude:auc": {
       "label": "AUC",
       "value": "1.000",
-      "interval": "95% CI 1.000 to 1.000 (patient bootstrap)",
+      "interval": "95% CI 1.000 to 1.000 (patient bootstrap; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
       "other": "No DeLong interval: DeLong needs at least 10 reference-positive and 10 reference-negative exams; this has 7 and 14.",
       "n": "7 reference-positive and 14 reference-negative exams"
     },
     "A:exclude:ppv": {
       "label": "PPV in this study",
       "value": "100.0%",
-      "interval": "95% CI 100.0% to 100.0% (patient bootstrap)",
+      "interval": "95% CI 100.0% to 100.0% (patient bootstrap; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
       "other": "95% CI 64.6% to 100.0% (Wilson, assumes independent exams)",
       "n": "7 of 7 exams called positive by the product"
     },
     "A:exclude:npv": {
       "label": "NPV in this study",
       "value": "100.0%",
-      "interval": "95% CI 100.0% to 100.0% (patient bootstrap)",
+      "interval": "95% CI 100.0% to 100.0% (patient bootstrap; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
       "other": "95% CI 78.5% to 100.0% (Wilson, assumes independent exams)",
       "n": "14 of 14 exams called negative by the product"
     },
     "A:exclude:ppv:declared-0": {
       "label": "PPV at 2% (outpatient)",
       "value": "100.0%",
-      "interval": "95% CI 100.0% to 100.0% (patient bootstrap of sensitivity and specificity, transformed)",
+      "interval": "95% CI 100.0% to 100.0% (patient bootstrap of sensitivity and specificity, transformed; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
       "other": "95% CI 3.8% to 37.9% (adjusted logit, Mercaldo, Lau & Zhou 2007, as a count in the table is 0; assumes independent exams)",
       "n": "Sensitivity 7 of 7 reference-positive exams; specificity 14 of 14 reference-negative exams"
     },
     "A:exclude:npv:declared-0": {
       "label": "NPV at 2% (outpatient)",
       "value": "100.0%",
-      "interval": "95% CI 100.0% to 100.0% (patient bootstrap of sensitivity and specificity, transformed)",
+      "interval": "95% CI 100.0% to 100.0% (patient bootstrap of sensitivity and specificity, transformed; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
       "other": "95% CI 98.5% to 99.9% (adjusted logit, Mercaldo, Lau & Zhou 2007, as a count in the table is 0; assumes independent exams)",
       "n": "Sensitivity 7 of 7 reference-positive exams; specificity 14 of 14 reference-negative exams"
     },
     "A:exclude:ppv:declared-1": {
       "label": "PPV at 8% (emergency department)",
       "value": "100.0%",
-      "interval": "95% CI 100.0% to 100.0% (patient bootstrap of sensitivity and specificity, transformed)",
+      "interval": "95% CI 100.0% to 100.0% (patient bootstrap of sensitivity and specificity, transformed; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
       "other": "95% CI 14.5% to 72.2% (adjusted logit, Mercaldo, Lau & Zhou 2007, as a count in the table is 0; assumes independent exams)",
       "n": "Sensitivity 7 of 7 reference-positive exams; specificity 14 of 14 reference-negative exams"
     },
     "A:exclude:npv:declared-1": {
       "label": "NPV at 8% (emergency department)",
       "value": "100.0%",
-      "interval": "95% CI 100.0% to 100.0% (patient bootstrap of sensitivity and specificity, transformed)",
+      "interval": "95% CI 100.0% to 100.0% (patient bootstrap of sensitivity and specificity, transformed; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
       "other": "95% CI 94.1% to 99.5% (adjusted logit, Mercaldo, Lau & Zhou 2007, as a count in the table is 0; assumes independent exams)",
       "n": "Sensitivity 7 of 7 reference-positive exams; specificity 14 of 14 reference-negative exams"
     },
     "B:intention-to-diagnose:sensitivity": {
       "label": "Sensitivity",
       "value": "100.0%",
-      "interval": "95% CI 100.0% to 100.0% (patient bootstrap)",
+      "interval": "95% CI 100.0% to 100.0% (patient bootstrap; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
       "other": "95% CI 67.6% to 100.0% (Wilson, assumes independent exams)",
       "n": "8 of 8 reference-positive exams"
     },
@@ -280,7 +280,7 @@
     "B:intention-to-diagnose:npv": {
       "label": "NPV in this study",
       "value": "100.0%",
-      "interval": "95% CI 100.0% to 100.0% (patient bootstrap)",
+      "interval": "95% CI 100.0% to 100.0% (patient bootstrap; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
       "other": "95% CI 72.2% to 100.0% (Wilson, assumes independent exams)",
       "n": "10 of 10 exams called negative by the product"
     },
@@ -294,7 +294,7 @@
     "B:intention-to-diagnose:npv:declared-0": {
       "label": "NPV at 2% (outpatient)",
       "value": "100.0%",
-      "interval": "95% CI 100.0% to 100.0% (patient bootstrap of sensitivity and specificity, transformed)",
+      "interval": "95% CI 100.0% to 100.0% (patient bootstrap of sensitivity and specificity, transformed; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
       "other": "95% CI 98.0% to 99.9% (adjusted logit, Mercaldo, Lau & Zhou 2007, as a count in the table is 0; assumes independent exams)",
       "n": "Sensitivity 8 of 8 reference-positive exams; specificity 10 of 15 reference-negative exams"
     },
@@ -308,14 +308,14 @@
     "B:intention-to-diagnose:npv:declared-1": {
       "label": "NPV at 8% (emergency department)",
       "value": "100.0%",
-      "interval": "95% CI 100.0% to 100.0% (patient bootstrap of sensitivity and specificity, transformed)",
+      "interval": "95% CI 100.0% to 100.0% (patient bootstrap of sensitivity and specificity, transformed; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
       "other": "95% CI 92.2% to 99.4% (adjusted logit, Mercaldo, Lau & Zhou 2007, as a count in the table is 0; assumes independent exams)",
       "n": "Sensitivity 8 of 8 reference-positive exams; specificity 10 of 15 reference-negative exams"
     },
     "B:exclude:sensitivity": {
       "label": "Sensitivity",
       "value": "100.0%",
-      "interval": "95% CI 100.0% to 100.0% (patient bootstrap)",
+      "interval": "95% CI 100.0% to 100.0% (patient bootstrap; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
       "other": "95% CI 67.6% to 100.0% (Wilson, assumes independent exams)",
       "n": "8 of 8 reference-positive exams"
     },
@@ -350,7 +350,7 @@
     "B:exclude:npv": {
       "label": "NPV in this study",
       "value": "100.0%",
-      "interval": "95% CI 100.0% to 100.0% (patient bootstrap)",
+      "interval": "95% CI 100.0% to 100.0% (patient bootstrap; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
       "other": "95% CI 72.2% to 100.0% (Wilson, assumes independent exams)",
       "n": "10 of 10 exams called negative by the product"
     },
@@ -364,7 +364,7 @@
     "B:exclude:npv:declared-0": {
       "label": "NPV at 2% (outpatient)",
       "value": "100.0%",
-      "interval": "95% CI 100.0% to 100.0% (patient bootstrap of sensitivity and specificity, transformed)",
+      "interval": "95% CI 100.0% to 100.0% (patient bootstrap of sensitivity and specificity, transformed; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
       "other": "95% CI 98.0% to 99.9% (adjusted logit, Mercaldo, Lau & Zhou 2007, as a count in the table is 0; assumes independent exams)",
       "n": "Sensitivity 8 of 8 reference-positive exams; specificity 10 of 15 reference-negative exams"
     },
@@ -378,7 +378,7 @@
     "B:exclude:npv:declared-1": {
       "label": "NPV at 8% (emergency department)",
       "value": "100.0%",
-      "interval": "95% CI 100.0% to 100.0% (patient bootstrap of sensitivity and specificity, transformed)",
+      "interval": "95% CI 100.0% to 100.0% (patient bootstrap of sensitivity and specificity, transformed; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
       "other": "95% CI 92.2% to 99.4% (adjusted logit, Mercaldo, Lau & Zhou 2007, as a count in the table is 0; assumes independent exams)",
       "n": "Sensitivity 8 of 8 reference-positive exams; specificity 10 of 15 reference-negative exams"
     },
@@ -420,7 +420,7 @@
     "A-B:exclude:delta-auc": {
       "label": "AUC difference (Product A − Product B)",
       "value": "0.000 (1.000 − 1.000)",
-      "interval": "95% CI 0.000 to 0.000, p = 1.000 (patient bootstrap)",
+      "interval": "95% CI 0.000 to 0.000, p = 1.000 (patient bootstrap; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
       "other": "Paired DeLong not tested: DeLong needs at least 10 reference-positive and 10 reference-negative exams; this has 7 and 14.",
       "n": "7 reference-positive and 14 reference-negative exams"
     },
@@ -463,7 +463,7 @@
       "label": "Difference, site = site-b − site = site-a",
       "value": "0.0 percentage points",
       "interval": "95% CI −56.1 to +49.0 percentage points (Newcombe hybrid score, independent groups, assumes independent exams)",
-      "other": "95% CI 0.0 to 0.0 percentage points (patient bootstrap)",
+      "other": "95% CI 0.0 to 0.0 percentage points (patient bootstrap; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
       "n": "3 and 4 reference-positive exams in site = site-b and site = site-a; 21 exams from 17 patients in the two groups"
     },
     "casemix:intention-to-diagnose:site-a:stratum:inpatient": {
@@ -504,7 +504,7 @@
     "casemix:intention-to-diagnose:site-a:standardised": {
       "label": "Standardised specificity, site = site-a",
       "value": "100.0%",
-      "interval": "95% CI 100.0% to 100.0% (patient bootstrap, resampled within site and stratum, 2000 resamples)",
+      "interval": "95% CI 100.0% to 100.0% (patient bootstrap, resampled within site and stratum, 2000 resamples; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
       "other": "95% CI 100.0% to 100.0% (Wald, delta method)",
       "n": "8 reference-negative exams at site = site-a in 2 strata, from 8 patients"
     },
@@ -574,7 +574,7 @@
     "casemix:exclude:site-a:standardised": {
       "label": "Standardised specificity, site = site-a",
       "value": "100.0%",
-      "interval": "95% CI 100.0% to 100.0% (patient bootstrap, resampled within site and stratum, 2000 resamples)",
+      "interval": "95% CI 100.0% to 100.0% (patient bootstrap, resampled within site and stratum, 2000 resamples; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
       "other": "95% CI 100.0% to 100.0% (Wald, delta method)",
       "n": "8 reference-negative exams at site = site-a in 2 strata, from 8 patients"
     },
@@ -588,14 +588,14 @@
     "casemix:exclude:site-b:standardised": {
       "label": "Standardised specificity, site = site-b",
       "value": "100.0%",
-      "interval": "95% CI 100.0% to 100.0% (patient bootstrap, resampled within site and stratum, 2000 resamples)",
+      "interval": "95% CI 100.0% to 100.0% (patient bootstrap, resampled within site and stratum, 2000 resamples; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
       "other": "95% CI 100.0% to 100.0% (Wald, delta method)",
       "n": "6 reference-negative exams at site = site-b in 2 strata, from 6 patients"
     },
     "casemix:exclude:difference": {
       "label": "Difference of standardised specificity, site = site-a − site = site-b",
       "value": "0.0 percentage points",
-      "interval": "95% CI 0.0 to 0.0 percentage points (patient bootstrap, resampled across both sites, 2000 resamples)",
+      "interval": "95% CI 0.0 to 0.0 percentage points (patient bootstrap, resampled across both sites, 2000 resamples; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
       "other": "95% CI 0.0 to 0.0 percentage points (Wald, delta method)",
       "n": "8 and 6 reference-negative exams at site = site-a and site = site-b, from 12 patients"
     },

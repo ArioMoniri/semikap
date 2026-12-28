@@ -91,9 +91,20 @@ function wilsonText(m: ProportionMeasure, alpha: number): string {
   return `${ciLevel(alpha)} CI ${bounds(w.low, w.high)} (Wilson${w.note ? `, assumes independent ${plural(m.unit)}` : ''})`;
 }
 
+/**
+ * A bootstrap interval of zero width (UI test 2, finding 2): when its two
+ * limits are the same value (for example every resample finds 7 of 7), it
+ * shows no spread, so it says nothing about the uncertainty. It keeps its
+ * place (the plan's primary method stays first), and says so, inside its
+ * method's brackets. Empty for an interval with width.
+ */
+export function noSpread(b: Pick<BootstrapInterval, 'low' | 'high'>): string {
+  return b.low !== null && b.high !== null && b.low === b.high ? '; zero width: the resamples give no spread, so this interval does not show the uncertainty' : '';
+}
+
 function bootText(b: BootstrapInterval, unit: ResultUnit, alpha: number, bounds: (lo: number, hi: number) => string, p?: string): string {
   if (!b.estimable || b.low === null || b.high === null) return `${capital(bootName(b, unit))} not estimable: ${b.reason ?? 'too few resamples could be used.'}`;
-  return `${ciLevel(alpha)} CI ${bounds(b.low, b.high)}${p ? `, ${p}` : ''} (${bootName(b, unit)})`;
+  return `${ciLevel(alpha)} CI ${bounds(b.low, b.high)}${p ? `, ${p}` : ''} (${bootName(b, unit)}${noSpread(b)})`;
 }
 
 /** Sensitivity, specificity, false alarms per negative unit or per 100 units. */

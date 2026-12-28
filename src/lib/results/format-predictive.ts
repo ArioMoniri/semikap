@@ -10,7 +10,7 @@
  */
 import { count } from '../ui/format';
 import type { BootstrapInterval, ResultUnit } from './engine';
-import { ciLevel, fixed, showProportion, type Shown } from './format';
+import { ciLevel, fixed, noSpread, showProportion, type Shown } from './format';
 import type { DeclaredPredictiveValue, DeclaredPrevalenceResult, LogitInterval, PredictiveValues } from './predictive';
 
 export interface PredictiveMeasure {
@@ -69,7 +69,7 @@ function bootName(b: BootstrapInterval, unit: ResultUnit): string {
 
 function bootText(b: BootstrapInterval, unit: ResultUnit, alpha: number, d: number): string {
   if (!b.estimable || b.low === null || b.high === null) return `${capital(bootName(b, unit))} not estimable: ${b.reason ?? 'too few resamples could be used.'}`;
-  return `${ciLevel(alpha)} CI ${pct(b.low, d)} to ${pct(b.high, d)} (${bootName(b, unit)} of sensitivity and specificity, transformed)`;
+  return `${ciLevel(alpha)} CI ${pct(b.low, d)} to ${pct(b.high, d)} (${bootName(b, unit)} of sensitivity and specificity, transformed${noSpread(b)})`;
 }
 
 function logitText(l: LogitInterval, unit: ResultUnit, alpha: number, d: number): string {

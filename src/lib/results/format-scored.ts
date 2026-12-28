@@ -15,7 +15,7 @@
 import { count } from '../ui/format';
 import type { MethodInterval } from './detection';
 import type { BootstrapInterval, StudyResults } from './engine';
-import { ciLevel, fixed, showProportion, type Shown } from './format';
+import { ciLevel, fixed, noSpread, showProportion, type Shown } from './format';
 import { predictivePage, type PagePredictive } from './format-predictive';
 import { sideAt, type ContinuousAgreementResult, type ContinuousStatistic, type CutoffResult, type KappaStatistic, type OrdinalAgreementResult, type ScoredProduct } from './scored';
 
@@ -69,7 +69,7 @@ const METHOD: Record<MethodInterval['method'], string> = {
 function bootText(b: BootstrapInterval, f: (v: number) => string): string {
   const name = b.resampled === 'patient' ? 'patient bootstrap' : 'slide bootstrap';
   if (!b.estimable || b.low === null || b.high === null) return `${name.charAt(0).toUpperCase()}${name.slice(1)} not estimable: ${b.reason ?? 'too few resamples could be used.'}`;
-  return `${ciLevel(b.alpha)} CI ${f(b.low)} to ${f(b.high)} (${name}, B = ${b.B}, seed ${b.seed})`;
+  return `${ciLevel(b.alpha)} CI ${f(b.low)} to ${f(b.high)} (${name}, B = ${b.B}, seed ${b.seed}${noSpread(b)})`;
 }
 
 function methodText(i: MethodInterval | null, alpha: number, f: (v: number) => string, why: string, extra = ''): string {

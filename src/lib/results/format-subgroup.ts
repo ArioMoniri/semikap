@@ -25,7 +25,7 @@
 import type { SubgroupPlan } from '../plan/plan';
 import { count } from '../ui/format';
 import type { ResultUnit, SubgroupAnalysis, SubgroupGroupResult, SubgroupResults } from './engine';
-import { ciLevel, fixed, VERDICT_HEADLINES, type Shown } from './format';
+import { ciLevel, fixed, noSpread, VERDICT_HEADLINES, type Shown } from './format';
 
 export type SubgroupVerdictKind = 'not-enough-data' | 'lower' | 'no-shortfall' | 'inconclusive' | 'not-estimable' | 'withheld';
 
@@ -138,7 +138,7 @@ function differenceIntervals(s: SubgroupResults, a: SubgroupAnalysis, alpha: num
   const bootstrap =
     !b.estimable || b.low === null || b.high === null
       ? `${bootMethod.charAt(0).toUpperCase()}${bootMethod.slice(1)} not estimable: ${b.reason ?? 'too few resamples could be used.'}`
-      : `${ciLevel(alpha)} CI ${bounds(b.low, b.high)} (${bootMethod})`;
+      : `${ciLevel(alpha)} CI ${bounds(b.low, b.high)} (${bootMethod}${noSpread(b)})`;
   return { newcombe, bootstrap };
 }
 

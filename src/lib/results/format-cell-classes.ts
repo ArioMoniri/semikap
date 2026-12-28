@@ -21,7 +21,7 @@ import { count } from '../ui/format';
 import type { CellClassResults, CellProportion } from './cell-classes';
 import type { DetectionAnalysis, DetectionProduct } from './detection';
 import type { BootstrapInterval, StudyResults } from './engine';
-import { ciLevel, fixed, type Shown } from './format';
+import { ciLevel, fixed, noSpread, type Shown } from './format';
 import { showDetectionRate } from './format-detection';
 import { continuousMeasures, type ScoredAnalysis, type ScoredSection } from './format-scored';
 
@@ -42,7 +42,7 @@ const pct = (v: number) => `${fixed(v * 100, 1)}%`;
 function bootText(b: BootstrapInterval, f: (v: number) => string): string {
   const name = b.resampled === 'patient' ? 'patient bootstrap' : 'slide bootstrap';
   if (!b.estimable || b.low === null || b.high === null) return `${name.charAt(0).toUpperCase()}${name.slice(1)} not estimable: ${b.reason ?? 'too few resamples could be used.'}`;
-  return `${ciLevel(b.alpha)} CI ${f(b.low)} to ${f(b.high)} (${name}, B = ${b.B}, seed ${b.seed})`;
+  return `${ciLevel(b.alpha)} CI ${f(b.low)} to ${f(b.high)} (${name}, B = ${b.B}, seed ${b.seed}${noSpread(b)})`;
 }
 
 /** A proportion of cells or of pairs: the bootstrap first, Wilson beside it (which assumes independent cells). */

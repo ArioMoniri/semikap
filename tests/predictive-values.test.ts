@@ -460,7 +460,8 @@ describe('the page wording', () => {
     expectTable(pv, { ...t, at: [t.at[1]!] });
     const page = predictivePage(pv, 'A:exclude', 0.05);
     expect(page.declared[0]!.shown.other).toMatch(/\(adjusted logit, Mercaldo, Lau & Zhou 2007, as a count in the table is 0\)$/);
-    expect(page.declared[0]!.shown.interval).toMatch(/\(exam bootstrap of sensitivity and specificity, transformed\)$/);
+    // Every resample gives 100 % here: the interval has zero width and says so (UI test 2, finding 2).
+    expect(page.declared[0]!.shown.interval).toMatch(/\(exam bootstrap of sensitivity and specificity, transformed; zero width: the resamples give no spread, so this interval does not show the uncertainty\)$/);
     // No false positive: the study's PPV is 7 of 7, with Wilson first.
     expect(page.study[0]!.shown).toMatchObject({ value: '100.0%', n: '7 of 7 exams called positive' });
     expect(page.study[0]!.shown.interval).toMatch(/\(Wilson\)$/);

@@ -13,7 +13,7 @@ import { COMPARISON_WORDS } from '../plan/scoring';
 import { count } from '../ui/format';
 import type { MethodInterval } from './detection';
 import type { BootstrapInterval, StudyResults } from './engine';
-import { ciLevel, fixed, showProportion, type Shown } from './format';
+import { ciLevel, fixed, noSpread, showProportion, type Shown } from './format';
 import type { ScoredMeasure } from './format-scored';
 import type { ReaderComparison } from './scored-readers';
 
@@ -36,7 +36,7 @@ const s3 = (v: number) => fixed(v, 3, true);
 function bootText(b: BootstrapInterval, f: (v: number) => string, joint = true): string {
   const name = b.resampled === 'patient' ? 'patient bootstrap' : 'slide bootstrap';
   if (!b.estimable || b.low === null || b.high === null) return `${name.charAt(0).toUpperCase()}${name.slice(1)} not estimable: ${b.reason ?? 'too few resamples could be used.'}`;
-  return `${ciLevel(b.alpha)} CI ${f(b.low)} to ${f(b.high)} (${name}${joint ? ', the product and every reader drawn together' : ''}, B = ${b.B}, seed ${b.seed})`;
+  return `${ciLevel(b.alpha)} CI ${f(b.low)} to ${f(b.high)} (${name}${joint ? ', the product and every reader drawn together' : ''}, B = ${b.B}, seed ${b.seed}${noSpread(b)})`;
 }
 
 const MEASURE_WORDS: Record<ReaderComparison['measure'], string> = {
