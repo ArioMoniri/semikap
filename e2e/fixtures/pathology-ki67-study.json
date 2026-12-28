@@ -98,7 +98,11 @@
               "value": 30,
               "equalGoes": "upper"
             }
-          ]
+          ],
+          "differences": {
+            "kind": "absolute",
+            "logOffset": null
+          }
         },
         "primaryCutoff": 1,
         "region": {
@@ -145,7 +149,7 @@
         "changedFields": [],
         "lockedAt": "2026-12-28T10:00:00.000Z",
         "sameDataInOtherStudies": [],
-        "planSha256": "e5a02f35ea66845d0cdbab305164f32fa742bf71d809f08be80780007aa9be62",
+        "planSha256": "20dac4e006915110d4b104755e7f8c2d39a68f9d3006ea33bd6191429e092d64",
         "plan": {
           "schema": "tamias.plan.v1",
           "title": "Ki-67 in breast biopsies, local check",
@@ -239,7 +243,11 @@
                   "value": 30,
                   "equalGoes": "upper"
                 }
-              ]
+              ],
+              "differences": {
+                "kind": "absolute",
+                "logOffset": null
+              }
             },
             "primaryCutoff": 1,
             "region": {
@@ -280,7 +288,7 @@
           "slides": [],
           "slideBytes": "manifest-hashes"
         },
-        "lockSha256": "c249af5ed48d2d048a57e66b4c80ef74bbd65d4bc3021e28a8f4f930f16b3ddb"
+        "lockSha256": "f9071898d108544b483fb47e3563edb173e48d37c0176cb1e4275716cd8e3461"
       }
     ],
     "supersededBy": null,
@@ -308,15 +316,15 @@
         "data": {
           "appVersion": "0.21.1",
           "dataSha256": "423f2522659ec94a20068f60e8bdf152b1bcf3c6f919e0c87170e7e32fb6b88f",
-          "lockSha256": "c249af5ed48d2d048a57e66b4c80ef74bbd65d4bc3021e28a8f4f930f16b3ddb",
-          "planSha256": "e5a02f35ea66845d0cdbab305164f32fa742bf71d809f08be80780007aa9be62",
+          "lockSha256": "f9071898d108544b483fb47e3563edb173e48d37c0176cb1e4275716cd8e3461",
+          "planSha256": "20dac4e006915110d4b104755e7f8c2d39a68f9d3006ea33bd6191429e092d64",
           "sameDataInOtherStudies": [],
           "statsVersion": "tamias-stats-1",
           "studyId": "study_e2e_ki67",
           "version": 1
         },
         "prev": "3a8ef0baf36efe8d7bbb32d360eda51dfbbd6c7fa547b6e13d5824f948c852ec",
-        "hash": "a4b0b654e5f9f605c72a7fc7b0724ec35892e7f321aa26de618b7bef824e0d61"
+        "hash": "e3474397d200b82924e099e9fcf000b711015504b8ea6910e5b84ae4b962b97d"
       }
     ]
   }

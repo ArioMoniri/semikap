@@ -24,7 +24,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ResultsView } from '../../../lib/plan/gate';
 import { importFingerprint } from '../../../lib/plan/from-import';
-import { SCORED_NOT_COMPUTED } from '../../../lib/plan/scoring';
+import { ORDINAL_NOT_COMPUTED } from '../../../lib/plan/scoring';
 import { BuildChangedError, headVersion, type Study, type StudyContext } from '../../../lib/plan/study';
 import { pageVersion, type PageVersion } from '../../../lib/results/page';
 import { fingerprintProblem, type LoadedRows } from '../../../lib/results/reload';
@@ -134,11 +134,12 @@ export function StudyResults({
   const order = view.order.map((v) => v.version).join(',');
   const primary = view.order.find((v) => v.primary) ?? null;
 
-  // A scored endpoint (#288 E1): the files are checked against the lock, but nothing is computed yet.
-  const scored = study.versions.some((v) => v.plan.scoring !== undefined);
+  // An ordinal scored endpoint (#288 E1): the files are checked against the lock, but nothing is computed yet (E3).
+  // A continuous one is computed like a yes/no endpoint (E2).
+  const ordinal = study.versions.some((v) => v.plan.scoring?.scale.kind === 'ordinal');
 
   useEffect(() => {
-    if (!rows || scored) return;
+    if (!rows || ordinal) return;
     let alive = true;
     let stop: () => void = () => undefined;
     setError(null);
@@ -203,13 +204,13 @@ export function StudyResults({
           </Button>
         </div>
       )}
-      {rows && scored && (
+      {rows && ordinal && (
         <p className="text-body-sm text-muted" role="status" data-testid="scored-not-computed">
-          Every file matches the locked study. {SCORED_NOT_COMPUTED}
+          Every file matches the locked study. {ORDINAL_NOT_COMPUTED}
         </p>
       )}
       {error && <InlineMessage tone="danger">{error}</InlineMessage>}
-      {rows && !scored && !computed && !error && !buildChanged && !cancelled && <Computing progress={progress} onCancel={() => cancelRun.current()} />}
+      {rows && !ordinal && !computed && !error && !buildChanged && !cancelled && <Computing progress={progress} onCancel={() => cancelRun.current()} />}
       {inPage && (
         <p className="text-body-sm text-muted" data-testid="results-in-page">
           This browser could not start a background worker, so the results are computed in the page, which may pause while they are.

@@ -74,6 +74,7 @@ const KI67: ScoringPlan = {
       { value: 5, equalGoes: 'lower' },
       { value: 30, equalGoes: 'upper' },
     ],
+    differences: { kind: 'absolute', logOffset: null },
   },
   primaryCutoff: 1,
   region: { source: 'whole-slide', label: null, annotationSha256: null },
@@ -113,6 +114,7 @@ const ER: ScoringPlan = {
       { value: 1, equalGoes: 'upper' },
       { value: 10, equalGoes: 'lower' },
     ],
+    differences: { kind: 'absolute', logOffset: null },
   },
   primaryCutoff: 0,
 };
@@ -138,15 +140,18 @@ describe('every guideline and scale in the closed list is accepted', () => {
     ['Gleason, ISUP 2019, Grade Groups', { ...GLEASON, guideline: { id: 'isup-gleason', year: 2019 } }],
     ['Gleason, GUPS 2019, Grade Groups', { ...GLEASON, guideline: { id: 'gups-gleason', year: 2019 } }],
     ['lymph node, AJCC 8th edition categories', NODE],
-    ['PD-L1 TPS, no guideline, 1 % and 50 %', { ...KI67, marker: 'pd-l1', antibody: { clone: 'clone-p' }, guideline: null, scale: { kind: 'continuous', measure: 'tps', min: 0, max: 100, cutoffs: [{ value: 1, equalGoes: 'upper' }, { value: 50, equalGoes: 'upper' }] }, primaryCutoff: 1 }],
-    ['PD-L1 CPS, no guideline, 10', { ...KI67, marker: 'pd-l1', antibody: { clone: 'clone-p' }, guideline: null, scale: { kind: 'continuous', measure: 'cps', min: 0, max: 100, cutoffs: [{ value: 10, equalGoes: 'upper' }] }, primaryCutoff: 0 }],
-    ['ER H-score, no guideline, 100', { ...ER, guideline: null, scale: { kind: 'continuous', measure: 'h-score', min: 0, max: 300, cutoffs: [{ value: 100, equalGoes: 'upper' }] } }],
+    ['PD-L1 TPS, no guideline, 1 % and 50 %', { ...KI67, marker: 'pd-l1', antibody: { clone: 'clone-p' }, guideline: null, scale: { kind: 'continuous', measure: 'tps', min: 0, max: 100, cutoffs: [{ value: 1, equalGoes: 'upper' }, { value: 50, equalGoes: 'upper' }], differences: { kind: 'absolute' as const, logOffset: null } }, primaryCutoff: 1 }],
+    ['PD-L1 CPS, no guideline, 10', { ...KI67, marker: 'pd-l1', antibody: { clone: 'clone-p' }, guideline: null, scale: { kind: 'continuous', measure: 'cps', min: 0, max: 100, cutoffs: [{ value: 10, equalGoes: 'upper' }], differences: { kind: 'absolute' as const, logOffset: null } }, primaryCutoff: 0 }],
+    ['ER H-score, no guideline, 100', { ...ER, guideline: null, scale: { kind: 'continuous', measure: 'h-score', min: 0, max: 300, cutoffs: [{ value: 100, equalGoes: 'upper' }], differences: { kind: 'absolute' as const, logOffset: null } } }],
     ['an annotated scoring region', { ...KI67, region: { source: 'annotated-region', label: 'invasive tumour', annotationSha256: h('e') } }],
     ['another marker on its own ordinal scale', { ...KI67, marker: 'other', antibody: null, guideline: null, scale: { kind: 'ordinal', levels: ['low', 'high'], cutoffs: ['high'] }, primaryCutoff: 0 }],
   ];
+  // E2 computes continuous scales only, so an ordinal plan is refused until E3, with this one message:
+  // its guideline, levels and cut-offs are accepted.
+  const ORDINAL_LATER = 'scoring.scale: results on an ordinal scale (weighted kappa) come in a later version; use a continuous scale for now';
   for (const [what, s] of ok) {
     it(what, () => {
-      expect(problems(s)).toEqual([]);
+      expect(problems(s)).toEqual(s.scale.kind === 'ordinal' ? [ORDINAL_LATER] : []);
     });
   }
 
@@ -178,7 +183,7 @@ describe('a guideline, a scale or a cut-off that does not fit is refused, by fie
     ['the ER 1 % cut-off on the wrong side', scale(ER, { cutoffs: [{ value: 1, equalGoes: 'lower' }] }), {}, 'scoring.scale.cutoffs: ASCO/CAP ER/PR 2020 has the cut-offs 1% (1% or more) and 10% (10% or less is ER low positive)'],
     ['ER categories with other names', { ...ER, scale: { kind: 'ordinal', levels: ['neg', 'pos'], cutoffs: ['pos'] } }, {}, 'scoring.scale: ASCO/CAP ER/PR 2020 scores ER as the percent of positive tumour cells, 0 to 100, or as negative, low positive, positive'],
     ['a Ki-67 cut-off IKWG does not have', scale(KI67, { cutoffs: [{ value: 20, equalGoes: 'upper' }] }), { }, 'scoring.scale.cutoffs: IKWG Ki-67 2021 has the cut-offs 5% (5% or less) and 30% (30% or more)'],
-    ['Ki-67 as an H-score under IKWG', { ...KI67, scale: { kind: 'continuous', measure: 'h-score', min: 0, max: 300, cutoffs: [{ value: 30, equalGoes: 'upper' }] } }, {}, 'scoring.scale: IKWG Ki-67 2021 scores Ki-67 as the percent of positive tumour cells, 0 to 100'],
+    ['Ki-67 as an H-score under IKWG', { ...KI67, scale: { kind: 'continuous', measure: 'h-score', min: 0, max: 300, cutoffs: [{ value: 30, equalGoes: 'upper' }], differences: { kind: 'absolute' as const, logOffset: null } } }, {}, 'scoring.scale: IKWG Ki-67 2021 scores Ki-67 as the percent of positive tumour cells, 0 to 100'],
     ['Gleason patterns instead of Grade Groups', { ...GLEASON, scale: { kind: 'ordinal', levels: ['3+3', '3+4', '4+3'], cutoffs: ['3+4'] } }, {}, 'scoring.scale: ISUP Gleason grading 2014 scores Grade Groups 1, 2, 3, 4, 5'],
     ['lymph-node categories with other names', { ...NODE, scale: { kind: 'ordinal', levels: ['N0', 'N1'], cutoffs: ['N1'] } }, {}, 'scoring.scale: AJCC 8th edition 2017 scores lymph-node metastasis as negative, ITC, micrometastasis, macrometastasis'],
     ['cut-offs out of order', scale(KI67, { cutoffs: [{ value: 30, equalGoes: 'upper' }, { value: 5, equalGoes: 'lower' }] }), {}, 'scoring.scale.cutoffs must be in ascending order, each once'],
@@ -197,7 +202,7 @@ describe('a guideline, a scale or a cut-off that does not fit is refused, by fie
     ['an immunostain with no antibody', { ...KI67, antibody: null }, {}, 'scoring.antibody: an immunostain needs its antibody clone'],
     ['an empty antibody clone', { ...KI67, antibody: { clone: ' ' } }, {}, 'scoring.antibody.clone must not be empty'],
     ['a Gleason grade with an antibody', { ...GLEASON, antibody: { clone: 'clone-x' } }, {}, 'scoring.antibody: Gleason grading is not an immunostain; set it to null'],
-    ['TPS for Ki-67', { ...KI67, guideline: null, scale: { kind: 'continuous', measure: 'tps', min: 0, max: 100, cutoffs: [{ value: 1, equalGoes: 'upper' }] }, primaryCutoff: 0 }, {}, 'scoring.scale: TPS and CPS are PD-L1 scores'],
+    ['TPS for Ki-67', { ...KI67, guideline: null, scale: { kind: 'continuous', measure: 'tps', min: 0, max: 100, cutoffs: [{ value: 1, equalGoes: 'upper' }], differences: { kind: 'absolute' as const, logOffset: null } }, primaryCutoff: 0 }, {}, 'scoring.scale: TPS and CPS are PD-L1 scores'],
     ['Gleason on a continuous scale', { ...GLEASON, guideline: null, scale: KI67.scale, primaryCutoff: 0 }, {}, 'scoring.scale: Gleason grades and lymph-node categories are ordinal'],
     ['no platform', { ...KI67, platform: '' }, {}, 'scoring.platform must not be empty'],
     ['no tissue', { ...KI67, tissue: '' }, {}, 'scoring.tissue must not be empty'],
@@ -208,8 +213,9 @@ describe('a guideline, a scale or a cut-off that does not fit is refused, by fie
     ['a scored endpoint with a threshold', KI67, { thresholds: [{ productId: 'A', threshold: 30, positiveWhen: 'score>=threshold' }] }, 'thresholds: a scored endpoint uses its cut-offs; set no thresholds'],
     ['a scored endpoint on radiology', KI67, { domain: 'radiology', unitLevel: 'exam', slideIds: null }, 'scoring is for pathology slides in this version; leave it out'],
     ['a finding-level endpoint', KI67, { endpoints: { primary: { id: 'primary', metric: 'finding-sensitivity', productId: 'A', target: null }, secondary: [] } }, 'endpoints: finding-level endpoints do not apply to a scored endpoint'],
-    ['any-positive aggregation', KI67, { aggregation: { to: 'patient', rule: 'any-positive' } }, 'aggregation: any-positive needs a threshold; use max or mean'],
-    ['the mean of ordinal levels', HER2, { aggregation: { to: 'patient', rule: 'mean' } }, 'aggregation: ordinal levels have no mean; use max'],
+    // E2 computes a scored endpoint per slide: no aggregation of any rule (#288 E2).
+    ['any-positive aggregation', KI67, { aggregation: { to: 'patient', rule: 'any-positive' } }, 'aggregation: combining slides into cases or patients is for yes/no endpoints at a threshold; set it to null for a scored endpoint'],
+    ['max aggregation', KI67, { aggregation: { to: 'patient', rule: 'max' } }, 'aggregation: combining slides into cases or patients is for yes/no endpoints at a threshold; set it to null for a scored endpoint'],
   ];
   for (const [what, s, patch, message] of bad) {
     it(what, () => {
@@ -303,7 +309,11 @@ describe('changing a scoring field after the lock is an amendment', () => {
     ['the scoring method', { ...KI67, method: 'hotspot' }],
     ['the guideline', { ...KI67, guideline: null }],
     ['the scoring region', { ...KI67, region: { source: 'annotated-region', label: 'invasive tumour', annotationSha256: h('e') } }],
-    ['the scale', { ...KI67, marker: 'other', antibody: null, guideline: null, scale: { kind: 'ordinal', levels: ['low', 'high'], cutoffs: ['high'] }, primaryCutoff: 0 }],
+    [
+      'the scale',
+      { ...KI67, marker: 'other', antibody: null, guideline: null, scale: { kind: 'continuous', measure: 'h-score', min: 0, max: 300, cutoffs: [{ value: 100, equalGoes: 'upper' }], differences: { kind: 'absolute', logOffset: null } }, primaryCutoff: 0 },
+    ],
+    ['the Bland–Altman differences', scale(KI67, { differences: { kind: 'log', logOffset: 0.5 } })],
   ];
   for (const [what, next] of edits) {
     it(what, async () => {
@@ -344,6 +354,7 @@ describe('the plan form words the scoring fields before the lock', () => {
       { label: 'Guideline', text: 'IKWG 2021' },
       { label: 'Scale', text: 'Continuous: percent of positive tumour cells, 0 to 100%' },
       { label: 'Cut-offs', text: '5%: 5% or less against above 5%; 30% (primary): 30% or more against below 30%' },
+      { label: 'Bland–Altman differences', text: 'Product − reference, in percentage points' },
       { label: 'Scoring region', text: 'Whole slide' },
     ]);
   });

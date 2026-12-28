@@ -16,8 +16,10 @@ import { SlideImportError, type PickedTable } from '../src/lib/pathology/eval/ta
 import { draftPlan, validatePlan, type AnalysisPlan } from '../src/lib/plan/plan';
 import type { OrdinalScale, ScoringPlan } from '../src/lib/plan/scoring';
 import { createStudy, lockStudy, openResults, type StudyContext } from '../src/lib/plan/study';
-import { computeResults, ResultsInputError } from '../src/lib/results/engine';
+import { computeResults } from '../src/lib/results/engine';
 import { expectedFiles, joinLockedFiles, readLockedFile } from '../src/lib/results/reload';
+import { pageVersion } from '../src/lib/results/page';
+import { resultsView } from '../src/lib/plan/gate';
 import { STATS_MODULE_VERSION } from '../src/lib/stats/version';
 
 const DIR = 'tests/fixtures/pathology-ki67';
@@ -45,6 +47,7 @@ const KI67: ScoringPlan = {
       { value: 5, equalGoes: 'lower' },
       { value: 30, equalGoes: 'upper' },
     ],
+    differences: { kind: 'absolute', logOffset: null },
   },
   primaryCutoff: 1,
   region: { source: 'whole-slide', label: null, annotationSha256: null },
@@ -106,7 +109,7 @@ describe('continuous references and scores (Ki-67 %)', () => {
   });
 
   it('an H-score runs from 0 to 300; a decimal comma is read in a semicolon file', async () => {
-    const h = { kind: 'continuous' as const, measure: 'h-score' as const, min: 0, max: 300, cutoffs: [{ value: 100, equalGoes: 'upper' as const }] };
+    const h = { kind: 'continuous' as const, measure: 'h-score' as const, min: 0, max: 300, cutoffs: [{ value: 100, equalGoes: 'upper' as const }], differences: { kind: 'absolute' as const, logOffset: null } };
     const r = await parseSlideReference(picked('r.csv', 'slide_id;reference\nSL-0101;210\nSL-0102;12,5\n'), SALT, h);
     expect([...r.values.values()].map((v) => v.value)).toEqual([210, 12.5]);
     const m = await refusal(parseSlideReference(picked('r.csv', 'slide_id,reference\nSL-0101,301\n'), SALT, h));
@@ -257,13 +260,27 @@ describe('a locked Ki-67 study', () => {
     expect('rows' in joined && joined.rows.units.filter((u) => u.reference.score != null)).toHaveLength(7);
   });
 
-  it('the results engine refuses a scored plan: its statistics are later slices (E2, E3)', async () => {
+  it('the results engine computes a continuous scored plan (E2); counts at the primary cut-off worked out by hand', async () => {
     const { study, joined } = await lockedKi67();
     const opened = await openResults(study, ctx);
-    expect(() => computeResults(opened.analysis, joined.units, { slides: joined.slides })).toThrow(ResultsInputError);
-    expect(() => computeResults(opened.analysis, joined.units, { slides: joined.slides })).toThrow(
-      'This plan has a scored endpoint (continuous or ordinal). TAMIAS does not compute its statistics yet; the plan and its data stay locked.',
-    );
+    const r = computeResults(opened.analysis, joined.units, { slides: joined.slides });
+    // Seven slides with a reference (SL-0106 has none); SL-0108 (reference 62 %) has no product score.
+    expect(r.units).toMatchObject({ total: 8, noReference: 1, withReference: 7, positive: 3, negative: 4 });
+    const p = r.scored!.products[0]!;
+    const [at30, at5] = p.cutoffs;
+    // 30 % or more: SL-0104 (31 %) 29.5 by the product, missed; SL-0105 (45 %) 51, found; SL-0108 failed, a miss.
+    // Below 30 %: SL-0101, SL-0102 and SL-0107 below, SL-0103 (28 %) 33 by the product.
+    const itd = at30!.analyses[0]!;
+    expect([itd.sensitivity.numerator, itd.sensitivity.denominator, itd.specificity.numerator, itd.specificity.denominator]).toEqual([1, 3, 3, 4]);
+    expect([itd.overallAgreement.numerator, itd.overallAgreement.denominator]).toEqual([4, 7]);
+    const ex = at30!.analyses[1]!;
+    expect([ex.sensitivity.numerator, ex.sensitivity.denominator, ex.overallAgreement.numerator, ex.overallAgreement.denominator]).toEqual([1, 2, 4, 6]);
+    // Above 5 %: SL-0102 to SL-0105 above by both, SL-0108 failed; 5 % or less: SL-0101 (3 %) 4, SL-0107 (5 %) 6.
+    const five = at5!.analyses[0]!;
+    expect([five.sensitivity.numerator, five.sensitivity.denominator, five.specificity.numerator, five.specificity.denominator]).toEqual([4, 5, 1, 2]);
+    // Six slides with both scores: differences 1, −2.5, 5, −1.5, 6, 1; bias 9 / 6.
+    expect(p.continuous.n).toBe(6);
+    expect(p.continuous.bias.estimate).toBeCloseTo(1.5, 14);
   });
 
   it('is the e2e fixture: the draft and the locked study with the e2e salt (regenerate with UPDATE_E2E_FIXTURE=1)', async () => {
@@ -284,5 +301,35 @@ describe('a locked Ki-67 study', () => {
     if (process.env.UPDATE_E2E_FIXTURE === '1') writeFileSync(out, json);
     expect(readFileSync(out, 'utf8')).toBe(json);
     for (const id of new Set(RAW_IDS)) expect(json, id).not.toContain(id);
+
+    // Its results (#288 E2), as the results page shows them: the e2e test compares the screen with this.
+    const opened = await openResults(locked, ctx);
+    const results = computeResults(opened.analysis, s.units, { slides: s.slides });
+    const page = pageVersion(results, p, resultsView(opened.study).order[0]!, 1);
+    const blocks = page.scored;
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0]!.sections.map((x) => [x.role, x.heading])).toEqual([
+      ['primary', 'Primary: agreement at the 30% cut-off (30% or more against below 30%)'],
+      ['secondary', 'Secondary: agreement at the 5% cut-off (above 5% against 5% or less)'],
+      ['secondary', 'Secondary: agreement on the continuous scale'],
+    ]);
+    const measures: Record<string, { label: string; value: string; interval: string; other: string | null; n: string; unit: string }> = {};
+    for (const sec of blocks[0]!.sections) for (const a of sec.analyses) for (const m of a.measures) measures[m.id] = { label: m.label, ...m.shown };
+    for (const [id, m] of Object.entries(measures)) for (const part of ['value', 'interval', 'n', 'unit'] as const) expect(m[part], `${id} ${part}`).not.toBe('');
+    const pinned = {
+      verdict: page.verdict,
+      endpoint: page.endpoint,
+      heading: blocks[0]!.heading,
+      failures: blocks[0]!.failures,
+      sections: blocks[0]!.sections.map((x) => ({ id: x.id, role: x.role, heading: x.heading, note: x.note })),
+      measures,
+    };
+    const pinOut = 'e2e/fixtures/study-results/pathology-ki67.json';
+    const pinJson = `${JSON.stringify(pinned, null, 2)}\n`;
+    if (process.env.UPDATE_E2E_FIXTURE === '1') writeFileSync(pinOut, pinJson);
+    expect(readFileSync(pinOut, 'utf8')).toBe(pinJson);
+    expect(page.verdict.kind).toBe('no-target');
+    expect(page.endpoint).toBe('Primary endpoint: sensitivity at the 30% cut-off of Product A, intention-to-diagnose.');
+    for (const id of new Set(RAW_IDS)) expect(pinJson, id).not.toContain(id);
   });
 });

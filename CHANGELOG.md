@@ -47,7 +47,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   2019, GUPS 2019; lymph nodes: AJCC 8th edition). The plan form shows them in words before the lock;
   changing one after it is an amendment. The slide import reads the reference and the scores on the
   plan's scale and refuses a value off it, by row. Yes/no plans are unchanged and hash as before. The
-  statistics on scored endpoints come later.
+  statistics on ordinal scores come later.
+- Evaluate › Product evaluation: results of a scored endpoint on a continuous scale (Ki-67 %, H-score,
+  PD-L1 TPS) (#288, E2). Primary: sensitivity, specificity and overall agreement at the plan's primary
+  cut-off, with a patient (or slide) bootstrap interval first and the Wilson interval beside it; the same
+  at the other cut-offs as secondary. Secondary on the continuous scale: Bland–Altman bias and limits of
+  agreement with their Student-t and Bland & Altman (1999) intervals, absolute or on the log scale as the
+  plan's new `scale.differences` says; Lin's CCC with its Fisher-z interval; and ICC(A,1) (two-way random
+  effects, absolute agreement, single measure, form stated) with its F-based interval. Every number has
+  its n, unit and method on the results page, the primary cut-off first; the only verdict is the plan's
+  primary endpoint at the primary cut-off. Pinned against R (irr, epiR's epi.ccc, BlandAltmanLeh, base R)
+  and the exhaustive bootstrap. H1's count agreement runs on the same engine, its results unchanged.
+  A scored plan that could not give its results cannot be locked: an ordinal scale (until weighted
+  kappa comes), slides combined into cases or patients, vendor pairs, a subgroup, a site case-mix
+  standardisation, or an AUC or false-alarm endpoint are refused in the plan's lock checklist with the reason.
 - Evaluate › Product evaluation: the one pre-specified subgroup comparison (#258, S4). The plan names a
   case-list column, its two groups, sensitivity or specificity, a margin and the fewest per group, with
   the fixed rule shown in words before the lock; changing it is an amendment. The results give each

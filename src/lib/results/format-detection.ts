@@ -34,6 +34,7 @@ const METHOD: Record<MethodInterval['method'], string> = {
   'bland-altman-1999': 'Bland & Altman 1999',
   'fisher-z-lin': 'Fisher z, Lin’s SE',
   'garwood-exact-poisson': 'Garwood exact Poisson, a check',
+  'f-mcgraw-wong': 'F-based, McGraw & Wong',
 };
 
 function method(i: MethodInterval | null, alpha: number, f: (v: number) => string, why: string): string {
