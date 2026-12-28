@@ -975,7 +975,10 @@ component renders before the lock. A problem with a box the form shows is named 
 in the unit typed there ("Prevalence 1 in percent: enter a value above 0 and below 100 %", "Target in
 percent: enter a value from 0 to 100 %"; `src/lib/plan/form-words.ts`); any other problem is shown as
 the validator states it, by the schema's path, which is also what a plan file or an import is refused
-with.
+with. The checklist also asks for the sites the pre-specified subgroup (when it is by the site column)
+or the site case mix compares or standardises to to be in Sites, which the results' scope line names. A
+product's threshold box is marked optional when nothing in the plan reads that product at a threshold
+(`productsNeedingThreshold` in `plan.ts`).
 
 **Products.** The import names a product by the name typed for it; the plan and its fingerprint by a
 short plan id (A, B, …). `planProductsFromImport` keeps a product's id while its name is unchanged and

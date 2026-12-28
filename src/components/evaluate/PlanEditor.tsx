@@ -17,7 +17,7 @@
  */
 import { useState } from 'react';
 import type { SubgroupField } from '../../lib/plan/from-import';
-import type { AnalysisPlan, CaseMixPlan, EndpointMetric, ProductRef, SubgroupPlan } from '../../lib/plan/plan';
+import { productsNeedingThreshold, type AnalysisPlan, type CaseMixPlan, type EndpointMetric, type ProductRef, type SubgroupPlan } from '../../lib/plan/plan';
 import { targetScale } from '../../lib/plan/form-words';
 import { caseMixPlanText } from '../../lib/results/format-casemix';
 import { subgroupRuleText } from '../../lib/results/format-subgroup';
@@ -77,7 +77,8 @@ function ThresholdInput({ plan, product, onChange }: { plan: AnalysisPlan; produ
   const rule = plan.thresholds.find((t) => t.productId === product.id);
   const [text, setText] = useState(rule ? String(rule.threshold) : '');
   return (
-    <Field label={`Threshold for ${product.name}`} className="w-40">
+    // Marked optional when nothing in the plan reads this product at a threshold (UI test 2, finding 19).
+    <Field label={`Threshold for ${product.name}${productsNeedingThreshold(plan).has(product.id) ? '' : ' (optional)'}`} className="w-40">
       <Input
         inputMode="decimal"
         value={text}

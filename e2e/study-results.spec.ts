@@ -125,7 +125,7 @@ async function planAndLock(page: Page) {
   await plan.getByLabel('Title').fill('Head CT triage, local check');
   await plan.getByLabel('Intended use').fill('Flag non-contrast head CT with suspected haemorrhage for priority reading.');
   await plan.getByLabel('Population').fill('Adults seen in the emergency department');
-  await plan.getByLabel('Sites').fill('site-a');
+  await plan.getByLabel('Sites').fill('site-a, site-b');
   await plan.getByLabel('Threshold for Product A').fill('0.5');
   await plan.getByLabel('Threshold for Product B').fill('0.5');
   const versionB = plan.getByLabel('Version of Product B');
@@ -186,7 +186,7 @@ test('radiology: import to rendered results, equal to the engine; an amendment a
   const v1 = page.locator('[data-result="version"][data-version="1"]');
   await expect(v1).toBeVisible();
   await expectPinned(v1, RADIOLOGY);
-  await expect(v1.getByTestId('v1-scope')).toContainText('Adults seen in the emergency department, at site-a. 24 exams; 23 with a usable reference, from 17 patients');
+  await expect(v1.getByTestId('v1-scope')).toContainText('Adults seen in the emergency department, at site-a, site-b. 24 exams; 23 with a usable reference, from 17 patients');
   await expect(v1.getByTestId('v1-scope')).toContainText('Plan version 1 of 1');
   // The intention-to-diagnose analysis is primary; exclusion is the labelled sensitivity analysis.
   const a = v1.locator('[data-result="product"][data-product="A"]');

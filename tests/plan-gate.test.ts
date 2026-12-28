@@ -171,6 +171,19 @@ describe('the pre-lock checklist', () => {
     ]);
   });
 
+  it('asks for the sites the subgroup or the site case mix compares to be in Sites (UI test 2, finding 19)', () => {
+    const p = plan();
+    const sg = { field: 'site', groupA: 'site-a', groupB: 'site-b', metric: 'sensitivity' as const, productId: 'A', margin: 0.1, verdictRule: 'newcombe-lower-above-minus-margin' as const, interval: 'newcombe-independent' as const, minN: 4 };
+    const at = (sites: string[], over: Partial<AnalysisPlan>) => preLockChecklist({ plan: { ...p, population: { ...p.population, sites }, ...over }, dataBlocking: [], hasData: true });
+    expect(at(['site-a'], { subgroup: sg })).toEqual(['Sites lists site-a, but the subgroup compares site-a with site-b. Add site-b to Sites, or compare sites that are in the list.']);
+    expect(at(['site-a', 'site-b'], { subgroup: sg })).toEqual([]);
+    // A subgroup by another column is not about sites.
+    expect(at(['site-a'], { subgroup: { ...sg, field: 'sex', groupA: 'F', groupB: 'M' } })).toEqual([]);
+    const cm = { siteField: 'centre', strata: ['careSetting'], standard: 'site' as const, standardSite: 'c3', metric: 'specificity' as const, productId: 'A', method: 'direct-standardisation' as const, interval: 'cluster-bootstrap' as const, comparison: { a: 'c1', b: 'c2' }, crossCheck: 'none' as const };
+    expect(at(['c1'], { caseMix: cm })).toEqual(['Sites lists c1, but the site case mix compares c1 with c2 and standardises to c3. Add c2 and c3 to Sites, or compare sites that are in the list.']);
+    expect(at(['c1', 'c2', 'c3'], { caseMix: cm })).toEqual([]);
+  });
+
   it('passes through a plan problem the form has no box for, as the schema states it (as for JSON and import)', () => {
     const p = plan();
     const bad = { ...p, endpoints: { ...p.endpoints, secondary: [{ ...p.endpoints.primary, id: 'primary' }] } };

@@ -853,11 +853,7 @@ export function validatePlan(plan: unknown, opts: { locked?: boolean } = {}): st
     const notAtCutoff = [...new Set(endpoints.map((e) => e.metric).filter((m) => m !== 'sensitivity' && m !== 'specificity' && !FINDING_LEVEL.has(m)))];
     for (const m of notAtCutoff) out.push(`endpoints: ${m} is for yes/no endpoints at a threshold; use sensitivity or specificity for a scored endpoint`);
   }
-  // A scored endpoint's cut-offs are its operating points: no product threshold is needed.
-  if (!sc) for (const e of endpoints) if (e.metric !== 'auc' && e.metric !== 'finding-sensitivity' && e.metric !== 'false-findings-per-unit') scored.add(e.productId);
-  if (p.subgroup && !sc) scored.add(p.subgroup.productId);
-  if (p.caseMix && !sc) scored.add(p.caseMix.productId);
-  if (!sc) for (const v of p.vendorPairs) if (v.tests.includes('mcnemar-exact')) [v.a, v.b].forEach((id) => scored.add(id));
+  for (const id of productsNeedingThreshold(p)) scored.add(id);
   for (const id of scored) if (!thresholdIds.includes(id)) out.push(`thresholds: product ${JSON.stringify(id)} needs a threshold`);
   if (p.subgroup) {
     if (!has(p.subgroup.productId)) out.push('subgroup.productId is not in products');
@@ -917,6 +913,23 @@ export function validatePlan(plan: unknown, opts: { locked?: boolean } = {}): st
     if (p.statsVersion === null) out.push('statsVersion is set when the plan is locked');
     if (p.dataSha256 === null) out.push('dataSha256 is set when the plan is locked');
   }
+  return out;
+}
+
+/**
+ * The products the plan needs a threshold for: those an endpoint (but an AUC
+ * or a finding-level one), the subgroup, the site case mix or an exact
+ * McNemar pair reads at a threshold. Any other product's threshold is
+ * optional (the plan form marks it so). None for a scored endpoint, whose
+ * cut-offs are its operating points.
+ */
+export function productsNeedingThreshold(p: Pick<AnalysisPlan, 'endpoints' | 'subgroup' | 'caseMix' | 'vendorPairs'> & { scoring?: unknown }): Set<string> {
+  const out = new Set<string>();
+  if ('scoring' in p && p.scoring) return out;
+  for (const e of [p.endpoints.primary, ...p.endpoints.secondary]) if (e.metric !== 'auc' && e.metric !== 'finding-sensitivity' && e.metric !== 'false-findings-per-unit') out.add(e.productId);
+  if (p.subgroup) out.add(p.subgroup.productId);
+  if (p.caseMix) out.add(p.caseMix.productId);
+  for (const v of p.vendorPairs) if (v.tests.includes('mcnemar-exact')) [v.a, v.b].forEach((id) => out.add(id));
   return out;
 }
 
