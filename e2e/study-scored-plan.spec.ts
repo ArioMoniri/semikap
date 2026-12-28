@@ -2,10 +2,14 @@ import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 
 /*
- * Evaluate › Product evaluation with a scored endpoint (#288 E1): a Ki-67
- * plan on a continuous scale (percent of positive tumour cells, IKWG 2021
- * cut-offs 5 % and 30 %), its fields in words before and after the lock,
- * and the import of its tables of scores against the locked scale.
+ * Evaluate › Product evaluation with a scored endpoint (#288 E1, E2): a
+ * Ki-67 plan on a continuous scale (percent of positive tumour cells, IKWG
+ * 2021 cut-offs 5 % and 30 %), its fields in words before and after the
+ * lock, the import of its tables of scores against the locked scale, and its
+ * results: agreement at the primary 30 % cut-off first, labelled primary,
+ * then the 5 % cut-off and the continuous scale, labelled secondary. What the
+ * screen must show is pinned in e2e/fixtures/study-results/pathology-ki67.json
+ * by tests/pathology.slide-scored.test.ts, from the same files and salt.
  *
  * No openly licensed set of scored immunostained slides exists, so, as
  * issue #288 says, this runs on tables of scores and opens no slide:
@@ -17,6 +21,15 @@ import { expect, test, type Page } from '@playwright/test';
 const DIR = 'tests/fixtures/pathology-ki67';
 const file = (name: string) => ({ name, mimeType: 'text/csv', buffer: readFileSync(`${DIR}/${name}`) });
 const FIXTURE = JSON.parse(readFileSync('e2e/fixtures/pathology-ki67-study.json', 'utf8')) as { salt: string; draft: unknown; locked: unknown };
+type Shown = { label: string; value: string; interval: string; other: string | null; n: string; unit: string };
+const PINNED = JSON.parse(readFileSync('e2e/fixtures/study-results/pathology-ki67.json', 'utf8')) as {
+  verdict: { kind: string; headline: string };
+  endpoint: string;
+  heading: string;
+  failures: string;
+  sections: { id: string; role: 'primary' | 'secondary'; heading: string; note: string }[];
+  measures: Record<string, Shown>;
+};
 /** Values in the score tables: none may ever be on screen. */
 const VALUES = ['12.5', '29.5', '31%'];
 
@@ -29,6 +42,7 @@ const WORDS: [string, string][] = [
   ['Guideline', 'IKWG 2021'],
   ['Scale', 'Continuous: percent of positive tumour cells, 0 to 100%'],
   ['Cut-offs', '5%: 5% or less against above 5%; 30% (primary): 30% or more against below 30%'],
+  ['Bland–Altman differences', 'Product − reference, in percentage points'],
   ['Scoring region', 'Whole slide'],
 ];
 
@@ -82,7 +96,7 @@ test('before the lock, the plan form shows the Ki-67 scoring fields in words, wi
   await expectNoValues(page);
 });
 
-test('a locked Ki-67 plan: its score tables load again on the locked scale, an off-scale table is refused with the reason', async ({ page }) => {
+test('a locked Ki-67 plan: its score tables load again on the locked scale (an off-scale table is refused), then its results: the primary cut-off first', async ({ page }) => {
   await seed(page, FIXTURE.locked);
   await expect(page.getByTestId('plan-versions').locator('li')).toHaveCount(1);
   await expectWords(page);
@@ -99,14 +113,53 @@ test('a locked Ki-67 plan: its score tables load again on the locked scale, an o
     'Scores of Product A: Score file: row 4: the score is not a number on the plan’s scale; row 6: the score is outside the plan’s scale. The scale is the percent of positive tumour cells, a number from 0 to 100. Leave the cell empty when the product gave no output. Nothing from this file was kept.',
   );
   await expect(refusal).not.toContainText('140');
-  await expect(page.getByTestId('scored-not-computed')).toHaveCount(0);
+  await expect(page.locator('[data-result="measure"]')).toHaveCount(0);
 
   await page.getByLabel('Load again: Scores of Product A').setInputFiles(file('product-a.csv'));
   await expect(page.getByTestId('results-reload')).toHaveCount(0);
-  await expect(page.getByTestId('scored-not-computed')).toHaveText(
-    'Every file matches the locked study. This plan has a scored endpoint (continuous or ordinal). TAMIAS does not compute its statistics yet; the plan and its data stay locked.',
-  );
-  await expectNoValues(page);
+  const version = page.locator('[data-result="version"][data-version="1"]');
+  const block = version.locator('[data-result="scored"]');
+  await expect(block).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId('scored-not-computed')).toHaveCount(0);
+
+  // The only verdict is the plan's primary endpoint, read at the primary cut-off (no target: none).
+  await expect(version.getByTestId('verdict-headline')).toHaveText(PINNED.verdict.headline);
+  await expect(version.locator('[data-result="verdict"]')).toHaveAttribute('data-verdict', PINNED.verdict.kind);
+  await expect(version.locator('[data-result="verdict"]')).toContainText(PINNED.endpoint);
+  await expect(version.getByTestId('v1-scope')).toContainText('8 slides; 7 with a usable reference, from 5 patients (3 at 30% or more and 4 below 30% by the reference); 1 left out with no usable reference.');
+  await expect(block.getByRole('heading', { level: 4 })).toHaveText(PINNED.heading);
+  await expect(block).toContainText(PINNED.failures);
+
+  // Agreement at the primary cut-off first, labelled primary; the rest labelled secondary, in the plan's order.
+  const sections = block.locator('[data-result="scored-section"]');
+  await expect(sections).toHaveCount(PINNED.sections.length);
+  for (const [i, sec] of PINNED.sections.entries()) {
+    const el = sections.nth(i);
+    await expect(el).toHaveAttribute('data-role', sec.role);
+    await expect(el).toHaveAttribute('data-section', sec.id);
+    await expect(el.getByRole('heading', { level: 5 }).first()).toHaveText(sec.heading);
+    if (sec.note) await expect(el).toContainText(sec.note);
+  }
+  await expect(sections.first()).toHaveAttribute('data-role', 'primary');
+
+  // Every number, part by part, with its n, unit and method, as the engine computed it.
+  const rows = block.locator('[data-result="measure"]');
+  await expect(rows).toHaveCount(Object.keys(PINNED.measures).length);
+  for (const [id, m] of Object.entries(PINNED.measures)) {
+    const row = block.locator(`[data-measure="${id}"]`);
+    await expect(row, id).toHaveCount(1);
+    await expect(row, `${id} unit`).toHaveAttribute('data-unit', m.unit);
+    await expect(row.locator('[data-cell="value"]'), `${id} value`).toHaveText(m.value);
+    await expect(row.locator('[data-cell="interval"]'), `${id} interval`).toHaveText(m.interval);
+    await expect(row.locator('[data-cell="n"]'), `${id} n`).toHaveText(m.n);
+    if (m.other === null) await expect(row.locator('[data-cell="other"]'), `${id} other`).toHaveCount(0);
+    else await expect(row.locator('[data-cell="other"]'), `${id} other`).toHaveText(m.other);
+  }
+
+  // The score tables' own values are never on screen.
+  const text = await page.locator('main[data-view="evaluate"]').innerText();
+  for (const v of VALUES) expect(text, v).not.toContain(v);
+  for (const banned of ['validated', 'approved', 'certified', 'pre-registered', 'proves', 'guarantees']) expect(text.toLowerCase(), banned).not.toContain(banned);
 
   await page.getByText(/^Audit chain \(/).click();
   const kinds = await page.getByRole('table', { name: 'Audit chain' }).locator('tr[data-kind]').evaluateAll((rows) => rows.map((r) => r.getAttribute('data-kind')));

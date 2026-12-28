@@ -90,7 +90,8 @@ export interface CutoffResult {
   primary: boolean;
   value: number;
   equalGoes: ContinuousCutoff['equalGoes'];
-  /** The sides in words: "30% or more", "below 30%". */
+  /** The cut-off and its sides in words: "30%", "30% or more", "below 30%". */
+  text: string;
   upper: string;
   lower: string;
   analyses: CutoffAnalysis[];
@@ -179,6 +180,9 @@ function sideWords(c: ContinuousCutoff, u: '%' | ''): { value: string; upper: st
   return c.equalGoes === 'upper' ? { value: v, upper: `${v} or more`, lower: `below ${v}` } : { value: v, upper: `above ${v}`, lower: `${v} or less` };
 }
 
+/** A side as a place: "at 30% or more", "below 30%", "above 5%", "at 5% or less". */
+export const sideAt = (side: string) => (/^\d/.test(side) ? `at ${side}` : side);
+
 const onUpper = (score: number, c: ContinuousCutoff) => (c.equalGoes === 'upper' ? score >= c.value : score > c.value);
 
 function ruleLabel(rule: FailureRule, role: AnalysisRole): string {
@@ -264,8 +268,8 @@ function cutoffAnalysis(c: Ctx, all: readonly Row[], pid: string, cut: Continuou
     role,
     label: ruleLabel(rule, role),
     table: t,
-    sensitivity: proportion(c, rows, 'sensitivity', `Sensitivity ${at}`, `${u} ${words.upper} by the reference`, (r) => (refUp(r) && prodUp(r) ? 1 : 0), (r) => (refUp(r) ? 1 : 0)),
-    specificity: proportion(c, rows, 'specificity', `Specificity ${at}`, `${u} ${words.lower} by the reference`, (r) => (!refUp(r) && !prodUp(r) ? 1 : 0), (r) => (refUp(r) ? 0 : 1)),
+    sensitivity: proportion(c, rows, 'sensitivity', `Sensitivity ${at}`, `${u} ${sideAt(words.upper)} by the reference`, (r) => (refUp(r) && prodUp(r) ? 1 : 0), (r) => (refUp(r) ? 1 : 0)),
+    specificity: proportion(c, rows, 'specificity', `Specificity ${at}`, `${u} ${sideAt(words.lower)} by the reference`, (r) => (!refUp(r) && !prodUp(r) ? 1 : 0), (r) => (refUp(r) ? 0 : 1)),
     overallAgreement: proportion(c, rows, 'overall-agreement', `Overall agreement ${at}`, `${u} with a reference score`, (r) => (refUp(r) === prodUp(r) ? 1 : 0), () => 1),
   };
 }
@@ -423,6 +427,7 @@ export function scoredResults(plan: AnalysisPlan, units: readonly EvalUnit[]): S
         primary: i === s.primaryCutoff,
         value: cut.value,
         equalGoes: cut.equalGoes,
+        text: words.value,
         upper: words.upper,
         lower: words.lower,
         analyses: runs.map((x) => cutoffAnalysis(c, rows, p.id, cut, words, x.failureRule, x.role)),

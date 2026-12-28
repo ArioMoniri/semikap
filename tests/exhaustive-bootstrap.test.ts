@@ -800,6 +800,116 @@ describe('H1 detection metrics against the exhaustive reference', () => {
 });
 
 // ---------------------------------------------------------------------------
+// Scored endpoints on a continuous scale (#288 E2, src/lib/results/scored.ts)
+// ---------------------------------------------------------------------------
+
+/** The made-up Ki-67 table of tests/fixtures/continuous-agreement as slide units. */
+const KI67_UNITS: EvalUnit[] = readFileSync(join(__dirname, 'fixtures', 'continuous-agreement', 'ki67.csv'), 'utf8')
+  .trim()
+  .split('\n')
+  .slice(1)
+  .map((l) => {
+    const [slide, patient, ref, prod] = l.split(',');
+    const v = (t: string | undefined) => (t === undefined || t === '' ? null : Number(t));
+    return { unitId: slide!, clusterId: patient!, level: 'slide' as const, strata: {}, reference: { positive: null, score: v(ref) }, scores: { A: v(prod) } };
+  });
+
+async function scoredEngine(B: number, seed: number, cluster: 'patient' | 'unit') {
+  const p = draftPlan({
+    title: 'Ki-67 in breast biopsies, local check',
+    domain: 'pathology',
+    intendedUse: 'Score Ki-67 in invasive breast carcinoma biopsies as the percent of positive tumour cells.',
+    population: { description: 'Made-up biopsies', sites: ['site-1'] },
+    products: [{ id: 'A', name: 'Product A', version: '1.0' }],
+    productUnderTest: 'A',
+  });
+  const plan: AnalysisPlan = {
+    ...p,
+    scoring: {
+      marker: 'ki67',
+      antibody: { clone: 'MIB-1' },
+      platform: 'Automated stainer, laboratory protocol 4',
+      tissue: 'Breast, invasive carcinoma, core biopsy',
+      method: 'global',
+      guideline: { id: 'ikwg-ki67', year: 2021 },
+      scale: {
+        kind: 'continuous',
+        measure: 'percent-positive-cells',
+        min: 0,
+        max: 100,
+        cutoffs: [
+          { value: 5, equalGoes: 'lower' },
+          { value: 30, equalGoes: 'upper' },
+        ],
+        differences: { kind: 'log', logOffset: 0.5 },
+      },
+      primaryCutoff: 1,
+      region: { source: 'whole-slide', label: null, annotationSha256: null },
+    },
+    bootstrap: { resamples: B, seed, cluster },
+    alpha: ALPHA,
+  };
+  const data = buildDataFingerprint([file('cases', 'a'), file('reference', 'b'), file('output', 'c', 'A')]);
+  const a = lockedAnalysis(await lockStudy(await createStudy(plan, { ...ctx, id: 'study_e2' }), data, ctx), ctx);
+  return (units: readonly EvalUnit[]) => computeResults(a, units);
+}
+
+type ScoredStat = { name: string; read: (r: StudyResults) => { estimate: number | null; boot: BootstrapInterval } };
+const SCORED_STATS: ScoredStat[] = [
+  ...[0, 1].flatMap((cut) =>
+    (['intention-to-diagnose', 'exclude'] as const).flatMap((rule) =>
+      (['sensitivity', 'specificity', 'overallAgreement'] as const).map((k) => ({
+        name: `${k} at cut-off ${cut}, ${rule}`,
+        read: (r: StudyResults) => {
+          const m = r.scored!.products[0]!.cutoffs.find((c) => c.index === cut)!.analyses.find((a) => a.failureRule === rule)![k];
+          return { estimate: m.estimate, boot: m.bootstrap };
+        },
+      })),
+    ),
+  ),
+  ...(['bias', 'loaLow', 'loaHigh', 'ccc', 'icc'] as const).map((k) => ({
+    name: `${k} on the continuous scale`,
+    read: (r: StudyResults) => {
+      const c = r.scored!.products[0]!.continuous[k];
+      return { estimate: c.estimate, boot: c.bootstrap };
+    },
+  })),
+];
+
+describe('scored endpoints (E2) against the exhaustive reference', () => {
+  for (const cluster of ['patient', 'unit'] as const) {
+    it(`every bootstrap interval at the cut-offs and on the continuous scale, resampling by ${cluster}`, async () => {
+      // By patient: the 11 slides of 6 patients, one with no product score (462 multisets). By unit: 7 slides (1716).
+      const units =
+        cluster === 'patient'
+          ? KI67_UNITS.filter((u) => ['P01', 'P02', 'P03', 'P06', 'P08', 'P14'].includes(u.clusterId))
+          : KI67_UNITS.filter((u) => ['S01', 'S02', 'S03', 'S09', 'S11', 'S12', 'S20'].includes(u.unitId));
+      const B = 20_000;
+      const got = (await scoredEngine(B, 288, cluster))(units);
+      const one = await scoredEngine(1, 1, cluster);
+      const key = cluster === 'patient' ? (u: EvalUnit) => u.clusterId : (u: EvalUnit) => u.unitId;
+      const withRef = units.filter((u) => u.reference.score !== null);
+      const both = withRef.filter((u) => u.scores['A'] !== null);
+      // Intention-to-diagnose resamples every slide with a reference; exclusion and the continuous
+      // scale resample only the slides with both scores, so each is listed over its own clusters.
+      const onBoth = (s: ScoredStat) => s.name.includes('continuous') || s.name.endsWith('exclude');
+      const stats = (draw: EvalUnit[]) => {
+        const r = one(draw);
+        return SCORED_STATS.map((s) => num(s.read(r).estimate));
+      };
+      const exactAll = plugIn(withRef, key, stats);
+      const exactBoth = plugIn(both, key, stats);
+      SCORED_STATS.forEach((s, i) => {
+        const b = s.read(got).boot;
+        expect(b.resampled, s.name).toBe(cluster);
+        expect(b.clusters, s.name).toBe(groups(onBoth(s) ? both : withRef, key).length);
+        expectBoot((onBoth(s) ? exactBoth : exactAll)[i]!, b);
+      });
+    });
+  }
+});
+
+// ---------------------------------------------------------------------------
 // Evaluate's comparison statistics (stats/paired-tests.ts, used by eval/compare-records.ts,
 // eval/decision.ts, stats/paired-t.ts and the benchmark stats panel)
 // ---------------------------------------------------------------------------

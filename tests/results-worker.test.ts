@@ -9,7 +9,9 @@
  *   digest must still be the PINNED_DIGEST of tests/results-engine.test.ts;
  * - D2's slides combined into patients (the pathology e2e study);
  * - a study amended after its results were opened (two versions, one
- *   primary, one with no verdict).
+ *   primary, one with no verdict);
+ * - a scored Ki-67 study on a continuous scale (#288 E2): agreement at the
+ *   cut-offs and on the continuous scale (tests/fixtures/pathology-ki67).
  *
  * Also: the progress hook leaves every number as it is; what crosses to the
  * worker carries no file name and no profile name; the runner's cancel,
@@ -145,6 +147,54 @@ async function pathologyRows(): Promise<{ plan: AnalysisPlan; rows: Rows; finger
   return { plan: p, rows: { units: s.units, slides: s.slides }, fingerprint: s.fingerprint! };
 }
 
+/** E1's made-up Ki-67 tables, read on the plan's continuous scale (#288 E2). */
+async function ki67Rows(): Promise<{ plan: AnalysisPlan; rows: Rows; fingerprint: NonNullable<ReturnType<typeof joinSlideStudy>['fingerprint']> }> {
+  const DIR = 'tests/fixtures/pathology-ki67';
+  const SALT = 'fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210';
+  const pick = (f: string) => ({ name: f, bytes: new Uint8Array(readFileSync(`${DIR}/${f}`)) });
+  const p: AnalysisPlan = {
+    ...draftPlan({
+      title: 'Ki-67 in breast biopsies, local check',
+      domain: 'pathology',
+      intendedUse: 'Score Ki-67 in invasive breast carcinoma biopsies as the percent of positive tumour cells.',
+      population: { description: 'Made-up biopsies', sites: ['site-1', 'site-2'] },
+      products: [{ id: 'A', name: 'Product A', version: '1.0' }],
+      productUnderTest: 'A',
+    }),
+    scoring: {
+      marker: 'ki67',
+      antibody: { clone: 'MIB-1' },
+      platform: 'Automated stainer, laboratory protocol 4',
+      tissue: 'Breast, invasive carcinoma, core biopsy',
+      method: 'global',
+      guideline: { id: 'ikwg-ki67', year: 2021 },
+      scale: {
+        kind: 'continuous',
+        measure: 'percent-positive-cells',
+        min: 0,
+        max: 100,
+        cutoffs: [
+          { value: 5, equalGoes: 'lower' },
+          { value: 30, equalGoes: 'upper' },
+        ],
+        differences: { kind: 'absolute', logOffset: null },
+      },
+      primaryCutoff: 1,
+      region: { source: 'whole-slide', label: null, annotationSha256: null },
+    },
+  };
+  const scale = p.scoring!.scale;
+  const s = joinSlideStudy(
+    {
+      manifest: await parseSlideManifest(pick('slides.csv'), SALT, p.slideIds!),
+      reference: await parseSlideReference(pick('reference.csv'), SALT, scale),
+      outputs: [await parseSlideScores(pick('product-a.csv'), SALT, 'A', scale)],
+    },
+    p,
+  );
+  return { plan: p, rows: { units: s.units, slides: s.slides }, fingerprint: s.fingerprint! };
+}
+
 describe('the worker computes the in-page engine’s results, to the byte', () => {
   it('the engine fixture: the same digest as in the page, and still the engine’s pinned digest', async () => {
     expect(PINNED_DIGEST).toMatch(/^[0-9a-f]{64}$/);
@@ -170,6 +220,20 @@ describe('the worker computes the in-page engine’s results, to the byte', () =
     const page = await inPage(study, rows, [1]);
     const [w] = await inWorker(page.study, rows, [1]);
     expect(w!.results.unitLevel).toBe('patient');
+    expect(w!.digest).toBe(page.digests[0]);
+    expect(JSON.stringify(w!.results)).toBe(page.json[0]);
+  });
+
+  it('a scored Ki-67 study on a continuous scale: agreement at the cut-offs and on the scale, the same to the byte (#288 E2)', async () => {
+    const { plan: p, rows, fingerprint } = await ki67Rows();
+    const study = await lockStudy(await createStudy(p, { ...ctx, id: 'study_e2e_ki67' }), fingerprint, ctx);
+    const page = await inPage(study, rows, [1]);
+    const [w] = await inWorker(page.study, rows, [1]);
+    expect(w!.results.scored!.products[0]!.cutoffs.map((c) => [c.value, c.primary])).toEqual([
+      [30, true],
+      [5, false],
+    ]);
+    expect(w!.results.scored!.products[0]!.continuous.icc.form).toBe('A,1');
     expect(w!.digest).toBe(page.digests[0]);
     expect(JSON.stringify(w!.results)).toBe(page.json[0]);
   });

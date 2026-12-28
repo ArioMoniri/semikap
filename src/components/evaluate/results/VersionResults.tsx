@@ -2,13 +2,16 @@
  * One locked version's results (#258 S3): the scope line, the verdict, every
  * product's measures (the primary analysis first, the sensitivity analysis
  * labelled), every vendor pair's tests, the matching tolerance and the
- * hashes. It renders a {@link PageVersion} and nothing else; every number in
+ * hashes. A scored endpoint (#288 E2) shows its agreement at the primary
+ * cut-off first, labelled primary, then the other cut-offs and the
+ * continuous scale, each labelled secondary. It renders a {@link PageVersion} and nothing else; every number in
  * it comes worded by lib/results/format.ts with its interval, n and unit.
  *
  * Every component here carries `data-result` (strict review T2).
  */
 import type { PageAnalysis, PageMeasure, PagePair, PageProduct, PageSubgroup, PageVersion } from '../../../lib/results/page';
 import type { Verdict } from '../../../lib/results/format';
+import type { PageScoredProduct } from '../../../lib/results/format-scored';
 import { InlineMessage } from '../../ui/Panel';
 import { HashLine } from '../HashLine';
 
@@ -70,6 +73,31 @@ function ProductBlock({ p }: { p: PageProduct }) {
       </p>
       {p.analyses.map((a) => (
         <AnalysisBlock key={a.failureRule} a={a} />
+      ))}
+    </section>
+  );
+}
+
+/** A scored endpoint's agreement for one product: the primary cut-off first, then the secondary sections. */
+function ScoredBlock({ p }: { p: PageScoredProduct }) {
+  return (
+    <section className="space-y-3" data-result="scored" data-product={p.id} aria-label={`Results of ${p.heading}`}>
+      <h4 className="text-body font-medium text-fg">{p.heading}</h4>
+      <p className="text-body-sm text-muted">{p.failures}</p>
+      {p.sections.map((s) => (
+        <div
+          key={s.id}
+          className={s.role === 'primary' ? 'space-y-2 rounded-sm border border-line-strong p-2' : 'space-y-2'}
+          data-result="scored-section"
+          data-role={s.role}
+          data-section={s.id}
+        >
+          <h5 className={s.role === 'primary' ? 'text-body font-semibold text-fg' : 'text-body-sm font-medium text-muted'}>{s.heading}</h5>
+          {s.note && <p className="text-caption text-subtle">{s.note}</p>}
+          {s.analyses.map((a) => (
+            <AnalysisBlock key={a.failureRule + a.title} a={a} />
+          ))}
+        </div>
       ))}
     </section>
   );
@@ -166,6 +194,9 @@ export function VersionResults({ page, digest }: { page: PageVersion; digest: st
         {page.scope}
       </p>
       <p className="text-caption text-subtle">{page.intervalNote}</p>
+      {page.scored.map((p) => (
+        <ScoredBlock key={p.id} p={p} />
+      ))}
       {page.products.map((p) => (
         <ProductBlock key={p.id} p={p} />
       ))}

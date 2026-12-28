@@ -18,6 +18,8 @@ import type { OrdinalScale, ScoringPlan } from '../src/lib/plan/scoring';
 import { createStudy, lockStudy, openResults, type StudyContext } from '../src/lib/plan/study';
 import { computeResults, ResultsInputError } from '../src/lib/results/engine';
 import { expectedFiles, joinLockedFiles, readLockedFile } from '../src/lib/results/reload';
+import { pageVersion } from '../src/lib/results/page';
+import { resultsView } from '../src/lib/plan/gate';
 import { STATS_MODULE_VERSION } from '../src/lib/stats/version';
 
 const DIR = 'tests/fixtures/pathology-ki67';
@@ -299,5 +301,35 @@ describe('a locked Ki-67 study', () => {
     if (process.env.UPDATE_E2E_FIXTURE === '1') writeFileSync(out, json);
     expect(readFileSync(out, 'utf8')).toBe(json);
     for (const id of new Set(RAW_IDS)) expect(json, id).not.toContain(id);
+
+    // Its results (#288 E2), as the results page shows them: the e2e test compares the screen with this.
+    const opened = await openResults(locked, ctx);
+    const results = computeResults(opened.analysis, s.units, { slides: s.slides });
+    const page = pageVersion(results, p, resultsView(opened.study).order[0]!, 1);
+    const blocks = page.scored;
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0]!.sections.map((x) => [x.role, x.heading])).toEqual([
+      ['primary', 'Primary: agreement at the 30% cut-off (30% or more against below 30%)'],
+      ['secondary', 'Secondary: agreement at the 5% cut-off (above 5% against 5% or less)'],
+      ['secondary', 'Secondary: agreement on the continuous scale'],
+    ]);
+    const measures: Record<string, { label: string; value: string; interval: string; other: string | null; n: string; unit: string }> = {};
+    for (const sec of blocks[0]!.sections) for (const a of sec.analyses) for (const m of a.measures) measures[m.id] = { label: m.label, ...m.shown };
+    for (const [id, m] of Object.entries(measures)) for (const part of ['value', 'interval', 'n', 'unit'] as const) expect(m[part], `${id} ${part}`).not.toBe('');
+    const pinned = {
+      verdict: page.verdict,
+      endpoint: page.endpoint,
+      heading: blocks[0]!.heading,
+      failures: blocks[0]!.failures,
+      sections: blocks[0]!.sections.map((x) => ({ id: x.id, role: x.role, heading: x.heading, note: x.note })),
+      measures,
+    };
+    const pinOut = 'e2e/fixtures/study-results/pathology-ki67.json';
+    const pinJson = `${JSON.stringify(pinned, null, 2)}\n`;
+    if (process.env.UPDATE_E2E_FIXTURE === '1') writeFileSync(pinOut, pinJson);
+    expect(readFileSync(pinOut, 'utf8')).toBe(pinJson);
+    expect(page.verdict.kind).toBe('no-target');
+    expect(page.endpoint).toBe('Primary endpoint: sensitivity at the 30% cut-off of Product A, intention-to-diagnose.');
+    for (const id of new Set(RAW_IDS)) expect(pinJson, id).not.toContain(id);
   });
 });
