@@ -12,6 +12,7 @@ import { count, formatLocalMinute } from '../ui/format';
 import type { AnalysisRole, FailureRule, ProductAnalysis, ResultUnit, StudyResults } from './engine';
 import { detectionMeasures } from './format-detection';
 import { showAuc, showDeltaAuc, showMcNemar, showProportion, toleranceText, verdictFor, type Shown, type Verdict } from './format';
+import { groupName, showSubgroupDifference, showSubgroupGroup, subgroupRuleText, subgroupVerdict, type SubgroupVerdict } from './format-subgroup';
 
 export interface PageMeasure {
   /** Stable id: `<product id>:<failure rule>:<metric>`, or `<a>-<b>:<failure rule>:<test>` for a pair. */
@@ -44,6 +45,15 @@ export interface PagePair {
   analyses: (PageAnalysis & { units: string })[];
 }
 
+/** The plan's pre-specified subgroup comparison (#258 S4): its rule, its verdict and its numbers. */
+export interface PageSubgroup {
+  heading: string;
+  /** The plan's rule, verbatim, one line per step. */
+  rule: string[];
+  verdict: SubgroupVerdict;
+  analyses: PageAnalysis[];
+}
+
 export interface PageVersion {
   version: number;
   primary: boolean;
@@ -59,6 +69,8 @@ export interface PageVersion {
   detection: PageProduct[];
   /** The plan's matching rule in words; null when the plan matches no findings. */
   tolerance: string | null;
+  /** The plan's pre-specified subgroup; null when the plan declares none (no other subgroup gets a verdict). */
+  subgroup: PageSubgroup | null;
   /** Endpoints in the plan that this version of TAMIAS does not compute, with why. */
   notComputed: string[];
   hashes: { label: string; value: string }[];
@@ -189,6 +201,42 @@ export function pageVersion(
     })),
   }));
 
+  let subgroup: PageSubgroup | null = null;
+  const sg = r.subgroup;
+  if (sg) {
+    const a = groupName(sg.field, sg.groupA);
+    const b = groupName(sg.field, sg.groupB);
+    const measure = sg.metric === 'sensitivity' ? 'Sensitivity' : 'Specificity';
+    subgroup = {
+      heading: `Pre-specified subgroup: ${sg.metric} of ${name(sg.productId)}, ${b} compared with ${a}`,
+      rule: subgroupRuleText(
+        { field: sg.field, groupA: sg.groupA, groupB: sg.groupB, metric: sg.metric, productId: sg.productId, margin: sg.margin, verdictRule: sg.verdictRule, interval: sg.interval, minN: sg.minN },
+        { product: name(sg.productId), alpha: r.alpha, unit: u, resampled: r.bootstrap.cluster },
+      ),
+      verdict: subgroupVerdict(sg, { allowed: status.verdictAllowed, alpha: r.alpha }),
+      analyses: sg.analyses.map((x) => {
+        const id = (m: string) => `subgroup:${x.failureRule}:${m}`;
+        return {
+          role: x.role,
+          failureRule: x.failureRule,
+          title: analysisTitle(x.role, x.failureRule, u),
+          rule: [
+            ruleSentence(x.label),
+            x.otherUnits > 0 ? `${count(x.otherUnits, u)} in neither group left out.` : '',
+            x.difference.newcombe.note ? `Newcombe ${x.difference.newcombe.note.charAt(0).toLowerCase()}${x.difference.newcombe.note.slice(1)}` : '',
+          ]
+            .filter(Boolean)
+            .join(' '),
+          measures: [
+            { id: id('group-b'), label: `${measure}, ${b}`, shown: showSubgroupGroup(sg, x.groupB, r.alpha) },
+            { id: id('group-a'), label: `${measure}, ${a}`, shown: showSubgroupGroup(sg, x.groupA, r.alpha) },
+            { id: id('difference'), label: `Difference, ${b} \u2212 ${a}`, shown: showSubgroupDifference(sg, x, r.alpha) },
+          ],
+        };
+      }),
+    };
+  }
+
   const notComputed = r.endpoints.flatMap((e) => {
     const m = e.analyses[0]!.measure;
     return m.kind === 'not-computed' ? [`${capital(metricWords(e.metric, u))} of ${name(e.productId)}: ${m.reason}`] : [];
@@ -206,6 +254,7 @@ export function pageVersion(
     products,
     pairs,
     detection,
+    subgroup,
     tolerance: plan.matching ? toleranceText(plan.matching) : null,
     notComputed,
     hashes: [
