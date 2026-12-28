@@ -70,6 +70,18 @@ interface VectorLayer {
   spare: HTMLCanvasElement | null;
 }
 
+/**
+ * The 2D context of a vector-layer canvas, made unaccelerated (#258 V2): the
+ * layer's raster, its bitmaps and the blits between them then happen on the
+ * main thread, inside the frame budget, where they are measured. With a GPU
+ * canvas (software GL on CI) the same work queued in the graphics process
+ * unmeasured, and a later task waited seconds for it. Reading the canvas back
+ * (as the budgeted batches and the tests do) is also cheap then.
+ */
+function vectorContext(c: HTMLCanvasElement): CanvasRenderingContext2D | null {
+  return c.getContext('2d', { willReadFrequently: true });
+}
+
 const sameView = (a: VectorView, b: VectorView): boolean =>
   a.w === b.w &&
   a.h === b.h &&
@@ -419,7 +431,7 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
       vectorCanvas.width = v.bw;
       vectorCanvas.height = v.bh;
     }
-    const ctx = vectorCanvas.getContext('2d');
+    const ctx = vectorContext(vectorCanvas);
     if (!ctx) return;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, v.bw, v.bh);
@@ -427,13 +439,17 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     for (const layer of vectors.values()) {
       if (!layer.visible || layer.shapes.packed.count === 0) continue;
       const c = layer.cache;
-      if (c) {
+      if (c && sameView(c.view, v)) {
+        // The view it was drawn for: a plain copy, pixel for pixel.
+        ctx.drawImage(c.canvas, 0, 0);
+      } else if (c) {
         // Level-0 → cache CSS px is c.view.m; to the view now: m ∘ c.view.m⁻¹.
         const d = composeAffine(v.m, invertAffine(c.view.m));
         const sx = v.bw / v.w;
         const sy = v.bh / v.h;
         ctx.setTransform(sx * d.a, sy * d.b, sx * d.c, sy * d.d, sx * d.e, sy * d.f);
         ctx.drawImage(c.canvas, 0, 0, c.view.w, c.view.h);
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
       }
       if (!c || !sameView(c.view, v)) stale = true;
     }
@@ -493,7 +509,7 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
    * JavaScript that builds the paths.
    */
   function drawJobStep(layer: VectorLayer, job: VectorJob, more: () => boolean): boolean {
-    const ctx = job.canvas.getContext('2d');
+    const ctx = vectorContext(job.canvas);
     if (!ctx) return true;
     const { color, lineDash, lineWidth } = layer.style;
     const dash = lineDash ? lineDash.split(',').map(Number) : [];
@@ -521,6 +537,10 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
       ctx.fillStyle = color;
       ctx.fill(fill);
       ctx.globalAlpha = 1;
+      // The canvas records drawing and rasters it later, when its pixels are
+      // next needed. Read one pixel so this batch is rastered now, inside the
+      // budget, and never piles up for a later task to pay.
+      ctx.getImageData(0, 0, 1, 1);
     } while (!done && more());
     return done;
   }
