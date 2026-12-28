@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- Review › Segment: a test stand-in for SAM (`examples/sam-stub/`, built by `scripts/build_sam_stub_onnx.py`) that draws the prompts, so the live preview, Keep, Discard, the overwrite rule, keys 1 to 9 and Undo/Redo are checked on the real chest CT with no download. Propagate is offered once a mask is kept, instead of as disabled buttons, so the step stays within the control budget; the preview shows a busy mark while it is worked out, and the SAM decoder is made at Start, so the first preview does not wait for it (#127).
 - Evaluate › Product evaluation: the results page of a locked study (#258, S3). Per version, in the
   order of the primacy rule: a verdict from a fixed vocabulary against the plan's target, a scope line,
   sensitivity, specificity and false alarms per negative exam and per 100 exams with both intervals, n
@@ -91,6 +92,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- The macOS installer window is redrawn and a little larger (720 × 420): flat and light, "Drag TAMIAS to Applications" centred above the icons, a line with an arrowhead from the app to a framed Applications folder, and one slate band under both icons so Finder's labels read in light and dark mode (4.58:1 for black and for white). The art and its renderer are in `src-tauri/dmg/` (`gen.mjs`); `node scripts/build-dmg-background.mjs --preview` renders the window for the README.
 - Updates: a one-line banner above the status bar says "TAMIAS x.y.z is available" with What's new, Install and restart and Later (Later puts off that version only); the web app's says "A new version of the web app is ready" with Reload. Settings › About › Updates shows this version and the new one, the release notes as written, the download's progress, and a plain error with Try again. Updates still come only from the signed GitHub releases.
 - The top bar, the rail, the status bar, menus, popovers, the command palette, dialogs and sheets
   are frosted glass. Menus, popovers, the palette and dialogs are solid while a viewer is on screen,
