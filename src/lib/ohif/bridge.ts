@@ -51,6 +51,9 @@ import {
   type DrawnBox,
 } from './bridge-core';
 import type { DicomJsonManifest } from './dicom-json';
+import type { Finding } from '../geometry/types';
+import { overlayLayers, type LayerStyle, type OverlayLayer } from '../overlays/styles';
+import { annotationStyle, imageIndexOf, OVERLAY_UID_PREFIX, planOverlays, type OverlayAt, type OverlayPlan } from './overlays';
 import { proxyFailure, type IdcProxyError } from '../idc/proxy-errors';
 import { watchWindow } from '../diagnostics/crash-log';
 import { OfflineAssetsError } from '../offline/assets';
@@ -277,6 +280,16 @@ export interface OhifWindowLike {
         removeAnnotation?(annotationUID: string): void;
         /** Add an annotation to the group of a frame of reference (or an element). */
         addAnnotation?(annotation: Record<string, unknown>, group: unknown): string;
+        /**
+         * The store behind addAnnotation and removeAnnotation. Its own add and
+         * remove send no annotation events, so OHIF's measurement service
+         * never sees what goes through them (read-only overlays).
+         */
+        getAnnotationManager?(): {
+          addAnnotation(annotation: Record<string, unknown>, groupKey?: string): void;
+          removeAnnotation(annotationUID: string): void;
+          getGroupKey?(element: HTMLElement): string | undefined;
+        };
       };
       /** Locked annotations cannot be moved or edited in the viewer. */
       locking?: { setAnnotationLocked?(annotationUID: string, locked?: boolean): void };
@@ -869,6 +882,24 @@ function markerBox(el: HTMLElement): Element | null {
     if (box) return box;
   }
   return null;
+}
+
+/** What {@link OhifBridge.showFindings} shows (#258, V1): the reference, the products in their blind order, and where to open. */
+export interface ShowFindingsRequest {
+  reference: readonly Finding[];
+  /** Each product's findings, in the order the legend numbers them ("Product 1" first). */
+  products: readonly (readonly Finding[])[];
+  /** The image to open: its index in the series shown, or a DICOM instance (and frame). Default: the first finding's. */
+  at?: OverlayAt;
+}
+
+/** What was shown: findings drawn per layer, those not drawn, the image opened and the legend's layers. */
+export interface ShownFindings {
+  drawn: OverlayPlan['drawn'];
+  notShown: OverlayPlan['notShown'];
+  /** Index of the image opened, or null when nothing was drawn and no image was asked for. */
+  slice: number | null;
+  layers: { key: string; name: string; style: LayerStyle }[];
 }
 
 export class OhifBridge {
@@ -2831,7 +2862,9 @@ export class OhifBridge {
   marksForWork(): MarkForWork[] {
     const m = this.getWindow()?.services?.measurementService;
     if (!m) return [];
-    return m.getMeasurements().map((x) => ({
+    // Overlays are never measurements (addReadOnly); should one be listed all the same, it is not the reader's work.
+    const overlay = (uid: string) => uid.startsWith(OVERLAY_UID_PREFIX) || uid.startsWith('tamias-box-');
+    return m.getMeasurements().filter((x) => !overlay(String(x.uid ?? ''))).map((x) => ({
       uid: String(x.uid ?? ''),
       label: String(x.label ?? ''),
       shape: JSON.stringify(x.points ?? null),
@@ -4000,30 +4033,155 @@ export class OhifBridge {
    * takes), corners in continuous pixels of that image with the origin at the
    * top-left corner of its top-left pixel (src/lib/boxes/coords.ts). The boxes
    * drawn before are taken out first; `[]` only takes them out. Their ROI
-   * statistics are hidden: the text is the label. Returns how many were drawn.
+   * statistics are hidden: the text is the label. Like every overlay they are
+   * not measurements (see {@link addReadOnly}). Returns how many were drawn.
    */
   async drawBoxes(boxes: readonly DrawnBox[], displaySetInstanceUID?: string): Promise<number> {
     const w = this.win();
-    if (this.drawnBoxes.length) this.removeAnnotations(this.drawnBoxes);
+    this.removeReadOnly(this.drawnBoxes);
     this.drawnBoxes = [];
     if (!boxes.length) return 0;
-    const state = w.cornerstoneTools?.annotation.state;
-    if (!state?.addAnnotation) throw new Error('The viewer cannot draw boxes (its rectangle tool is not loaded).');
     const ds = this.displaySet(displaySetInstanceUID);
     const cs = w.cornerstone!;
     const run = `tamias-box-${Date.now().toString(36)}`;
     const planeOf = (id: string) => cs.metaData.get('imagePlaneModule', id) as (ImagePlane & { frameOfReferenceUID?: string }) | undefined;
     const anns = boxAnnotations(boxes, ds.imageIds ?? [], planeOf, (n) => `${run}-${n}`);
-    for (const a of anns) {
-      const uid = a.annotationUID as string;
-      const meta = a.metadata as { FrameOfReferenceUID?: string };
-      state.addAnnotation(a, meta.FrameOfReferenceUID);
-      w.cornerstoneTools?.annotation.locking?.setAnnotationLocked?.(uid, true);
-      this.drawnBoxes.push(uid);
-    }
-    this.hideAnnotationText(this.drawnBoxes);
+    this.drawnBoxes = this.addReadOnly(anns.map((annotation) => ({ annotation, style: { textBoxVisibility: false } })));
     this.renderActive();
     return anns.length;
+  }
+
+  /**
+   * Add marks the reader cannot change: locked, styled, and kept out of
+   * OHIF's measurement service. They go into cornerstone's annotation store
+   * directly, which sends no "annotation added" event, so OHIF never makes
+   * measurements of them: they are not in the measurement list, not in its
+   * exports and not unsaved work (lib/state/unsaved-work.ts). A mark on an
+   * image with no frame of reference (DX, CR) goes in the group of the
+   * active viewport, where the viewer looks for it. Returns their ids.
+   */
+  private addReadOnly(items: readonly { annotation: Record<string, unknown>; style: Record<string, unknown> }[]): string[] {
+    if (!items.length) return [];
+    const ct = this.win().cornerstoneTools;
+    const manager = ct?.annotation.state.getAnnotationManager?.();
+    if (!manager) throw new Error('The viewer cannot draw overlays (its annotation store is not loaded).');
+    let viewportGroup: string | undefined;
+    try {
+      const el = this.activeViewport()?.element;
+      viewportGroup = el ? manager.getGroupKey?.(el) : undefined;
+    } catch {
+      viewportGroup = undefined;
+    }
+    const uids: string[] = [];
+    for (const { annotation, style } of items) {
+      const meta = annotation.metadata as { FrameOfReferenceUID?: string };
+      if (!meta.FrameOfReferenceUID && viewportGroup) meta.FrameOfReferenceUID = viewportGroup;
+      manager.addAnnotation(annotation, meta.FrameOfReferenceUID);
+      const uid = annotation.annotationUID as string;
+      try {
+        ct?.annotation.locking?.setAnnotationLocked?.(uid, true);
+        ct?.annotation.config?.style?.setAnnotationStyles?.(uid, style);
+      } catch {
+        /* cosmetic: the mark is drawn in the viewer's own style */
+      }
+      uids.push(uid);
+    }
+    return uids;
+  }
+
+  /** Take out marks added by {@link addReadOnly}, again without telling the measurement service. */
+  private removeReadOnly(uids: readonly string[]): void {
+    if (!uids.length) return;
+    const manager = this.getWindow()?.cornerstoneTools?.annotation.state.getAnnotationManager?.();
+    for (const uid of uids) {
+      try {
+        manager?.removeAnnotation(uid);
+      } catch {
+        /* gone with the viewer */
+      }
+    }
+    this.renderActive();
+  }
+
+  /** Uids of the findings shown last (showFindings), taken out before the next are shown. */
+  private shownFindings: string[] = [];
+  /** The key to the overlays shown, in a corner of the viewport. */
+  private legend: HTMLElement | null = null;
+
+  /**
+   * Show a reference's and products' findings on the series shown, read-only
+   * (#258, V1), and open it at an image: `at`, or else the image of the first
+   * finding (the reference's first). Each layer has its own colour and dash
+   * pattern (src/lib/overlays/styles.ts) and a key in the viewport names
+   * them: "Reference", "Product 1", … in the order given, never by a
+   * product's name. Findings are the shared geometry types; boxes, polygons,
+   * masks and points on DICOM instances of the series are drawn (see
+   * src/lib/ohif/overlays.ts), others are counted in `notShown`. The overlays
+   * are not measurements and not unsaved work ({@link addReadOnly}). The
+   * findings shown before are taken out first. Throws, before anything
+   * changes, when `at` is not an image of the series or there are more
+   * products than styles.
+   */
+  async showFindings(req: ShowFindingsRequest, displaySetInstanceUID?: string): Promise<ShownFindings> {
+    const layers = overlayLayers(req.reference, req.products);
+    const ds = this.displaySet(displaySetInstanceUID);
+    const cs = this.win().cornerstone!;
+    const imageIds = ds.imageIds ?? [];
+    const sops = imageIds.map((id) => (cs.metaData.get('sopCommonModule', id) as { sopInstanceUID?: string } | undefined)?.sopInstanceUID);
+    const at = req.at ? imageIndexOf(req.at, sops) : imageIds.length === 1 ? 0 : null;
+    if (at === -1) throw new Error('The image to open is not in the series shown.');
+    this.clearFindings();
+    const planeOf = (id: string) => cs.metaData.get('imagePlaneModule', id) as (ImagePlane & { frameOfReferenceUID?: string }) | undefined;
+    const plan = planOverlays(layers, { imageIds, sopInstanceUids: sops, planeOf }, at, Date.now().toString(36));
+    this.shownFindings = this.addReadOnly(plan.overlays.map((o) => ({ annotation: o.annotation, style: annotationStyle(o.style) })));
+    const slice = at ?? plan.firstSlice;
+    if (slice !== null) await this.goToSlice(slice);
+    this.showLegend(layers);
+    this.renderActive();
+    return { drawn: plan.drawn, notShown: plan.notShown, slice, layers: layers.map(({ key, name, style }) => ({ key, name, style })) };
+  }
+
+  /** Take the findings shown by {@link showFindings} and their key out of the viewer. */
+  clearFindings(): void {
+    this.removeReadOnly(this.shownFindings);
+    this.shownFindings = [];
+    this.legend?.remove();
+    this.legend = null;
+  }
+
+  /** The key to the layers, at the foot of the active viewport: a line in each layer's style, and its name. */
+  private showLegend(layers: readonly OverlayLayer[]): void {
+    this.legend?.remove();
+    this.legend = null;
+    const el = this.activeViewport()?.element;
+    if (!el) return;
+    const doc = el.ownerDocument;
+    const box = doc.createElement('div');
+    box.setAttribute('data-tamias-overlay-legend', '');
+    box.setAttribute('role', 'group');
+    box.setAttribute('aria-label', 'Overlay key');
+    // Solid, never frosted: it sits on the image (src/index.css keeps glass off viewers).
+    box.style.cssText =
+      'position:absolute;left:50%;bottom:24px;transform:translateX(-50%);z-index:10;display:flex;gap:14px;align-items:center;' +
+      'padding:4px 10px;border-radius:4px;background:#000000;color:#ffffff;font:12px/16px system-ui,sans-serif;pointer-events:none;white-space:nowrap';
+    const svgNs = 'http://www.w3.org/2000/svg';
+    for (const l of layers) {
+      const item = doc.createElement('span');
+      item.setAttribute('data-layer', l.key);
+      item.style.cssText = 'display:inline-flex;gap:6px;align-items:center';
+      const svg = doc.createElementNS(svgNs, 'svg');
+      svg.setAttribute('width', '28');
+      svg.setAttribute('height', '8');
+      svg.setAttribute('aria-hidden', 'true');
+      const line = doc.createElementNS(svgNs, 'line');
+      for (const [k, v] of Object.entries({ x1: '1', y1: '4', x2: '27', y2: '4', stroke: l.style.color, 'stroke-width': String(l.style.lineWidth) })) line.setAttribute(k, v);
+      if (l.style.lineDash) line.setAttribute('stroke-dasharray', l.style.lineDash);
+      svg.append(line);
+      item.append(svg, doc.createTextNode(l.name));
+      box.append(item);
+    }
+    el.append(box);
+    this.legend = box;
   }
 
   /**

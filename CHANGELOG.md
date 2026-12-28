@@ -9,6 +9,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Added
 
 - Pathology › Open › Overlays: the reference's and up to three products' boxes, points and polygons from GeoJSON or TAMIAS box files, in level-0 pixels or µm (x and y by their own µm per pixel), drawn as outlines over the slide through the same view transform, so they stay on the tissue when the slide is turned or mirrored. Read off the main thread, only what is on screen is drawn, with dots and density cells when zoomed out. A key names the layers "Reference", "Product 1", … with a check box each to show or hide it. Read-only: never unsaved work (#258, V2).
+- Evaluate › Product evaluation: the results page of a locked study (#258, S3). Per version, in the
+  order of the primacy rule: a verdict from a fixed vocabulary against the plan's target, a scope line,
+  sensitivity, specificity and false alarms per negative exam and per 100 exams with both intervals, n
+  and unit, intention-to-diagnose first and exclusion as a sensitivity analysis, the AUC when planned,
+  exact McNemar and the paired AUC difference for a vendor pair, and the hashes with copy buttons. After
+  a reload the same files are asked for again and a different file is refused. The plan gains a target
+  for the primary endpoint and the DeLong minimum per class; pathology plans can combine slides into
+  cases or patients.
 - Pathology: turn the slide 90° left or right and mirror it, with buttons and the `[`, `]` and `M` keys on the focused slide. Every layer (model mask, outlines, heatmaps, SAM, brush, ruler, cursor readout) is drawn through one view transform, so it stays on the tissue (#287, PV1).
 - Box detectors (RF-DETR, Deformable DETR, DETR) from local files, in Review and Pathology: boxes drawn locked in the viewer and saved as box JSON for Evaluate › Detection.
 - Instance segmentation (SOLO, Decoupled SOLO, SOLOv2) from local files, in Review and Pathology: one segment per instance in the viewer, outlines on slides.
@@ -28,8 +36,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   with confirmation, "Open results" (recorded once as results opened), amendments with a written
   reason, and the study's audit chain. Results stay hidden until the plan is locked and opened, and
   an amendment made after results were seen gets a red banner while the version locked when they
-  were opened stays first. The draft and its data checks are kept, so a reload keeps the study. The
-  results themselves are a placeholder until the results engine lands.
+  were opened stays first. The draft and its data checks are kept, so a reload keeps the study.
 - Evaluate › Product evaluation reads box files as COCO (boxes, polygons and run-length masks) and
   GeoJSON (QuPath points and regions, pathology level-0 pixels) as well as TAMIAS CSV/JSON with a
   declared frame. Every box goes through one check that names the file, the row and the field and
@@ -61,9 +68,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - A slice map under the viewer: on which slices each label is drawn, its gaps and the slice on screen.
   Click a slice, or press Enter on it, to go there; "Show as table" lists first, last, count, gaps and
   origin per label. Closed until you open it, remembered per profile (#129).
+- Read-only overlays of a reference and up to three products in the radiology viewer (#258, V1): boxes,
+  polygon and mask outlines, opened at the image they are on. The reference is a solid yellow line and
+  each product has its own colour and dash, told apart with red-green colour blindness; a key names
+  them "Reference", "Product 1", … and never by product name. Also for a single DX or MG image. Overlays
+  are not measurements, so they are not unsaved work; a box model's boxes in Review are drawn the same
+  way. No screen shows reference and products yet (the review queue will).
 
 ### Changed
 
+- Updates: a one-line banner above the status bar says "TAMIAS x.y.z is available" with What's new, Install and restart and Later (Later puts off that version only); the web app's says "A new version of the web app is ready" with Reload. Settings › About › Updates shows this version and the new one, the release notes as written, the download's progress, and a plain error with Try again. Updates still come only from the signed GitHub releases.
 - The top bar, the rail, the status bar, menus, popovers, the command palette, dialogs and sheets
   are frosted glass. Menus, popovers, the palette and dialogs are solid while a viewer is on screen,
   and every one of them is solid where the system asks for less transparency, more contrast or less
@@ -86,6 +100,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- Home's recent files say "5 min ago", not "yesterday", for something opened a few minutes before midnight. Under an hour, minutes are shown whatever the day.
 - Evaluate › Product evaluation: an edit to the analysis plan draft made just before a reload or a
   closed tab is no longer lost. Each edit is kept at once and saved to the study store after a reload,
   the plan shows when the draft is saved, and the lock waits until the plan on screen is saved (#258).
@@ -127,6 +142,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   Evaluate page list is narrower from 1024 to 1279 px. Close and Dismiss icons have tooltips. "More
   examples" is hidden while the list shows. The tissue slide example stays on Home after the CT is
   opened. Forget records, Choose model files and List collections are drawn as buttons.
+- UI test round 1, the rest (#270): segmented controls (data source, slide source, theme) are 26 px
+  high with a gap between segments, and the selected segment has a border at 3:1 or more against
+  the track in both themes; both viewers size them the same way. The 2 px focus ring is no
+  longer cut off on the rail, the Open/Run/Segment/Export tabs, "Manage downloads" and other folding
+  headers, or table header buttons such as the Statistics measures. The TAMIAS Home button is 28 px
+  high. The IDC heading stays on one line at 1024 px. Monitor's empty state has "Import exam
+  records" as its main button, "Built in" rules are marked in plain text, and disclosures use the
+  chevron. Unchosen radio buttons are drawn empty. The verdict table has no second border inside its
+  card. Palette shortcuts are key chips. Opening the example comparison you already have no longer
+  asks to replace it, and the question's wording says what would be cleared.
 - Score cases: results now record which reference reader scored them, and the Leaderboard says
   when a result was scored against a DICOM file before the DICOM-SEG fix (#174), so you know to
   score it again if it was a DICOM-SEG. A DICOM-SEG reference is now read in a worker, so a large

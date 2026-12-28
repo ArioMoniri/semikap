@@ -11,7 +11,7 @@ import { parseSegResultsFile, readSegResults, type SegResultRow } from '../src/l
 import { segRowsToRecords } from '../src/lib/benchmark/import-records';
 import { batchRecordId } from '../src/lib/benchmark/batch-pair';
 import { listRecords, parseNdjson, serializeNdjson, withUniqueIds } from '../src/lib/benchmark/store';
-import { addExampleDatasetResults, addExampleResults } from '../src/lib/benchmark/example-import';
+import { EXAMPLE_RESULT_SET, addExampleDatasetResults, addExampleResults } from '../src/lib/benchmark/example-import';
 import { EXAMPLE_DATASET_CASE } from '../src/lib/datasets/store';
 import { boundResults, comparisonsUsing, pairedAtDefaults } from '../src/lib/benchmark/comparison-verdict';
 import { createComparison, type NewComparison } from '../src/lib/benchmark/comparisons';
@@ -232,6 +232,8 @@ describe('the example results', () => {
     expect(stored[0]!.importId).toBe('example');
     // Both loads point step 2 at the one stored copy.
     expect(first.dataset).toBe('import:example');
+    // New comparison knows the example is already set up by this key (#270).
+    expect(first.dataset).toBe(EXAMPLE_RESULT_SET);
     expect(again.dataset).toBe(first.dataset);
   });
 });

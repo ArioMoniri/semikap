@@ -5,9 +5,16 @@ import { cn } from '../../lib/ui/cn';
  * Data tables (spec 5.3): sticky raised header, 12px body, 28px rows, 1px
  * row dividers, no zebra stripes, numbers right-aligned and tabular.
  */
-export function Table({ className, ...props }: TableHTMLAttributes<HTMLTableElement>) {
+export function Table({
+  className,
+  flush,
+  ...props
+}: TableHTMLAttributes<HTMLTableElement> & {
+  /** Inside a bordered card: edge to edge with only a top line, so there is no second border (#270). */
+  flush?: boolean;
+}) {
   return (
-    <div className="w-full overflow-x-auto rounded-sm border border-line">
+    <div className={cn('w-full overflow-x-auto', flush ? 'border-t border-line' : 'rounded-sm border border-line')}>
       <table className={cn('w-full border-collapse text-left text-body-sm tabular-nums', className)} {...props} />
     </div>
   );
@@ -22,7 +29,8 @@ export function Th({ className, numeric, ...props }: ThHTMLAttributes<HTMLTableC
     <th
       scope="col"
       className={cn(
-        'h-7 whitespace-nowrap border-b border-line-strong px-2 text-body-sm font-medium text-muted',
+        // 4 px above and below: a header button's focus ring is not cut by the table's scroll box (#270).
+        'h-7 whitespace-nowrap border-b border-line-strong px-2 py-1 text-body-sm font-medium text-muted',
         numeric && 'text-right',
         className
       )}

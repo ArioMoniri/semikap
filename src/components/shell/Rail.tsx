@@ -88,7 +88,8 @@ function onRailKey(e: KeyboardEvent<HTMLElement>) {
 
 /**
  * 64px labelled rail (UX spec §3.1): an icon with its name under it, so
- * nothing has to be recalled from a tooltip. The active workspace's button
+ * nothing has to be recalled from a tooltip. Items are 56 px wide, so the
+ * 2 px focus ring (1 px out) stays inside the window on the left (#270). The active workspace's button
  * toggles its left panel; the others switch view. On hover and keyboard focus
  * the status bar, under the rail, gives the keyboard shortcut: a tooltip
  * beside the rail lay on the side panel's first rows (issue #138, F-23). A
@@ -164,7 +165,7 @@ export const Rail = memo(function Rail({
         }}
         data-rail-item={item.id}
         className={cn(
-          'group relative flex h-12 w-[60px] flex-col items-center justify-center gap-0.5 rounded-md transition-colors motion-reduce:transition-none',
+          'group relative flex h-12 w-14 flex-col items-center justify-center gap-0.5 rounded-md transition-colors motion-reduce:transition-none',
           active
             ? // In forced colours (Windows contrast themes) the fill is dropped:
               // a 2px outline in the system highlight colour marks the active item.

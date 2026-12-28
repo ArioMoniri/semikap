@@ -364,38 +364,35 @@ export function IdcBrowser() {
 
   return (
     <>
-      <Section
-        title="Search the public archive (IDC)"
-        actions={
-          <>
-            <span className="flex items-center gap-1.5 text-caption text-muted" title="The IDC proxy serves the images">
-              {proxyOk !== null && !proxyChecking && <StatusDot status={proxyOk ? 'success' : 'warning'} />}
-              {proxyChecking
-                ? 'Checking the image proxy'
-                : proxyOk === null
-                  ? 'Image proxy checked when you search'
-                  : proxyOk
-                    ? 'Image proxy reachable'
-                    : 'Image proxy not reachable'}
-            </span>
-            {proxyOk === false && !proxyChecking && (
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                aria-label="Retry the image proxy check"
-                title="Retry"
-                onClick={() => checkProxy(true)}
-              >
-                <RotateCw aria-hidden />
-              </Button>
-            )}
-          </>
-        }
-      >
+      <Section title="Search the public archive (IDC)">
         <p className="text-body-sm text-muted">
           Public cancer imaging from the NCI Imaging Data Commons, which mirrors TCIA. Series stream into the
           viewer; nothing is uploaded.
         </p>
+        {/* Under the text, not beside the heading: at 1024 px the heading was squeezed into one word a line (#270). */}
+        <div className="flex min-h-6 items-center gap-1">
+          <span className="flex items-center gap-1.5 text-caption text-muted" title="The IDC proxy serves the images">
+            {proxyOk !== null && !proxyChecking && <StatusDot status={proxyOk ? 'success' : 'warning'} />}
+            {proxyChecking
+              ? 'Checking the image proxy'
+              : proxyOk === null
+                ? 'Image proxy checked when you search'
+                : proxyOk
+                  ? 'Image proxy reachable'
+                  : 'Image proxy not reachable'}
+          </span>
+          {proxyOk === false && !proxyChecking && (
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label="Retry the image proxy check"
+              title="Retry"
+              onClick={() => checkProxy(true)}
+            >
+              <RotateCw aria-hidden />
+            </Button>
+          )}
+        </div>
         {lastStudy && lastStudy.origin === 'idc' && volume?.studyInstanceUID !== lastStudy.studyInstanceUID && (
           <Button size="sm" variant="secondary" disabled={downloading !== null} onClick={() => void reopenLast()} title={lastStudy.name}>
             Reopen last IDC study
