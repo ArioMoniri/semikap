@@ -1,26 +1,14 @@
-import { useState } from 'react';
+import type { ReactNode } from 'react';
+import { ArrowDownToLine } from 'lucide-react';
 import { Button } from './ui/Button';
+import { Progress } from './ui/Progress';
 import { StatusItem } from './ui/StatusItem';
-import { useAppStore } from '../lib/state/store';
 import { useNotices } from '../lib/ui/notice-store';
 import { leaveWithoutAsking } from '../lib/state/unsaved-work';
-import { ohifBridge } from '../lib/ohif/instance';
+import { useAtRisk } from '../lib/ui/use-at-risk';
 import { OUT_OF_DATE, displayVersion, plainReleaseNotes, reloadLoss, updateReadyText, type AtRisk } from '../lib/ui/notices';
-
-/** What is open or under way now, read when the dialog is drawn (M3, N1). */
-function useAtRisk(): AtRisk {
-  const studyOpen = useAppStore((s) => s.volume !== null);
-  const segmentations = useAppStore((s) => s.segmentations.length);
-  const taskRunning = useAppStore((s) => s.progress.active);
-  const slideWork = useNotices((s) => s.slideWork);
-  return {
-    studyOpen,
-    segmentations,
-    measurements: studyOpen ? ohifBridge.listMeasurements().length : 0,
-    taskRunning,
-    slideWork: slideWork?.() ?? false,
-  };
-}
+import { installDesktopUpdate } from '../lib/offline/app-updates';
+import { progressPercent, showBanner, storeLater } from '../lib/ui/update-flow';
 
 /** What "Reload now" (or "Restart") loses; nothing at all when nothing is open (N1). */
 function ReloadLoss({ verb = 'Reloading' }: { verb?: AtRisk['verb'] }) {
@@ -42,25 +30,13 @@ export function UpdateItem() {
   const reload = useNotices((s) => s.reloadForUpdate);
   const outOfDate = useNotices((s) => s.outOfDate);
   const desktop = useNotices((s) => s.desktopUpdate);
-  const [installing, setInstalling] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const install = useNotices((s) => s.updateInstall);
 
   if (desktop?.available) {
     const version = desktop.version ?? '';
     const shown = displayVersion(version);
     const notes = desktop.notes ? plainReleaseNotes(desktop.notes) : '';
-    const apply = async () => {
-      if (!desktop.apply) return;
-      setInstalling(true);
-      setFailed(false);
-      try {
-        await desktop.apply();
-      } catch (e) {
-        console.error('[TAMIAS] Desktop update install failed:', e);
-        setInstalling(false);
-        setFailed(true);
-      }
-    };
+    const installing = install.phase === 'downloading';
     return (
       <StatusItem
         id="update"
@@ -81,13 +57,13 @@ export function UpdateItem() {
                 <p className="mt-1 max-h-40 select-text overflow-y-auto whitespace-pre-wrap break-words text-muted">{notes}</p>
               </details>
             )}
-            {failed && (
+            {install.phase === 'failed' && (
               <p role="alert" className="mt-2 text-danger">
-                The update could not be installed. Try again later.
+                {install.message}
               </p>
             )}
             <div className="mt-3 flex gap-2">
-              <Button variant="primary" size="xs" onClick={() => void apply()} disabled={installing}>
+              <Button variant="primary" size="xs" onClick={() => void installDesktopUpdate()} disabled={installing}>
                 {installing ? 'Installing' : 'Restart to update'}
               </Button>
               <Button size="xs" variant="ghost" onClick={close} disabled={installing}>
@@ -160,5 +136,99 @@ export function UpdateItem() {
         </>
       )}
     </StatusItem>
+  );
+}
+
+/**
+ * The update banner: one calm line above the status bar, in the frame's glass.
+ * Desktop: "TAMIAS 0.22.0 is available" with What's new, Install and restart
+ * and Later; "Later" puts off that version only, and a newer one brings the
+ * banner back. Web: "A new version of the web app is ready" with Reload. When
+ * restarting or reloading would close open work, the button opens the status
+ * bar's dialog, which says what would close. The update page does not repeat it.
+ */
+export function UpdateBanner({ onOpenUpdates, onUpdatesPage }: { onOpenUpdates(): void; onUpdatesPage: boolean }) {
+  const desktop = useNotices((s) => s.desktopUpdate);
+  const later = useNotices((s) => s.updateLater);
+  const install = useNotices((s) => s.updateInstall);
+  const reload = useNotices((s) => s.reloadForUpdate);
+  const webLater = useNotices((s) => s.webUpdateLater);
+  const outOfDate = useNotices((s) => s.outOfDate);
+  const risk = useAtRisk();
+  if (onUpdatesPage) return null;
+
+  const strip = (children: ReactNode) => (
+    <div
+      role="region"
+      aria-label="Update"
+      data-notice="update-banner"
+      className="glass flex shrink-0 items-center gap-2 border-t border-line px-3 py-1 text-body-sm text-fg forced-colors:border-[color:CanvasText]"
+    >
+      <ArrowDownToLine aria-hidden="true" className="h-4 w-4 shrink-0 text-accent" />
+      {children}
+    </div>
+  );
+
+  if (desktop?.available) {
+    const version = desktop.version ?? '';
+    const busy = install.phase === 'downloading';
+    if (!busy && !showBanner(version, later)) return null;
+    const name = `TAMIAS ${displayVersion(version)}`;
+    const restart = () => {
+      if (reloadLoss({ ...risk, verb: 'Restarting' })) useNotices.getState().openPopover('update');
+      else void installDesktopUpdate();
+    };
+    const putOff = () => {
+      storeLater(version);
+      useNotices.setState({ updateLater: version, updateInstall: { phase: 'idle' } });
+    };
+    if (busy) {
+      const pct = progressPercent(install.progress);
+      return strip(
+        <>
+          <span className="min-w-0 flex-1 truncate">
+            Downloading {name}
+            {pct !== null && <span className="tabular-nums text-muted"> {pct}%</span>}
+          </span>
+          <Progress value={pct ?? undefined} aria-label="Download" className="w-32 shrink-0" />
+          <Button size="xs" variant="ghost" onClick={onOpenUpdates}>
+            Details
+          </Button>
+        </>
+      );
+    }
+    return strip(
+      <>
+        <span className="min-w-0 flex-1 truncate">
+          {install.phase === 'failed' ? <span className="text-danger">{install.message}</span> : `${name} is available`}
+        </span>
+        <Button size="xs" variant="ghost" onClick={onOpenUpdates}>
+          What&apos;s new
+        </Button>
+        <Button size="xs" variant="primary" onClick={restart}>
+          {install.phase === 'failed' ? 'Try again' : 'Install and restart'}
+        </Button>
+        <Button size="xs" variant="ghost" onClick={putOff}>
+          Later
+        </Button>
+      </>
+    );
+  }
+
+  if (!reload || webLater || outOfDate) return null;
+  const doReload = () => {
+    if (reloadLoss(risk)) useNotices.getState().openPopover('update');
+    else reload();
+  };
+  return strip(
+    <>
+      <span className="min-w-0 flex-1 truncate">A new version of the web app is ready.</span>
+      <Button size="xs" variant="primary" onClick={doReload}>
+        Reload
+      </Button>
+      <Button size="xs" variant="ghost" onClick={() => useNotices.setState({ webUpdateLater: true })}>
+        Later
+      </Button>
+    </>
   );
 }

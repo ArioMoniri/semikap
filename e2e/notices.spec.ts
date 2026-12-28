@@ -656,6 +656,12 @@ test.describe('the desktop app with an update waiting (the updater is stubbed)',
       );
       all[all.length - 1]?.focus();
     });
+    // From the page, the next stops are the update banner's buttons, then the status bar's item.
+    const banner = page.getByRole('region', { name: 'Update', exact: true });
+    for (const name of ["What's new", 'Install and restart', 'Later']) {
+      await page.keyboard.press('Tab');
+      await expect(banner.getByRole('button', { name })).toBeFocused();
+    }
     await page.keyboard.press('Tab');
     await expect(item).toBeFocused();
   });

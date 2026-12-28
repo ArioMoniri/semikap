@@ -45,6 +45,8 @@ import { Toaster, toast } from './ui/Toast';
 import { useNotices } from '../lib/ui/notice-store';
 import { useViewerPrewarm } from './shell/useViewerPrewarm';
 import { WorkspaceBoundary } from './shell/WorkspaceBoundary';
+import { UpdateBanner } from './UpdatePrompt';
+import { settingsGroupOf } from '../lib/ui/settings-pages';
 
 /** One element for the top bar's study name: a new one each render would render the top bar again. */
 const studyContext = <StudyContext />;
@@ -623,6 +625,10 @@ export function AppShell() {
       </div>
       {/* Above the status bar: it appears once the storage check answers, and moves nothing in the workspace. */}
       <RestoreWorkNotice onShowStudy={showRadiology} />
+      <UpdateBanner
+        onOpenUpdates={() => openSetting('about')}
+        onUpdatesPage={view === 'settings' && settingsGroupOf(nav.settings).id === 'about'}
+      />
       <StorageNotice />
       <StatusBar />
       <p role="status" aria-live="polite" data-testid="layout-note" className="sr-only">
