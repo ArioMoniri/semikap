@@ -13,6 +13,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   slide, with a Reset button. All of it is for display only: models and data exports use the stored
   pixels. The Current view PNG's caption states the settings, a locked study plan sets the colour
   profile switch, and a review decision records the settings in use (#286).
+- Review › Segment: propagation you can trust (#130). Each way goes on its own and stops where nothing is found or the outline changes size more than 3 times (a Stop rule option), and the panel says where and why for each way ("Towards slice 41: stopped at slice 25: nothing found."). Slices that already hold the label are left as drawn and prompt the slices after them. The slices written are marked "to check" on the slice map; each leaves the list once it has been shown for a second, and the panel offers Accept all and Remove from this slice on. Cancel keeps what is done and says how many slices were kept. Axial, coronal and sagittal; an oblique view is refused.
 - Evaluate › Product evaluation: the one pre-specified subgroup comparison (#258, S4). The plan names a
   case-list column, its two groups, sensitivity or specificity, a margin and the fewest per group, with
   the fixed rule shown in words before the lock; changing it is an amendment. The results give each
@@ -111,6 +112,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   them "Reference", "Product 1", … and never by product name. Also for a single DX or MG image. Overlays
   are not measurements, so they are not unsaved work; a box model's boxes in Review are drawn the same
   way. No screen shows reference and products yet (the review queue will).
+- Tests: an exhaustive-bootstrap reference that lists every resample of 5 to 7 clusters with its exact
+  weight, and checks each bootstrap in the app against it (results engine, detection metrics, paired
+  comparison, Readers vs AI, benchmark report), by patient and by single unit, within a stated Monte
+  Carlo tolerance; pinned to R `boot` (#288, E9).
 - Margin between the top two class scores, optional in Review › Run and Label a folder (#135): per
   slice and label, from the sliding-window step. Review says "Least sure around slices a to b" and marks
   those slices on the slice map; prelabel.json gets per-case and per-slice scores, and the image list can
