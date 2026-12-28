@@ -300,6 +300,7 @@ export function NewComparison({
       setExampleWaiting(null);
       setBusy(null);
       onStep('review', true);
+      applied.current = null;
     };
     if (stepIssues('models', draft, ctx).length === 0) return done();
     const t = window.setTimeout(done, Math.max(0, exampleWaiting + 10_000 - Date.now()));
@@ -351,6 +352,9 @@ export function NewComparison({
   const [replacing, setReplacing] = useState<{ apply(): void } | null>(null);
   useEffect(() => {
     // Once the address is tidied, the same starting choice can come again (Home's example link twice).
+    // Each tidy below (applied, declined, failed) also forgets it at once: the tidy and the same link
+    // opened again can reach a render together, and then no render ever shows the address without it;
+    // the setup waited for ever with "Run is available once your results are read" (#300 CI).
     if (!pendingQuery) applied.current = null;
     if (!ready || !pendingQuery || applied.current === queryKey) return;
     const example = query.example === 'segmentation';
@@ -384,6 +388,7 @@ export function NewComparison({
             setError(`The example could not be added: ${e.message}`);
             setBusy(null);
             onStep(step, true);
+            applied.current = null;
           });
         return;
       }
@@ -393,16 +398,19 @@ export function NewComparison({
           .then((ex) => {
             setDraft({ ...EMPTY_DRAFT, type: 'segmentation', source: 'import', dataset: ex.dataset, models: ex.models });
             onStep('review', true);
+            applied.current = null;
           })
           .catch((e: Error) => {
             setError(`The example could not be added: ${e.message}`);
             onStep(step, true);
+            applied.current = null;
           })
           .finally(() => setBusy(null));
         return;
       }
       setDraft((d) => applyQuery(d, query));
       onStep(step, true);
+      applied.current = null;
     };
     if (needsYes) setReplacing({ apply });
     else apply();
@@ -1303,6 +1311,7 @@ export function NewComparison({
           onClose={() => {
             setReplacing(null);
             onStep(step, true);
+            applied.current = null;
           }}
           onConfirm={() => {
             const { apply } = replacing;

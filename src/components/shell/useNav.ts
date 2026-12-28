@@ -84,6 +84,8 @@ export function useNav({
   });
   const prev = useRef<NavState | null>(null);
   const current = useRef(nav);
+  /** States read from the address (a hashchange): never written back over a newer address. */
+  const fromAddress = useRef(new WeakSet<NavState>());
   const paletteKey = useRef(onPaletteKey);
   paletteKey.current = onPaletteKey;
   const shortcutsKey = useRef(onShortcutsKey);
@@ -105,7 +107,8 @@ export function useNav({
     }
     current.current = nav;
     storeNav(nav);
-    applyHistory(historyUpdate(window.location.hash, prev.current, nav));
+    // Not over an address that moved on past this state (address.ts mirror): its hashchange shows it next.
+    address.mirror(historyUpdate(window.location.hash, prev.current, nav), navToHash(nav), fromAddress.current.has(nav));
     prev.current = nav;
   }, [nav]);
 
@@ -122,6 +125,7 @@ export function useNav({
       const next = navFromHash(current.current, window.location.hash);
       // A hash that names nothing (or an alias) is rewritten in place.
       applyHistory(historyUpdate(window.location.hash, next, next));
+      fromAddress.current.add(next);
       setNav(next);
     };
     const onKey = (e: KeyboardEvent) => {

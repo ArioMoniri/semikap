@@ -145,6 +145,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Fixed
 
 - Review › Segment and Pathology › SAM: "Choose model files" opens one file dialog that takes the manifest, the encoder and the decoder at once, in any order, instead of three dialogs in a row, which a browser may refuse to open without a fresh click. A missing file is named, and "Choose the missing file" asks for it from a click. Propagate no longer has a path that started straight from a preview: the panel offers it only once a mask is kept (#127).
+- Collapsible sections (Review › Details and others): a button pressed while its section was still opening
+  could miss the press, so Measurements › Download (JSON) sometimes downloaded nothing; and the More menu
+  of Measurements no longer scrolls the section up to show itself, it drops over what follows (#274).
+- New comparison: the example opened again from Home while the first one was still being added no longer
+  leaves Run comparison disabled, saying the results are still being read.
+- An address typed or a link opened just as a page tidied its own address (New comparison dropping
+  `?kind=foundation`) is no longer undone: the app kept showing the earlier page.
 - Monitor: a change to a limit or a stop rule made just before a reload or a closed tab is no longer
   lost, nor is its audit record. Each change is kept at once and, on the next load, logged and saved
   before anything else, with exactly one `settings.change` record even if the page went away part-way (#309).
