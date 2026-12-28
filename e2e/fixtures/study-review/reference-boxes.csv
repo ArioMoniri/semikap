@@ -1,0 +1,4 @@
+# frame units=px order=xywh
+exam_id,z,image_width,image_height,x,y,w,h,label
+EX-01105,21,256,196,52,36,73,116,lung
+EX-01105,21,256,196,141,38,64,122,lung

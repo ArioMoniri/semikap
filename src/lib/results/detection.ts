@@ -628,3 +628,60 @@ export function detectionResults(plan: AnalysisPlan, units: readonly EvalUnit[],
     products,
   };
 }
+
+/** One slide's unmatched findings for one product at its operating point: the review queue's finding-level items. */
+export interface SlideFindingOutcome {
+  unitId: string;
+  clusterId: string;
+  /** The product gave no output for the slide: under intention-to-diagnose every reference object is missed. */
+  failed: boolean;
+  /** Reference findings no product finding matched (ids), the slide's finding-level false negatives. */
+  missed: string[];
+  /** Product findings that matched nothing (ids), the slide's finding-level false positives. */
+  falseAlarms: string[];
+}
+
+/**
+ * The finding-level misses and false alarms behind each product's primary
+ * detection analysis ({@link detectionResults}): the same slides, matching
+ * rule, operating point and failure rule, so their counts are the analysis'
+ * `totals.fn` and `totals.fp` exactly. Null when the plan asks for no
+ * detection metrics. Products with no findings or no operating point are
+ * left out.
+ */
+export function findingOutcomes(plan: AnalysisPlan, units: readonly EvalUnit[]): { productId: string; slides: SlideFindingOutcome[] }[] | null {
+  if (!plan.detection) return null;
+  if (!plan.matching) throw new DetectionInputError('The plan asks for detection metrics but has no matching rule.');
+  const sorted = [...units].sort((a, b) => byCodePoint(a.unitId.normalize('NFC'), b.unitId.normalize('NFC')));
+  const usable = sorted.filter((u) => u.reference.positive !== null && u.reference.positive !== undefined && !(u.reference.positive === true && u.reference.findings === undefined));
+  const out: { productId: string; slides: SlideFindingOutcome[] }[] = [];
+  for (const p of plan.products) {
+    const t = plan.thresholds.find((x) => x.productId === p.id);
+    const fkey = keyOf(
+      p,
+      usable.map((u) => u.findings),
+    );
+    if (!t || fkey === null) continue;
+    const skey = keyOf(
+      p,
+      usable.map((u) => u.scores),
+    );
+    let rule: MatchRule;
+    try {
+      rule = matchRule(plan, p.id);
+    } catch (e) {
+      throw new DetectionInputError((e as Error).message);
+    }
+    const op: MatchRule = { ...rule, unitFromFindings: null };
+    const slides: SlideFindingOutcome[] = [];
+    for (const u of usable) {
+      const failed = skey !== null && u.scores[skey] === null;
+      if (failed && plan.failureHandling.primary === 'exclude') continue;
+      const id = u.unitId.normalize('NFC');
+      const a = matched(id, u.reference.findings ?? [], failed ? [] : (u.findings?.[fkey] ?? []), op);
+      slides.push({ unitId: id, clusterId: u.clusterId.normalize('NFC'), failed, missed: [...a.fn], falseAlarms: [...a.fp] });
+    }
+    out.push({ productId: p.id, slides });
+  }
+  return out;
+}

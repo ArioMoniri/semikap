@@ -1143,7 +1143,7 @@ labelled sensitivity analysis), at the product's operating point:
   `itc` are left out, and the rates are 1/4, 1/2, 1, 2, 4 and 8 false positives per slide with the
   linear reader. ITC regions are marked by label; the challenge's 275 µm diameter rule is not applied.
 - **Count agreement** per slide (on the shared continuous-agreement engine,
-  `src/lib/agreement/continuous.ts`, the one scored endpoints use; section 10): reference objects (not
+  `src/lib/agreement/continuous.ts`, the one scored endpoints use; section 11): reference objects (not
   those to ignore) against the product's findings at the operating point (true and false positives and duplicates; hits on areas to ignore are not
   counted), as counts or as densities per `areaMm2` (`counts.normalise`). Bland-Altman on product −
   reference, or on log(count + 0.5) (`counts.scale: log`, back-transformed to a ratio): the bias with a
@@ -1177,7 +1177,73 @@ Not here yet: slides scored on annotated regions only (a plan that asks for it i
 do not carry their regions), a plan form for these settings, and an import that puts findings and tissue
 masks on slide units; the masks' own files are not yet part of the data fingerprint.
 
-## 10. Scored endpoints: agreement at the cut-off and on the continuous scale (#288 E1, E2)
+## 10. Review queue (#258 Q1, Q2)
+
+Under the results of a locked study (Evaluate › Product evaluation, after "Open results") the review
+queue lists what a reviewer should look at again. Code: `src/lib/study/review-queue.ts` (the queue),
+`src/lib/study/review-open.ts` (where an item opens), `src/components/evaluate/results/ReviewQueue.tsx`
+and `src/components/shell/ReviewBar.tsx`.
+
+**What is in it.** It is built from the primary locked version and the study's units with the results
+engine's own calls (`unitCalls` in `results/engine.ts`, `findingOutcomes` in `results/detection.ts`), so
+it holds exactly the errors the locked result counts:
+- every false negative ("miss") and false positive ("false alarm") of each product the plan gives an
+  operating point, per counted unit (exam, slide, case or patient), under the plan's primary failure
+  rule. A unit with no output is a miss or a false alarm under intention-to-diagnose, marked "no
+  output"; when the plan leaves failures out, it is not in the queue. The counts equal the primary
+  table's FN and FP (`tests/review-queue.test.ts` checks this on D1's exams and D2's slides);
+- with detection metrics in the plan (pathology), every reference object no finding matched and every
+  product finding that matched nothing, by the plan's matching rule; these equal the detection
+  totals' FN and FP;
+- controls: 10 % of the concordant units (every product's call agrees with the reference), rounded up,
+  those with the smallest SHA-256 of the lock hash and the unit id. They are fixed by the lock, so
+  nobody picks them, and they keep the reviewer from seeing only the product's errors (discrepant
+  analysis, Hadgu 1996; medical review §3).
+
+**Order and names.** Random, by the SHA-256 of the lock hash and the item id, or by exam or slide;
+never by score (ordering by score teaches the reviewer what the product thinks; pathology medical
+review §4.4). The rule is shown above the list. Products are "Product 1", "Product 2", by their place
+in the plan, never by their names.
+
+**Reviewing.** Blind first look is on by default: an item's kind, product, score and marks are hidden
+until a first impression is recorded (finding present, no finding, cannot tell). Then the categories of
+the medical reviews are offered, for radiology (medical review §3) or pathology (pathology medical
+review §4.4), each with "needs a second opinion"; controls get "reference correct" or "reference
+wrong". J and K move to the next and previous item, 1 to 9 choose. Each decision is a `review.decided`
+record in the study's audit chain (`recordReviewDecision`: item id, lock hash, decision, category),
+restored from it after a reload once the study's files are loaded again.
+
+**Review is not evaluation.** A decision never changes a locked version, its fingerprint or any number
+of its results; `tests/review-queue.test.ts` checks the versions are the same bytes and the results
+digest is the same after every item is reviewed. The "after review (secondary, not pre-specified)"
+table counts the decisions per product and kind, and how many references the reviewer called wrong in
+each direction. It recomputes nothing: a corrected reference is a new dataset, which needs a new study.
+
+**Opening an item** ("Open in Radiology" or "Open in Pathology"; the bar over the viewer has the item,
+its categories, Previous (K), Next (J), each of which opens the item at once, and "Back to the review
+queue"):
+- Radiology, on the exam's images open in Review › Radiology (the study keeps no images: open them
+  first), at the slice of the item's first box, reference first. A box file's `z` column is kept on the
+  image as its slice; a box on a DICOM instance opens there, found by the pseudonym of the series' own
+  SOP Instance UIDs under the profile's salt. The reference and each product are drawn as the
+  read-only overlays of #258 V1, in their colours and dash patterns, after the first look.
+- Pathology, on the slide open in Review › Pathology when its SHA-256 is the item's slide in the locked
+  slide list (otherwise the bar says it is another slide). The view fits the item's region: its
+  finding, or every finding of the slide, padded by a quarter of its size and at least 0.5 mm across
+  (about a 20× field); the whole slide when the study has no region for it. The slide's findings
+  replace the overlay layers (#258 V2) after the first look; a slide with no findings in the study
+  keeps the layers opened by hand.
+
+An open that has not finished after 10 s (a viewer that did not start, a jump that never ends) is reported in the bar as
+not shown; J, K and the categories work all the while.
+
+Known limits: the control share (10 %) and blind first look are not plan fields yet. Exam-level
+radiology studies have no lesion-level items (the engine does no box matching for radiology). The
+pathology import does not put findings on slide units yet, so a pathology item opens at a region only
+for units that carry findings. Keys pressed inside the radiology viewer's frame stay with the viewer:
+click outside it, or on the bar, before J or K.
+
+## 11. Scored endpoints: agreement at the cut-off and on the continuous scale (#288 E1, E2)
 
 A locked plan can score slides instead of calling them yes or no (`scoring`, #288 E1): the reference and
 each product give a number on a continuous scale (Ki-67 as the percent of positive tumour cells, the

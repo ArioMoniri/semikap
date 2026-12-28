@@ -13,7 +13,8 @@
  * - `sop_instance_uid` (and `frame` for a multi-frame instance): a DICOM image;
  * - `image` with `image_width` and `image_height`: an image file;
  * - `z` (and `d` = 1): a slice of the exam's series, as TAMIAS's own box
- *   export writes it (boxes/coords.ts), with the image size;
+ *   export writes it (boxes/coords.ts), with the image size; the slice index
+ *   is kept on the image (`slice`), so the viewer can open there;
  * - `series_instance_uid` with `z` and `d` > 1: a 3D box, which needs the
  *   series' geometry loaded;
  * - for a slide ({@link SlideContext}): every row is on that slide, in its
@@ -215,7 +216,8 @@ export async function readTamiasBoxes(text: string, isJson: boolean, o: TamiasOp
         image = { kind: 'dicom-instance', sopInstanceUid: await o.pseudonymise('image', String(sop.value).trim()), ...(frameNo !== undefined ? { frame: frameNo } : {}) };
       } else if ((img !== undefined || z !== undefined) && haveDims) {
         const name = img !== undefined ? String(img.value).trim() : `${examId}\u0000slice ${z}`;
-        image = { kind: 'image-file', imageKey: await o.pseudonymise('image', name), dims: [dims[0]!, dims[1]!] };
+        const slice = z !== undefined && Number.isInteger(z) && z >= 0 ? { slice: z } : {};
+        image = { kind: 'image-file', imageKey: await o.pseudonymise('image', name), dims: [dims[0]!, dims[1]!], ...slice };
       } else {
         err(
           row,
