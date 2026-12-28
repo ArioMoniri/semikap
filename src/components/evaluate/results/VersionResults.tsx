@@ -141,6 +141,9 @@ export function VersionResults({ page, digest }: { page: PageVersion; digest: st
       {page.pairs.map((p) => (
         <PairBlock key={p.id} p={p} />
       ))}
+      {page.detection.map((p) => (
+        <ProductBlock key={p.id} p={p} />
+      ))}
       {(page.tolerance || page.notComputed.length > 0) && (
         <div className="space-y-1 text-body-sm text-muted" data-result="matching">
           {page.tolerance && <p data-testid={`v${page.version}-tolerance`}>Matching: {page.tolerance}</p>}
