@@ -1,6 +1,7 @@
-import { createHmac } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Frame, type Page } from '@playwright/test';
+import { ohifFrame, openShippedExample, viewportInk, waitForViewer } from './fixtures/ohif';
 
 /*
  * Evaluate › Product evaluation, the review queue (#258 slice Q1).
@@ -17,6 +18,25 @@ import { expect, test, type Page } from '@playwright/test';
  * recorded; J and K move between items; a disposition is in the audit chain
  * and is still there after a reload (the files loaded again); and the locked
  * results digest is the same before and after reviewing.
+ *
+ * Opening an item (#258 slice Q2):
+ * - Radiology, on the real chest CT that ships with the app
+ *   (examples/real/chest_ct.nii.gz, CC BY 4.0), with box files that put D1's
+ *   exams on its slices (e2e/fixtures/study-review: the lung boxes of
+ *   tests/fixtures/geometry/boxes-chest-ct-px.csv, drawn from the image's own
+ *   air, with the slice index z). The reference has both lungs on slice 21
+ *   for EX-01105, Product 2 one lung box on slice 18, 21 or 24 for each exam
+ *   it flags. The item opens at its slice (the viewport's image index), with
+ *   V1's overlays only after the blind first look.
+ * - Pathology, on the real example section (examples/pathology/
+ *   colon_he_cptac_coad.jpg, CPTAC-COAD via NCI IDC, CC BY 4.0) opened as
+ *   SL-0009, with D2's locked slide study (e2e/fixtures/pathology-locked-
+ *   study.json, whose fixed control is SL-0009 and whose one miss is SL-0006).
+ *   The study has no regions on its slides, so the control opens the whole
+ *   slide, checked by the cursor readout at the viewer's centre after the view
+ *   was zoomed into a corner; the V2 layers opened on the slide stay, checked
+ *   by the readout under a Product 1 marker found by its colour. The miss is
+ *   on another slide, and says so.
  */
 const D1 = 'e2e/fixtures/study-import';
 const file = (dir: string, name: string, mimeType = 'text/csv') => ({ name, mimeType, buffer: readFileSync(`${dir}/${name}`) });
@@ -155,4 +175,300 @@ test('radiology: the queue holds every miss and false alarm of the locked result
   await expect(panel.getByTestId('review-item-status')).toHaveText(/^Recorded: Reference wrong \(no finding on review\), by /);
   await expect(items(page).nth(miss)).toContainText('reviewed');
   await expect(page.locator('[data-result="version"][data-version="1"]').getByTestId('v1-results-digest')).toHaveText(digest);
+});
+
+// ---------------------------------------------------------------------------
+// Q2: opening an item in the viewer
+// ---------------------------------------------------------------------------
+
+const D1R = 'e2e/fixtures/study-review';
+/** Slice (z) of each exam's boxes in e2e/fixtures/study-review. */
+const SLICE: Record<string, number> = { 'EX-01105': 21, 'EX-01007': 18, 'EX-01014': 18, 'EX-01091': 24, 'EX-01098': 24, 'EX-01140': 21 };
+const bar = (page: Page) => page.getByTestId('review-bar');
+const go = (page: Page, hash: string) => page.evaluate((h) => (location.hash = h), hash);
+
+async function shownImage(frame: Frame): Promise<number> {
+  return frame.evaluate(() => {
+    const s = (window as unknown as { services: any }).services; // eslint-disable-line @typescript-eslint/no-explicit-any
+    return s.cornerstoneViewportService.getCornerstoneViewport(s.viewportGridService.getActiveViewportId()).getCurrentImageIdIndex() as number;
+  });
+}
+
+async function overlayTools(frame: Frame): Promise<Record<string, string[]>> {
+  return frame.evaluate(() => {
+    const ct = (window as unknown as { cornerstoneTools: any }).cornerstoneTools; // eslint-disable-line @typescript-eslint/no-explicit-any
+    const out: Record<string, string[]> = {};
+    for (const a of ct.annotation.state.getAllAnnotations() as any[]) { // eslint-disable-line @typescript-eslint/no-explicit-any
+      const m = /^tamias-overlay-[^-]+-(.+)-\d+$/.exec(String(a.annotationUID));
+      if (m) (out[m[1]!] ??= []).push(a.metadata.toolName as string);
+    }
+    return out;
+  });
+}
+
+/** Move in the viewer's review bar until it holds the item whose id starts with `prefix`. */
+async function barTo(page: Page, prefix: string): Promise<void> {
+  for (let n = 0; n < 12; n++) {
+    if ((await bar(page).getAttribute('data-item'))!.startsWith(prefix)) return;
+    await bar(page).getByRole('button', { name: 'Next (J)' }).click();
+    await expect(bar(page).getByTestId('review-bar-status')).toHaveAttribute('data-ok', /true|false/);
+  }
+  throw new Error(`no item ${prefix}`);
+}
+
+test('radiology: an item opens on the chest CT at its slice, with the reference and product boxes after the first look; J moves and opens; back to the queue keeps the item', async ({ page }) => {
+  test.setTimeout(300_000);
+  const requests: string[] = [];
+  page.on('request', (r) => requests.push(r.url()));
+  await useSalt(page);
+  // The exam's images: the shipped chest CT, open in Review › Radiology.
+  await go(page, '#/radiology');
+  await waitForViewer(page);
+  await openShippedExample(page);
+  const frame = await ohifFrame(page);
+  await expect.poll(() => viewportInk(frame), { timeout: 60_000 }).toBeGreaterThan(2000);
+
+  await go(page, '#/evaluate/study');
+  await importRadiology(page);
+  await page.getByRole('button', { name: 'Add reference boxes' }).click();
+  await page.getByLabel('Reference boxes').setInputFiles(file(D1R, 'reference-boxes.csv'));
+  await page.getByRole('button', { name: 'Add boxes for product 2' }).click();
+  await page.getByLabel('Boxes of product 2').setInputFiles(file(D1R, 'product-b-boxes.csv'));
+  const checks = page.getByTestId('same-exams-report').getByRole('table', { name: 'Checks per file' });
+  await expect(checks.getByRole('row', { name: /^Reference boxes — 0 0 0$/ })).toBeVisible();
+  await expect(checks.getByRole('row', { name: new RegExp(`^Boxes of ${NAMES[1]!.replace('.', '\\.')} — 0 0 0$`) })).toBeVisible();
+  await planAndLock(page);
+  await page.getByRole('button', { name: 'Open results' }).click();
+  await expect(items(page)).toHaveCount(9);
+
+  // Product 1's miss (EX-01105, both lungs in the reference on slice 21), still blind.
+  const ids = await items(page).evaluateAll((bs) => bs.map((b) => b.getAttribute('data-item')!));
+  const miss = ids.findIndex((i) => i.startsWith('unit:miss:A:'));
+  await items(page).nth(miss).click();
+  await queue(page).getByTestId('review-open').click();
+  await expect(page.locator('main[data-view="radiology"]')).toBeVisible();
+  await expect(bar(page)).toHaveAttribute('data-item', ids[miss]!);
+  await expect(bar(page).getByTestId('review-bar-status')).toHaveText('Image 22. Its marks are shown after the first look.');
+  await expect.poll(() => shownImage(frame)).toBe(SLICE['EX-01105']);
+  expect(await overlayTools(frame)).toEqual({});
+
+  // The first look, from the bar's keys: the item opens again, now with its marks, within a second.
+  await bar(page).getByRole('button', { name: '1. Finding present' }).focus();
+  await page.keyboard.press('1');
+  await expect(bar(page).getByTestId('review-bar-status')).toHaveText('Image 22: 2 findings shown.');
+  expect(Number(await bar(page).getByTestId('review-bar-status').getAttribute('data-ms'))).toBeLessThan(1000);
+  expect(await shownImage(frame)).toBe(SLICE['EX-01105']);
+  expect(await overlayTools(frame)).toEqual({ reference: ['RectangleROI', 'RectangleROI'] });
+  const legend = await frame.locator('[data-tamias-overlay-legend] [data-layer]').allInnerTexts();
+  expect(legend).toEqual(['Reference', 'Product 1', 'Product 2']);
+  await expect(bar(page).getByTestId('review-bar-facts')).toHaveText(`Exam ${pseudonym('case', 'EX-01105')} · Miss: Product 1 · no output (counted against it)`);
+  // A category from the bar.
+  await page.keyboard.press('2');
+  await expect(bar(page).getByRole('button', { name: '2. Subtle or borderline' })).toHaveAttribute('aria-pressed', 'true');
+
+  // J opens the next item at once; then on to a false alarm of Product 2, which opens at its own slice.
+  await page.locator('body').click({ position: { x: 2, y: 2 } });
+  await page.keyboard.press('j');
+  await expect(bar(page)).toHaveAttribute('data-index', String(miss + 1));
+  await expect(bar(page).getByTestId('review-bar-status')).toHaveAttribute('data-ok', /true|false/);
+  await page.keyboard.press('k');
+  await expect(bar(page)).toHaveAttribute('data-index', String(miss));
+  await barTo(page, 'unit:false-alarm:B:');
+  const fa = (await bar(page).getAttribute('data-item'))!;
+  const exam = Object.keys(SLICE).find((e) => fa.endsWith(pseudonym('case', e)))!;
+  await expect(bar(page).getByTestId('review-bar-status')).toHaveText(`Image ${SLICE[exam]! + 1}. Its marks are shown after the first look.`);
+  await bar(page).getByRole('button', { name: '1. Finding present' }).click();
+  await expect(bar(page).getByTestId('review-bar-status')).toHaveText(`Image ${SLICE[exam]! + 1}: 1 finding shown.`);
+  await expect.poll(() => shownImage(frame)).toBe(SLICE[exam]);
+  expect(await overlayTools(frame)).toEqual({ 'product-2': ['RectangleROI'] });
+  await expect(bar(page).getByTestId('review-bar-facts')).toContainText('False alarm: Product 2 · score 0.5');
+  for (const n of NAMES) {
+    expect(await page.locator('body').innerText()).not.toContain(n);
+    expect(await frame.locator('body').innerText()).not.toContain(n);
+  }
+
+  // Back to the queue: the same item in hand, with what was recorded.
+  const index = await bar(page).getAttribute('data-index');
+  await bar(page).getByTestId('review-back').click();
+  await expect(queue(page)).toBeVisible();
+  await expect(current(page)).toHaveAttribute('data-index', index!);
+  await expect(queue(page).getByTestId('review-item')).toHaveAttribute('data-item', fa);
+  await expect(queue(page).getByTestId('review-item-status')).toContainText('First look recorded: Finding present');
+  await items(page).nth(miss).click();
+  await expect(queue(page).getByTestId('review-item-status')).toHaveText(/^Recorded: Subtle or borderline, by /);
+
+  // Patient data stays on the device.
+  const origin = new URL(page.url()).origin;
+  expect(requests.filter((u) => !u.startsWith(origin) && !u.startsWith('data:') && !u.startsWith('blob:'))).toEqual([]);
+});
+
+const D2 = 'tests/fixtures/pathology-eval';
+const SLIDE = readFileSync('examples/pathology/colon_he_cptac_coad.jpg');
+const LOCKED = JSON.parse(readFileSync('e2e/fixtures/pathology-locked-study.json', 'utf8')) as {
+  salt: string;
+  study: { versions: { data: { slides: { slideKey: string; sha256: string }[] } }[] };
+};
+const PRODUCT_1_RGB = [0x7f, 0xb2, 0xff] as const;
+type Pt = [number, number];
+
+/** Centres of the clusters of one colour on the vector canvas, in page coordinates (as e2e/pathology-overlays.spec.ts). */
+async function markers(page: Page, rgb: readonly [number, number, number]): Promise<Pt[]> {
+  return page.evaluate((rgb) => {
+    const c = document.querySelector<HTMLCanvasElement>('[data-testid="pathology-vector-canvas"]');
+    if (!c || c.width === 0) return [];
+    const r = c.getBoundingClientRect();
+    const sx = r.width / c.width;
+    const sy = r.height / c.height;
+    const d = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
+    const clusters: { x: number; y: number; n: number }[] = [];
+    for (let y = 0; y < c.height; y++) {
+      for (let x = 0; x < c.width; x++) {
+        const i = (y * c.width + x) * 4;
+        if (d[i + 3]! < 200) continue;
+        if (Math.hypot(d[i]! - rgb[0], d[i + 1]! - rgb[1], d[i + 2]! - rgb[2]) > 40) continue;
+        const hit = clusters.find((k) => Math.hypot(k.x / k.n - x, k.y / k.n - y) < 12);
+        if (hit) {
+          hit.x += x;
+          hit.y += y;
+          hit.n++;
+        } else clusters.push({ x, y, n: 1 });
+      }
+    }
+    return clusters.filter((k) => k.n >= 8).map((k) => [r.left + (k.x / k.n + 0.5) * sx, r.top + (k.y / k.n + 0.5) * sy] as [number, number]);
+  }, rgb);
+}
+
+async function readout(page: Page, p: Pt): Promise<Pt> {
+  await page.mouse.move(p[0], p[1]);
+  const status = page.getByRole('status', { name: 'Cursor position' });
+  await expect(status).toContainText(/-?\d+, -?\d+ px/);
+  const m = /(-?\d+), (-?\d+) px/.exec(await status.innerText())!;
+  return [Number(m[1]), Number(m[2])];
+}
+
+test('pathology: the control on the colon slide opens it whole with the V2 layers; the miss on another slide says so; J/K; a disposition stays after a reload', async ({ page }) => {
+  test.setTimeout(300_000);
+  expect(LOCKED.salt).toBe(SALT);
+  const requests: string[] = [];
+  page.on('request', (r) => requests.push(r.url()));
+  await page.addInitScript(() => {
+    delete (window as unknown as Record<string, unknown>).showOpenFilePicker;
+  });
+  await useSalt(page);
+  const profile = await page.evaluate(() => localStorage.getItem('tamias.activeProfile.v1'));
+  await page.evaluate(
+    ([id, value]) =>
+      new Promise<void>((resolve, reject) => {
+        const open = indexedDB.open('tamias-profile-data', 1);
+        open.onupgradeneeded = () => open.result.createObjectStore('kv');
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const tx = open.result.transaction('kv', 'readwrite');
+          tx.objectStore('kv').put(value, `tamias.data.studies.v1__u_${id}`);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        };
+      }),
+    [profile!, { schema: 'tamias.studies.v1', audit: 'tamias.audit.v1', studies: [LOCKED.study], index: [] }] as const,
+  );
+  await page.reload();
+  // The slide's key in the locked slide list, by the file's SHA-256 (the name is the made-up slide id).
+  const sha = createHash('sha256').update(SLIDE).digest('hex');
+  const colonKey = LOCKED.study.versions[0]!.data.slides.find((x) => x.sha256 === sha)!.slideKey;
+
+  // The slide, and V2 layers opened on it by hand: G1's reference GeoJSON and four Product 1 points.
+  await go(page, '#/review/pathology/open');
+  await expect(page.getByTestId('pathology-viewer')).toBeVisible();
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: /Open slide/ }).click();
+  await (await chooser).setFiles({ name: 'SL-0009.jpg', mimeType: 'image/jpeg', buffer: SLIDE });
+  await expect(page.getByRole('status', { name: 'Slide metadata' })).toContainText('2,560 × 1,024 px');
+  await expect(page.getByTestId('locked-slide-check')).toHaveText('This file matches the slide list of a locked study.');
+  const overlays = page.getByRole('complementary', { name: 'Pathology panel' });
+  for (const [button, path] of [
+    ['Open reference', 'tests/fixtures/geometry/geojson-colon.geojson'],
+    ['Add product', 'tests/fixtures/pathology/overlay-points-px.geojson'],
+  ] as const) {
+    await overlays.getByRole('radiogroup', { name: 'Coordinates in the file' }).getByRole('radio', { name: 'Pixels' }).click();
+    const c = page.waitForEvent('filechooser');
+    await overlays.getByRole('button', { name: button }).click();
+    await (await c).setFiles({ name: 'layer.geojson', mimeType: 'application/geo+json', buffer: readFileSync(path) });
+  }
+  await expect(page.getByTestId('pathology-overlay-legend')).toContainText('Product 1');
+  const p1 = (JSON.parse(readFileSync('tests/fixtures/pathology/overlay-points-px.geojson', 'utf8')) as { features: { geometry: { coordinates: Pt } }[] }).features.map((f) => f.geometry.coordinates);
+  // Zoom into a corner, so opening the item has to move the view.
+  const box = (await page.getByTestId('pathology-viewer').boundingBox())!;
+  const centre: Pt = [box.x + box.width / 2, box.y + box.height / 2];
+  for (let k = 0; k < 4; k++) await page.getByRole('button', { name: 'Zoom in' }).click();
+  await page.mouse.move(box.x + 40, box.y + box.height - 200);
+  await page.waitForTimeout(500);
+  const zoomed = await readout(page, centre);
+
+  // The results, from D2's files loaded again; the queue: SL-0009 as the fixed control, SL-0006 Product 1's miss.
+  await go(page, '#/evaluate/study');
+  await page.getByRole('button', { name: 'Open results' }).click();
+  await page.getByLabel('Load again: Slide list').setInputFiles(file(D2, 'slides.csv'));
+  await page.getByLabel('Load again: Reference').setInputFiles(file(D2, 'reference.csv'));
+  await page.getByLabel('Load again: Scores of Product A').setInputFiles(file(D2, 'product-a.csv'));
+  await page.getByLabel('Load again: Scores of Product B').setInputFiles(file(D2, 'product-b.tsv', 'text/tab-separated-values'));
+  await expect(items(page)).toHaveCount(2);
+  const ids = await items(page).evaluateAll((bs) => bs.map((b) => b.getAttribute('data-item')!));
+  expect(ids.sort()).toEqual([`unit:control:-:${colonKey}`, expect.stringMatching(/^unit:miss:A:slide-[0-9a-f]{16}$/)].sort());
+  const control = (await items(page).evaluateAll((bs) => bs.map((b) => b.getAttribute('data-item')!))).indexOf(`unit:control:-:${colonKey}`);
+  await items(page).nth(control).click();
+  await queue(page).getByTestId('review-open').click();
+
+  // Opened: the whole slide (the study has no region on it), the layers as they were.
+  await expect(page.locator('main[data-view="pathology"]')).toBeVisible();
+  await expect(bar(page).getByTestId('review-bar-status')).toHaveText('Whole slide: the study has no region for this item.');
+  expect(Number(await bar(page).getByTestId('review-bar-status').getAttribute('data-ms'))).toBeLessThan(1000);
+  await page.waitForTimeout(800);
+  const at = await readout(page, centre);
+  expect(Math.hypot(at[0] - zoomed[0], at[1] - zoomed[1])).toBeGreaterThan(50);
+  // Fitted, the slide's centre is the viewer's centre: within a few level-0 pixels (one screen pixel is about 2.5).
+  expect(Math.abs(at[0] - 1280)).toBeLessThanOrEqual(4);
+  expect(Math.abs(at[1] - 512)).toBeLessThanOrEqual(4);
+  await page.mouse.move(5, 5);
+  await expect.poll(async () => (await markers(page, PRODUCT_1_RGB)).length, { timeout: 20_000 }).toBeGreaterThanOrEqual(2);
+  const found = await markers(page, PRODUCT_1_RGB);
+  const inside = found.filter((p) => p[0] > box.x + 60 && p[0] < box.x + box.width - 60 && p[1] > box.y + 160 && p[1] < box.y + box.height - 160);
+  expect(inside.length).toBeGreaterThan(0);
+  for (const p of inside) {
+    const got = await readout(page, p);
+    expect(Math.min(...p1.map((q) => Math.hypot(q[0] - got[0], q[1] - got[1]))), `readout ${got}`).toBeLessThanOrEqual(4);
+  }
+  await expect(page.getByTestId('pathology-overlay-legend')).toContainText('Reference');
+
+  // J: the miss is on SL-0006, not the slide shown. K: back to the control.
+  await page.locator('body').click({ position: { x: 2, y: 2 } });
+  await page.keyboard.press(control === 0 ? 'j' : 'k');
+  await expect(bar(page).getByTestId('review-bar-status')).toHaveAttribute('data-ok', 'false');
+  await expect(bar(page).getByTestId('review-bar-status')).toContainText('The slide shown is not this item’s slide');
+  await page.keyboard.press(control === 0 ? 'k' : 'j');
+  await expect(bar(page)).toHaveAttribute('data-item', `unit:control:-:${colonKey}`);
+  await expect(bar(page).getByTestId('review-bar-status')).toHaveAttribute('data-ok', 'true');
+
+  // First look, then a category, from the bar.
+  await bar(page).getByRole('button', { name: '3. Cannot tell' }).click();
+  await expect(bar(page).getByTestId('review-bar-facts')).toContainText('Control: every product agrees with the reference');
+  await bar(page).getByRole('button', { name: '1. Reference correct' }).click();
+  await expect(bar(page).getByRole('button', { name: '1. Reference correct' })).toHaveAttribute('aria-pressed', 'true');
+
+  // After a reload, with the files loaded again: the disposition is there.
+  await page.reload();
+  await go(page, '#/evaluate/study');
+  await expect(page.getByTestId('results-reload')).toBeVisible();
+  await page.getByLabel('Load again: Slide list').setInputFiles(file(D2, 'slides.csv'));
+  await page.getByLabel('Load again: Reference').setInputFiles(file(D2, 'reference.csv'));
+  await page.getByLabel('Load again: Scores of Product A').setInputFiles(file(D2, 'product-a.csv'));
+  await page.getByLabel('Load again: Scores of Product B').setInputFiles(file(D2, 'product-b.tsv', 'text/tab-separated-values'));
+  await expect(items(page)).toHaveCount(2);
+  await items(page).nth(control).click();
+  await expect(queue(page).getByTestId('review-item-status')).toHaveText(/^Recorded: Reference correct, by /);
+  await expect(queue(page).getByTestId('after-review').locator('tr[data-row="control:control"]')).toContainText('Reference correct: 1');
+
+  const text = await page.locator('body').innerText();
+  expect(text).not.toContain('colon_he_cptac_coad');
+  const origin = new URL(page.url()).origin;
+  expect(requests.filter((u) => !u.startsWith(origin) && !u.startsWith('data:') && !u.startsWith('blob:'))).toEqual([]);
 });

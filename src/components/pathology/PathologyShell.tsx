@@ -52,6 +52,9 @@ import { UPRIGHT, type Orientation } from '../../lib/pathology/view-transform';
 import { mppIgnoredText, slideMppText, type MppSource } from '../../lib/pathology/mpp-source';
 import { slideRecentFile } from '../../lib/pathology/neutral-name';
 import { checkAgainstProfileStudies, openedSlideText, type OpenedSlideCheck } from '../../lib/pathology/eval/slide-check';
+import { revealed, useReviewSession } from '../../lib/state/review-session';
+import { itemSlides, onSlide, pathologyRegion, unitFindings } from '../../lib/study/review-open';
+import { ReviewBar } from '../shell/ReviewBar';
 import { slideStackNotes } from '../../lib/pathology/slide-stack';
 import { buildModelRecord } from '../../lib/pathology/model-record';
 import { BUNDLED_SLIDE, bundledPathologyExample, isBundledSlide } from '../../lib/fs/bundled-examples';
@@ -154,6 +157,55 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
   const inferenceRef = useRef<PathologyInferenceHandle | null>(null);
   // Read-only reference and product outlines (#258 V2); never unsaved work.
   const overlays = useSlideOverlays(viewer, slide, meta, mpp);
+  // Review-queue items of a locked study open here (#258 Q2): on the slide shown when it is the item's
+  // slide (its SHA-256 in the locked slide list), at the item's region, with its findings as the layers.
+  const reviewState = useRef({ slide, meta, mpp, slideHash, overlays, viewer });
+  reviewState.current = { slide, meta, mpp, slideHash, overlays, viewer };
+  useEffect(() => {
+    const openItem = (req: { index: number; seq: number }) => {
+      const t0 = performance.now();
+      const st = useReviewSession.getState();
+      const report = (ok: boolean, text: string) => {
+        if (useReviewSession.getState().openRequest?.seq !== req.seq) return;
+        useReviewSession.getState().report({ seq: req.seq, index: req.index, ok, text, ms: performance.now() - t0 });
+      };
+      void (async () => {
+        const r = reviewState.current;
+        const item = st.queue!.items[req.index];
+        if (!item) return;
+        const v = r.viewer();
+        if (!r.slide || !r.meta || !r.slideHash || !v) return report(false, 'Open this item’s slide in Pathology first (Open, then Local), then open the item again.');
+        const sha = (await r.slideHash).toLowerCase();
+        const mine = itemSlides(item);
+        const key = st.slides.find((x) => x.sha256 === sha && mine.includes(x.slideKey))?.slideKey;
+        if (!key) {
+          const which = mine.length === 1 ? `slide ${mine[0]}` : `one of its ${mine.length} slides`;
+          return report(false, `The slide shown is not this item’s slide (its SHA-256 differs from the locked slide list). Open ${which} in Pathology.`);
+        }
+        const unit = st.units.get(key);
+        const shown = revealed(st.blind, st.done.get(item.id));
+        const size = { width: r.meta.width, height: r.meta.height };
+        const at = unit ? pathologyRegion(item, unit, st.findingKeys, key, size, r.mpp) : { region: { x: 0, y: 0, ...size }, whole: true };
+        const f = unit ? unitFindings(unit, st.findingKeys) : { reference: [], products: [] };
+        const open = 'open-review-slide';
+        const ref = onSlide(f.reference, key, open);
+        const prods = f.products.map((p) => onSlide(p, key, open));
+        // The study's findings for this slide replace the layers; a slide without any keeps the layers opened by hand.
+        if (ref.length + prods.flat().length > 0) await r.overlays.showFindings(shown ? ref : [], shown ? prods : prods.map(() => []), open);
+        v.goToRegion(at.region, 0);
+        const g = at.region;
+        const where = at.whole ? 'Whole slide: the study has no region for this item.' : `Region at ${Math.round(g.x)}, ${Math.round(g.y)} px, ${Math.round(g.width)} × ${Math.round(g.height)} px (level 0).`;
+        report(true, shown || at.whole ? where : `${where} Its marks are shown after the first look.`);
+      })().catch((e: unknown) => report(false, (e as Error).message));
+    };
+    // A request made before this workspace was first shown.
+    const now = useReviewSession.getState();
+    if (now.openRequest && now.queue?.domain === 'pathology' && now.opened?.seq !== now.openRequest.seq) openItem(now.openRequest);
+    return useReviewSession.subscribe((st, prev) => {
+      if (!st.openRequest || st.openRequest === prev.openRequest || st.queue?.domain !== 'pathology') return;
+      openItem(st.openRequest);
+    });
+  }, []);
   /** Set by a finished run: Export gets focus if the run's button is gone (see the effect below). */
   const resultFocus = useRef(false);
   const panelRef = useRef<HTMLDivElement | null>(null);
@@ -644,6 +696,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
 
       <section className="dark relative flex-1 min-h-0 min-w-0 bg-viewer text-fg" aria-label="Whole-slide viewer">
         <PathologyViewer ref={viewerRef} />
+        <ReviewBar domain="pathology" className="right-2 top-14" />
 
         {samLoaded && slide ? (
           <PathologySamOverlay

@@ -13,6 +13,10 @@
  * hidden until the reviewer records a first look, so controls and errors look
  * the same (medical review §3, pathology medical review §4.4).
  *
+ * "Open in Radiology" or "Open in Pathology" opens the item in hand in the
+ * viewer (#258 Q2, through `useReviewSession().requestOpen`); the viewer's
+ * review bar has the same keys and a way back here.
+ *
  * Every component here carries `data-result` (strict review T2).
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
@@ -39,6 +43,12 @@ import { Button } from '../../ui/Button';
 import { Checkbox } from '../../ui/Input';
 import { InlineMessage } from '../../ui/Panel';
 import { Segmented } from '../../ui/Tabs';
+
+/** Per plan product, the key its findings are under in the units: its plan id, or the name the import gave it. */
+function findingKeysOf(products: readonly { id: string; name: string }[], units: readonly EvalUnit[]): (string | null)[] {
+  const has = (k: string) => units.some((u) => u.findings !== undefined && Object.prototype.hasOwnProperty.call(u.findings, k));
+  return products.map((p) => (has(p.id) ? p.id : has(p.name.trim().normalize('NFC')) ? p.name.trim().normalize('NFC') : null));
+}
 
 function useQueue(study: Study, rows: LoadedRows, version: number, ctx: StudyContext, order: QueueOrder): { queue: Queue | null; error: string | null } {
   const [state, setState] = useState<{ queue: Queue | null; error: string | null }>({ queue: null, error: null });
@@ -109,6 +119,7 @@ function ItemPanel({
   shown,
   busy,
   onRecord,
+  onOpen,
 }: {
   queue: Queue;
   item: ReviewItem;
@@ -117,6 +128,7 @@ function ItemPanel({
   shown: boolean;
   busy: boolean;
   onRecord(decision: 'first-look' | 'category', category: string): void;
+  onOpen(): void;
 }) {
   const cats = shown ? categoriesFor(queue.domain, item) : FIRST_LOOK;
   const current = shown ? d?.category : d?.firstLook;
@@ -143,6 +155,16 @@ function ItemPanel({
             {c.label}
           </Button>
         ))}
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button size="xs" onClick={onOpen} data-testid="review-open">
+          Open in {queue.domain === 'radiology' ? 'Radiology' : 'Pathology'}
+        </Button>
+        <span className="text-caption text-subtle">
+          {queue.domain === 'radiology'
+            ? 'On the exam’s images open in Review › Radiology, at the slice of its first box.'
+            : 'On the slide open in Review › Pathology, when it is this item’s slide (by its SHA-256 in the locked slide list).'}
+        </span>
       </div>
       <p className="text-caption text-subtle" data-testid="review-item-status">
         {d?.category
@@ -190,6 +212,8 @@ export function ReviewQueue({
       setFailed(null);
       try {
         const s = await studyStore().recordReview(profileId, studyRef.current.id, { itemId, version, decision, category }, { actor: ctx.actor });
+        // At once, not after the next render: the viewer reopens the item with its marks after a first look.
+        useReviewSession.getState().setDone(dispositions(s, s.versions[version - 1]!.lockSha256));
         onStudy(s);
       } catch (e) {
         setFailed((e as Error).message);
@@ -201,9 +225,12 @@ export function ReviewQueue({
   );
 
   const units = useMemo(() => new Map<string, EvalUnit>(rows.units.map((u) => [u.unitId.normalize('NFC'), u])), [rows]);
+  const locked = study.versions[version - 1]!;
+  const findingKeys = useMemo(() => findingKeysOf(locked.plan.products, rows.units), [locked, rows]);
+  const slides = useMemo(() => (locked.data.slides ?? []).map((x) => ({ slideKey: x.slideKey, sha256: x.sha256 })), [locked]);
   useEffect(() => {
-    if (queue) useReviewSession.getState().start({ queue, units, record });
-  }, [queue, units, record]);
+    if (queue) useReviewSession.getState().start({ queue, units, record, findingKeys, slides, profileId });
+  }, [queue, units, record, findingKeys, slides, profileId]);
   useEffect(() => useReviewSession.getState().setDone(done), [done]);
   useEffect(() => () => useReviewSession.getState().clear(), []);
 
@@ -220,6 +247,12 @@ export function ReviewQueue({
     el.scrollIntoView?.({ block: 'nearest' });
     if (listRef.current?.contains(document.activeElement)) el.focus({ preventScroll: true });
   }, [index]);
+
+  /** Go to the viewer of the study's domain and open the item there (Q2). */
+  const openItem = (k: number) => {
+    location.hash = queue?.domain === 'pathology' ? '#/review/pathology' : '#/review/radiology';
+    useReviewSession.getState().requestOpen(k);
+  };
 
   const onKey = (e: KeyboardEvent<HTMLElement>) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -298,7 +331,7 @@ export function ReviewQueue({
                   );
                 })}
               </ol>
-              {item && <ItemPanel queue={queue} item={item} index={index} d={d} shown={shown} busy={busy} onRecord={(dec, c) => void record(item.id, dec, c)} />}
+              {item && <ItemPanel queue={queue} item={item} index={index} d={d} shown={shown} busy={busy} onRecord={(dec, c) => void record(item.id, dec, c)} onOpen={() => openItem(index)} />}
             </div>
           )}
           <AfterReviewTable queue={queue} done={done} />
