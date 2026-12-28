@@ -202,6 +202,13 @@ test('radiology: import to rendered results, equal to the engine; an amendment a
   await expect(v1.getByTestId('v1-lock-hash')).toHaveText(await page.getByTestId('lock-sha').innerText());
   await expect(v1.getByTestId('v1-results-digest')).toHaveText(/^[0-9a-f]{64}$/);
   await expect(v1.getByRole('button', { name: 'Copy results digest' })).toBeVisible();
+  // A refused clipboard says so, and how to copy by hand (UI test 2, finding 17).
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: () => Promise.reject(new DOMException('denied', 'NotAllowedError')) } });
+  });
+  await v1.getByRole('button', { name: 'Copy results digest' }).click();
+  await expect(v1.getByTestId('v1-results-digest-copy-status')).toHaveText('Could not copy: the browser refused the clipboard. Select the hash and copy it by hand.');
+  await expect(v1.getByRole('button', { name: 'Copy results digest' })).toHaveText('Copy');
 
   // Amend after results were seen.
   await page.getByRole('button', { name: 'Amend the plan' }).click();
