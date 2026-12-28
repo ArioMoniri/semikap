@@ -219,6 +219,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- Readers vs AI: Cancel on "Working out the interval…" stops the interval shown, even when pressed just as the comparison changed, before its new interval had started (it stopped the previous one, and the new one ran on). A new interval, from "Work it out" or another table, never shows that Cancel.
 - Pathology: slide tiles are decoded in background workers, and tiles that leave the view are not
   decoded, so zooming and panning a large slide no longer holds the page (#285).
 - Review › Segment and Pathology › SAM: "Choose model files" opens one file dialog that takes the manifest, the encoder and the decoder at once, in any order, instead of three dialogs in a row, which a browser may refuse to open without a fresh click. A missing file is named, and "Choose the missing file" asks for it from a click. Propagate no longer has a path that started straight from a preview: the panel offers it only once a mask is kept (#127).
