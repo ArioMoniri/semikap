@@ -3,7 +3,7 @@
  * one slide (pathology), the thing sensitivity and specificity are counted
  * over. Types only; the results engine comes in slice S2.
  */
-import type { Finding } from '../geometry/types';
+import type { Finding, MppSource } from '../geometry/types';
 
 /** What one unit is. The plan fixes this for the whole study. */
 export type EvalUnitLevel = 'exam' | 'slide';
@@ -17,6 +17,27 @@ export interface EvalReference {
   positive: boolean | null;
   /** Reference boxes, points, polygons or masks, when the reference has them. */
   findings?: Finding[];
+}
+
+/**
+ * The analysed tissue of a slide, the denominator of false positives per mm²
+ * (#258 H1, strict review T5). The area is `maskPixels` × (mpp.x ×
+ * downsample.x) × (mpp.y × downsample.y) µm², so pixels that are not square
+ * are measured as they are.
+ */
+export interface TissueArea {
+  /** Tissue (or analysed ROI) pixels of the mask, at the mask's resolution. */
+  maskPixels: number;
+  /** The slide's level-0 µm per pixel along x and y. */
+  mpp: { x: number; y: number; source: MppSource };
+  /** Level-0 pixels per mask pixel along x and y (1 for a level-0 mask). */
+  downsample: { x: number; y: number };
+  /** Where the mask came from: the reference's tissue or ROI annotation, or a tissue model. */
+  source: 'reference-annotation' | 'tissue-model';
+  /** SHA-256 of the annotation file, or of the tissue model. */
+  sha256: string;
+  /** The tissue model's threshold; null for an annotation. */
+  threshold: number | null;
 }
 
 /** One evaluation unit. All identifiers are pseudonymous and stay on the device. */
@@ -44,4 +65,6 @@ export interface EvalUnit {
   scores: Record<string, number | null>;
   /** Each product's findings on this unit, by product id, when it emits any. */
   findings?: Record<string, Finding[]>;
+  /** The slide's analysed tissue, when the plan counts false positives per area (pathology). */
+  tissue?: TissueArea;
 }

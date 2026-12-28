@@ -54,6 +54,8 @@ import type { SegmentOrigin } from '../ohif/seg-provenance';
 import { modelRunInputs } from '../inference/run-inputs';
 import { maxOf } from '../stats/extent';
 import { countImageNonFinite, infiniteImageMessage, MAX_NO_VALUE_FRACTION, mostlyNoValueMessage } from '../inference/non-finite';
+import { caseMargin, leastSure, sliceScoresOn, type RunMargins } from '../inference/margins';
+import type { CaseMargin } from './report';
 
 /** The model of a run: its file and the manifest this profile added it with. */
 export interface PrelabelModel {
@@ -72,7 +74,7 @@ export interface PrelabelMapping {
 }
 
 /** The inference worker's `run`, without progress. */
-export type Infer = (inputs: InferenceInputs) => Promise<{ mask: Uint8Array; dims: Vec3; noValueVoxels?: number }>;
+export type Infer = (inputs: InferenceInputs) => Promise<{ mask: Uint8Array; dims: Vec3; noValueVoxels?: number; margins?: RunMargins }>;
 
 /** Highest label value a one-byte mask holds. */
 const MAX_LABEL = 255;
@@ -158,8 +160,29 @@ export interface CaseResult {
   leftOut: LeftOut[];
   /** Voxels of the image that had no value (NaN) and were filled as background (#218); absent when none. */
   noValueVoxels?: number;
+  /** With the margin option (#135): the case's margin between the top two class scores, or why there is none. */
+  margin?: CaseMargin;
   dims: Vec3;
   affineRas: Affine;
+}
+
+/**
+ * The case's margins in the record's terms: per case and label, and per slice numbered from 1
+ * along the viewer's stack (as the labels file numbers slices). Labels are the model's own.
+ */
+function caseMarginOf(r: RunMargins, input: Pick<ModelInput, 'dims' | 'affineRas'>, geometry: VolumeGeometry, modelLabels: Readonly<Record<number, string>>): CaseMargin {
+  if (!r.available) return { available: false, reason: r.reason };
+  const c = caseMargin(r);
+  const scores = sliceScoresOn(r.slices, input, geometry);
+  const least = scores ? leastSure(scores) : null;
+  return {
+    available: true,
+    mean: c.mean,
+    voxels: c.voxels,
+    labels: c.labels.map((l) => ({ value: l.value, name: modelLabels[l.value]?.trim() || `Label ${l.value}`, mean: l.mean, voxels: l.voxels })),
+    leastSureSlice: least ? least.slice.index + 1 : null,
+    slices: scores ? scores.map((s) => ({ slice: s.index + 1, mean: s.mean, voxels: s.voxels })) : null,
+  };
 }
 
 /**
@@ -174,7 +197,9 @@ export async function labelCase(
   infer: Infer,
   appVersion: string,
   /** The active label list's schema, applied by name when there is no mapping (as Review shows a result). */
-  schema: LabelSchema | null = null
+  schema: LabelSchema | null = null,
+  /** Also work out the margin between the top two class scores (#135). */
+  margins = false
 ): Promise<CaseResult> {
   const problem = modelLabelProblem(model.manifest);
   if (problem) throw new Error(problem);
@@ -206,6 +231,7 @@ export async function labelCase(
     spacing: input.spacing,
     origin: input.origin,
     ...modelRunInputs(model),
+    ...(margins ? { margins: true } : {}),
   });
   await breathe();
   const onImage = maskOnImageGrid(res.mask, input, image);
@@ -252,7 +278,17 @@ export async function labelCase(
     ...(manifest.output.colors ? { colors: manifest.output.colors } : {}),
   });
   const labelsFile = labelsSidecarJson(buildLabelsSidecar({ appVersion, grid, stats, mask: { dims: image.dims, stats: onMask }, origins, details }));
-  return { maskFile, labelsFile, stats, leftOut: mapped?.leftOut ?? [], ...(res.noValueVoxels ? { noValueVoxels: res.noValueVoxels } : {}), dims: image.dims, affineRas: a };
+  const margin = margins ? caseMarginOf(res.margins ?? { available: false, reason: 'The run gave no class scores.' }, input, geometry, manifest.output.labels) : null;
+  return {
+    maskFile,
+    labelsFile,
+    stats,
+    leftOut: mapped?.leftOut ?? [],
+    ...(res.noValueVoxels ? { noValueVoxels: res.noValueVoxels } : {}),
+    ...(margin ? { margin } : {}),
+    dims: image.dims,
+    affineRas: a,
+  };
 }
 
 /** Hand the page back between the long steps of a case (each a pass over every voxel), so it stays responsive. */

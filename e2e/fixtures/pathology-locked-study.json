@@ -18,7 +18,7 @@
         "changedFields": [],
         "lockedAt": "2026-12-27T10:00:00.000Z",
         "sameDataInOtherStudies": [],
-        "planSha256": "2c680d6eab08c1bb55b9a18d06ad2f487b9d09f633b5eb0788030ffa68d84511",
+        "planSha256": "4e2cc5154bcf9c085ec9ffaf4291628a82d495eae680f77472346a5641a8ae49",
         "plan": {
           "schema": "tamias.plan.v1",
           "title": "Colon biopsy triage, made-up cohort",
@@ -78,6 +78,7 @@
           "caseMix": null,
           "vendorPairs": [],
           "matching": null,
+          "detection": null,
           "aggregation": null,
           "slideIds": {
             "patientIdScope": "global",
@@ -179,7 +180,7 @@
           ],
           "slideBytes": "manifest-hashes"
         },
-        "lockSha256": "a9cafdbc007d11cb17d75371a08d1f098f03e68ccaf38abc34c071ed8d90ef40"
+        "lockSha256": "5afa86c18cd3a1f3c3ddf903af9952efe4d4d363b3eee77554138d1a1f69e75a"
       }
     ],
     "supersededBy": null,
@@ -207,15 +208,15 @@
         "data": {
           "appVersion": "0.22.0",
           "dataSha256": "df6eac3c5530e061789977aec8f81888afa89bbe7e1a26c8f220e64d8b193149",
-          "lockSha256": "a9cafdbc007d11cb17d75371a08d1f098f03e68ccaf38abc34c071ed8d90ef40",
-          "planSha256": "2c680d6eab08c1bb55b9a18d06ad2f487b9d09f633b5eb0788030ffa68d84511",
+          "lockSha256": "5afa86c18cd3a1f3c3ddf903af9952efe4d4d363b3eee77554138d1a1f69e75a",
+          "planSha256": "4e2cc5154bcf9c085ec9ffaf4291628a82d495eae680f77472346a5641a8ae49",
           "sameDataInOtherStudies": [],
           "statsVersion": "tamias-stats-1",
           "studyId": "study_e2e_pathology_d2",
           "version": 1
         },
         "prev": "b5cc9f3babb3bbd775761aac01b8dfe96288a35e8cdf6d99ba474edb0a84c587",
-        "hash": "48d6759f2c8b1a31cb98ccaa4b823f5fdde5c3dcd87b51db8427f17e06b14672"
+        "hash": "3255eb610e9ed86c251a9ae28709ee10c725e24e5c37ee601e6aad06b168b897"
       }
     ]
   }

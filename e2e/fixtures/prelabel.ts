@@ -98,7 +98,7 @@ export function voxelMm3(srow: number[][]): number {
  * points mostly along world axis a, read backwards when it points the other
  * way. The images here are axis-aligned.
  */
-export function thresholdLabels(img: NodeNifti, model: ThresholdModel): Uint8Array {
+export function thresholdLabels(img: NodeNifti, model: ThresholdModel, onModelGrid?: (windowed: Float32Array, dims: Dims) => void): Uint8Array {
   const [nx, ny, nz] = img.dims;
   const n = [nx, ny, nz];
   // Model axis a reads image axis src[a], flipped when flip[a].
@@ -128,6 +128,7 @@ export function thresholdLabels(img: NodeNifti, model: ThresholdModel): Uint8Arr
   const lo = model.window.level - model.window.width / 2;
   const width = Math.max(1e-6, model.window.width);
   const marked = new Uint8Array(rd[0]! * rd[1]! * rd[2]!);
+  const windowed = new Float32Array(rd[0]! * rd[1]! * rd[2]!);
   for (let k = 0; k < rd[2]!; k++) {
     for (let j = 0; j < rd[1]!; j++) {
       for (let i = 0; i < rd[0]!; i++) {
@@ -142,9 +143,11 @@ export function thresholdLabels(img: NodeNifti, model: ThresholdModel): Uint8Arr
         const value = lerp(y0(b[2]!), y0(u[2]!), t[2]!);
         const x = Math.min(1, Math.max(0, (Math.fround(value) - lo) / width));
         marked[i + rd[0]! * (j + rd[1]! * k)] = Math.fround(x) > 0.5 ? 1 : 0;
+        windowed[i + rd[0]! * (j + rd[1]! * k)] = x;
       }
     }
   }
+  onModelGrid?.(windowed, rd as Dims);
   // Nearest neighbour back to the model grid, then to the image's voxel order.
   const out = new Uint8Array(nx * ny * nz);
   for (let k = 0; k < md[2]!; k++) {
@@ -166,3 +169,26 @@ export const countOnes = (labels: ArrayLike<number>) => {
   for (let i = 0; i < labels.length; i++) if (labels[i] === 1) n++;
   return n;
 };
+
+/**
+ * The margin between the top two class scores the threshold model must give (#135). The
+ * graph outputs (0.5 - x, x - 0.5) for its input x, so a voxel it marks (x > 0.5) has margin
+ * 2x - 1. Per slice of the resampled grid the model ran on: [sum, voxels]; and the case mean.
+ */
+export function thresholdMargins(img: NodeNifti, model: ThresholdModel): { mean: number; voxels: number; slices: Array<[number, number]> } {
+  let slices: Array<[number, number]> = [];
+  thresholdLabels(img, model, (w, [rx, ry, rz]) => {
+    slices = Array.from({ length: rz }, () => [0, 0] as [number, number]);
+    for (let k = 0; k < rz; k++) {
+      for (let i = k * rx * ry; i < (k + 1) * rx * ry; i++) {
+        if (w[i]! > 0.5) {
+          slices[k]![0] += 2 * w[i]! - 1;
+          slices[k]![1]++;
+        }
+      }
+    }
+  });
+  const sum = slices.reduce((a, s) => a + s[0], 0);
+  const voxels = slices.reduce((a, s) => a + s[1], 0);
+  return { mean: sum / voxels, voxels, slices };
+}

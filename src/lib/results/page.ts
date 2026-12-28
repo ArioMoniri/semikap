@@ -10,6 +10,7 @@
 import type { AnalysisPlan } from '../plan/plan';
 import { count, formatLocalMinute } from '../ui/format';
 import type { AnalysisRole, FailureRule, ProductAnalysis, ResultUnit, StudyResults } from './engine';
+import { detectionMeasures } from './format-detection';
 import { showAuc, showDeltaAuc, showMcNemar, showProportion, toleranceText, verdictFor, type Shown, type Verdict } from './format';
 
 export interface PageMeasure {
@@ -54,6 +55,8 @@ export interface PageVersion {
   intervalNote: string;
   products: PageProduct[];
   pairs: PagePair[];
+  /** Finding-level detection metrics on slides (#258 H1), per product with findings; empty without a detection plan. */
+  detection: PageProduct[];
   /** The plan's matching rule in words; null when the plan matches no findings. */
   tolerance: string | null;
   /** Endpoints in the plan that this version of TAMIAS does not compute, with why. */
@@ -170,6 +173,22 @@ export function pageVersion(
     };
   });
 
+  const detection: PageProduct[] = (r.detection?.products ?? []).map((p) => ({
+    id: `detection-${p.productId}`,
+    heading: `${p.name}${p.version ? ` ${p.version}` : ''}: detection metrics`,
+    threshold: p.operatingPoint
+      ? `Findings kept when the score is ${p.operatingPoint.positiveWhen === 'score>threshold' ? 'above' : 'at or above'} ${p.operatingPoint.threshold}; the FROC uses every finding.`
+      : 'The plan gives this product no threshold, so every finding is kept.',
+    failures: p.reason ?? `No output on ${count(p.failedSlides, 'slide')} with a usable reference.`,
+    analyses: p.analyses.map((a) => ({
+      role: a.role,
+      failureRule: a.failureRule,
+      title: analysisTitle(a.role, a.failureRule, 'slide'),
+      rule: ruleSentence(a.label),
+      measures: detectionMeasures(a, p.productId, r.alpha),
+    })),
+  }));
+
   const notComputed = r.endpoints.flatMap((e) => {
     const m = e.analyses[0]!.measure;
     return m.kind === 'not-computed' ? [`${capital(metricWords(e.metric, u))} of ${name(e.productId)}: ${m.reason}`] : [];
@@ -186,6 +205,7 @@ export function pageVersion(
     intervalNote: r.intervalNote,
     products,
     pairs,
+    detection,
     tolerance: plan.matching ? toleranceText(plan.matching) : null,
     notComputed,
     hashes: [
