@@ -17,7 +17,10 @@
  * - the site case-mix standardisation (#258 S5) on its Simpson fixture
  *   (tests/fixtures/casemix);
  * - PPV and NPV at the plan's declared prevalences (#288 E10), yes/no and
- *   scored.
+ *   scored;
+ * - an immunostain cell study with cell classes (#288 E5): per-class
+ *   detection, the class confusion and the index agreement, from its slide
+ *   import with cell points (tests/fixtures/pathology-ki67-cells).
  *
  * Also: the progress hook leaves every number as it is; what crosses to the
  * worker carries no file name and no profile name; the runner's cancel,
@@ -26,6 +29,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { parseCellPoints } from '../src/lib/pathology/eval/cell-points';
 import { parseSlideManifest } from '../src/lib/pathology/eval/slide-manifest';
 import { parseSlideReference, parseSlideScores } from '../src/lib/pathology/eval/slide-scores';
 import { joinSlideStudy } from '../src/lib/pathology/eval/slide-study';
@@ -201,6 +205,54 @@ async function ki67Rows(): Promise<{ plan: AnalysisPlan; rows: Rows; fingerprint
   return { plan: p, rows: { units: s.units, slides: s.slides }, fingerprint: s.fingerprint! };
 }
 
+/** E5's made-up immunostain cell study: the slide import with the reference's and a product's cell points. */
+async function cellRows(matching: 'class-blind' | 'same-class'): Promise<{ plan: AnalysisPlan; rows: Rows; fingerprint: NonNullable<ReturnType<typeof joinSlideStudy>['fingerprint']> }> {
+  const DIR = 'tests/fixtures/pathology-ki67-cells';
+  const SALT = 'fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210';
+  const pick = (f: string) => ({ name: f, bytes: new Uint8Array(readFileSync(`${DIR}/${f}`)) });
+  const classes = {
+    property: 'classification.name',
+    values: { positive: ['Tumor: Positive', 'Positive'], negative: ['Tumor: Negative'], excluded: ['Stroma', 'Immune cells'] },
+    matching,
+    index: 'positive-of-positive-and-negative' as const,
+    primary: 'index-agreement' as const,
+  };
+  const p: AnalysisPlan = {
+    ...draftPlan({
+      title: 'Ki-67 nuclei in breast biopsies, made-up check',
+      domain: 'pathology',
+      intendedUse: 'Mark Ki-67 positive and negative tumour nuclei.',
+      population: { description: 'Made-up biopsies', sites: ['site-1', 'site-2'] },
+      products: [{ id: 'A', name: 'Product A', version: '2.0' }],
+      productUnderTest: 'A',
+    }),
+    thresholds: [{ productId: 'A', threshold: 0.2, positiveWhen: 'score>=threshold' }],
+    matching: {
+      criterion: 'centre-distance',
+      threshold: 8,
+      unit: 'um',
+      assignment: 'greedy-score',
+      tieBreak: 'score-desc-then-iou-desc-then-id',
+      duplicates: 'ignore',
+      mpp: { x: 4, y: 4, source: 'file' },
+      ignoreLabels: [],
+      region: 'whole-image',
+      unitFromFindings: null,
+    },
+    detection: { tissue: { source: 'none', modelSha256: null, modelThreshold: null }, areaMm2: 1, froc: null, counts: null, cellClasses: classes },
+  };
+  const s = joinSlideStudy(
+    {
+      manifest: await parseSlideManifest(pick('slides.csv'), SALT, p.slideIds!),
+      reference: await parseSlideReference(pick('reference.csv'), SALT),
+      outputs: [await parseSlideScores(pick('product-a.csv'), SALT, 'A')],
+      cells: [await parseCellPoints(pick('reference-cells.geojson'), SALT, null, classes), await parseCellPoints(pick('product-a-cells.geojson'), SALT, 'A', classes)],
+    },
+    p,
+  );
+  return { plan: p, rows: { units: s.units, slides: s.slides }, fingerprint: s.fingerprint! };
+}
+
 /** E3's made-up HER2 tables, read on the plan's ordinal scale. */
 async function her2Rows(): Promise<{ plan: AnalysisPlan; rows: Rows; fingerprint: NonNullable<ReturnType<typeof joinSlideStudy>['fingerprint']> }> {
   const { plan: ki67 } = await ki67Rows();
@@ -315,6 +367,20 @@ describe('the worker computes the in-page engine’s results, to the byte', () =
     expect(w!.results.scored!.products[0]!.ordinal!.weighted.weights).toBe('quadratic');
     expect(w!.digest).toBe(page.digests[0]);
     expect(JSON.stringify(w!.results)).toBe(page.json[0]);
+  });
+
+  it('an immunostain cell study by cell class, class-blind and same-class: the same to the byte (#288 E5)', async () => {
+    for (const matching of ['class-blind', 'same-class'] as const) {
+      const { plan: p, rows, fingerprint } = await cellRows(matching);
+      const study = await lockStudy(await createStudy(p, { ...ctx, id: `study_e5_${matching}` }), fingerprint, ctx);
+      const page = await inPage(study, rows, [1]);
+      const [w] = await inWorker(page.study, rows, [1]);
+      const c = w!.results.detection!.products[0]!.analyses[0]!.classes!;
+      expect(c.matching).toBe(matching);
+      expect(c.index.agreement.n).toBe(8);
+      expect(w!.digest).toBe(page.digests[0]);
+      expect(JSON.stringify(w!.results)).toBe(page.json[0]);
+    }
   });
 
   it('a study amended after its results were opened: both versions, in the page’s order', async () => {

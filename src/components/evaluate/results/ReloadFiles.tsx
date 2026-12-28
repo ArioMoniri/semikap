@@ -61,7 +61,7 @@ export function ReloadFiles({ version, profileId, onRows }: { version: LockedVer
               <FilePicker
                 label={e.label}
                 inputLabel={`Load again: ${e.label}`}
-                accept={e.role.endsWith('boxes') ? BOXES : TABLES}
+                accept={e.role.endsWith('boxes') || e.role.endsWith('cells') ? BOXES : TABLES}
                 onFiles={(files) => void pick(e.key, files)}
               />
               {r === 'reading' && <p className="text-body-sm text-muted">Reading…</p>}

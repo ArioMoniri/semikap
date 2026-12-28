@@ -11,6 +11,7 @@
  *
  * No DOM and no storage: the page hands in the bytes it read.
  */
+import { parseCellPoints, type ParsedCellPoints } from '../pathology/eval/cell-points';
 import { parseExclusions, parseSlideManifest, type ParsedExclusions, type ParsedSlideManifest, type SlideRecord } from '../pathology/eval/slide-manifest';
 import {
   parseSlideReference,
@@ -69,10 +70,14 @@ function labelOf(role: FileRole, product: string | null, domain: AnalysisPlan['d
       return `Boxes of ${product}`;
     case 'exclusions':
       return 'Exclusion list';
+    case 'reference-cells':
+      return 'Reference cells';
+    case 'output-cells':
+      return `Cells of ${product}`;
   }
 }
 
-const ORDER: FileRole[] = ['cases', 'slide-manifest', 'reference', 'reference-boxes', 'output', 'output-boxes', 'exclusions'];
+const ORDER: FileRole[] = ['cases', 'slide-manifest', 'reference', 'reference-boxes', 'reference-cells', 'output', 'output-boxes', 'output-cells', 'exclusions'];
 
 /** The files a locked study needs again, in the order the page asks for them. */
 export function expectedFiles(fp: DataFingerprint, plan: Pick<AnalysisPlan, 'products' | 'domain'>): ExpectedFile[] {
@@ -147,7 +152,8 @@ type Parsed =
   | ParsedSlideReference
   | ParsedSlideScoreReference
   | ParsedSlideScores
-  | ParsedExclusions;
+  | ParsedExclusions
+  | ParsedCellPoints;
 
 /** One file read again: whether it is the locked file, and what it says (kept only in memory). */
 export interface ReadFile {
@@ -166,8 +172,12 @@ export async function readLockedFile(e: ExpectedFile, file: PickedFile, salt: st
       const ids = plan.slideIds;
       if (!ids) throw new Error('A pathology plan needs its slide id rules.');
       const picked = { name: file.name, bytes: file.bytes };
+      const cellPlan = plan.detection && 'cellClasses' in plan.detection ? plan.detection.cellClasses! : null;
+      if ((e.role === 'reference-cells' || e.role === 'output-cells') && !cellPlan) throw new Error('The plan has no cell classes, so it takes no cell file.');
       const p =
-        e.role === 'slide-manifest'
+        e.role === 'reference-cells' || e.role === 'output-cells'
+          ? await parseCellPoints(picked, salt, e.role === 'output-cells' ? e.productId! : null, cellPlan!)
+          : e.role === 'slide-manifest'
           ? await parseSlideManifest(picked, salt, ids)
           : e.role === 'reference'
             ? await parseSlideReference(picked, salt, plan.scoring?.scale ?? null)
@@ -211,7 +221,8 @@ export function joinLockedFiles(plan: AnalysisPlan, locked: DataFingerprint, fil
         const o = get<ParsedSlideScores>(fileKey('output', p.id));
         return o ? [o] : [];
       });
-      const s = joinSlideStudy({ manifest, reference, outputs, exclusions: get<ParsedExclusions>('exclusions') ?? null }, plan);
+      const cells = [get<ParsedCellPoints>('reference-cells'), ...plan.products.map((p) => get<ParsedCellPoints>(fileKey('output-cells', p.id)))].filter((c): c is ParsedCellPoints => c !== undefined);
+      const s = joinSlideStudy({ manifest, reference, outputs, exclusions: get<ParsedExclusions>('exclusions') ?? null, ...(cells.length > 0 ? { cells } : {}) }, plan);
       if (s.check.problems.length > 0) return { problem: s.check.problems.join(' ') };
       const problem = fingerprintProblem(locked, s.fingerprint);
       return problem ? { problem } : { rows: { units: s.units, slides: s.slides } };

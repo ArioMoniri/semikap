@@ -33,7 +33,9 @@ export const FINGERPRINT_SCHEMA = 'tamias.data-fingerprint.v1' as const;
  * reference's boxes and a product's boxes. `slide-manifest` is the pathology
  * case list (slide, part, block, patient, site, scanner, stain); `exclusions`
  * lists patients left out of the study, for example a product's training
- * patients.
+ * patients. An immunostain detection plan with cell classes (#288 E5) adds
+ * the reference's cell points (`reference-cells`) and each product's
+ * (`output-cells`).
  */
 export type FileRole =
   | 'cases'
@@ -42,10 +44,12 @@ export type FileRole =
   | 'reference-boxes'
   | 'output-boxes'
   | 'slide-manifest'
-  | 'exclusions';
+  | 'exclusions'
+  | 'reference-cells'
+  | 'output-cells';
 
 /** Roles whose files belong to one product. */
-export const PRODUCT_ROLES: ReadonlySet<FileRole> = new Set(['output', 'output-boxes']);
+export const PRODUCT_ROLES: ReadonlySet<FileRole> = new Set(['output', 'output-boxes', 'output-cells']);
 
 /**
  * How the content hash is formed. `csv` and `tsv` are tables, `json` any JSON
@@ -226,6 +230,9 @@ const ROLE_ORDER: Record<FileRole, number> = {
   'output-boxes': 4,
   'slide-manifest': 5,
   exclusions: 6,
+  // #288 E5. 7 to 9 are left for the roles of #288 E6.
+  'reference-cells': 10,
+  'output-cells': 11,
 };
 const SHA256 = /^[0-9a-f]{64}$/;
 

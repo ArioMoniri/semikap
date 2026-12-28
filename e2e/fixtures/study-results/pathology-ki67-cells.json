@@ -1,0 +1,248 @@
+{
+  "heading": "Product A 2.0: by cell class",
+  "plan": [
+    "Each cell’s class is read from properties.classification.name: positive “Tumor: Positive”, “Positive”; negative “Tumor: Negative”; excluded “Stroma”, “Immune cells”.",
+    "Cells are matched by position only (class-blind); the class agreement of the matched pairs is reported beside it.",
+    "The index of a slide is its positive cells over its positive and negative cells, in percent; excluded cells are left out of it."
+  ],
+  "failures": "No output on 1 slide with a usable reference.",
+  "sections": [
+    {
+      "id": "cells-index",
+      "role": "primary",
+      "heading": "Primary: agreement of the index (positive cells of positive and negative cells, %)",
+      "note": "The index of a slide is its positive cells over its positive and negative cells, in percent, from the reference’s cells and from the product’s; excluded cells are left out. Differences are product − reference, in percentage points. Limits of agreement are the bias ± 1.96 SD. Left out here: 1 slide with no output from the product. The ICC is ICC(A,1): two-way random effects, absolute agreement, single measure (McGraw & Wong 1996; Shrout & Fleiss ICC(2,1)). A constant offset between product and reference lowers it."
+    },
+    {
+      "id": "cells-class-agreement",
+      "role": "secondary",
+      "heading": "Secondary: class agreement of the matched cells",
+      "note": "Cells are matched by position only; of each matched pair, the reference cell’s class is read down and the product cell’s across.",
+      "table": {
+        "levels": [
+          "Positive",
+          "Negative",
+          "Excluded"
+        ],
+        "counts": [
+          [
+            104,
+            7,
+            1
+          ],
+          [
+            8,
+            160,
+            1
+          ],
+          [
+            1,
+            4,
+            27
+          ]
+        ],
+        "caption": "Matched cell pairs by class (313): reference down, product across"
+      }
+    },
+    {
+      "id": "cells-detection",
+      "role": "secondary",
+      "heading": "Secondary: detection by cell class",
+      "note": "Sensitivity: reference cells of the class that are matched. PPV: product cells of the class that are matched, of its true and false positives (duplicates the plan ignores are neither). False positives: product cells of the class that match no reference cell."
+    }
+  ],
+  "measures": {
+    "A:cells:index:bias": {
+      "label": "Bias (product − reference)",
+      "value": "0.50 percentage points",
+      "interval": "95% CI −1.94 to 2.18 (patient bootstrap, B = 2000, seed 20261227)",
+      "other": "95% CI −2.51 to 3.52 (Student t, assumes independent slides)",
+      "n": "8 slides with both indices, from 6 patients",
+      "unit": "percentage points"
+    },
+    "A:cells:index:loa-low": {
+      "label": "Lower limit of agreement",
+      "value": "−6.57 percentage points",
+      "interval": "95% CI −10.76 to −1.31 (patient bootstrap, B = 2000, seed 20261227)",
+      "other": "95% CI −11.96 to −1.18 (Bland & Altman 1999, assumes independent slides)",
+      "n": "8 slides with both indices, from 6 patients",
+      "unit": "percentage points"
+    },
+    "A:cells:index:loa-high": {
+      "label": "Upper limit of agreement",
+      "value": "7.57 percentage points",
+      "interval": "95% CI 5.02 to 8.77 (patient bootstrap, B = 2000, seed 20261227)",
+      "other": "95% CI 2.18 to 12.96 (Bland & Altman 1999, assumes independent slides)",
+      "n": "8 slides with both indices, from 6 patients",
+      "unit": "percentage points"
+    },
+    "A:cells:index:ccc": {
+      "label": "Lin’s concordance (CCC)",
+      "value": "0.987",
+      "interval": "95% CI 0.972 to 0.992 (patient bootstrap, B = 2000, seed 20261227)",
+      "other": "95% CI 0.967 to 0.995 (Fisher z, Lin’s SE, assumes independent slides)",
+      "n": "8 slides with both indices, from 6 patients",
+      "unit": "concordance coefficient, −1 to 1"
+    },
+    "A:cells:index:icc": {
+      "label": "ICC(A,1)",
+      "value": "0.989",
+      "interval": "95% CI 0.976 to 0.993 (patient bootstrap, B = 2000, seed 20261227)",
+      "other": "95% CI 0.945 to 0.998 (F-based, McGraw & Wong 1996, assumes independent slides)",
+      "n": "8 slides with both indices, from 6 patients",
+      "unit": "intraclass correlation, absolute agreement"
+    },
+    "A:cells:class-agreement": {
+      "label": "Class agreement of matched cells",
+      "value": "93.0%",
+      "interval": "95% CI 91.9% to 94.8% (patient bootstrap, B = 2000, seed 20261227)",
+      "other": "95% CI 89.6% to 95.3% (Wilson, assumes independent cells)",
+      "n": "291 of 313 matched cell pairs, on 9 slides from 6 patients",
+      "unit": "matched cell pair"
+    },
+    "A:cells:intention-to-diagnose:positive:sensitivity": {
+      "label": "Detection sensitivity, positive cells",
+      "value": "88.2%",
+      "interval": "95% CI 67.3% to 97.7% (patient bootstrap, B = 2000, seed 20261227)",
+      "other": "95% CI 81.4% to 92.7% (Wilson, assumes independent cells)",
+      "n": "112 of 127 positive reference cells, on 9 slides from 6 patients",
+      "unit": "cell"
+    },
+    "A:cells:intention-to-diagnose:positive:ppv": {
+      "label": "PPV, positive cells",
+      "value": "91.9%",
+      "interval": "95% CI 88.5% to 93.4% (patient bootstrap, B = 2000, seed 20261227)",
+      "other": "95% CI 85.7% to 95.5% (Wilson, assumes independent cells)",
+      "n": "113 of 123 positive product cells (true and false positives), on 9 slides from 6 patients",
+      "unit": "cell"
+    },
+    "A:cells:intention-to-diagnose:positive:false-positives": {
+      "label": "False positives, positive cells, per slide",
+      "value": "1.111 false positives among positive product cells per slide",
+      "interval": "95% CI 0.500 to 2.000 (patient bootstrap, B = 2000, seed 20261227)",
+      "other": null,
+      "n": "10 false positives on 9 slides",
+      "unit": "false positives among positive product cells per slide"
+    },
+    "A:cells:intention-to-diagnose:negative:sensitivity": {
+      "label": "Detection sensitivity, negative cells",
+      "value": "90.4%",
+      "interval": "95% CI 69.2% to 96.5% (patient bootstrap, B = 2000, seed 20261227)",
+      "other": "95% CI 85.3% to 93.8% (Wilson, assumes independent cells)",
+      "n": "169 of 187 negative reference cells, on 9 slides from 6 patients",
+      "unit": "cell"
+    },
+    "A:cells:intention-to-diagnose:negative:ppv": {
+      "label": "PPV, negative cells",
+      "value": "95.5%",
+      "interval": "95% CI 92.6% to 96.7% (patient bootstrap, B = 2000, seed 20261227)",
+      "other": "95% CI 91.4% to 97.7% (Wilson, assumes independent cells)",
+      "n": "171 of 179 negative product cells (true and false positives), on 9 slides from 6 patients",
+      "unit": "cell"
+    },
+    "A:cells:intention-to-diagnose:negative:false-positives": {
+      "label": "False positives, negative cells, per slide",
+      "value": "0.889 false positives among negative product cells per slide",
+      "interval": "95% CI 0.364 to 1.833 (patient bootstrap, B = 2000, seed 20261227)",
+      "other": null,
+      "n": "8 false positives on 9 slides",
+      "unit": "false positives among negative product cells per slide"
+    },
+    "A:cells:intention-to-diagnose:excluded:sensitivity": {
+      "label": "Detection sensitivity, excluded cells",
+      "value": "82.1%",
+      "interval": "95% CI 61.9% to 88.9% (patient bootstrap, B = 2000, seed 20261227)",
+      "other": "95% CI 67.3% to 91.0% (Wilson, assumes independent cells)",
+      "n": "32 of 39 excluded reference cells, on 9 slides from 6 patients",
+      "unit": "cell"
+    },
+    "A:cells:intention-to-diagnose:excluded:ppv": {
+      "label": "PPV, excluded cells",
+      "value": "87.9%",
+      "interval": "95% CI 78.9% to 93.8% (patient bootstrap, B = 2000, seed 20261227)",
+      "other": "95% CI 72.7% to 95.2% (Wilson, assumes independent cells)",
+      "n": "29 of 33 excluded product cells (true and false positives), on 9 slides from 6 patients",
+      "unit": "cell"
+    },
+    "A:cells:intention-to-diagnose:excluded:false-positives": {
+      "label": "False positives, excluded cells, per slide",
+      "value": "0.444 false positives among excluded product cells per slide",
+      "interval": "95% CI 0.091 to 1.000 (patient bootstrap, B = 2000, seed 20261227)",
+      "other": null,
+      "n": "4 false positives on 9 slides",
+      "unit": "false positives among excluded product cells per slide"
+    },
+    "A:cells:exclude:positive:sensitivity": {
+      "label": "Detection sensitivity, positive cells",
+      "value": "95.7%",
+      "interval": "95% CI 88.5% to 97.8% (patient bootstrap, B = 2000, seed 20261227)",
+      "other": "95% CI 90.4% to 98.2% (Wilson, assumes independent cells)",
+      "n": "112 of 117 positive reference cells, on 8 slides from 6 patients",
+      "unit": "cell"
+    },
+    "A:cells:exclude:positive:ppv": {
+      "label": "PPV, positive cells",
+      "value": "91.9%",
+      "interval": "95% CI 88.5% to 93.4% (patient bootstrap, B = 2000, seed 20261227)",
+      "other": "95% CI 85.7% to 95.5% (Wilson, assumes independent cells)",
+      "n": "113 of 123 positive product cells (true and false positives), on 8 slides from 6 patients",
+      "unit": "cell"
+    },
+    "A:cells:exclude:positive:false-positives": {
+      "label": "False positives, positive cells, per slide",
+      "value": "1.250 false positives among positive product cells per slide",
+      "interval": "95% CI 0.556 to 2.375 (patient bootstrap, B = 2000, seed 20261227)",
+      "other": null,
+      "n": "10 false positives on 8 slides",
+      "unit": "false positives among positive product cells per slide"
+    },
+    "A:cells:exclude:negative:sensitivity": {
+      "label": "Detection sensitivity, negative cells",
+      "value": "95.5%",
+      "interval": "95% CI 92.4% to 97.3% (patient bootstrap, B = 2000, seed 20261227)",
+      "other": "95% CI 91.3% to 97.7% (Wilson, assumes independent cells)",
+      "n": "169 of 177 negative reference cells, on 8 slides from 6 patients",
+      "unit": "cell"
+    },
+    "A:cells:exclude:negative:ppv": {
+      "label": "PPV, negative cells",
+      "value": "95.5%",
+      "interval": "95% CI 92.6% to 96.7% (patient bootstrap, B = 2000, seed 20261227)",
+      "other": "95% CI 91.4% to 97.7% (Wilson, assumes independent cells)",
+      "n": "171 of 179 negative product cells (true and false positives), on 8 slides from 6 patients",
+      "unit": "cell"
+    },
+    "A:cells:exclude:negative:false-positives": {
+      "label": "False positives, negative cells, per slide",
+      "value": "1.000 false positives among negative product cells per slide",
+      "interval": "95% CI 0.444 to 1.857 (patient bootstrap, B = 2000, seed 20261227)",
+      "other": null,
+      "n": "8 false positives on 8 slides",
+      "unit": "false positives among negative product cells per slide"
+    },
+    "A:cells:exclude:excluded:sensitivity": {
+      "label": "Detection sensitivity, excluded cells",
+      "value": "86.5%",
+      "interval": "95% CI 79.2% to 90.9% (patient bootstrap, B = 2000, seed 20261227)",
+      "other": "95% CI 72.0% to 94.1% (Wilson, assumes independent cells)",
+      "n": "32 of 37 excluded reference cells, on 8 slides from 6 patients",
+      "unit": "cell"
+    },
+    "A:cells:exclude:excluded:ppv": {
+      "label": "PPV, excluded cells",
+      "value": "87.9%",
+      "interval": "95% CI 78.9% to 93.8% (patient bootstrap, B = 2000, seed 20261227)",
+      "other": "95% CI 72.7% to 95.2% (Wilson, assumes independent cells)",
+      "n": "29 of 33 excluded product cells (true and false positives), on 8 slides from 6 patients",
+      "unit": "cell"
+    },
+    "A:cells:exclude:excluded:false-positives": {
+      "label": "False positives, excluded cells, per slide",
+      "value": "0.500 false positives among excluded product cells per slide",
+      "interval": "95% CI 0.111 to 1.125 (patient bootstrap, B = 2000, seed 20261227)",
+      "other": null,
+      "n": "4 false positives on 8 slides",
+      "unit": "false positives among excluded product cells per slide"
+    }
+  }
+}

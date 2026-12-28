@@ -18,7 +18,8 @@ export type SlideFileRole = 'slide-manifest' | 'reference' | 'output' | 'exclusi
  * import's `StudyFileHash` (slice D1).
  */
 export interface StudyFileHash {
-  role: SlideFileRole;
+  /** A table's role, or (#288 E5) a cell points file. */
+  role: SlideFileRole | 'reference-cells' | 'output-cells';
   /** The product an output file belongs to; absent for the other roles. */
   product?: string;
   /** SHA-256 of the file's bytes, lower-case hex. */
@@ -90,7 +91,7 @@ export async function hashSlideTable(file: PickedTable, table: Table, role: Slid
 /** The D1-shaped view of a file's hashes. */
 export function studyFileHash(fp: FileFingerprint): StudyFileHash {
   return {
-    role: fp.role as SlideFileRole,
+    role: fp.role as StudyFileHash['role'],
     ...(fp.productId !== null ? { product: fp.productId } : {}),
     bytesSha256: fp.bytesSha256,
     contentSha256: fp.contentSha256,
