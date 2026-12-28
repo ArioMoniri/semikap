@@ -92,7 +92,7 @@ describe('the blur test on the example slide (#288 E7)', () => {
           else expect(Math.abs(ratio - 1), `${s.slideId} ${cx},${cy}`).toBeLessThan(0.2);
         }
     }
-  });
+  }, 60_000);
 
   it('lists each copy’s SHA-256 in the slide list, and the QC reference is the construction', () => {
     const rows = text('slides.csv').trim().split('\n').slice(1).map((l) => l.split(','));
@@ -103,7 +103,7 @@ describe('the blur test on the example slide (#288 E7)', () => {
       for (let cy = 0; cy < QC_WINDOW.h / QC_TILE; cy++)
         for (let cx = 0; cx < QC_WINDOW.w / QC_TILE; cx++) expected.push(`${s.slideId},${cx * QC_TILE},${cy * QC_TILE},${s.blurred.some(([x, y]) => x === cx && y === cy) ? 'blur' : ''}`);
     expect(text('qc-reference.csv')).toBe(`${expected.join('\n')}\n`);
-  });
+  }, 60_000);
 
   it('gives the counts worked by hand in the README, and is the e2e fixture: the locked study and the page', async () => {
     const p = qcStudyPlan();

@@ -109,8 +109,20 @@ function blurRect(img: Rgba, x0: number, y0: number, w: number, h: number, sigma
       }
 }
 
-/** One slide of the QC study as JPEG bytes: its window, with its listed tiles blurred. */
+const made = new Map<string, Uint8Array>();
+
+/** One slide of the QC study as JPEG bytes: its window, with its listed tiles blurred (made once per slide). */
 export function blurredSlide(spec: QcSlideSpec): Uint8Array {
+  const key = JSON.stringify(spec);
+  let bytes = made.get(key);
+  if (!bytes) {
+    bytes = makeSlide(spec);
+    made.set(key, bytes);
+  }
+  return bytes.slice();
+}
+
+function makeSlide(spec: QcSlideSpec): Uint8Array {
   const img = crop(exampleSection(), spec.offset, QC_WINDOW.w, QC_WINDOW.h);
   for (const [cx, cy] of spec.blurred) blurRect(img, cx * QC_TILE, cy * QC_TILE, QC_TILE, QC_TILE, QC_SIGMA);
   return new Uint8Array(jpeg.encode({ width: img.width, height: img.height, data: img.data }, QC_QUALITY).data);
