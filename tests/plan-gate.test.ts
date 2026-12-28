@@ -18,7 +18,7 @@ import {
   studyPhase,
 } from '../src/lib/plan/gate';
 import { importFingerprint, planProductsFromImport } from '../src/lib/plan/from-import';
-import { draftPlan, type AnalysisPlan } from '../src/lib/plan/plan';
+import { draftPlan, validatePlan, type AnalysisPlan } from '../src/lib/plan/plan';
 import { amendStudy, createStudy, lockStudy, NotLockedError, openResults, tombstoneStudy, type StudyContext } from '../src/lib/plan/study';
 import type { StudyFileHash } from '../src/lib/study/import';
 
@@ -146,9 +146,36 @@ describe('the pre-lock checklist', () => {
     expect(preLockChecklist({ plan: plan(), dataBlocking: [], hasData: true })).toEqual([]);
   });
 
-  it('passes through any other plan problem as the schema states it', () => {
-    const bad = { ...plan(), alpha: 0.9 };
-    expect(preLockChecklist({ plan: bad, dataBlocking: [], hasData: true })).toEqual(['alpha must be at most 0.5']);
+  it('words a field the form shows by its label and its unit, not the schema’s path (UI test 2, finding 4)', () => {
+    const at = (over: Partial<AnalysisPlan>) => preLockChecklist({ plan: { ...plan(), ...over }, dataBlocking: [], hasData: true });
+    expect(at({ alpha: 0.9 })).toEqual(['Alpha (two-sided): enter a number above 0 and at most 0.5.']);
+    expect(at({ alpha: 0 })).toEqual(['Alpha (two-sided): enter a number above 0 and at most 0.5.']);
+    // A sensitivity target is typed in percent: 180 is stored as 1.8.
+    const p = plan();
+    expect(at({ endpoints: { ...p.endpoints, primary: { ...p.endpoints.primary, target: 1.8 } } })).toEqual(['Target in percent: enter a value from 0 to 100 %, or leave it empty for no verdict.']);
+    expect(at({ endpoints: { ...p.endpoints, primary: { ...p.endpoints.primary, target: -0.1 } } })).toEqual(['Target in percent: enter a value from 0 to 100 %, or leave it empty for no verdict.']);
+    expect(at({ bootstrap: { ...p.bootstrap, resamples: 0 } })).toEqual(['Bootstrap resamples: enter a whole number from 1 to 1000000.']);
+    expect(at({ bootstrap: { ...p.bootstrap, seed: 1.5 } })).toEqual(['Bootstrap seed: enter a whole number from 0 to 4294967295.']);
+    expect(at({ delongMinPerClass: 1 })).toEqual(['DeLong minimum per class: enter a whole number from 2 to 100000.']);
+    // A new, empty prevalence row: one line per box, by its label, in percent.
+    expect(at({ prevalences: [{ label: '', value: NaN, source: '' }] })).toEqual([
+      'Prevalence 1: label: give the prevalence a short label.',
+      'Prevalence 1 in percent: enter a value above 0 and below 100 %.',
+      'Prevalence 1: source: name where the prevalence comes from.',
+    ]);
+    expect(at({ prevalences: [{ label: 'Screening', value: 1, source: 'Registry 2025' }] })).toEqual(['Prevalence 1 in percent: enter a value above 0 and below 100 %.']);
+    // The cross-field checks come once every box holds a value of its kind.
+    expect(at({ prevalences: [{ label: 'Screening', value: 0.1, source: 'Registry 2025' }, { label: 'Screening', value: 0.02, source: 'x'.repeat(301) }] })).toEqual([
+      'Prevalence 2: source: 300 characters at most.',
+      'Prevalences: the label "Screening" is used twice; give each prevalence its own label.',
+    ]);
+  });
+
+  it('passes through a plan problem the form has no box for, as the schema states it (as for JSON and import)', () => {
+    const p = plan();
+    const bad = { ...p, endpoints: { ...p.endpoints, secondary: [{ ...p.endpoints.primary, id: 'primary' }] } };
+    expect(preLockChecklist({ plan: bad, dataBlocking: [], hasData: true })).toEqual(['endpoints: the id "primary" is used twice']);
+    expect(validatePlan({ ...p, alpha: 0.9 })).toEqual(['alpha must be at most 0.5']);
   });
 });
 

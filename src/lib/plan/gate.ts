@@ -14,6 +14,7 @@
  *
  * Pure module: no DOM, no storage.
  */
+import { formWords } from './form-words';
 import { validatePlan, type AnalysisPlan } from './plan';
 import { NotLockedError, resultsOpened, versionStatus, type Study } from './study';
 
@@ -105,8 +106,9 @@ export function currentStudy(studies: readonly Study[]): Study | null {
 
 /**
  * What must be done before the draft can be locked, in words: the data
- * problems first, then each missing plan field. Problems the editor has no
- * words for are passed through as the schema states them. Empty when the
+ * problems first, then each missing plan field. A problem with a field the
+ * form shows is worded by its label and unit (`formWords`); problems the
+ * editor has no words for are passed through as the schema states them. Empty when the
  * plan can be locked.
  */
 export function preLockChecklist(input: { plan: AnalysisPlan; dataBlocking: readonly string[]; hasData: boolean }): string[] {
@@ -145,6 +147,7 @@ export function preLockChecklist(input: { plan: AnalysisPlan; dataBlocking: read
   }
   covered.add(/^thresholds: product ".+" needs a threshold$/.source);
   const words = [...covered].map((s) => new RegExp(s));
-  for (const m of problems) if (!words.some((w) => w.test(m))) out.push(m);
+  // The rest by the form's label and unit where the form has the field (UI test 2, finding 4); as the validator states it otherwise.
+  out.push(...formWords(plan, problems.filter((m) => !words.some((w) => w.test(m)))));
   return out;
 }

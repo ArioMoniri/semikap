@@ -971,7 +971,11 @@ plan can be locked without loading the files again.
 **Before the lock** the page shows data-integrity facts only: exams, patients, the reference's
 positive, negative and not-known counts, exams every product has, and the data fingerprint. A
 checklist names what is still missing; the lock button shows only when nothing is. No result
-component renders before the lock.
+component renders before the lock. A problem with a box the form shows is named by that box's label and
+in the unit typed there ("Prevalence 1 in percent: enter a value above 0 and below 100 %", "Target in
+percent: enter a value from 0 to 100 %"; `src/lib/plan/form-words.ts`); any other problem is shown as
+the validator states it, by the schema's path, which is also what a plan file or an import is refused
+with.
 
 **Products.** The import names a product by the name typed for it; the plan and its fingerprint by a
 short plan id (A, B, …). `planProductsFromImport` keeps a product's id while its name is unchanged and

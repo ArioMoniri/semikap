@@ -18,6 +18,7 @@
 import { useState } from 'react';
 import type { SubgroupField } from '../../lib/plan/from-import';
 import type { AnalysisPlan, CaseMixPlan, EndpointMetric, ProductRef, SubgroupPlan } from '../../lib/plan/plan';
+import { targetScale } from '../../lib/plan/form-words';
 import { caseMixPlanText } from '../../lib/results/format-casemix';
 import { subgroupRuleText } from '../../lib/results/format-subgroup';
 import { Button } from '../ui/Button';
@@ -46,14 +47,6 @@ function withProductUnderTest(plan: AnalysisPlan, id: string): AnalysisPlan {
     subgroup: plan.subgroup ? { ...plan.subgroup, productId: id } : null,
     caseMix: plan.caseMix ? { ...plan.caseMix, productId: id } : null,
   };
-}
-
-/** The scale a target is typed in: percent for sensitivity and specificity, as stored otherwise. */
-function targetScale(metric: EndpointMetric): { label: string; factor: number } {
-  if (metric === 'sensitivity' || metric === 'specificity') return { label: 'Target in percent (optional)', factor: 100 };
-  if (metric === 'false-alarms-per-100') return { label: 'Target, false alarms per 100 exams at most (optional)', factor: 1 };
-  if (metric === 'auc') return { label: 'Target AUC (optional)', factor: 1 };
-  return { label: 'Target (optional)', factor: 1 };
 }
 
 /**
