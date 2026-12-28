@@ -74,6 +74,8 @@ test('before the lock, the HER2 plan shows its levels, cut-offs and kappa weight
   await seed(page, FIXTURE.draft);
   await expectWords(page);
   await expect(page.getByTestId('study-plan').getByLabel('Threshold for Product A')).toHaveCount(0);
+  // Read-only by decision (UI test 2, finding 26), and the form says so.
+  await expect(page.getByTestId('plan-scoring-note')).toContainText('This version has no form to change it');
   await expect(page.getByTestId('lock-checklist')).not.toContainText('ordinal');
   await expect(page.locator('[data-result]')).toHaveCount(0);
 });

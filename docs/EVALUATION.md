@@ -1396,7 +1396,15 @@ pre-specified subgroup, the site case-mix standardisation (`caseMix`, #258 S5), 
 endpoint. A study can therefore never lock a scored plan that cannot produce its results; the engine
 keeps the same refusals as a guard. Yes/no plans are not affected.
 
-Not here yet: a plan form for the scoring fields.
+**The plan form and the scored fields (decided; UI test 2, finding 26).** In this version the scored
+endpoint (marker, scale, cut-offs and the primary one, the kappa weights, the differences, the scoring
+region and its outside rule, the readers) is read-only in the plan form: `ScoringSummary` shows it in
+words, with a note that the form cannot change it, so it can be checked before the lock. The plan's
+other fields (title, population, products and versions, endpoints and targets, failure rule, bootstrap,
+prevalences) are edited as for a yes/no plan. A scored plan therefore comes into a study already made
+(the e2e and unit fixtures make theirs in code); there is no form to build one, and no plan-file import,
+yet. A form for these fields is the follow-up; until then, an amendment cannot change them in the app
+either.
 
 ## 12. PPV and NPV at a declared prevalence (#288 E10)
 

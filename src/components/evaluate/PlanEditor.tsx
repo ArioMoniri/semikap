@@ -426,7 +426,16 @@ export function PlanEditor({
           <p className="text-body-sm text-muted">An exam is positive when its score is at or above the threshold.</p>
         )}
       </div>
-      {plan.scoring && <ScoringSummary scoring={plan.scoring} testId={`${idPrefix}-scoring`} />}
+      {plan.scoring && (
+        <>
+          <ScoringSummary scoring={plan.scoring} testId={`${idPrefix}-scoring`} />
+          {/* UI test 2, finding 26: read-only by decision in this version (docs/EVALUATION.md §11). */}
+          <p className="text-caption text-subtle" data-testid={`${idPrefix}-scoring-note`}>
+            The scored endpoint (scale, cut-offs, weights, region and readers) is shown here to be checked before the lock. This version has no form to change it: it comes with
+            the plan as it was made.
+          </p>
+        </>
+      )}
       {plan.slideQc && <SlideQcSummary qc={plan.slideQc} testId={`${idPrefix}-slide-qc`} />}
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         {plan.products.length > 1 && (

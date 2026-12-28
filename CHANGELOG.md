@@ -223,6 +223,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   New comparison preview is one surface, not three tiles; its next-step button always fits its
   label. Filter chips are square-cornered like the buttons, and the slide SAM progress no longer
   pulses.
+- Evaluate › Product evaluation, after UI test round 2 (#258, #288):
+  - The review queue of a scored study (Ki-67, HER2, with or without a scoring region) holds the
+    misses and false alarms at the plan's primary cut-off, exactly as the primary 2 × 2 counts them,
+    plus the controls; an item shows the product's score and the cut-off in words. It was empty.
+  - A bootstrap interval of zero width (every resample gives the same value) keeps the plan's place
+    and says that it shows no spread; the interval beside it is unchanged.
+  - One interval order: a scored block shows the cluster bootstrap first everywhere, the continuous
+    scale included, and says so; the slide-QC card without the flagged slides keeps the whole study's
+    primary interval.
+  - The lock checklist names a problem by the form's label and unit ("Prevalence 1 in percent: enter
+    a value above 0 and below 100 %"); a plan file or import is refused with the validator's words as
+    before. It also asks for the sites a site subgroup or the site case mix compares to be in Sites.
+  - The yes/no and cut-off 2 × 2 is a table, reference down and product across, like the ordinal one.
+  - "1 of 1 reference-positive slide", not "slides"; labels break between words, not at hyphens; the
+    QC cards sit side by side from 1280 px; the subgroup interval box fits.
+  - A Copy button says when the browser refuses the clipboard. The lock dialog's confirm is no longer
+    in the danger style and has no empty band; after the lock, "Checked" names the lock's checks, and
+    the lock hash is shown once. A threshold nothing reads is marked optional.
+  - The scored endpoint's fields stay read-only in the plan form, by decision, and the form says so.
 
 ### Fixed
 
