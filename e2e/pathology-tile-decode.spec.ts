@@ -32,6 +32,13 @@ async function openPathology(page: Page): Promise<string[]> {
       }
     }).observe({ type: 'longtask', buffered: true });
   });
+  // E2E_CPU_THROTTLE=4 slows the page's CPU fourfold (CDP), to stand in for
+  // a 2-core CI runner on a fast machine.
+  const throttle = Number(process.env.E2E_CPU_THROTTLE ?? 1);
+  if (throttle > 1) {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: throttle });
+  }
   await page.goto('/#/review/pathology/open');
   await expect(page.getByTestId('pathology-viewer')).toBeVisible();
   return errors;
