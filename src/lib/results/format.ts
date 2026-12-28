@@ -16,7 +16,7 @@
  */
 import type { EndpointMetric, MatchingPlan } from '../plan/plan';
 import { normalQuantile } from '../stats/normal';
-import { formatP, pClause, pDigitsFor } from '../ui/format';
+import { formatP, ofCount, pClause, pDigitsFor } from '../ui/format';
 import type {
   AucMeasure,
   BootstrapInterval,
@@ -109,7 +109,7 @@ function bootText(b: BootstrapInterval, unit: ResultUnit, alpha: number, bounds:
 
 /** Sensitivity, specificity, false alarms per negative unit or per 100 units. */
 export function showProportion(m: ProportionMeasure, alpha: number): Shown {
-  const n = `${m.numerator} of ${m.denominator} ${m.denominatorLabel}`;
+  const n = ofCount(m.numerator, m.denominator, m.denominatorLabel);
   if (m.estimate === null) return { value: 'Not estimable', interval: m.reason ?? 'Not estimable.', other: null, n, unit: m.unit };
   const { value, bounds } = proportionParts(m);
   const wilson = wilsonText(m, alpha);
@@ -168,7 +168,7 @@ export function showMcNemar(s: McNemarSide, alpha: number, unit: ResultUnit, nam
     value: `exact McNemar ${pText(s.pExact, alpha)}`,
     interval: diff,
     other: s.note ? `${s.note} ${mid}` : mid,
-    n: `${s.n} ${s.population} ${plural(unit)}: only ${names.a} right on ${s.onlyA}, only ${names.b} right on ${s.onlyB}`,
+    n: `${s.n} ${s.population} ${s.n === 1 ? unit : plural(unit)}: only ${names.a} right on ${s.onlyA}, only ${names.b} right on ${s.onlyB}`,
     unit,
   };
 }

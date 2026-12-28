@@ -113,7 +113,7 @@
                   "value": "0.0%",
                   "interval": "95% CI 0.0% to 0.0% (patient bootstrap; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
                   "other": "95% CI 0.0% to 79.3% (Wilson, assumes independent slides)",
-                  "n": "0 of 1 slides the product flags for fold",
+                  "n": "0 of 1 slide the product flags for fold",
                   "unit": "slide"
                 }
               }
@@ -219,7 +219,7 @@
                   "value": "0.0%",
                   "interval": "95% CI 0.0% to 0.0% (slide bootstrap; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
                   "other": "95% CI 0.0% to 79.3% (Wilson, assumes independent tiles)",
-                  "n": "0 of 1 tiles the product flags for fold",
+                  "n": "0 of 1 tile the product flags for fold",
                   "unit": "tile"
                 }
               }
@@ -262,7 +262,7 @@
               "value": "100.0%",
               "interval": "95% CI 100.0% to 100.0% (patient bootstrap; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
               "other": "95% CI 20.7% to 100.0% (Wilson)",
-              "n": "1 of 1 reference-positive slides",
+              "n": "1 of 1 reference-positive slide",
               "unit": "slide"
             }
           },

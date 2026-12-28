@@ -8,7 +8,7 @@
  *
  * Pure module.
  */
-import { count } from '../ui/format';
+import { count, ofCount } from '../ui/format';
 import type { BootstrapInterval, ResultUnit } from './engine';
 import { ciLevel, fixed, noSpread, showProportion, type Shown } from './format';
 import type { DeclaredPredictiveValue, DeclaredPrevalenceResult, LogitInterval, PredictiveValues } from './predictive';
@@ -81,7 +81,7 @@ function logitText(l: LogitInterval, unit: ResultUnit, alpha: number, d: number)
 function declaredShown(v: DeclaredPredictiveValue, pv: PredictiveValues, alpha: number): Shown {
   const se = pv.sensitivity;
   const sp = pv.specificity;
-  const n = `Sensitivity ${se.numerator} of ${se.denominator} ${se.denominatorLabel}; specificity ${sp.numerator} of ${sp.denominator} ${sp.denominatorLabel}`;
+  const n = `Sensitivity ${ofCount(se.numerator, se.denominator, se.denominatorLabel)}; specificity ${ofCount(sp.numerator, sp.denominator, sp.denominatorLabel)}`;
   if (v.estimate === null) return { value: 'Not estimable', interval: v.reason ?? 'Not estimable.', other: null, n, unit: pv.unit };
   const d = percentDigits([v.estimate, v.bootstrap.low, v.bootstrap.high, v.logit.low, v.logit.high]);
   return {

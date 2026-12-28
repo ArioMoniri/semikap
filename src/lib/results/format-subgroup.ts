@@ -23,7 +23,7 @@
  * Pure module: no DOM, no storage.
  */
 import type { SubgroupPlan } from '../plan/plan';
-import { count } from '../ui/format';
+import { count, ofCount } from '../ui/format';
 import type { ResultUnit, SubgroupAnalysis, SubgroupGroupResult, SubgroupResults } from './engine';
 import { ciLevel, fixed, noSpread, VERDICT_HEADLINES, type Shown } from './format';
 
@@ -193,7 +193,7 @@ export function subgroupVerdict(s: SubgroupResults, opts: { allowed: boolean; al
 /** The measure in one group: its value, its Wilson interval, and its n. */
 export function showSubgroupGroup(s: SubgroupResults, g: SubgroupGroupResult, alpha: number): Shown {
   const name = groupName(s.field, g.value);
-  const n = `${g.numerator} of ${g.denominator} ${s.denominatorLabel} in ${name}; the group has ${count(g.units, s.unit)} from ${count(g.clusters, 'patient')}`;
+  const n = `${ofCount(g.numerator, g.denominator, s.denominatorLabel)} in ${name}; the group has ${count(g.units, s.unit)} from ${count(g.clusters, 'patient')}`;
   if (g.estimate === null || g.wilson.low === null || g.wilson.high === null) {
     return { value: 'Not estimable', interval: `Not estimable: no ${s.denominatorLabel} in ${name}.`, other: null, n, unit: s.unit };
   }

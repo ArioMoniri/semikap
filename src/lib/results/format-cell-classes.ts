@@ -17,7 +17,7 @@
  * Pure module.
  */
 import { cellClassWords } from '../plan/cell-classes';
-import { count } from '../ui/format';
+import { count, ofCount } from '../ui/format';
 import type { CellClassResults, CellProportion } from './cell-classes';
 import type { DetectionAnalysis, DetectionProduct } from './detection';
 import type { BootstrapInterval, StudyResults } from './engine';
@@ -47,7 +47,7 @@ function bootText(b: BootstrapInterval, f: (v: number) => string): string {
 
 /** A proportion of cells or of pairs: the bootstrap first, Wilson beside it (which assumes independent cells). */
 function showCells(m: CellProportion, alpha: number, slides: string): Shown {
-  const n = `${m.numerator} of ${m.denominator} ${m.denominatorLabel}, ${slides}`;
+  const n = `${ofCount(m.numerator, m.denominator, m.denominatorLabel)}, ${slides}`;
   const unit = m.metric === 'class-agreement' ? 'matched cell pair' : 'cell';
   if (m.estimate === null) return { value: 'Not estimable', interval: m.reason ?? 'Not estimable.', other: null, n, unit };
   const w = m.wilson;
