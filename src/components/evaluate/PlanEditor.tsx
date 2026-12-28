@@ -12,13 +12,16 @@
  * field of the case list, its two groups, the measure, the margin, the
  * fewest units per group and the interval, with the fixed rule shown in
  * words before the lock. Only the stratum values are listed, never counts.
+ * So is the site case-mix standardisation (#258 S5), with the plan in words.
  */
 import { useState } from 'react';
 import type { SubgroupField } from '../../lib/plan/from-import';
-import type { AnalysisPlan, EndpointMetric, ProductRef, SubgroupPlan } from '../../lib/plan/plan';
+import type { AnalysisPlan, CaseMixPlan, EndpointMetric, ProductRef, SubgroupPlan } from '../../lib/plan/plan';
+import { caseMixPlanText } from '../../lib/results/format-casemix';
 import { subgroupRuleText } from '../../lib/results/format-subgroup';
 import { Button } from '../ui/Button';
 import { Checkbox, Field, Input, Select } from '../ui/Input';
+import { ScoringSummary } from './ScoringSummary';
 
 const METRICS: { value: EndpointMetric; label: string }[] = [
   { value: 'sensitivity', label: 'Sensitivity (exam level)' },
@@ -38,6 +41,7 @@ function withProductUnderTest(plan: AnalysisPlan, id: string): AnalysisPlan {
     // A pair is always the product under test with another product: choose it again.
     vendorPairs: [],
     subgroup: plan.subgroup ? { ...plan.subgroup, productId: id } : null,
+    caseMix: plan.caseMix ? { ...plan.caseMix, productId: id } : null,
   };
 }
 
@@ -215,6 +219,138 @@ function SubgroupInput({ plan, fields, onChange }: { plan: AnalysisPlan; fields:
   );
 }
 
+/**
+ * The plan's site case-mix standardisation (#258 S5; evaluation review §2.4).
+ * The site column, the case-mix column (or a cross of two), the standard, the
+ * measure, the comparison and the cross-check, with the plan in words before
+ * the lock. Only column names and values are listed, never counts.
+ */
+function CaseMixInput({ plan, fields, onChange }: { plan: AnalysisPlan; fields: SubgroupField[] | null; onChange(p: AnalysisPlan): void }) {
+  const cm = plan.caseMix;
+  const names = fields?.map((f) => f.field) ?? [];
+  const withCurrent = (v: string | undefined) => (v && !names.includes(v) ? [v, ...names] : names);
+  const siteValues = cm && fields ? (fields.find((f) => f.field === cm.siteField)?.values ?? null) : null;
+  const put = (patch: Partial<CaseMixPlan>) => cm && onChange({ ...plan, caseMix: { ...cm, ...patch } });
+  const product = plan.products.find((p) => p.id === plan.productUnderTest)?.name ?? plan.productUnderTest;
+  const ready = cm && cm.strata.every((s) => s !== '') && (cm.standard === 'pooled' || !!cm.standardSite) && (!cm.comparison || (cm.comparison.a !== '' && cm.comparison.b !== ''));
+  const others = (exclude: string[]) => names.filter((n) => !exclude.includes(n));
+  return (
+    <div className="space-y-2 md:col-span-4" data-testid="plan-casemix">
+      <div className="grid gap-3 md:grid-cols-3">
+        <Field label="Site case mix: site column" help="Standardise each site’s measure to one case mix. Declared now; changing it later is an amendment.">
+          <Select
+            value={cm?.siteField ?? ''}
+            onChange={(e) => {
+              const siteField = e.target.value;
+              if (!siteField) return onChange({ ...plan, caseMix: null });
+              const vs = fields?.find((f) => f.field === siteField)?.values ?? [];
+              const stratum = cm && cm.strata[0] !== siteField ? cm.strata[0]! : (others([siteField])[0] ?? '');
+              onChange({
+                ...plan,
+                caseMix: {
+                  siteField,
+                  strata: [stratum],
+                  standard: 'pooled',
+                  standardSite: null,
+                  metric: cm?.metric ?? 'sensitivity',
+                  productId: plan.productUnderTest,
+                  method: 'direct-standardisation',
+                  interval: 'cluster-bootstrap',
+                  comparison: vs.length >= 2 ? { a: vs[0]!, b: vs[1]! } : null,
+                  crossCheck: vs.length >= 2 ? 'mantel-haenszel' : 'none',
+                },
+              });
+            }}
+          >
+            <option value="">None</option>
+            {withCurrent(cm?.siteField).map((f) => (
+              <option key={f} value={f}>
+                {f}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        {cm && (
+          <>
+            <Field label="Case-mix column">
+              <Select value={cm.strata[0] ?? ''} onChange={(e) => put({ strata: [e.target.value, ...cm.strata.slice(1)].filter((s, i) => i === 0 || s !== e.target.value) })}>
+                {cm.strata[0] === '' && <option value="">Choose</option>}
+                {withCurrent(cm.strata[0]).filter((f) => f !== cm.siteField).map((f) => (
+                  <option key={f} value={f}>
+                    {f}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Crossed with (optional)">
+              <Select value={cm.strata[1] ?? ''} onChange={(e) => put({ strata: e.target.value ? [cm.strata[0]!, e.target.value] : [cm.strata[0]!] })}>
+                <option value="">None</option>
+                {withCurrent(cm.strata[1]).filter((f) => f !== cm.siteField && f !== cm.strata[0]).map((f) => (
+                  <option key={f} value={f}>
+                    {f}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Standard case mix">
+              <Select
+                value={cm.standard === 'site' ? `site:${cm.standardSite ?? ''}` : 'pooled'}
+                onChange={(e) => (e.target.value === 'pooled' ? put({ standard: 'pooled', standardSite: null }) : put({ standard: 'site', standardSite: e.target.value.slice(5) }))}
+              >
+                <option value="pooled">All sites pooled</option>
+                {(siteValues ?? (cm.standardSite ? [cm.standardSite] : [])).map((v) => (
+                  <option key={v} value={`site:${v}`}>
+                    The case mix of {v}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Case-mix measure">
+              <Select value={cm.metric} onChange={(e) => put({ metric: e.target.value as CaseMixPlan['metric'] })}>
+                <option value="sensitivity">Sensitivity</option>
+                <option value="specificity">Specificity</option>
+              </Select>
+            </Field>
+            <div className="flex items-end pb-1">
+              <Checkbox
+                label="Compare two sites (site A minus site B)"
+                checked={cm.comparison !== null}
+                onChange={(e) =>
+                  put(
+                    e.target.checked
+                      ? { comparison: { a: siteValues?.[0] ?? '', b: siteValues?.[1] ?? '' }, crossCheck: 'mantel-haenszel' }
+                      : { comparison: null, crossCheck: 'none' },
+                  )
+                }
+              />
+            </div>
+            {cm.comparison && (
+              <>
+                <GroupInput label="Site A" value={cm.comparison.a} values={siteValues} onValue={(v) => put({ comparison: { ...cm.comparison!, a: v } })} />
+                <GroupInput label="Site B" value={cm.comparison.b} values={siteValues} onValue={(v) => put({ comparison: { ...cm.comparison!, b: v } })} />
+                <div className="flex items-end pb-1">
+                  <Checkbox
+                    label="Mantel-Haenszel cross-check (Sato variance)"
+                    checked={cm.crossCheck === 'mantel-haenszel'}
+                    onChange={(e) => put({ crossCheck: e.target.checked ? 'mantel-haenszel' : 'none' })}
+                  />
+                </div>
+              </>
+            )}
+          </>
+        )}
+      </div>
+      {cm && ready && (
+        <div className="space-y-0.5 text-body-sm text-muted" data-testid="plan-casemix-text">
+          {caseMixPlanText(cm, { product, alpha: plan.alpha, unit: plan.unitLevel, resampled: plan.bootstrap.cluster }).map((t, i) => (
+            <p key={i}>{t}</p>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function PlanEditor({
   plan,
   onChange,
@@ -279,11 +415,16 @@ export function PlanEditor({
                 onChange={(e) => set({ products: plan.products.map((q) => (q.id === p.id ? { ...q, version: e.target.value } : q)) })}
               />
             </Field>
-            <ThresholdInput plan={plan} product={p} onChange={onChange} />
+            {!plan.scoring && <ThresholdInput plan={plan} product={p} onChange={onChange} />}
           </div>
         ))}
-        <p className="text-body-sm text-muted">An exam is positive when its score is at or above the threshold.</p>
+        {plan.scoring ? (
+          <p className="text-body-sm text-muted">The reference and every product are read on the scale below, and its cut-offs are the operating points: no threshold is set.</p>
+        ) : (
+          <p className="text-body-sm text-muted">An exam is positive when its score is at or above the threshold.</p>
+        )}
       </div>
+      {plan.scoring && <ScoringSummary scoring={plan.scoring} testId={`${idPrefix}-scoring`} />}
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         {plan.products.length > 1 && (
           <Field label="Product under test">
@@ -411,6 +552,7 @@ export function PlanEditor({
             />
           </div>
           <SubgroupInput plan={plan} fields={subgroupFields} onChange={onChange} />
+          <CaseMixInput plan={plan} fields={subgroupFields} onChange={onChange} />
           <Field label="Notes" className="md:col-span-4" help="Free text. Never patient identifiers.">
             <Input value={plan.notes} maxLength={500} onChange={(e) => set({ notes: e.target.value })} />
           </Field>

@@ -1,0 +1,3466 @@
+[
+ {
+  "unitId": "site-a-small-p000",
+  "clusterId": "site-a-small-pt000",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-small-p001",
+  "clusterId": "site-a-small-pt000",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-small-p002",
+  "clusterId": "site-a-small-pt001",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-small-p003",
+  "clusterId": "site-a-small-pt001",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-small-p004",
+  "clusterId": "site-a-small-pt002",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-small-p005",
+  "clusterId": "site-a-small-pt002",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-small-p006",
+  "clusterId": "site-a-small-pt003",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-small-p007",
+  "clusterId": "site-a-small-pt003",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-small-p008",
+  "clusterId": "site-a-small-pt004",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-small-p009",
+  "clusterId": "site-a-small-pt004",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-small-p010",
+  "clusterId": "site-a-small-pt005",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-small-p011",
+  "clusterId": "site-a-small-pt005",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-small-p012",
+  "clusterId": "site-a-small-pt006",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-small-p013",
+  "clusterId": "site-a-small-pt006",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-small-p014",
+  "clusterId": "site-a-small-pt007",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-small-p015",
+  "clusterId": "site-a-small-pt007",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-small-p016",
+  "clusterId": "site-a-small-pt008",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-small-p017",
+  "clusterId": "site-a-small-pt008",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-small-p018",
+  "clusterId": "site-a-small-pt009",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-small-p019",
+  "clusterId": "site-a-small-pt009",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-small-p020",
+  "clusterId": "site-a-small-pt010",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-a-small-p021",
+  "clusterId": "site-a-small-pt010",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-a-small-p022",
+  "clusterId": "site-a-small-pt011",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-a-small-p023",
+  "clusterId": "site-a-small-pt011",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-a-small-p024",
+  "clusterId": "site-a-small-pt012",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-a-small-p025",
+  "clusterId": "site-a-small-pt012",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-a-small-p026",
+  "clusterId": "site-a-small-pt013",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-a-small-p027",
+  "clusterId": "site-a-small-pt013",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-a-small-p028",
+  "clusterId": "site-a-small-pt014",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-a-small-p029",
+  "clusterId": "site-a-small-pt014",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-a-small-p030",
+  "clusterId": "site-a-small-pt015",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-a-small-p031",
+  "clusterId": "site-a-small-pt015",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-a-small-p032",
+  "clusterId": "site-a-small-pt016",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-a-small-p033",
+  "clusterId": "site-a-small-pt016",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-a-small-p034",
+  "clusterId": "site-a-small-pt017",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-a-small-p035",
+  "clusterId": "site-a-small-pt017",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-a-small-p036",
+  "clusterId": "site-a-small-pt018",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-a-small-p037",
+  "clusterId": "site-a-small-pt018",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-a-small-p038",
+  "clusterId": "site-a-small-pt019",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-a-small-p039",
+  "clusterId": "site-a-small-pt019",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-a-small-n000",
+  "clusterId": "site-a-small-nt000",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-a-small-n001",
+  "clusterId": "site-a-small-nt001",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-a-small-n002",
+  "clusterId": "site-a-small-nt002",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-a-small-n003",
+  "clusterId": "site-a-small-nt003",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-a-small-n004",
+  "clusterId": "site-a-small-nt004",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-a-small-n005",
+  "clusterId": "site-a-small-nt005",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-a-small-n006",
+  "clusterId": "site-a-small-nt006",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-a-small-n007",
+  "clusterId": "site-a-small-nt007",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-a-small-n008",
+  "clusterId": "site-a-small-nt008",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-small-n009",
+  "clusterId": "site-a-small-nt009",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-large-p000",
+  "clusterId": "site-a-large-pt000",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-large-p001",
+  "clusterId": "site-a-large-pt000",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-large-p002",
+  "clusterId": "site-a-large-pt001",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-large-p003",
+  "clusterId": "site-a-large-pt001",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-large-p004",
+  "clusterId": "site-a-large-pt002",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-large-p005",
+  "clusterId": "site-a-large-pt002",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-large-p006",
+  "clusterId": "site-a-large-pt003",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-large-p007",
+  "clusterId": "site-a-large-pt003",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-large-p008",
+  "clusterId": "site-a-large-pt004",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-large-p009",
+  "clusterId": "site-a-large-pt004",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-large-p010",
+  "clusterId": "site-a-large-pt005",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-large-p011",
+  "clusterId": "site-a-large-pt005",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-large-p012",
+  "clusterId": "site-a-large-pt006",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-large-p013",
+  "clusterId": "site-a-large-pt006",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-large-p014",
+  "clusterId": "site-a-large-pt007",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-large-p015",
+  "clusterId": "site-a-large-pt007",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-large-p016",
+  "clusterId": "site-a-large-pt008",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-large-p017",
+  "clusterId": "site-a-large-pt008",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-large-p018",
+  "clusterId": "site-a-large-pt009",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-large-p019",
+  "clusterId": "site-a-large-pt009",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-large-p020",
+  "clusterId": "site-a-large-pt010",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-large-p021",
+  "clusterId": "site-a-large-pt010",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-large-p022",
+  "clusterId": "site-a-large-pt011",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-large-p023",
+  "clusterId": "site-a-large-pt011",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-large-p024",
+  "clusterId": "site-a-large-pt012",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-large-p025",
+  "clusterId": "site-a-large-pt012",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-large-p026",
+  "clusterId": "site-a-large-pt013",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-large-p027",
+  "clusterId": "site-a-large-pt013",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-large-p028",
+  "clusterId": "site-a-large-pt014",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-large-p029",
+  "clusterId": "site-a-large-pt014",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-large-p030",
+  "clusterId": "site-a-large-pt015",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-large-p031",
+  "clusterId": "site-a-large-pt015",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-large-p032",
+  "clusterId": "site-a-large-pt016",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-large-p033",
+  "clusterId": "site-a-large-pt016",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-large-p034",
+  "clusterId": "site-a-large-pt017",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-large-p035",
+  "clusterId": "site-a-large-pt017",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-large-p036",
+  "clusterId": "site-a-large-pt018",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-large-p037",
+  "clusterId": "site-a-large-pt018",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-large-p038",
+  "clusterId": "site-a-large-pt019",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-large-p039",
+  "clusterId": "site-a-large-pt019",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-large-p040",
+  "clusterId": "site-a-large-pt020",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-large-p041",
+  "clusterId": "site-a-large-pt020",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-large-p042",
+  "clusterId": "site-a-large-pt021",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-large-p043",
+  "clusterId": "site-a-large-pt021",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-large-p044",
+  "clusterId": "site-a-large-pt022",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-a-large-p045",
+  "clusterId": "site-a-large-pt022",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-a-large-p046",
+  "clusterId": "site-a-large-pt023",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-a-large-p047",
+  "clusterId": "site-a-large-pt023",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-a-large-p048",
+  "clusterId": "site-a-large-pt024",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-a-large-p049",
+  "clusterId": "site-a-large-pt024",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-a-large-n000",
+  "clusterId": "site-a-large-nt000",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-a-large-n001",
+  "clusterId": "site-a-large-nt001",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-a-large-n002",
+  "clusterId": "site-a-large-nt002",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-a-large-n003",
+  "clusterId": "site-a-large-nt003",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-a-large-n004",
+  "clusterId": "site-a-large-nt004",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-a-large-n005",
+  "clusterId": "site-a-large-nt005",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-a-large-n006",
+  "clusterId": "site-a-large-nt006",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-a-large-n007",
+  "clusterId": "site-a-large-nt007",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-a-large-n008",
+  "clusterId": "site-a-large-nt008",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-a-large-n009",
+  "clusterId": "site-a-large-nt009",
+  "level": "exam",
+  "strata": {
+   "site": "site-a",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-small-p000",
+  "clusterId": "site-b-small-pt000",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-small-p001",
+  "clusterId": "site-b-small-pt000",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-small-p002",
+  "clusterId": "site-b-small-pt001",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-small-p003",
+  "clusterId": "site-b-small-pt001",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-small-p004",
+  "clusterId": "site-b-small-pt002",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-small-p005",
+  "clusterId": "site-b-small-pt002",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-small-p006",
+  "clusterId": "site-b-small-pt003",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-small-p007",
+  "clusterId": "site-b-small-pt003",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-small-p008",
+  "clusterId": "site-b-small-pt004",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-small-p009",
+  "clusterId": "site-b-small-pt004",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-b-small-p010",
+  "clusterId": "site-b-small-pt005",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-b-small-p011",
+  "clusterId": "site-b-small-pt005",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-b-small-p012",
+  "clusterId": "site-b-small-pt006",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-b-small-p013",
+  "clusterId": "site-b-small-pt006",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-b-small-p014",
+  "clusterId": "site-b-small-pt007",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-b-small-p015",
+  "clusterId": "site-b-small-pt007",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-b-small-p016",
+  "clusterId": "site-b-small-pt008",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-b-small-p017",
+  "clusterId": "site-b-small-pt008",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-b-small-p018",
+  "clusterId": "site-b-small-pt009",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": null
+  }
+ },
+ {
+  "unitId": "site-b-small-p019",
+  "clusterId": "site-b-small-pt009",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": null
+  }
+ },
+ {
+  "unitId": "site-b-small-n000",
+  "clusterId": "site-b-small-nt000",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-b-small-n001",
+  "clusterId": "site-b-small-nt001",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-b-small-n002",
+  "clusterId": "site-b-small-nt002",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-b-small-n003",
+  "clusterId": "site-b-small-nt003",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-b-small-n004",
+  "clusterId": "site-b-small-nt004",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-b-small-n005",
+  "clusterId": "site-b-small-nt005",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-b-small-n006",
+  "clusterId": "site-b-small-nt006",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-small-n007",
+  "clusterId": "site-b-small-nt007",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-small-n008",
+  "clusterId": "site-b-small-nt008",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-small-n009",
+  "clusterId": "site-b-small-nt009",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "small"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p000",
+  "clusterId": "site-b-large-pt000",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p001",
+  "clusterId": "site-b-large-pt000",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p002",
+  "clusterId": "site-b-large-pt001",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p003",
+  "clusterId": "site-b-large-pt001",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p004",
+  "clusterId": "site-b-large-pt002",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p005",
+  "clusterId": "site-b-large-pt002",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p006",
+  "clusterId": "site-b-large-pt003",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p007",
+  "clusterId": "site-b-large-pt003",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p008",
+  "clusterId": "site-b-large-pt004",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p009",
+  "clusterId": "site-b-large-pt004",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p010",
+  "clusterId": "site-b-large-pt005",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p011",
+  "clusterId": "site-b-large-pt005",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p012",
+  "clusterId": "site-b-large-pt006",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p013",
+  "clusterId": "site-b-large-pt006",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p014",
+  "clusterId": "site-b-large-pt007",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p015",
+  "clusterId": "site-b-large-pt007",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p016",
+  "clusterId": "site-b-large-pt008",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p017",
+  "clusterId": "site-b-large-pt008",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p018",
+  "clusterId": "site-b-large-pt009",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p019",
+  "clusterId": "site-b-large-pt009",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p020",
+  "clusterId": "site-b-large-pt010",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p021",
+  "clusterId": "site-b-large-pt010",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p022",
+  "clusterId": "site-b-large-pt011",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p023",
+  "clusterId": "site-b-large-pt011",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p024",
+  "clusterId": "site-b-large-pt012",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p025",
+  "clusterId": "site-b-large-pt012",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p026",
+  "clusterId": "site-b-large-pt013",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p027",
+  "clusterId": "site-b-large-pt013",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p028",
+  "clusterId": "site-b-large-pt014",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p029",
+  "clusterId": "site-b-large-pt014",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p030",
+  "clusterId": "site-b-large-pt015",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p031",
+  "clusterId": "site-b-large-pt015",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p032",
+  "clusterId": "site-b-large-pt016",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p033",
+  "clusterId": "site-b-large-pt016",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p034",
+  "clusterId": "site-b-large-pt017",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p035",
+  "clusterId": "site-b-large-pt017",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p036",
+  "clusterId": "site-b-large-pt018",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p037",
+  "clusterId": "site-b-large-pt018",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p038",
+  "clusterId": "site-b-large-pt019",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p039",
+  "clusterId": "site-b-large-pt019",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p040",
+  "clusterId": "site-b-large-pt020",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p041",
+  "clusterId": "site-b-large-pt020",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p042",
+  "clusterId": "site-b-large-pt021",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p043",
+  "clusterId": "site-b-large-pt021",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p044",
+  "clusterId": "site-b-large-pt022",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p045",
+  "clusterId": "site-b-large-pt022",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p046",
+  "clusterId": "site-b-large-pt023",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p047",
+  "clusterId": "site-b-large-pt023",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p048",
+  "clusterId": "site-b-large-pt024",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p049",
+  "clusterId": "site-b-large-pt024",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p050",
+  "clusterId": "site-b-large-pt025",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p051",
+  "clusterId": "site-b-large-pt025",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p052",
+  "clusterId": "site-b-large-pt026",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p053",
+  "clusterId": "site-b-large-pt026",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p054",
+  "clusterId": "site-b-large-pt027",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p055",
+  "clusterId": "site-b-large-pt027",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p056",
+  "clusterId": "site-b-large-pt028",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p057",
+  "clusterId": "site-b-large-pt028",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p058",
+  "clusterId": "site-b-large-pt029",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p059",
+  "clusterId": "site-b-large-pt029",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p060",
+  "clusterId": "site-b-large-pt030",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p061",
+  "clusterId": "site-b-large-pt030",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p062",
+  "clusterId": "site-b-large-pt031",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p063",
+  "clusterId": "site-b-large-pt031",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p064",
+  "clusterId": "site-b-large-pt032",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p065",
+  "clusterId": "site-b-large-pt032",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p066",
+  "clusterId": "site-b-large-pt033",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p067",
+  "clusterId": "site-b-large-pt033",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p068",
+  "clusterId": "site-b-large-pt034",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p069",
+  "clusterId": "site-b-large-pt034",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p070",
+  "clusterId": "site-b-large-pt035",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p071",
+  "clusterId": "site-b-large-pt035",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.8
+  }
+ },
+ {
+  "unitId": "site-b-large-p072",
+  "clusterId": "site-b-large-pt036",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-b-large-p073",
+  "clusterId": "site-b-large-pt036",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-b-large-p074",
+  "clusterId": "site-b-large-pt037",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-b-large-p075",
+  "clusterId": "site-b-large-pt037",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-b-large-p076",
+  "clusterId": "site-b-large-pt038",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-b-large-p077",
+  "clusterId": "site-b-large-pt038",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-b-large-p078",
+  "clusterId": "site-b-large-pt039",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-b-large-p079",
+  "clusterId": "site-b-large-pt039",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-b-large-n000",
+  "clusterId": "site-b-large-nt000",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-b-large-n001",
+  "clusterId": "site-b-large-nt001",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-b-large-n002",
+  "clusterId": "site-b-large-nt002",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-b-large-n003",
+  "clusterId": "site-b-large-nt003",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-b-large-n004",
+  "clusterId": "site-b-large-nt004",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-b-large-n005",
+  "clusterId": "site-b-large-nt005",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-b-large-n006",
+  "clusterId": "site-b-large-nt006",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-b-large-n007",
+  "clusterId": "site-b-large-nt007",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-b-large-n008",
+  "clusterId": "site-b-large-nt008",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-b-large-n009",
+  "clusterId": "site-b-large-nt009",
+  "level": "exam",
+  "strata": {
+   "site": "site-b",
+   "lesion_size": "large"
+  },
+  "reference": {
+   "positive": false
+  },
+  "scores": {
+   "Product A": 0.2
+  }
+ },
+ {
+  "unitId": "site-a-unsized-p000",
+  "clusterId": "site-a-unsized-pt000",
+  "level": "exam",
+  "strata": {
+   "site": "site-a"
+  },
+  "reference": {
+   "positive": true
+  },
+  "scores": {
+   "Product A": 0.9
+  }
+ }
+]

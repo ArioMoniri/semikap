@@ -12,6 +12,17 @@ import { count, formatLocalMinute } from '../ui/format';
 import type { AnalysisRole, FailureRule, ProductAnalysis, ResultUnit, StudyResults } from './engine';
 import { detectionMeasures } from './format-detection';
 import { showAuc, showDeltaAuc, showMcNemar, showProportion, toleranceText, verdictFor, type Shown, type Verdict } from './format';
+import {
+  caseMixCaution,
+  caseMixHeading,
+  caseMixNotes,
+  caseMixPlanText,
+  showCaseMixCrude,
+  showCaseMixDifference,
+  showCaseMixMantelHaenszel,
+  showCaseMixStandardised,
+  showCaseMixStratum,
+} from './format-casemix';
 import { groupName, showSubgroupDifference, showSubgroupGroup, subgroupRuleText, subgroupVerdict, type SubgroupVerdict } from './format-subgroup';
 
 export interface PageMeasure {
@@ -54,6 +65,17 @@ export interface PageSubgroup {
   analyses: PageAnalysis[];
 }
 
+/** The plan's site case-mix standardisation (#258 S5): the plan in words, the caution, the stratum rows first. */
+export interface PageCaseMix {
+  heading: string;
+  /** The plan's standardisation in words, verbatim. */
+  plan: string[];
+  /** The fixed line that standardisation does not fix a product failing in one stratum. */
+  caution: string;
+  /** Per analysis: the stratum rows, then crude and standardised per site, then the comparison; and what was left out or not estimable, named. */
+  analyses: (PageAnalysis & { notes: string[] })[];
+}
+
 export interface PageVersion {
   version: number;
   primary: boolean;
@@ -71,6 +93,8 @@ export interface PageVersion {
   tolerance: string | null;
   /** The plan's pre-specified subgroup; null when the plan declares none (no other subgroup gets a verdict). */
   subgroup: PageSubgroup | null;
+  /** The plan's site case-mix standardisation; null when the plan declares none. */
+  caseMix: PageCaseMix | null;
   /** Endpoints in the plan that this version of TAMIAS does not compute, with why. */
   notComputed: string[];
   hashes: { label: string; value: string }[];
@@ -237,6 +261,38 @@ export function pageVersion(
     };
   }
 
+  let caseMix: PageCaseMix | null = null;
+  const cm = r.caseMix;
+  if (cm && plan.caseMix) {
+    const measure = cm.metric === 'sensitivity' ? 'Sensitivity' : 'Specificity';
+    const site = (v: string) => `${cm.siteField} = ${v}`;
+    caseMix = {
+      heading: caseMixHeading(cm, name(cm.productId)),
+      plan: caseMixPlanText(plan.caseMix, { product: name(cm.productId), alpha: r.alpha, unit: u, resampled: r.bootstrap.cluster }),
+      caution: caseMixCaution(cm),
+      analyses: cm.analyses.map((x) => {
+        const id = (m: string) => `casemix:${x.failureRule}:${m}`;
+        const measures: PageMeasure[] = [];
+        for (const s of x.sites)
+          x.strata.forEach((st, k) =>
+            measures.push({ id: id(`${s.site}:stratum:${st.values.map(encodeURIComponent).join('|')}`), label: `${measure}, ${site(s.site)}, ${st.label}`, shown: showCaseMixStratum(cm, x, s, k, r.alpha) }),
+          );
+        for (const s of x.sites) {
+          measures.push({ id: id(`${s.site}:crude`), label: `Crude ${measure.toLowerCase()}, ${site(s.site)}`, shown: showCaseMixCrude(cm, s, r.alpha) });
+          if (s.standardised)
+            measures.push({ id: id(`${s.site}:standardised`), label: `Standardised ${measure.toLowerCase()}, ${site(s.site)}`, shown: showCaseMixStandardised(cm, x, s, r.alpha) });
+        }
+        if (x.difference) {
+          const d = x.difference;
+          measures.push({ id: id('difference'), label: `Difference of standardised ${measure.toLowerCase()}, ${site(d.a)} \u2212 ${site(d.b)}`, shown: showCaseMixDifference(cm, x, r.alpha) });
+          if (x.mantelHaenszel)
+            measures.push({ id: id('mantel-haenszel'), label: `Cross-check: Mantel-Haenszel risk difference, ${site(d.a)} \u2212 ${site(d.b)}`, shown: showCaseMixMantelHaenszel(cm, x, r.alpha) });
+        }
+        return { role: x.role, failureRule: x.failureRule, title: analysisTitle(x.role, x.failureRule, u), rule: ruleSentence(x.label), measures, notes: caseMixNotes(cm, x) };
+      }),
+    };
+  }
+
   const notComputed = r.endpoints.flatMap((e) => {
     const m = e.analyses[0]!.measure;
     return m.kind === 'not-computed' ? [`${capital(metricWords(e.metric, u))} of ${name(e.productId)}: ${m.reason}`] : [];
@@ -255,6 +311,7 @@ export function pageVersion(
     pairs,
     detection,
     subgroup,
+    caseMix,
     tolerance: plan.matching ? toleranceText(plan.matching) : null,
     notComputed,
     hashes: [

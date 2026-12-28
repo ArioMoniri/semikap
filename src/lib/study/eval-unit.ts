@@ -15,6 +15,13 @@ export type EvalUnitLevel = 'exam' | 'slide';
  */
 export interface EvalReference {
   positive: boolean | null;
+  /**
+   * A scored plan's reference score (#288 E1): a number on a continuous
+   * scale, or the rank of an ordinal level (0 for the lowest); null when the
+   * slide has no reference score. `positive` is then null: the plan's
+   * cut-offs say what is above and below. Absent for a yes/no reference.
+   */
+  score?: number | null;
   /** Reference boxes, points, polygons or masks, when the reference has them. */
   findings?: Finding[];
 }

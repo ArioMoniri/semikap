@@ -24,6 +24,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ResultsView } from '../../../lib/plan/gate';
 import { importFingerprint } from '../../../lib/plan/from-import';
+import { SCORED_NOT_COMPUTED } from '../../../lib/plan/scoring';
 import { BuildChangedError, headVersion, type Study, type StudyContext } from '../../../lib/plan/study';
 import { pageVersion, type PageVersion } from '../../../lib/results/page';
 import { fingerprintProblem, type LoadedRows } from '../../../lib/results/reload';
@@ -35,6 +36,7 @@ import type { StudyFileHash } from '../../../lib/study/import';
 import { Button } from '../../ui/Button';
 import { InlineMessage } from '../../ui/Panel';
 import { ReloadFiles } from './ReloadFiles';
+import { ReviewQueue } from './ReviewQueue';
 import { VersionPending, VersionResults } from './VersionResults';
 
 /** The import still on the page (radiology, the same visit as the lock). */
@@ -130,9 +132,13 @@ export function StudyResults({
   const cancelRun = useRef<() => void>(() => undefined);
   const onRows = useCallback((r: LoadedRows) => setLoaded(r), []);
   const order = view.order.map((v) => v.version).join(',');
+  const primary = view.order.find((v) => v.primary) ?? null;
+
+  // A scored endpoint (#288 E1): the files are checked against the lock, but nothing is computed yet.
+  const scored = study.versions.some((v) => v.plan.scoring !== undefined);
 
   useEffect(() => {
-    if (!rows) return;
+    if (!rows || scored) return;
     let alive = true;
     let stop: () => void = () => undefined;
     setError(null);
@@ -197,8 +203,13 @@ export function StudyResults({
           </Button>
         </div>
       )}
+      {rows && scored && (
+        <p className="text-body-sm text-muted" role="status" data-testid="scored-not-computed">
+          Every file matches the locked study. {SCORED_NOT_COMPUTED}
+        </p>
+      )}
       {error && <InlineMessage tone="danger">{error}</InlineMessage>}
-      {rows && !computed && !error && !buildChanged && !cancelled && <Computing progress={progress} onCancel={() => cancelRun.current()} />}
+      {rows && !scored && !computed && !error && !buildChanged && !cancelled && <Computing progress={progress} onCancel={() => cancelRun.current()} />}
       {inPage && (
         <p className="text-body-sm text-muted" data-testid="results-in-page">
           This browser could not start a background worker, so the results are computed in the page, which may pause while they are.
@@ -217,6 +228,8 @@ export function StudyResults({
       {computed
         ? computed.map((c) => <VersionResults key={c.page.version} page={c.page} digest={c.digest} />)
         : view.order.map((v) => <VersionPending key={v.version} version={v.version} label={v.label} banner={v.banner} primary={v.primary} />)}
+      {/* The review queue of the primary version (#258 Q1): a separate layer, below the locked results. */}
+      {rows && computed && primary && <ReviewQueue study={study} version={primary.version} rows={rows} profileId={profileId} ctx={ctx} onStudy={onStudy} />}
     </div>
   );
 }

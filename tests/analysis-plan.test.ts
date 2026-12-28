@@ -9,7 +9,7 @@ import { canonicalV2 } from '../src/lib/plan/canonical';
 import { buildDataFingerprint, type DataFingerprint, type FileFingerprint } from '../src/lib/plan/fingerprint';
 import { classifyChange, MIN_REASON_LENGTH, NewStudyRequiredError, planSha256 } from '../src/lib/plan/lock';
 import { STATS_MODULE_VERSION } from '../src/lib/stats/version';
-import { draftPlan, planFieldPaths, validatePlan, PLAN_SCHEMA_TABLE, type AnalysisPlan } from '../src/lib/plan/plan';
+import { draftPlan, OPTIONAL_PLAN_FIELDS, planFieldPaths, validatePlan, PLAN_SCHEMA_TABLE, type AnalysisPlan } from '../src/lib/plan/plan';
 import {
   amendStudy,
   BuildChangedError,
@@ -73,7 +73,18 @@ function plan(): AnalysisPlan {
       interval: 'newcombe-independent',
       minN: 30,
     },
-    caseMix: { strata: ['site'], standard: 'pooled', method: 'direct-standardisation', crossCheck: 'mantel-haenszel' },
+    caseMix: {
+      siteField: 'site',
+      strata: ['care_setting'],
+      standard: 'pooled',
+      standardSite: null,
+      metric: 'sensitivity',
+      productId: 'A',
+      method: 'direct-standardisation',
+      interval: 'cluster-bootstrap',
+      comparison: { a: 'site-1', b: 'site-2' },
+      crossCheck: 'mantel-haenszel',
+    },
     vendorPairs: [{ a: 'A', b: 'B', tests: ['mcnemar-exact', 'delong-paired'] }],
     matching: {
       criterion: 'centre-distance',
@@ -204,8 +215,11 @@ describe('T3: the plan holds every parameter, and the hash covers them', () => {
 
   it('every top-level schema field is in a full plan, so every field enters the hash', () => {
     const p = plan();
-    for (const k of Object.keys(PLAN_SCHEMA_TABLE)) expect(k in p, k).toBe(true);
-    expect(Object.keys(p).sort()).toEqual(Object.keys(PLAN_SCHEMA_TABLE).sort());
+    // `scoring` (#288 E1) is the one field a yes/no plan leaves out, so yes/no plans hash as before.
+    expect(OPTIONAL_PLAN_FIELDS).toEqual(['scoring']);
+    const required = Object.keys(PLAN_SCHEMA_TABLE).filter((k) => !OPTIONAL_PLAN_FIELDS.includes(k as keyof AnalysisPlan));
+    for (const k of required) expect(k in p, k).toBe(true);
+    expect(Object.keys(p).sort()).toEqual(required.sort());
   });
 
   it('a results function that reads a parameter the plan lacks throws, through the gate', async () => {
@@ -358,7 +372,7 @@ describe('what counts as an amendment and what needs a new study', () => {
     ['verdict margin', (p) => ({ ...p, subgroup: { ...p.subgroup!, margin: 0.1 } })],
     ['minN', (p) => ({ ...p, subgroup: { ...p.subgroup!, minN: 50 } })],
     ['subgroup definition', (p) => ({ ...p, subgroup: { ...p.subgroup!, field: 'age-band', groupA: '<65', groupB: '>=65' } })],
-    ['case-mix strata', (p) => ({ ...p, caseMix: { ...p.caseMix!, strata: ['site', 'scanner'] } })],
+    ['case-mix strata', (p) => ({ ...p, caseMix: { ...p.caseMix!, strata: ['care_setting', 'scanner'] } })],
     ['bootstrap B', (p) => ({ ...p, bootstrap: { ...p.bootstrap, resamples: 5000 } })],
     ['bootstrap seed', (p) => ({ ...p, bootstrap: { ...p.bootstrap, seed: 7 } })],
     ['alpha', (p) => ({ ...p, alpha: 0.01 })],

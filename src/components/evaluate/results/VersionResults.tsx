@@ -7,7 +7,7 @@
  *
  * Every component here carries `data-result` (strict review T2).
  */
-import type { PageAnalysis, PageMeasure, PagePair, PageProduct, PageSubgroup, PageVersion } from '../../../lib/results/page';
+import type { PageAnalysis, PageCaseMix, PageMeasure, PagePair, PageProduct, PageSubgroup, PageVersion } from '../../../lib/results/page';
 import type { Verdict } from '../../../lib/results/format';
 import { InlineMessage } from '../../ui/Panel';
 import { HashLine } from '../HashLine';
@@ -117,6 +117,40 @@ function SubgroupBlock({ s }: { s: PageSubgroup }) {
   );
 }
 
+/**
+ * The plan's site case-mix standardisation (#258 S5): the plan in words, the
+ * caution, then per analysis the stratum rows first, crude and standardised
+ * side by side per site, the comparison and its cross-check, and what was
+ * left out or not estimable, named (medical review §4 and P6).
+ */
+function CaseMixBlock({ c }: { c: PageCaseMix }) {
+  return (
+    <section className="space-y-2" data-result="casemix" aria-label={c.heading}>
+      <h4 className="text-body font-medium text-fg">{c.heading}</h4>
+      <p className="text-body-sm text-fg" data-result="casemix-caution">
+        {c.caution}
+      </p>
+      <div className="space-y-0.5 text-caption text-subtle" data-result="casemix-plan">
+        {c.plan.map((t) => (
+          <p key={t}>{t}</p>
+        ))}
+      </div>
+      {c.analyses.map((a) => (
+        <div key={a.failureRule} className="space-y-1">
+          <AnalysisBlock a={a} />
+          {a.notes.length > 0 && (
+            <ul className="list-disc space-y-0.5 pl-5 text-body-sm text-muted" data-result="casemix-notes" data-rule={a.failureRule}>
+              {a.notes.map((t) => (
+                <li key={t}>{t}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+      ))}
+    </section>
+  );
+}
+
 function VerdictBox({ verdict, endpoint }: { verdict: Verdict; endpoint: string }) {
   return (
     <div className="space-y-0.5 rounded-sm border border-line-strong bg-raised p-2" data-result="verdict" data-verdict={verdict.kind}>
@@ -173,6 +207,7 @@ export function VersionResults({ page, digest }: { page: PageVersion; digest: st
         <PairBlock key={p.id} p={p} />
       ))}
       {page.subgroup && <SubgroupBlock s={page.subgroup} />}
+      {page.caseMix && <CaseMixBlock c={page.caseMix} />}
       {page.detection.map((p) => (
         <ProductBlock key={p.id} p={p} />
       ))}

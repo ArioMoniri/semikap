@@ -5,7 +5,9 @@
  * - radiology: D1's 24 pseudonymous CT exams (e2e/fixtures/study-import),
  *   with the plan the e2e test types in (thresholds 0.5, an 80% sensitivity
  *   target, the AUC, Product A paired with Product B, and the pre-specified
- *   subgroup site-b against site-a, #258 S4);
+ *   subgroup site-b against site-a, #258 S4, and the site case-mix
+ *   standardisation of specificity over care setting, site-a minus site-b,
+ *   #258 S5);
  * - pathology: D2's nine slides (tests/fixtures/pathology-eval), combined
  *   into patients by the highest slide score, with the same pair.
  *
@@ -38,11 +40,16 @@ const OUT = 'e2e/fixtures/study-results';
 /** What the e2e test compares with the screen: every measure's four parts, and the verdict. */
 function pinned(page: PageVersion) {
   const measures: Record<string, { label: string; value: string; interval: string; other: string | null; n: string }> = {};
-  for (const block of [...page.products, ...page.pairs, ...(page.subgroup ? [page.subgroup] : [])]) {
+  for (const block of [...page.products, ...page.pairs, ...(page.subgroup ? [page.subgroup] : []), ...(page.caseMix ? [page.caseMix] : [])]) {
     for (const a of block.analyses) for (const m of a.measures) measures[m.id] = { label: m.label, ...m.shown, unit: undefined } as never;
   }
   for (const k of Object.keys(measures)) delete (measures[k] as { unit?: string }).unit;
-  return { verdict: page.verdict, subgroup: page.subgroup ? { heading: page.subgroup.heading, verdict: page.subgroup.verdict, rule: page.subgroup.rule } : null, measures };
+  return {
+    verdict: page.verdict,
+    subgroup: page.subgroup ? { heading: page.subgroup.heading, verdict: page.subgroup.verdict, rule: page.subgroup.rule } : null,
+    caseMix: page.caseMix ? { heading: page.caseMix.heading, caution: page.caseMix.caution, plan: page.caseMix.plan, notes: page.caseMix.analyses.map((a) => a.notes) } : null,
+    measures,
+  };
 }
 
 function pin(name: string, value: unknown) {
@@ -90,6 +97,18 @@ async function radiology() {
       interval: 'newcombe-independent',
       minN: 4,
     },
+    caseMix: {
+      siteField: 'site',
+      strata: ['careSetting'],
+      standard: 'pooled',
+      standardSite: null,
+      metric: 'specificity',
+      productId: 'A',
+      method: 'direct-standardisation',
+      interval: 'cluster-bootstrap',
+      comparison: { a: 'site-a', b: 'site-b' },
+      crossCheck: 'mantel-haenszel',
+    },
   };
   const study = await lockStudy(await createStudy(plan, ctx), importFingerprint(studyDataFiles(input), plan.products), ctx);
   const opened = await openResults(study, ctx);
@@ -119,6 +138,31 @@ describe('radiology: D1’s 24 exams', () => {
     expect(itd!.difference.estimate).toBe(-0.25);
     expect(itd!.difference.stratifiedByGroup).toBe(false);
     expect(excl!.groupB).toMatchObject({ numerator: 3, denominator: 3 });
+  });
+
+  it('hand counts of the case mix: specificity by care setting; site-a 8 of 8 negatives (4 inpatient, 4 outpatient), site-b 6 of 7 (its inpatient EX-01049 has no output; no scored negative reaches 0.5)', async () => {
+    const { results } = await radiology();
+    const [itd, excl] = results.caseMix!.analyses;
+    expect(itd).toMatchObject({ role: 'primary', units: 15, leftOut: 0, standardTotal: 15 });
+    expect(itd!.strata.map((s) => [s.label, s.standardCount])).toEqual([
+      ['careSetting = inpatient', 8],
+      ['careSetting = outpatient', 7],
+    ]);
+    const [a, b] = itd!.sites;
+    expect(a!.cells.map((c) => [c.numerator, c.denominator])).toEqual([
+      [4, 4],
+      [4, 4],
+    ]);
+    expect(b!.cells.map((c) => [c.numerator, c.denominator])).toEqual([
+      [3, 4],
+      [3, 3],
+    ]);
+    // Six patients have exams at both sites, so the difference resamples patients across both sites.
+    expect(itd!.difference!.bootstrapStrata).toBe('none');
+    expect(excl!.sites[1]!.cells.map((c) => [c.numerator, c.denominator])).toEqual([
+      [3, 3],
+      [3, 3],
+    ]);
   });
 
   it('the page model: verdict, scope, and every measure with its interval, n and unit', async () => {

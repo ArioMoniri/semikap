@@ -13,7 +13,41 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   slide, with a Reset button. All of it is for display only: models and data exports use the stored
   pixels. The Current view PNG's caption states the settings, a locked study plan sets the colour
   profile switch, and a review decision records the settings in use (#286).
+- Evaluate › Product evaluation: site case-mix standardisation (#258, S5). The plan names the site
+  column, the case-mix column (or a cross of two), the standard case mix (all sites pooled, or one named
+  site), sensitivity or specificity, and optionally two sites to compare, shown in words before the
+  lock; changing it is an amendment. The results lead with each site's stratum rows, then each site's
+  crude and directly standardised value side by side, with a patient bootstrap resampled within site
+  and stratum as the primary interval and the Wald interval beside it, and the difference of two sites
+  with the Mantel-Haenszel risk difference (Sato variance) as a labelled cross-check, pinned to R. A
+  stratum a site has none of is named and makes its standardised value not estimable; nothing is
+  dropped silently.
+- Evaluate › Product evaluation: the review queue under a locked study's results (#258, Q1). It holds
+  every miss and false alarm the locked result counts, per product at its operating point under the
+  plan's primary failure rule (and, with detection metrics, every missed reference object and unmatched
+  finding), plus 10 % of the concordant units as controls, chosen by the lock hash; random order fixed by
+  the lock hash, or by exam or slide, never by score. Products are "Product 1, 2…". Blind first look hides
+  an item's kind and marks until a first impression is recorded; J and K move, 1 to 9 record a category
+  (the medical reviews' miss and false-alarm categories). Each decision is a `review.decided` record in
+  the study's audit chain, apart from the locked result, which does not change; an "after review
+  (secondary, not pre-specified)" table counts them.
+- Opening a queue item in the viewer (#258, Q2): in Radiology on the exam's images at the slice of its
+  first box (a box file's `z`, now kept on the image) with the reference and product outlines of V1; in
+  Pathology on the slide shown when its SHA-256 is the item's in the locked slide list, at the item's
+  region (at least 0.5 mm across, the whole slide when the study has none) with the findings as V2's
+  layers. A bar over the viewer has the item, J/K (each opens the next item at once), the categories and
+  "Back to the review queue". An open that does not finish within 10 s says so in the bar; J/K keep working.
 - Review › Segment: propagation you can trust (#130). Each way goes on its own and stops where nothing is found or the outline changes size more than 3 times (a Stop rule option), and the panel says where and why for each way ("Towards slice 41: stopped at slice 25: nothing found."). Slices that already hold the label are left as drawn and prompt the slices after them. The slices written are marked "to check" on the slice map; each leaves the list once it has been shown for a second, and the panel offers Accept all and Remove from this slice on. Cancel keeps what is done and says how many slices were kept. Axial, coronal and sagittal; an oblique view is refused.
+- Evaluate › Product evaluation: scored endpoints in the locked plan and the slide import (#288, E1).
+  A plan can score slides on a continuous scale (percent of positive cells, H-score, TPS, CPS) or an
+  ordinal one (HER2 0 to 3+, Grade Group 1 to 5, lymph-node categories), with its cut-offs, the
+  locked scoring region, the antibody clone, platform, tissue, global or hot-spot scoring, and the
+  guideline with its year from a closed list (HER2: ASCO/CAP 2018 and the 2023 update with HER2-low
+  and ultralow; ER/PR: ASCO/CAP 2020 with ER low positive; Ki-67: IKWG 2021; Gleason: ISUP 2014 or
+  2019, GUPS 2019; lymph nodes: AJCC 8th edition). The plan form shows them in words before the lock;
+  changing one after it is an amendment. The slide import reads the reference and the scores on the
+  plan's scale and refuses a value off it, by row. Yes/no plans are unchanged and hash as before. The
+  statistics on scored endpoints come later.
 - Evaluate › Product evaluation: the one pre-specified subgroup comparison (#258, S4). The plan names a
   case-list column, its two groups, sensitivity or specificity, a margin and the fewest per group, with
   the fixed rule shown in words before the lock; changing it is an amendment. The results give each

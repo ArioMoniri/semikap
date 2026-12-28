@@ -7,6 +7,21 @@ import { defineConfig, devices } from '@playwright/test';
  */
 const PORT = Number(process.env.E2E_PORT ?? 5199);
 
+/** Specs that measure long tasks or frame times on the page (see the 'perf' project). */
+const PERF_SPECS = [
+  /analysis-large\.spec\.ts/,
+  /box-detector\.spec\.ts/,
+  /control-budget\.spec\.ts/,
+  /glass\.spec\.ts/,
+  /instance-segmenter\.spec\.ts/,
+  /nifti-worker\.spec\.ts/,
+  /pathology-overlays\.spec\.ts/,
+  /pathology-tile-decode\.spec\.ts/,
+  /radiology-sam-stub\.spec\.ts/,
+  /seg-reference-worker\.spec\.ts/,
+  /study-results-worker\.spec\.ts/,
+];
+
 export default defineConfig({
   testDir: 'e2e',
   timeout: 120_000,
@@ -20,7 +35,13 @@ export default defineConfig({
     viewport: { width: 1440, height: 900 },
     launchOptions: { args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader'] },
   },
-  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
+  projects: [
+    { name: 'chromium', use: { ...devices['Desktop Chrome'] }, testIgnore: PERF_SPECS },
+    // Specs that bound main-thread long tasks or frame times run one at a time: on a 2-core
+    // runner, two of them throttling the CPU together each see the other's work as long tasks.
+    // Their bounds are unchanged; they may still overlap with one ordinary spec.
+    { name: 'perf', use: { ...devices['Desktop Chrome'] }, testMatch: PERF_SPECS, workers: 1 },
+  ],
   webServer: {
     command: `PORT=${PORT} HOST=127.0.0.1 node scripts/serve.mjs`,
     url: `http://127.0.0.1:${PORT}/healthz`,
