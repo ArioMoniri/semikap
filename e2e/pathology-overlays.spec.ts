@@ -124,14 +124,16 @@ async function inkOf(page: Page, rgb: readonly [number, number, number]): Promis
 
 /** Pixels with any ink on the vector canvas. */
 async function anyInk(page: Page): Promise<number> {
-  return page.evaluate(() => {
-    const c = document.querySelector<HTMLCanvasElement>('[data-testid="pathology-vector-canvas"]');
+  // A named script, so a long-animation-frame entry says when the time is this readback.
+  return page.evaluate(`(() => {
+    const c = document.querySelector('[data-testid="pathology-vector-canvas"]');
     if (!c || c.width === 0) return 0;
-    const d = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
+    const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
     let n = 0;
-    for (let i = 3; i < d.length; i += 4) if (d[i]! > 0) n++;
+    for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++;
     return n;
-  });
+  })()
+//# sourceURL=e2e-any-ink.js`) as Promise<number>;
 }
 
 /** Wait until a colour's markers stop moving between frames. */
@@ -429,18 +431,53 @@ async function quiet(page: Page): Promise<void> {
     .toBe(true);
 }
 
+/**
+ * The page's long tasks, and its long animation frames with the scripts that
+ * ran in them (invoker, source URL and function, time), so a long task can be
+ * put down to the code that ran. Named, so its own time is attributed to it.
+ */
+const LONG_TASK_OBSERVER = `(() => {
+  window.__long = [];
+  window.__loaf = [];
+  new PerformanceObserver((list) => {
+    for (const e of list.getEntries()) window.__long.push({ start: e.startTime, duration: e.duration });
+  }).observe({ type: 'longtask', buffered: true });
+  try {
+    new PerformanceObserver((list) => {
+      for (const e of list.getEntries()) {
+        if (e.duration < 50) continue;
+        window.__loaf.push({
+          start: Math.round(e.startTime),
+          duration: Math.round(e.duration),
+          blocking: Math.round(e.blockingDuration),
+          render: e.renderStart ? Math.round(e.startTime + e.duration - e.renderStart) : 0,
+          scripts: e.scripts.map((x) => ({
+            invoker: x.invokerType + ':' + x.invoker,
+            source: (x.sourceURL || '').split('/').pop() + (x.sourceFunctionName ? ' ' + x.sourceFunctionName : '') + (x.sourceCharPosition >= 0 ? ':' + x.sourceCharPosition : ''),
+            duration: Math.round(x.duration),
+            layout: Math.round(x.forcedStyleAndLayoutDuration),
+          })),
+        });
+      }
+    }).observe({ type: 'long-animation-frame', buffered: true });
+  } catch {}
+})();
+//# sourceURL=e2e-long-task-observer.js`;
+
+/** Long animation frames that overlap [from, to], with their scripts. */
+const framesIn = (page: Page, from: number, to: number) =>
+  page.evaluate(
+    ({ from, to }) =>
+      (window as unknown as { __loaf: { start: number; duration: number }[] }).__loaf.filter((l) => l.start < to && l.start + l.duration > from),
+    { from, to }
+  );
+
 const longSince = (page: Page, from: number) =>
   page.evaluate((from) => (window as unknown as { __long: { start: number; duration: number }[] }).__long.filter((l) => l.start >= from), from);
 
 test('20 000 polygons and 50 000 points: read off the main thread, drawn without a task of 50 ms or more', async ({ page }, info) => {
   test.setTimeout(480_000);
-  await page.addInitScript(() => {
-    const w = window as unknown as { __long: { start: number; duration: number }[] };
-    w.__long = [];
-    new PerformanceObserver((list) => {
-      for (const e of list.getEntries()) w.__long.push({ start: e.startTime, duration: e.duration });
-    }).observe({ type: 'longtask', buffered: true });
-  });
+  await page.addInitScript({ content: LONG_TASK_OBSERVER });
   await noFilePickerApi(page);
   await openExample(page);
   // E2E_CPU_THROTTLE=4 slows the page's CPU fourfold (Chrome DevTools throttling), as a slow runner would.
@@ -485,6 +522,7 @@ test('20 000 polygons and 50 000 points: read off the main thread, drawn without
   // Each window starts once the zoom has settled, so it holds the layer's own repaints only.
   const onRepaint: { start: number; duration: number }[] = [];
   const modes: string[] = [];
+  const frames: unknown[] = [];
   for (const zoom of [0, 3]) {
     for (let i = 0; i < zoom; i++) await page.getByRole('button', { name: 'Zoom in' }).click();
     await page.waitForTimeout(500);
@@ -497,7 +535,9 @@ test('20 000 polygons and 50 000 points: read off the main thread, drawn without
     }
     await page.waitForTimeout(300);
     const to = await page.evaluate(() => performance.now());
-    onRepaint.push(...(await longSince(page, from)).filter((l) => l.start < to));
+    const long = (await longSince(page, from)).filter((l) => l.start < to);
+    onRepaint.push(...long);
+    if (long.length) frames.push(...(await framesIn(page, from, to)));
     modes.push(`zoom in ×${zoom}: ${await anyInk(page)} px of ink`);
   }
   await expect(product).toBeChecked();
@@ -512,6 +552,8 @@ test('20 000 polygons and 50 000 points: read off the main thread, drawn without
       `while repainting the layer: ${JSON.stringify(onRepaint)} (${modes.join(', ')}); ` +
       `moving, no overlay: ${JSON.stringify(baseline)}; moving, 70 000 shapes: ${JSON.stringify(withShapes)}`
   );
+  // What ran in any long frame of the windows: the cause, when a window fails.
+  for (const f of frames) console.log(`long animation frame while repainting: ${JSON.stringify(f)}`);
   expect(onLoad).toEqual([]);
   expect(onRepaint).toEqual([]);
 });
