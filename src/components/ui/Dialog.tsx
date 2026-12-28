@@ -91,7 +91,8 @@ export function Dialog({
             </Button>
           </div>
           {children != null && <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-3">{children}</div>}
-          {footer && <div className="flex justify-end gap-2 border-t border-line px-4 py-3">{footer}</div>}
+          {/* With no body the footer follows the header's rule directly: a second rule would leave an empty band. */}
+          {footer && <div className={cn('flex justify-end gap-2 px-4 py-3', children != null && 'border-t border-line')}>{footer}</div>}
         </div>
       </div>
     </ModalHost>,
@@ -117,6 +118,7 @@ export function ConfirmDialog({
   children,
   confirmDisabled = false,
   questionId,
+  confirmVariant = 'danger',
 }: {
   title: string;
   description?: ReactNode;
@@ -129,6 +131,8 @@ export function ConfirmDialog({
   confirmDisabled?: boolean;
   /** Names the question (data-question on the dialog), for tests. */
   questionId?: string;
+  /** `danger` (the default) for a step that removes or discards; `primary` for one that records, such as locking a plan. */
+  confirmVariant?: 'danger' | 'primary';
 }) {
   const cancel = useRef<HTMLButtonElement>(null);
   // A click or key press within CONFIRM_ARM_MS of opening was meant for what was there before.
@@ -156,7 +160,7 @@ export function ConfirmDialog({
             {cancelLabel}
           </Button>
           <Button
-            variant="danger"
+            variant={confirmVariant}
             onClick={confirm}
             disabled={confirmDisabled}
             aria-disabled={armed ? undefined : true}
