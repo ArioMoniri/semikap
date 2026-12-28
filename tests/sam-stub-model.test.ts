@@ -103,4 +103,27 @@ describe('the SAM test stub in the app SAM worker, on the real chest CT', () => 
     expect(differ(c.mask, wantC)).toBeLessThan(2 * (50 + 40) + 4);
     expect(count(c.mask)).toBeGreaterThan(45 * 36);
   });
+
+  it('makes the decoder once when prepareDecoder and a decode overlap (#127: the first preview does not wait for it)', { timeout: 60_000 }, async () => {
+    const api = await worker();
+    await api.reset();
+    const { ort } = await import('../src/lib/inference/ort-runtime');
+    const create = vi.spyOn(ort.InferenceSession, 'create');
+    const manifest = JSON.parse(readFileSync(`${DIR}/manifest.json`, 'utf8')) as SamManifest;
+    const encoderBytes = new Uint8Array(readFileSync(`${DIR}/encoder.onnx`));
+    const decoderBytes = new Uint8Array(readFileSync(`${DIR}/decoder.onnx`));
+    const pixels = new Float32Array(64 * 48).map((_, i) => i % 97);
+    const enc = await api.encode({ kind: 'encode', manifest, encoderBytes, pixels, inputMode: 'gray', width: 64, height: 48 });
+    expect(create).toHaveBeenCalledTimes(1);
+    const ready = api.prepareDecoder({ manifest, decoderBytes });
+    const mask = api.decode({ kind: 'decode', manifest, decoderBytes, embedding: enc.embedding, prompts: [{ kind: 'point', xy: [32, 24], label: 1 }], width: 64, height: 48 });
+    await ready;
+    expect((await mask).mask[24 * 64 + 32]).toBe(1);
+    expect(create).toHaveBeenCalledTimes(2);
+    // Made already: neither asks for another.
+    await api.prepareDecoder({ manifest, decoderBytes });
+    await api.decode({ kind: 'decode', manifest, decoderBytes, embedding: enc.embedding, prompts: [{ kind: 'point', xy: [10, 10], label: 1 }], width: 64, height: 48 });
+    expect(create).toHaveBeenCalledTimes(2);
+    create.mockRestore();
+  });
 });
