@@ -171,7 +171,7 @@ function ordinalSection(o: OrdinalAgreementResult, productId: string, alpha: num
       : {
           value: c3(k.estimate),
           interval: bootText(k.bootstrap, c3),
-          other: methodText(k.interval, alpha, c3, k.reason ?? 'No asymptotic interval.', indep),
+          other: methodText(k.interval, alpha, c3, k.reason ?? 'No asymptotic interval.', `${indep}${k.interval?.note?.includes('set to ±1') ? ', bounded at ±1' : ''}`),
           n,
           unit: 'kappa, −1 to 1',
         };

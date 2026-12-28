@@ -910,6 +910,96 @@ describe('scored endpoints (E2) against the exhaustive reference', () => {
 });
 
 // ---------------------------------------------------------------------------
+// Scored endpoints on an ordinal scale (#288 E3)
+// ---------------------------------------------------------------------------
+
+const HER2_LEVELS = ['0', '1+', '2+', '3+'];
+/** The made-up HER2 table of tests/fixtures/ordinal-agreement as slide units, grades as ranks. */
+const HER2_UNITS: EvalUnit[] = readFileSync(join(__dirname, 'fixtures', 'ordinal-agreement', 'her2.csv'), 'utf8')
+  .trim()
+  .split('\n')
+  .slice(1)
+  .map((l) => {
+    const [slide, patient, ref, prod] = l.split(',');
+    const v = (t: string | undefined) => (t === undefined || t === '' ? null : HER2_LEVELS.indexOf(t));
+    return { unitId: slide!, clusterId: patient!, level: 'slide' as const, strata: {}, reference: { positive: null, score: v(ref) }, scores: { A: v(prod) } };
+  });
+
+async function ordinalEngine(B: number, seed: number, cluster: 'patient' | 'unit') {
+  const p = draftPlan({
+    title: 'HER2 in breast biopsies, local check',
+    domain: 'pathology',
+    intendedUse: 'Grade HER2 in invasive breast carcinoma biopsies.',
+    population: { description: 'Made-up biopsies', sites: ['site-1'] },
+    products: [{ id: 'A', name: 'Product A', version: '1.0' }],
+    productUnderTest: 'A',
+  });
+  const plan: AnalysisPlan = {
+    ...p,
+    scoring: {
+      marker: 'her2',
+      antibody: { clone: '4B5' },
+      platform: 'Automated stainer, laboratory protocol 4',
+      tissue: 'Breast, invasive carcinoma, core biopsy',
+      method: 'global',
+      guideline: { id: 'asco-cap-her2', year: 2018 },
+      scale: { kind: 'ordinal', levels: HER2_LEVELS, cutoffs: ['1+', '3+'], weights: 'quadratic' },
+      primaryCutoff: 0,
+      region: { source: 'whole-slide', label: null, annotationSha256: null },
+    },
+    bootstrap: { resamples: B, seed, cluster },
+    alpha: ALPHA,
+  };
+  const data = buildDataFingerprint([file('cases', 'a'), file('reference', 'b'), file('output', 'c', 'A')]);
+  const a = lockedAnalysis(await lockStudy(await createStudy(plan, { ...ctx, id: 'study_e3' }), data, ctx), ctx);
+  return (units: readonly EvalUnit[]) => computeResults(a, units);
+}
+
+const ORDINAL_STATS: ScoredStat[] = [
+  ...SCORED_STATS.filter((s) => !s.name.includes('continuous')),
+  ...(['exactAgreement', 'weighted', 'unweighted'] as const).map((k) => ({
+    name: `${k} over all levels`,
+    read: (r: StudyResults) => {
+      const o = r.scored!.products[0]!.ordinal!;
+      const m = o[k];
+      return { estimate: m.estimate, boot: m.bootstrap };
+    },
+  })),
+];
+
+describe('ordinal scored endpoints (E3) against the exhaustive reference', () => {
+  for (const cluster of ['patient', 'unit'] as const) {
+    it(`every bootstrap interval at the cut-offs and of kappa, resampling by ${cluster}`, async () => {
+      // By patient: the 10 slides of 6 patients, one with no product grade (462 multisets). By unit: 7 slides (1716).
+      const units =
+        cluster === 'patient'
+          ? HER2_UNITS.filter((u) => ['P01', 'P03', 'P05', 'P06', 'P10', 'P12'].includes(u.clusterId))
+          : HER2_UNITS.filter((u) => ['H01', 'H02', 'H04', 'H07', 'H09', 'H14', 'H17'].includes(u.unitId));
+      const got = (await ordinalEngine(20_000, 288, cluster))(units);
+      const one = await ordinalEngine(1, 1, cluster);
+      const key = cluster === 'patient' ? (u: EvalUnit) => u.clusterId : (u: EvalUnit) => u.unitId;
+      const withRef = units.filter((u) => u.reference.score !== null);
+      const both = withRef.filter((u) => u.scores['A'] !== null);
+      // Intention-to-diagnose resamples every slide with a reference grade; exclusion and the levels table
+      // resample only the slides with both grades.
+      const onBoth = (s: ScoredStat) => s.name.includes('over all levels') || s.name.endsWith('exclude');
+      const stats = (draw: EvalUnit[]) => {
+        const r = one(draw);
+        return ORDINAL_STATS.map((s) => num(s.read(r).estimate));
+      };
+      const exactAll = plugIn(withRef, key, stats);
+      const exactBoth = plugIn(both, key, stats);
+      ORDINAL_STATS.forEach((s, i) => {
+        const b = s.read(got).boot;
+        expect(b.resampled, s.name).toBe(cluster);
+        expect(b.clusters, s.name).toBe(groups(onBoth(s) ? both : withRef, key).length);
+        expectBoot((onBoth(s) ? exactBoth : exactAll)[i]!, b);
+      });
+    });
+  }
+});
+
+// ---------------------------------------------------------------------------
 // Evaluate's comparison statistics (stats/paired-tests.ts, used by eval/compare-records.ts,
 // eval/decision.ts, stats/paired-t.ts and the benchmark stats panel)
 // ---------------------------------------------------------------------------

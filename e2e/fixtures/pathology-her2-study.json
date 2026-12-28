@@ -1,0 +1,313 @@
+{
+  "salt": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+  "draft": {
+    "schema": "tamias.study.v1",
+    "id": "study_e2e_her2_draft",
+    "createdAt": "2026-12-28T10:00:00.000Z",
+    "follows": null,
+    "draft": {
+      "schema": "tamias.plan.v1",
+      "title": "HER2 in breast biopsies, local check",
+      "notes": "",
+      "domain": "pathology",
+      "unitLevel": "slide",
+      "intendedUse": "Grade HER2 in invasive breast carcinoma biopsies as 0, 1+, 2+ or 3+.",
+      "population": {
+        "description": "Made-up biopsies",
+        "sites": [
+          "site-1",
+          "site-2"
+        ]
+      },
+      "productUnderTest": "A",
+      "products": [
+        {
+          "id": "A",
+          "name": "Product A",
+          "version": "1.0"
+        }
+      ],
+      "endpoints": {
+        "primary": {
+          "id": "primary",
+          "metric": "sensitivity",
+          "productId": "A",
+          "target": null
+        },
+        "secondary": [
+          {
+            "id": "specificity",
+            "metric": "specificity",
+            "productId": "A",
+            "target": null
+          }
+        ]
+      },
+      "thresholds": [],
+      "failureHandling": {
+        "primary": "intention-to-diagnose",
+        "sensitivityAnalysis": "exclude",
+        "missingReference": "exclude"
+      },
+      "subgroup": null,
+      "caseMix": null,
+      "vendorPairs": [],
+      "matching": null,
+      "detection": null,
+      "aggregation": null,
+      "slideIds": {
+        "patientIdScope": "global",
+        "slidesWithoutPatient": "refuse"
+      },
+      "bootstrap": {
+        "resamples": 2000,
+        "seed": 20261227,
+        "cluster": "patient"
+      },
+      "delongMinPerClass": 10,
+      "alpha": 0.05,
+      "appVersion": null,
+      "statsVersion": null,
+      "dataSha256": null,
+      "scoring": {
+        "marker": "her2",
+        "antibody": {
+          "clone": "4B5"
+        },
+        "platform": "Automated stainer, laboratory protocol 4",
+        "tissue": "Breast, invasive carcinoma, core biopsy",
+        "method": "global",
+        "guideline": {
+          "id": "asco-cap-her2",
+          "year": 2018
+        },
+        "scale": {
+          "kind": "ordinal",
+          "levels": [
+            "0",
+            "1+",
+            "2+",
+            "3+"
+          ],
+          "cutoffs": [
+            "1+",
+            "3+"
+          ],
+          "weights": "quadratic"
+        },
+        "primaryCutoff": 0,
+        "region": {
+          "source": "whole-slide",
+          "label": null,
+          "annotationSha256": null
+        }
+      }
+    },
+    "versions": [],
+    "supersededBy": null,
+    "tombstone": null,
+    "audit": [
+      {
+        "v": 1,
+        "seq": 0,
+        "ts": "2026-12-28T10:00:00.000Z",
+        "kind": "plan.created",
+        "actor": "e2e",
+        "data": {
+          "follows": null,
+          "studyId": "study_e2e_her2_draft"
+        },
+        "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+        "hash": "6b6f0a50ba6bb5a7ef1b45cf6e64d5dfec897a5d5f80452af6ae816d35ca3157"
+      }
+    ]
+  },
+  "locked": {
+    "schema": "tamias.study.v1",
+    "id": "study_e2e_her2",
+    "createdAt": "2026-12-28T10:00:00.000Z",
+    "follows": null,
+    "draft": null,
+    "versions": [
+      {
+        "schema": "tamias.lock.v1",
+        "version": 1,
+        "classification": "initial",
+        "dataSha256": "1d53b414f450ba4cc8df7dccd76fe963cba8fe3af6b987a13ae0c42fa1ab8b73",
+        "prevLockSha256": null,
+        "reason": null,
+        "amendedAfterResultsOpened": false,
+        "changedFields": [],
+        "lockedAt": "2026-12-28T10:00:00.000Z",
+        "sameDataInOtherStudies": [],
+        "planSha256": "e7376b978694064ae14b7bff23306c7894cf7f1f37076432a351e1a5aa3b7a64",
+        "plan": {
+          "schema": "tamias.plan.v1",
+          "title": "HER2 in breast biopsies, local check",
+          "notes": "",
+          "domain": "pathology",
+          "unitLevel": "slide",
+          "intendedUse": "Grade HER2 in invasive breast carcinoma biopsies as 0, 1+, 2+ or 3+.",
+          "population": {
+            "description": "Made-up biopsies",
+            "sites": [
+              "site-1",
+              "site-2"
+            ]
+          },
+          "productUnderTest": "A",
+          "products": [
+            {
+              "id": "A",
+              "name": "Product A",
+              "version": "1.0"
+            }
+          ],
+          "endpoints": {
+            "primary": {
+              "id": "primary",
+              "metric": "sensitivity",
+              "productId": "A",
+              "target": null
+            },
+            "secondary": [
+              {
+                "id": "specificity",
+                "metric": "specificity",
+                "productId": "A",
+                "target": null
+              }
+            ]
+          },
+          "thresholds": [],
+          "failureHandling": {
+            "primary": "intention-to-diagnose",
+            "sensitivityAnalysis": "exclude",
+            "missingReference": "exclude"
+          },
+          "subgroup": null,
+          "caseMix": null,
+          "vendorPairs": [],
+          "matching": null,
+          "detection": null,
+          "aggregation": null,
+          "slideIds": {
+            "patientIdScope": "global",
+            "slidesWithoutPatient": "refuse"
+          },
+          "bootstrap": {
+            "resamples": 2000,
+            "seed": 20261227,
+            "cluster": "patient"
+          },
+          "delongMinPerClass": 10,
+          "alpha": 0.05,
+          "appVersion": "0.21.1",
+          "statsVersion": "tamias-stats-1",
+          "dataSha256": "1d53b414f450ba4cc8df7dccd76fe963cba8fe3af6b987a13ae0c42fa1ab8b73",
+          "scoring": {
+            "marker": "her2",
+            "antibody": {
+              "clone": "4B5"
+            },
+            "platform": "Automated stainer, laboratory protocol 4",
+            "tissue": "Breast, invasive carcinoma, core biopsy",
+            "method": "global",
+            "guideline": {
+              "id": "asco-cap-her2",
+              "year": 2018
+            },
+            "scale": {
+              "kind": "ordinal",
+              "levels": [
+                "0",
+                "1+",
+                "2+",
+                "3+"
+              ],
+              "cutoffs": [
+                "1+",
+                "3+"
+              ],
+              "weights": "quadratic"
+            },
+            "primaryCutoff": 0,
+            "region": {
+              "source": "whole-slide",
+              "label": null,
+              "annotationSha256": null
+            }
+          }
+        },
+        "data": {
+          "schema": "tamias.data-fingerprint.v1",
+          "files": [
+            {
+              "role": "reference",
+              "productId": null,
+              "format": "csv",
+              "size": 103,
+              "bytesSha256": "6f492efdca32d057f01a4d39bfaa03734c97374783c900ae5dfd588206f1e255",
+              "contentSha256": "d768dc6cd64ef5aaab2dc0b7f6d44afe93df9d6af0deb9515728cf89c7868e8a"
+            },
+            {
+              "role": "output",
+              "productId": "A",
+              "format": "csv",
+              "size": 123,
+              "bytesSha256": "e73889bca2b49004184cab73aea77d5bf1c967f5ef51df1e0d832c7947cc9361",
+              "contentSha256": "84fc58a3daad251a390158c24971a8399b61a149e62ac034e7ad477ce4b95a87"
+            },
+            {
+              "role": "slide-manifest",
+              "productId": null,
+              "format": "csv",
+              "size": 407,
+              "bytesSha256": "cefe39dbb20269f280f077f65af4c39ca78355cd0825d87b71efb4d40799e1fb",
+              "contentSha256": "ed83784e2b6eace76386d7a97b88f08831abf36029e3f0f1daab006a83f82962"
+            }
+          ],
+          "slides": [],
+          "slideBytes": "manifest-hashes"
+        },
+        "lockSha256": "b636e873071a9feb843f2229c92adbc9facb5862e0ed1dd60565da21104318a6"
+      }
+    ],
+    "supersededBy": null,
+    "tombstone": null,
+    "audit": [
+      {
+        "v": 1,
+        "seq": 0,
+        "ts": "2026-12-28T10:00:00.000Z",
+        "kind": "plan.created",
+        "actor": "e2e",
+        "data": {
+          "follows": null,
+          "studyId": "study_e2e_her2"
+        },
+        "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+        "hash": "52f174753f372a53487ab1d51771071682908f7ae5347f1bfd53ccdbe57fa7e5"
+      },
+      {
+        "v": 1,
+        "seq": 1,
+        "ts": "2026-12-28T10:00:00.000Z",
+        "kind": "plan.locked",
+        "actor": "e2e",
+        "data": {
+          "appVersion": "0.21.1",
+          "dataSha256": "1d53b414f450ba4cc8df7dccd76fe963cba8fe3af6b987a13ae0c42fa1ab8b73",
+          "lockSha256": "b636e873071a9feb843f2229c92adbc9facb5862e0ed1dd60565da21104318a6",
+          "planSha256": "e7376b978694064ae14b7bff23306c7894cf7f1f37076432a351e1a5aa3b7a64",
+          "sameDataInOtherStudies": [],
+          "statsVersion": "tamias-stats-1",
+          "studyId": "study_e2e_her2",
+          "version": 1
+        },
+        "prev": "52f174753f372a53487ab1d51771071682908f7ae5347f1bfd53ccdbe57fa7e5",
+        "hash": "21afbf40300e703320f311027e5cc853d3868b4585ed7c50ae6d33eef87212e4"
+      }
+    ]
+  }
+}

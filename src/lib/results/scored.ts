@@ -424,7 +424,16 @@ function ordinalResult(c: Ctx, all: readonly Row[], pid: string, sc: OrdinalScal
       weights: w,
       estimate: est,
       se,
-      interval: est !== null && se !== null ? { method: 'asymptotic-kappa', low: est - z * se, high: est + z * se, note: 'Asymptotic: kappa ± z·SE, Fleiss, Cohen & Everitt (1969).' } : null,
+      // Kappa is at most 1 (and at least −1): an asymptotic bound past it is set to it, as psych's cohen.kappa does.
+      interval:
+        est !== null && se !== null
+          ? {
+              method: 'asymptotic-kappa',
+              low: Math.max(-1, est - z * se),
+              high: Math.min(1, est + z * se),
+              note: est + z * se > 1 || est - z * se < -1 ? 'Asymptotic: kappa ± z·SE (Fleiss, Cohen & Everitt 1969), set to ±1 where it went past.' : 'Asymptotic: kappa ± z·SE (Fleiss, Cohen & Everitt 1969).',
+            }
+          : null,
       bootstrap: bootInterval(boot, c.resampled),
       primaryInterval: 'cluster-bootstrap',
       reason:
