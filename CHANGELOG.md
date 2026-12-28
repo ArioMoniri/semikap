@@ -116,6 +116,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- Collapsible sections (Review › Details and others): a button pressed while its section was still opening
+  could miss the press, so Measurements › Download (JSON) sometimes downloaded nothing; and the More menu
+  of Measurements no longer scrolls the section up to show itself, it drops over what follows (#274).
+- New comparison: the example opened again from Home while the first one was still being added no longer
+  leaves Run comparison disabled, saying the results are still being read.
 - Monitor: a change to a limit or a stop rule made just before a reload or a closed tab is no longer
   lost, nor is its audit record. Each change is kept at once and, on the next load, logged and saved
   before anything else, with exactly one `settings.change` record even if the page went away part-way (#309).
