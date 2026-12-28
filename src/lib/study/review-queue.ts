@@ -262,6 +262,38 @@ export function queueRule(q: ReviewQueue): string[] {
 }
 
 // ---------------------------------------------------------------------------
+// Words
+// ---------------------------------------------------------------------------
+
+const UNIT_WORD: Record<ReviewQueue['unit'], string> = { exam: 'Exam', slide: 'Slide', case: 'Case', patient: 'Patient' };
+
+/** "0.51": at most three decimals. */
+const num = (x: number) => String(Number(x.toFixed(3)));
+
+/** The item's kind in words. */
+export function kindLabel(i: Pick<ReviewItem, 'kind' | 'level'>): string {
+  if (i.kind === 'control') return 'Control';
+  if (i.level === 'finding') return i.kind === 'miss' ? 'Missed reference object' : 'Unmatched product finding';
+  return i.kind === 'miss' ? 'Miss' : 'False alarm';
+}
+
+/** One line about the item: what it is, by whom, and the score against the threshold. */
+export function itemFacts(q: ReviewQueue, i: ReviewItem, shown: boolean): string {
+  const unit = `${UNIT_WORD[q.unit]} ${i.unitId}`;
+  if (!shown) return unit;
+  const who = i.productIndex === null ? 'every product agrees with the reference' : `Product ${i.productIndex}`;
+  const score =
+    i.productIndex === null || i.level === 'finding'
+      ? null
+      : i.noOutput
+        ? 'no output (counted against it)'
+        : i.score !== null && i.threshold !== null
+          ? `score ${num(i.score)}, threshold ${num(i.threshold)}`
+          : null;
+  return [unit, `${kindLabel(i)}: ${who}`, score].filter(Boolean).join(' · ');
+}
+
+// ---------------------------------------------------------------------------
 // Categories (medical review §3; pathology medical review §4.4)
 // ---------------------------------------------------------------------------
 

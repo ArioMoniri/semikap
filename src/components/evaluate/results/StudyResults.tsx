@@ -35,6 +35,7 @@ import type { StudyFileHash } from '../../../lib/study/import';
 import { Button } from '../../ui/Button';
 import { InlineMessage } from '../../ui/Panel';
 import { ReloadFiles } from './ReloadFiles';
+import { ReviewQueue } from './ReviewQueue';
 import { VersionPending, VersionResults } from './VersionResults';
 
 /** The import still on the page (radiology, the same visit as the lock). */
@@ -130,6 +131,7 @@ export function StudyResults({
   const cancelRun = useRef<() => void>(() => undefined);
   const onRows = useCallback((r: LoadedRows) => setLoaded(r), []);
   const order = view.order.map((v) => v.version).join(',');
+  const primary = view.order.find((v) => v.primary) ?? null;
 
   useEffect(() => {
     if (!rows) return;
@@ -217,6 +219,8 @@ export function StudyResults({
       {computed
         ? computed.map((c) => <VersionResults key={c.page.version} page={c.page} digest={c.digest} />)
         : view.order.map((v) => <VersionPending key={v.version} version={v.version} label={v.label} banner={v.banner} primary={v.primary} />)}
+      {/* The review queue of the primary version (#258 Q1): a separate layer, below the locked results. */}
+      {rows && computed && primary && <ReviewQueue study={study} version={primary.version} rows={rows} profileId={profileId} ctx={ctx} onStudy={onStudy} />}
     </div>
   );
 }
