@@ -226,6 +226,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- UI test round 2: the review queue marks the item in hand with a bar and medium weight, not only a fill a hovered item
+  also had; review-bar Previous and Next, plan and overlay actions are bordered buttons; stand-alone links, checkbox rows
+  and the patient note are 24 px to hit; light-theme green and amber status text reaches 4.5:1 on raised and hovered rows;
+  focus rings are whole on Home's task rows and the Cases links; a refused file's name is marked refused; the desktop
+  status bar says "Update available" until an update is installed; the palette wraps long descriptions; table names keep
+  their hyphens tight; the project site's top links are 28 px and its install demo says TAMIAS throughout.
 - Pathology: slide tiles are decoded in background workers, and tiles that leave the view are not
   decoded, so zooming and panning a large slide no longer holds the page (#285).
 - Review › Segment and Pathology › SAM: "Choose model files" opens one file dialog that takes the manifest, the encoder and the decoder at once, in any order, instead of three dialogs in a row, which a browser may refuse to open without a fresh click. A missing file is named, and "Choose the missing file" asks for it from a click. Propagate no longer has a path that started straight from a preview: the panel offers it only once a mask is kept (#127).
