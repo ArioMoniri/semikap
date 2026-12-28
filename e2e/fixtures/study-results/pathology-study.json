@@ -1,0 +1,239 @@
+{
+  "salt": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+  "study": {
+    "schema": "tamias.study.v1",
+    "id": "study_e2e_pathology_s3",
+    "createdAt": "2026-12-27T10:00:00.000Z",
+    "follows": null,
+    "draft": null,
+    "versions": [
+      {
+        "schema": "tamias.lock.v1",
+        "version": 1,
+        "classification": "initial",
+        "dataSha256": "df6eac3c5530e061789977aec8f81888afa89bbe7e1a26c8f220e64d8b193149",
+        "prevLockSha256": null,
+        "reason": null,
+        "amendedAfterResultsOpened": false,
+        "changedFields": [],
+        "lockedAt": "2026-12-27T10:00:00.000Z",
+        "sameDataInOtherStudies": [],
+        "planSha256": "e5f3546c81991a4beedf982712cc5a9be50391b257417ec5b49bcad7960be712",
+        "plan": {
+          "schema": "tamias.plan.v1",
+          "title": "Colon biopsy triage, made-up cohort",
+          "notes": "",
+          "domain": "pathology",
+          "unitLevel": "slide",
+          "intendedUse": "Flag H&E colon slides with suspected adenocarcinoma for priority review.",
+          "population": {
+            "description": "Made-up slides",
+            "sites": [
+              "site-1",
+              "site-2"
+            ]
+          },
+          "productUnderTest": "A",
+          "products": [
+            {
+              "id": "A",
+              "name": "Product A",
+              "version": "1.0"
+            },
+            {
+              "id": "B",
+              "name": "Product B",
+              "version": "2.0"
+            }
+          ],
+          "endpoints": {
+            "primary": {
+              "id": "primary",
+              "metric": "sensitivity",
+              "productId": "A",
+              "target": null
+            },
+            "secondary": [
+              {
+                "id": "specificity",
+                "metric": "specificity",
+                "productId": "A",
+                "target": null
+              }
+            ]
+          },
+          "thresholds": [
+            {
+              "productId": "A",
+              "threshold": 0.5,
+              "positiveWhen": "score>=threshold"
+            },
+            {
+              "productId": "B",
+              "threshold": 0.5,
+              "positiveWhen": "score>=threshold"
+            }
+          ],
+          "failureHandling": {
+            "primary": "intention-to-diagnose",
+            "sensitivityAnalysis": "exclude",
+            "missingReference": "exclude"
+          },
+          "subgroup": null,
+          "caseMix": null,
+          "vendorPairs": [
+            {
+              "a": "A",
+              "b": "B",
+              "tests": [
+                "mcnemar-exact",
+                "delong-paired"
+              ]
+            }
+          ],
+          "matching": null,
+          "aggregation": {
+            "to": "patient",
+            "rule": "max"
+          },
+          "slideIds": {
+            "patientIdScope": "global",
+            "slidesWithoutPatient": "refuse"
+          },
+          "bootstrap": {
+            "resamples": 2000,
+            "seed": 20261227,
+            "cluster": "patient"
+          },
+          "delongMinPerClass": 10,
+          "alpha": 0.05,
+          "appVersion": "0.21.1",
+          "statsVersion": "tamias-stats-1",
+          "dataSha256": "df6eac3c5530e061789977aec8f81888afa89bbe7e1a26c8f220e64d8b193149"
+        },
+        "data": {
+          "schema": "tamias.data-fingerprint.v1",
+          "files": [
+            {
+              "role": "reference",
+              "productId": null,
+              "format": "csv",
+              "size": 108,
+              "bytesSha256": "1ca3b5ed2a47259ec97b0fa290ce13a7ac4395292629c65bb812db47eeab37d3",
+              "contentSha256": "e1df6517db34e272ae644b7c0393ee5abe0ccbbcf96ce01f64f23bc874a7c2c1"
+            },
+            {
+              "role": "output",
+              "productId": "A",
+              "format": "csv",
+              "size": 158,
+              "bytesSha256": "25b3f88cd6ad44f7a220ab2f68fa9444b74ddace20d2bdaf2d404ac82d7ea12f",
+              "contentSha256": "b5601e0e89673d0b73a0b9234cb02df7abc847cb3cda67c8a0903139015e062e"
+            },
+            {
+              "role": "output",
+              "productId": "B",
+              "format": "tsv",
+              "size": 108,
+              "bytesSha256": "80af8b3b4adb9da24686307d5eab981b4d8e8dc5f6b34f594f2e04c819105b49",
+              "contentSha256": "0023f73b5ad28f0473be74af15ec3fec42525e8b10bf00fe31c3258a04ca56aa"
+            },
+            {
+              "role": "slide-manifest",
+              "productId": null,
+              "format": "csv",
+              "size": 1230,
+              "bytesSha256": "75e49afcf3e2aeb836bf1a995672f234a692a1168f1064fac5155fa7f1d2215e",
+              "contentSha256": "f066d5934260f0788eee2def0426be9966ed3a097d87b0974bb83daacc24bc6d"
+            }
+          ],
+          "slides": [
+            {
+              "slideKey": "slide-0d898afdd89f1420",
+              "size": null,
+              "sha256": "fa308693198447bf0d62d9f95808fe7eb8849ef43af4ac9fe1bf1fbd85b122b7"
+            },
+            {
+              "slideKey": "slide-116e90152ebe0bb5",
+              "size": null,
+              "sha256": "05f2a568315553f74e872a2c582ca803b9dec08f3eba7e99c388265ed7f58156"
+            },
+            {
+              "slideKey": "slide-1866e89c900fb2e7",
+              "size": null,
+              "sha256": "c3a05183e955ed754242ae89d4fbfb5edb10d259351373c1db277584b4a7cddf"
+            },
+            {
+              "slideKey": "slide-50ff42ebf14d834c",
+              "size": null,
+              "sha256": "1b05cf91b347318c98ce817863081e87539f4273e69a53de58b74733d8a68dd6"
+            },
+            {
+              "slideKey": "slide-675308f8f697d375",
+              "size": null,
+              "sha256": "2803156198789c8bc5944f0288a94cb82d6160945ef9b284b537fa7ae686522c"
+            },
+            {
+              "slideKey": "slide-846b38863284f55d",
+              "size": null,
+              "sha256": "e8ed7fcff964295b8c09abb445a066ad22c1d5534c2dcdc9dedf6adcd74884aa"
+            },
+            {
+              "slideKey": "slide-c1789b109e3ede8b",
+              "size": null,
+              "sha256": "1c9ab3217dfbb760918e9cbdfb4d77e47d732f05db0abcffa84e29f9e7b93dea"
+            },
+            {
+              "slideKey": "slide-cbc1478481f5e9b2",
+              "size": null,
+              "sha256": "a3b0975c357c952c2e54ee08d11ae37c0ef69df3a5a89dec386e8a33c9422425"
+            },
+            {
+              "slideKey": "slide-d0fbff61ac396022",
+              "size": null,
+              "sha256": "e12e29cd07e7683b50216e11e96917b8338de80bca4c81e3691b229467d59a34"
+            }
+          ],
+          "slideBytes": "manifest-hashes"
+        },
+        "lockSha256": "75ba36ffbc0216820208c8c825b1b753b92441a7e4a892238cdef74abcc5e5b2"
+      }
+    ],
+    "supersededBy": null,
+    "tombstone": null,
+    "audit": [
+      {
+        "v": 1,
+        "seq": 0,
+        "ts": "2026-12-27T10:00:00.000Z",
+        "kind": "plan.created",
+        "actor": "e2e",
+        "data": {
+          "follows": null,
+          "studyId": "study_e2e_pathology_s3"
+        },
+        "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+        "hash": "33d078584b47b887c5ea2f69c669e6ec650cfbcb58bebbf6c71240b6910123a2"
+      },
+      {
+        "v": 1,
+        "seq": 1,
+        "ts": "2026-12-27T10:00:00.000Z",
+        "kind": "plan.locked",
+        "actor": "e2e",
+        "data": {
+          "appVersion": "0.21.1",
+          "dataSha256": "df6eac3c5530e061789977aec8f81888afa89bbe7e1a26c8f220e64d8b193149",
+          "lockSha256": "75ba36ffbc0216820208c8c825b1b753b92441a7e4a892238cdef74abcc5e5b2",
+          "planSha256": "e5f3546c81991a4beedf982712cc5a9be50391b257417ec5b49bcad7960be712",
+          "sameDataInOtherStudies": [],
+          "statsVersion": "tamias-stats-1",
+          "studyId": "study_e2e_pathology_s3",
+          "version": 1
+        },
+        "prev": "33d078584b47b887c5ea2f69c669e6ec650cfbcb58bebbf6c71240b6910123a2",
+        "hash": "9fc63538b7eea04c51362abc696642e1a51955b9260f2a056c23cf00b84cbad0"
+      }
+    ]
+  }
+}
