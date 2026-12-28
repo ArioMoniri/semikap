@@ -15,6 +15,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   and a patient bootstrap (stratified by group when no patient is in both), and a verdict from the
   fixed rule order: not enough data, lower by more than the margin, no shortfall larger than the
   margin, or inconclusive. Only the declared subgroup gets a verdict.
+- README download buttons for the macOS (Apple silicon, Intel), Windows and Linux builds, drawn as
+  SVG in light and dark versions (docs/assets/buttons), centred, one width, with the Apple, Windows and
+  Tux marks from Simple Icons (CC0-1.0), and a line on what TAMIAS is
+  and the platforms it runs on. `scripts/check-downloads.mjs` checks every download link against the names
+  the release workflow uploads.
+- A project page for GitHub Pages (site/), deployed by `.github/workflows/pages.yml` on each
+  release, on changes to site/ or README.md on main, and by hand. It loads nothing from other
+  sites; its two small animations (lottie-web, MIT, served from the page) show a still frame when
+  the system asks for reduced motion.
+- An install page on the project page (site/install.html, linked as "See how installing works" under
+  the download buttons): a practice run of the Mac install step. Drag the TAMIAS icon onto the
+  Applications folder, or click or press Enter, and the folder takes it; the download button for this
+  computer is then ringed once, picked from the platform alone (no graphics-card probe). With reduced
+  motion it shows three still steps. It makes no request outside the site; `scripts/build-site.mjs`
+  now checks every page and its stylesheets for that, and each site button carries a `data-target`.
 - Review › Segment: a test stand-in for SAM (`examples/sam-stub/`, built by `scripts/build_sam_stub_onnx.py`) that draws the prompts, so the live preview, Keep, Discard, the overwrite rule, keys 1 to 9 and Undo/Redo are checked on the real chest CT with no download. Propagate is offered once a mask is kept, instead of as disabled buttons, so the step stays within the control budget; the preview shows a busy mark while it is worked out, and the SAM decoder is made at Start, so the first preview does not wait for it (#127).
 - Evaluate › Product evaluation: the results page of a locked study (#258, S3). Per version, in the
   order of the primacy rule: a verdict from a fixed vocabulary against the plan's target, a scope line,
