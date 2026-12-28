@@ -433,7 +433,7 @@ async function readLevelRegion(
     toSrgb: ((rgba: Uint8ClampedArray) => Promise<Uint8ClampedArray>) | null;
   }
 ): Promise<TileBitmap> {
-  const out = new Uint8ClampedArray(targetW * targetH * 4);
+  const blank = () => ({ width: targetW, height: targetH, rgba: new Uint8ClampedArray(targetW * targetH * 4) });
   // Requested rectangle in this level's pixel grid (fractional).
   const fx0 = x0 / lvl.dsX;
   const fy0 = y0 / lvl.dsY;
@@ -446,7 +446,21 @@ async function readLevelRegion(
   const wy1 = clamp(Math.ceil(fy1), 0, lvl.height);
   const ww = wx1 - wx0;
   const wh = wy1 - wy0;
-  if (ww <= 0 || wh <= 0) return { width: targetW, height: targetH, rgba: out };
+  if (ww <= 0 || wh <= 0) return blank();
+
+  // Where the window lands in the target image.
+  const sx = targetW / (fx1 - fx0);
+  const sy = targetH / (fy1 - fy0);
+  const dx = (wx0 - fx0) * sx;
+  const dy = (wy0 - fy0) * sy;
+  const exact =
+    Math.abs(sx - 1) < 1e-9 &&
+    Math.abs(sy - 1) < 1e-9 &&
+    Number.isInteger(dx) &&
+    Number.isInteger(dy);
+  // The usual OSD tile: the window is the tile, so it is read straight into
+  // the result, with no second buffer and copy (less garbage while zooming).
+  const whole = exact && dx === 0 && dy === 0 && ww === targetW && wh === targetH;
 
   const window = [wx0, wy0, wx1, wy1] as [number, number, number, number];
   let rgba: Uint8ClampedArray<ArrayBuffer> = new Uint8ClampedArray(ww * wh * 4);
@@ -463,20 +477,11 @@ async function readLevelRegion(
   if (read.signal?.aborted) throw abortError();
   if (read.toSrgb) rgba = new Uint8ClampedArray(await read.toSrgb(rgba));
   if (read.signal?.aborted) throw abortError();
+  if (whole) return { width: targetW, height: targetH, rgba };
 
-  // Where the window lands in the target image.
-  const sx = targetW / (fx1 - fx0);
-  const sy = targetH / (fy1 - fy0);
-  const dx = (wx0 - fx0) * sx;
-  const dy = (wy0 - fy0) * sy;
-
-  const exact =
-    Math.abs(sx - 1) < 1e-9 &&
-    Math.abs(sy - 1) < 1e-9 &&
-    Number.isInteger(dx) &&
-    Number.isInteger(dy);
   if (exact) {
-    // Straight copy, no resampling (the common case for OSD tiles).
+    // Straight copy, no resampling.
+    const out = new Uint8ClampedArray(targetW * targetH * 4);
     for (let row = 0; row < wh; row++) {
       const ty = dy + row;
       if (ty < 0 || ty >= targetH) continue;

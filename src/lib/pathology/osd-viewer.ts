@@ -213,7 +213,10 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     maxZoomPixelRatio: 8,
     crossOriginPolicy: false,
     ajaxWithCredentials: false,
-    blendTime: 0.1,
+    // A new tile is drawn at once, not faded in over several frames: each
+    // fade frame redraws the whole view, which costs the most where there is
+    // no GPU (#285).
+    blendTime: 0,
     smoothTileEdgesMinZoom: Infinity,
     showFullPageControl: false,
     // A failed decode is retried before the tile is given up.
@@ -235,6 +238,34 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     opts.element.dataset.viewLoaded = String((e as unknown as { fullyLoaded: boolean }).fullyLoaded);
   });
   const reviewTiles = () => tileQueue.review();
+  // While the view moves or its tiles are still arriving, the 2D canvas
+  // drawer draws without smoothing; once the view rests with every tile in,
+  // it is drawn smoothed once (#285). Where there is no GPU, smoothed drawing
+  // of a screen of scaled tiles, redone in every frame of a zoom and for
+  // every tile that arrives, was the main thread's largest cost.
+  if (drawer === 'canvas') {
+    let animating = false;
+    let loaded = false;
+    let smoothed = true;
+    const update = () => {
+      const on = !animating && loaded;
+      if (on === smoothed) return;
+      smoothed = on;
+      (viewer as unknown as { drawer?: { setImageSmoothingEnabled?(v: boolean): void } }).drawer?.setImageSmoothingEnabled?.(on);
+    };
+    viewer.addHandler('animation-start', () => {
+      animating = true;
+      update();
+    });
+    viewer.addHandler('animation-finish', () => {
+      animating = false;
+      update();
+    });
+    viewer.addHandler('fully-loaded-change', (e) => {
+      loaded = (e as unknown as { fullyLoaded: boolean }).fullyLoaded;
+      update();
+    });
+  }
   viewer.addHandler('animation', reviewTiles);
   viewer.addHandler('animation-finish', reviewTiles);
   viewer.addHandler('resize', reviewTiles);
@@ -357,24 +388,39 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     orientationListeners.forEach((fn) => fn(o));
   }
 
+  // The slide canvas's CSS size, kept by a ResizeObserver: reading it in
+  // every frame forced a style and layout pass in the middle of OSD's frame.
+  let cssSize: { w: number; h: number } | null = null;
+  const measure = () => {
+    const rect = viewer.canvas.getBoundingClientRect();
+    cssSize = { w: Math.max(1, Math.floor(rect.width)), h: Math.max(1, Math.floor(rect.height)) };
+  };
+  /** Nothing is drawn on the overlay now: it need not be cleared again. */
+  let overlayBlank = false;
   const repaint = () => {
     if (destroyed) return;
-    const rect = viewer.canvas.getBoundingClientRect();
-    const w = Math.max(1, Math.floor(rect.width));
-    const h = Math.max(1, Math.floor(rect.height));
+    if (!cssSize) measure();
+    const { w, h } = cssSize!;
     // Back the overlay with device pixels so masks and lines stay sharp on
     // HiDPI screens; drawing below is in CSS pixels.
     const dpr = Math.max(1, window.devicePixelRatio || 1);
     const bw = Math.round(w * dpr);
     const bh = Math.round(h * dpr);
-    if (overlayCanvas.width !== bw || overlayCanvas.height !== bh) {
+    const resized = overlayCanvas.width !== bw || overlayCanvas.height !== bh;
+    if (resized) {
       overlayCanvas.width = bw;
       overlayCanvas.height = bh;
     }
+    // An empty overlay that is already clear is left alone: a canvas touched
+    // in a frame is copied to the compositor in that frame (#285).
+    const empty = !overlays.model && !overlays.sam && !measureLine && brushIsEmpty();
+    if (empty && overlayBlank && !resized) return;
+    overlayBlank = empty;
     const ctx = overlayCanvas.getContext('2d');
     if (!ctx) return;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, bw, bh);
+    if (empty) return;
     const sx = bw / w;
     const sy = bh / h;
     ctx.setTransform(sx, 0, 0, sy, 0, 0);
@@ -394,12 +440,31 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     if (measureLine) drawMeasurement(ctx, measureLine[0], measureLine[1]);
   };
 
-  viewer.addHandler('animation', repaint);
-  viewer.addHandler('update-viewport', repaint);
+  // OSD raises both events in the same frame while it animates: paint once.
+  let viewPainted = false;
+  const repaintView = () => {
+    if (viewPainted) return;
+    viewPainted = true;
+    requestAnimationFrame(() => {
+      viewPainted = false;
+    });
+    repaint();
+  };
+  const sizeWatch = new ResizeObserver(() => {
+    measure();
+    repaint();
+  });
+  sizeWatch.observe(viewer.canvas);
+  viewer.addHandler('animation', repaintView);
+  viewer.addHandler('update-viewport', repaintView);
   viewer.addHandler('open', repaint);
   viewer.addHandler('rotate', repaint);
   viewer.addHandler('flip', repaint);
-  window.addEventListener('resize', repaint);
+  const onWindowResize = () => {
+    measure();
+    repaint();
+  };
+  window.addEventListener('resize', onWindowResize);
 
   // The app keeps Pathology mounted under a `hidden` wrapper while another
   // view is on screen. A hidden container measures 0×0, which OSD's
@@ -721,7 +786,8 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
       tileQueue.clear();
       orientationListeners.clear();
       hiddenWatch.disconnect();
-      window.removeEventListener('resize', repaint);
+      window.removeEventListener('resize', onWindowResize);
+      sizeWatch.disconnect();
       viewer.element.removeEventListener('contextmenu', suppressContextMenu);
       tracker.destroy();
       try {
@@ -775,6 +841,22 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
   function pushBrushUndo(): void {
     brushUndoStack.push(brushBuffer.slice());
     while (brushUndoStack.length > BRUSH_UNDO_LIMIT) brushUndoStack.shift();
+  }
+
+  function brushIsEmpty(): boolean {
+    if (brushCanvas === null) {
+      // Not built since the last change: build it (or find it empty) now.
+      let any = false;
+      for (let i = 0; i < brushBuffer.length; i++) {
+        if (brushBuffer[i]) {
+          any = true;
+          break;
+        }
+      }
+      if (!any) brushCanvas = 'empty';
+      return !any;
+    }
+    return brushCanvas === 'empty';
   }
 
   function drawBrush(ctx: CanvasRenderingContext2D, toDevice: () => void): void {
@@ -915,8 +997,11 @@ function rgbaToCanvas(img: {
   canvas.height = img.height;
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Could not acquire a 2D canvas context.');
-  const data = new Uint8ClampedArray(img.rgba.length);
-  data.set(img.rgba);
+  // The tile's own pixels, without a copy, unless they live in shared memory.
+  const data =
+    img.rgba.buffer instanceof ArrayBuffer
+      ? (img.rgba as Uint8ClampedArray<ArrayBuffer>)
+      : new Uint8ClampedArray(img.rgba);
   ctx.putImageData(new ImageData(data, img.width, img.height), 0, 0);
   return canvas;
 }
