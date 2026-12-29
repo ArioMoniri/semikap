@@ -6,6 +6,68 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.22.0] — Product evaluation with a locked plan, scored slide endpoints, a fuller slide viewer
+
+This release adds product evaluation with a locked analysis plan: load a case list, the reference
+and several products' outputs, lock the plan before any result is shown, then read the results with
+their intervals and work through a review queue of the misses and false alarms (#258). Pathology
+plans can now score slides: continuous and ordinal scales with their cut-offs, PPV and NPV at
+prevalences declared in the plan, a check that scored items lie in the locked region, slide-QC flags,
+positive and negative cell classes, and readers against the product (#288).
+
+The slide viewer draws the reference's and products' boxes, points and polygons as overlays, can show
+a slide through its colour profile with brightness, contrast and gamma sliders, turns and mirrors the
+slide, and checks an opened slide against a locked study's slide list. The desktop app shows a banner
+when an update is ready, and the macOS installer window is redrawn. There is a project page with an
+install walk-through, and a launch video in the README. Two rounds of UI testing brought many smaller
+fixes. TAMIAS is a research tool, not a medical device.
+
+### Before you update
+
+- **From 0.21.1, 0.21.0, 0.20.0, 0.19.0, 0.18.0 or 0.17.0:** nothing to do. Your profiles, models,
+  results and comparisons stay; nothing stored is converted. Locked studies are new in this release,
+  so there are none to carry over: they are kept in a new key of each profile's data.
+- **Monitor** shows different numbers for the same records: failed AI outputs now count as misses
+  on positive exams by default, and the Overview leads with sensitivity and specificity against the
+  read (#263). Agreement's "exclude failures" view leaves them out, as before. The records
+  themselves are not changed.
+- **Frozen comparisons** keep the numbers they were frozen with. If a statistics fix in this release
+  (#259) gives a different number from the same results, the comparison says it was computed
+  differently; the frozen numbers stay in its bundle.
+- **Recent files:** slides are now listed by format and size, not by file name. Slides already in
+  the list from 0.21.x keep their file name; to remove them, use Settings › Storage › Files › Recent
+  files › Clear.
+- **From 0.16.x:** follow "Before you update" in the 0.18.0 notes (export your results from 0.16.2
+  first).
+- Installs from `.deb`, `.rpm` or `.msi` do not update themselves: download the new installer.
+
+### Known limits
+
+- A correction to the 0.21.1 notes: they said Segment with SAM overlaps the vessel at 72 % on one
+  slice of the example CT angiogram because the image is shrunk to SAM's size without smoothing
+  (#249). That was wrong. The example's slices are smaller than SAM's input, so they are enlarged,
+  not shrunk, and the smoothing added in this release (#264) does not change that result.
+- Monitor counts failed AI outputs as misses by default (#263). Drift checks and registry reports
+  still leave them out.
+- DICOM whole-slide images are not supported, in Pathology or in Radiology. Pathology refuses them
+  and says how to convert the slide to OME-TIFF (#283).
+- Fluorescence MRXS slides and z-stacks show one channel or focal plane, and say which. A model runs
+  on them only when its manifest names the channel or plane it takes (#284). NDPI slides use only the
+  focal plane at the scan's focus.
+- The settings of scored, detection, slide-QC, cell-class and reader plans cannot be entered in the
+  plan form or imported from a plan file yet.
+- In an exam-level radiology study, each review queue item is an exam: there are no lesion-level
+  items.
+- The message an open queue item gives when the viewer has not shown it within 10 s is tested in
+  unit tests only, not end to end.
+- After "Save everything for a demo" says it is ready, the viewer can, rarely, fail to load one of
+  its files offline. If it does not start, reload the page while online. The cause is not yet known
+  (#255).
+- The macOS app's questions (close a study with unsaved work, delete a profile, forget Monitoring
+  records) are tested in the browser (Chromium), not yet in the app on a Mac (#234).
+- Not checked on a real Mac for this release: the new installer window, a signed in-app update from
+  0.21.1 to 0.22.0, and how much the frosted glass costs in the desktop app.
+
 ### Added
 
 - A launch video at the top of the README (about a minute, the real app on its own examples), with a poster and a looping preview; recorded by video/capture.mjs and edited with Remotion in video/, outside the app build.
@@ -134,14 +196,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Evaluate › Product evaluation: load a case list, reference labels and the exam-level outputs of
   several products (CSV, TSV or .xlsx; optional box files with a declared frame). Each file gets a
   bytes and a content SHA-256, identifier-like columns are refused, ids are kept as pseudonyms, and a
-  "same exams" check lists missing outputs, duplicate ids and ids not in the case list. No result is
-  shown yet (#258, D1).
+  "same exams" check lists missing outputs, duplicate ids and ids not in the case list (#258, D1).
 - Pathology slide lists for locked-plan evaluation (#258, D2): a slide list (slide, part, block,
   patient, site, scanner, stain, specimen, mpp, slide SHA-256), slide reference and per-product
   score files, pseudonyms for every id and refusal of accession-, barcode- or name-like ids, a
   declared patient id scope, a check for one patient at two sites and one slide file under two ids,
   and the slide-to-case or slide-to-patient rule as a plan field. An opened slide is checked against
-  a locked study's slide list. No screen yet beyond that message.
+  a locked study's slide list.
 - Evaluate › Product evaluation: the analysis plan (#258, P2). A plan form after the data checks,
   a pre-lock view with data counts, the data fingerprint and a checklist of what is missing, a lock
   with confirmation, "Open results" (recorded once as results opened), amendments with a written
@@ -158,24 +219,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Locked analysis plans, storage layer (#258): a plan schema that holds every parameter a result
   uses, a data fingerprint of per-file byte and content hashes (computed in a worker), a lock with
   an append-only version chain, amendments with a written reason, refusal of changes that need a
-  new study, and a per-study audit chain whose changes can be detected. No screen yet.
+  new study, and a per-study audit chain whose changes can be detected.
 - Stats library for locked-plan evaluation (#258, S1): an α-aware Wilson interval (moved to
   `src/lib/stats/proportions.ts`, same numbers for existing callers), Newcombe intervals for independent
   and paired differences, an exact Poisson interval for false alarms per exam, slide or mm², and a
   seeded, row-order-independent patient-cluster bootstrap for ratios with strata and a count of
-  degenerate draws. No screen uses them yet.
+  degenerate draws.
 - Results engine for locked-plan studies (#258, S2): per exam or per slide, sensitivity, specificity and
   false alarms per negative exam and per 100 exams, with Wilson and patient-cluster bootstrap intervals;
   intention-to-diagnose with exclusion as a labelled sensitivity analysis; exact McNemar on positives and
   on negatives separately; a guarded paired DeLong test and a patient-cluster interval for the AUC
-  difference. Every parameter comes from the locked plan, and shuffled rows give identical numbers. No
-  screen shows them yet.
+  difference. Every parameter comes from the locked plan, and shuffled rows give identical numbers.
 - Finding matcher for locked-plan studies (#258, G2): pairs product boxes, points and regions with the
   reference by IoU, centre in box, centre distance in mm or µm, or point in a region grown by a
   distance (75 µm, CAMELYON style); greedy by score or the most pairs; areas marked "ignore", regions
   not annotated, an operating point and an "exam positive from findings" rule from the plan; per case
   the matched pairs, misses and false alarms, the same whatever the order of the files. 50 000 by
-  50 000 findings on one slide take well under a second in a worker. No screen shows them yet.
+  50 000 findings on one slide take well under a second in a worker.
 - A slice map under the viewer: on which slices each label is drawn, its gaps and the slice on screen.
   Click a slice, or press Enter on it, to go there; "Show as table" lists first, last, count, gaps and
   origin per label. Closed until you open it, remembered per profile (#129).
@@ -184,7 +244,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   each product has its own colour and dash, told apart with red-green colour blindness; a key names
   them "Reference", "Product 1", … and never by product name. Also for a single DX or MG image. Overlays
   are not measurements, so they are not unsaved work; a box model's boxes in Review are drawn the same
-  way. No screen shows reference and products yet (the review queue will).
+  way. The review queue opens them.
 - Tests: an exhaustive-bootstrap reference that lists every resample of 5 to 7 clusters with its exact
   weight, and checks each bootstrap in the app against it (results engine, detection metrics, paired
   comparison, Readers vs AI, benchmark report), by patient and by single unit, within a stated Monte
