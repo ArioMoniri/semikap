@@ -251,6 +251,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- Evaluate › Product evaluation: results text no longer spaces out its hyphens ("reference-positive",
+  "Mid-p"; it used tabular figures, which give a hyphen a digit's width), and a plan's primary endpoint
+  offers only what the plan can compute, in its unit: sensitivity or specificity per slide at the
+  primary cut-off for a scored plan, and the slide, case, patient or exam level for a yes/no plan
+  (#258, #288).
 - UI test round 2: the review queue marks the item in hand with a bar and medium weight, not only a fill a hovered item
   also had; review-bar Previous and Next, plan and overlay actions are bordered buttons; stand-alone links, checkbox rows
   and the patient note are 24 px to hit; light-theme green and amber status text reaches 4.5:1 on raised and hovered rows;
