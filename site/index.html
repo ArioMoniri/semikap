@@ -6,7 +6,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self'; style-src 'self'; script-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <title>TAMIAS: test medical imaging AI on your own computer</title>
-<meta name="description" content="Open a CT, MR or pathology slide, run an ONNX model on it, check and correct the result, then compare models with paired statistics. Your images never leave the device.">
+<meta name="description" content="Open a CT, MR or pathology slide, run an ONNX model on it, and check and correct the result. Compare models with paired statistics, or evaluate a product against an analysis plan you lock first. Your images never leave the device.">
 <meta name="color-scheme" content="light dark">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="preload" href="fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
@@ -35,9 +35,9 @@
 <section class="hero wrap" id="download">
   <div class="hero-text">
     <h1>Test medical imaging AI on your own images, on your own computer.</h1>
-    <p class="lede">Open a CT, MR or pathology slide, run an ONNX model on it, check and correct the
-      result in a standard viewer, then compare models with paired statistics. Your images never
-      leave the device.</p>
+    <p class="lede">Open a CT, MR or pathology slide, run an ONNX model on it, and check and correct
+      the result. Compare models with paired statistics, or evaluate a product against an analysis
+      plan that you lock before you see any result. Your images never leave the device.</p>
 
     <div class="dl-row">
       <!-- buttons:start (written by scripts/make-buttons.py) -->
@@ -88,14 +88,19 @@
 <section class="wrap band" aria-labelledby="what">
   <h2 id="what">What you can do</h2>
   <dl class="areas">
-    <div><dt>Review</dt><dd>View CT and MR in the OHIF viewer and slides in OpenSeadragon. Run your
-      models, segment with Segment Anything (SAM 2.1, MedSAM), correct by hand, and export NIfTI or
-      DICOM-SEG with label volumes.</dd></div>
+    <div><dt>Review</dt><dd>View CT and MR images and pathology slides. Run your models, segment with
+      Segment Anything (SAM 2.1, MedSAM), correct by hand, and export NIfTI or DICOM-SEG with label
+      volumes. On a slide, draw a reference and up to three products' findings, turn and mirror it,
+      and apply its colour profile for display.</dd></div>
     <div><dt>Evaluate</dt><dd>Compare models on the same cases: Dice, HD95, AUC, FROC and more;
       paired t-tests, equivalence and non-inferiority, bootstrap; readers vs AI; frozen, reproducible
       reports.</dd></div>
+    <div><dt>Product evaluation</dt><dd>Load cases, the reference and several products' outputs, then
+      lock the analysis plan. Results open only after the lock, each with its n and interval, and a
+      review queue lists every miss and false alarm.</dd></div>
     <div><dt>Monitor</dt><dd>Follow a deployed model over time against the radiologist's read:
-      agreement, input drift, stop rules with an audit log, and subgroups.</dd></div>
+      sensitivity and specificity, agreement, input drift, stop rules with an audit log, and
+      subgroups.</dd></div>
     <div><dt>Library</dt><dd>Keep your models, datasets and label lists, and run your models over a
       dataset in one batch. Embedding and small vision-language models run here too.</dd></div>
   </dl>
@@ -115,6 +120,14 @@
     <figure>
       <img src="assets/screenshots/readme-open-in-review.png" loading="lazy" alt="A case of the example comparison opened in Review: the chest CT with both models' masks in blue and orange">
       <figcaption>Open in Review: one case of a comparison, with both models' masks.</figcaption>
+    </figure>
+    <figure>
+      <img src="assets/screenshots/readme-pathology-overlays.png" loading="lazy" alt="The real colon slide with a reference and two products' findings drawn over it, and the Display panel with the colour profile switched on">
+      <figcaption>Pathology: a reference and two products' findings over the slide.</figcaption>
+    </figure>
+    <figure>
+      <img src="assets/screenshots/readme-study-results.png" loading="lazy" alt="The results of a locked Ki-67 study on made-up score tables: sensitivity, specificity and overall agreement at the primary 30% cut-off, each with two intervals and its n">
+      <figcaption>Product evaluation: a locked study's results, on made-up score tables.</figcaption>
     </figure>
     <figure>
       <img src="assets/screenshots/readme-comparison.png" loading="lazy" alt="A saved comparison of the made-up example scores (labelled as such in the app): the verdict sentence, the headline measures and where the two models disagree most">

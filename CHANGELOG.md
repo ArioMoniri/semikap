@@ -198,6 +198,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- README and the project page describe this release: product evaluation with a locked plan, scored
+  endpoints, the review queue and the new pathology tools, with what is not there yet (no form or plan
+  file for scored plans, no DICOM whole-slide images). Three new README pictures, made by
+  `e2e/readme-screenshots.spec.ts`: a locked study's results, its review queue, and slide overlays with
+  the display settings; the others are made again.
 - Evaluate › Product evaluation: the results page computes a study's results in a background worker, so a
   study of thousands of exams with bootstraps of B 20 000 and more no longer stops the page. A bar shows each
   bootstrap's draws ("Bootstrap 12 000 of 20 000") with Cancel; a cancelled run shows no result, and a reload
