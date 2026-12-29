@@ -166,7 +166,7 @@
         "changedFields": [],
         "lockedAt": "2026-12-28T10:00:00.000Z",
         "sameDataInOtherStudies": [],
-        "planSha256": "5749d2c88ed648698021da170cbade7ce6c61dc60a69ecb44712e5461fbebfbe",
+        "planSha256": "58287928b0f3aab8ca4f020d987045310e997b85f289ceddc11841cda7fb1c08",
         "plan": {
           "schema": "tamias.plan.v1",
           "title": "Ki-67 in breast biopsies, product and readers",
@@ -231,7 +231,7 @@
           },
           "delongMinPerClass": 10,
           "alpha": 0.05,
-          "appVersion": "0.21.1",
+          "appVersion": "0.22.0",
           "statsVersion": "tamias-stats-1",
           "dataSha256": "9ccaf97e09ab9e139eb8149ac4497d46d66ef325f117fc277e4692fd2970e427",
           "scoring": {
@@ -346,7 +346,7 @@
           "slides": [],
           "slideBytes": "manifest-hashes"
         },
-        "lockSha256": "1e347ff0f2ba03deb8537a4a447369eb113022f27146b1cfcd93dea1fb311689"
+        "lockSha256": "b7fba4aee4fb95b9dba62e45092020b76373b45054105ce6b9a70075fdc80a7a"
       }
     ],
     "supersededBy": null,
@@ -372,17 +372,17 @@
         "kind": "plan.locked",
         "actor": "e2e",
         "data": {
-          "appVersion": "0.21.1",
+          "appVersion": "0.22.0",
           "dataSha256": "9ccaf97e09ab9e139eb8149ac4497d46d66ef325f117fc277e4692fd2970e427",
-          "lockSha256": "1e347ff0f2ba03deb8537a4a447369eb113022f27146b1cfcd93dea1fb311689",
-          "planSha256": "5749d2c88ed648698021da170cbade7ce6c61dc60a69ecb44712e5461fbebfbe",
+          "lockSha256": "b7fba4aee4fb95b9dba62e45092020b76373b45054105ce6b9a70075fdc80a7a",
+          "planSha256": "58287928b0f3aab8ca4f020d987045310e997b85f289ceddc11841cda7fb1c08",
           "sameDataInOtherStudies": [],
           "statsVersion": "tamias-stats-1",
           "studyId": "study_e2e_ki67_readers",
           "version": 1
         },
         "prev": "2a63058a9dab8e997e6dc63655d2e202faf688fcfdd7ef750463d8f30ea1d154",
-        "hash": "32b2d1bc6c0a29331b97772c37c1207d1b978552cf013cd6cf537e4bcc024cb4"
+        "hash": "c4ae576b564c790dc81b3cb0a4a6ced669c43338ea671596eb3b3530463c1b4f"
       }
     ]
   }
