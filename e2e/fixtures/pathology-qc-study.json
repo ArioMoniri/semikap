@@ -137,7 +137,7 @@
         "changedFields": [],
         "lockedAt": "2026-12-28T10:00:00.000Z",
         "sameDataInOtherStudies": [],
-        "planSha256": "60df23f022e40e9a1900cf6b3d4369f0599237f07147bb541edb657c999581c2",
+        "planSha256": "f00d3c751b08ab11dc54c28b4847c44eb07c363ae27974ccd851ea8f30352122",
         "plan": {
           "schema": "tamias.plan.v1",
           "title": "Tumour detection with a slide-QC product, local check",
@@ -208,7 +208,7 @@
           },
           "delongMinPerClass": 10,
           "alpha": 0.05,
-          "appVersion": "0.21.1",
+          "appVersion": "0.22.0",
           "statsVersion": "tamias-stats-1",
           "dataSha256": "1fce2028d8ff6f6a71752d33769ffe4588b34f45ac7c437a3f3adb5a8be367b6",
           "slideQc": {
@@ -321,7 +321,7 @@
           ],
           "slideBytes": "manifest-hashes"
         },
-        "lockSha256": "3b3c1737225dc911a943a6ec03ccf27eee37ae1881eaee04ed85a9cd8496f126"
+        "lockSha256": "bf8d5d1902163fad0d41d560a80ad68e9bfa6745e98373a7f25b0c3306e75303"
       }
     ],
     "supersededBy": null,
@@ -347,17 +347,17 @@
         "kind": "plan.locked",
         "actor": "e2e",
         "data": {
-          "appVersion": "0.21.1",
+          "appVersion": "0.22.0",
           "dataSha256": "1fce2028d8ff6f6a71752d33769ffe4588b34f45ac7c437a3f3adb5a8be367b6",
-          "lockSha256": "3b3c1737225dc911a943a6ec03ccf27eee37ae1881eaee04ed85a9cd8496f126",
-          "planSha256": "60df23f022e40e9a1900cf6b3d4369f0599237f07147bb541edb657c999581c2",
+          "lockSha256": "bf8d5d1902163fad0d41d560a80ad68e9bfa6745e98373a7f25b0c3306e75303",
+          "planSha256": "f00d3c751b08ab11dc54c28b4847c44eb07c363ae27974ccd851ea8f30352122",
           "sameDataInOtherStudies": [],
           "statsVersion": "tamias-stats-1",
           "studyId": "study_e2e_slide_qc",
           "version": 1
         },
         "prev": "fe0ded225bb191bd4fbb33f389ffecdd3435b26d40a6af08aac32428dd8da11a",
-        "hash": "f348f8b765dc514a01f321030ed10745141d73bf843674ea156d07364e6325e8"
+        "hash": "0f8e6a373630fe478a06c21a8fee8782b1b620e292fb3f2788975e8bbae6c052"
       }
     ]
   }

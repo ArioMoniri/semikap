@@ -492,7 +492,7 @@ test('pathology: the control on the colon slide opens it whole with the V2 layer
   await go(page, '#/evaluate/study');
   // The fixture was locked under another TAMIAS version: opening its results records the change.
   await page.getByRole('button', { name: 'Open results', exact: true }).click();
-  await expect(page.getByText('This plan was locked with TAMIAS 0.22.0')).toBeVisible();
+  await expect(page.getByText('This plan was locked with TAMIAS 0.21.1')).toBeVisible();
   await page.getByRole('button', { name: 'Open results anyway' }).click();
   await page.getByLabel('Load again: Slide list').setInputFiles(file(D2, 'slides.csv'));
   await page.getByLabel('Load again: Reference').setInputFiles(file(D2, 'reference.csv'));
