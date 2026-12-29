@@ -1,4 +1,4 @@
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { expectNothingFloatsOverWork, exposeStores, setStores } from './fixtures/notices';
@@ -9,7 +9,7 @@ import { openCtAvm, waitForViewer } from './fixtures/ohif';
  *
  * Desktop: the updater plugin is answered in the page, as the Tauri shell
  * would answer it (window.__TAURI_INTERNALS__): `plugin:updater|check` returns
- * the version in localStorage `__stubVersion` (0.22.0 by default), and
+ * the version in localStorage `__stubVersion` (the next minor version by default), and
  * `plugin:updater|download_and_install` reports progress on its channel, then
  * waits for the test to finish or fail it. No request leaves the page.
  *
@@ -20,6 +20,12 @@ import { openCtAvm, waitForViewer } from './fixtures/ohif';
  */
 
 const SHOTS = process.env.E2E_SHOTS;
+
+/** This build's version (package.json), the next minor version offered, and a patch of that. */
+const CURRENT = (JSON.parse(readFileSync('package.json', 'utf8')) as { version: string }).version;
+const [MAJOR, MINOR] = CURRENT.split('.').map(Number) as [number, number];
+const NEXT = `${MAJOR}.${MINOR + 1}.0`;
+const NEWER = `${MAJOR}.${MINOR + 1}.1`;
 
 const NOTES = [
   '## What changed',
@@ -38,7 +44,7 @@ const FIRST = 20_160_000;
 
 async function stubUpdater(page: Page): Promise<void> {
   await page.addInitScript(
-    ({ notes, total, first }) => {
+    ({ notes, total, first, current, next }) => {
       const w = window as unknown as Record<string, unknown> & { __calls: string[] };
       w.__calls = [];
       let downloads = 0;
@@ -46,11 +52,11 @@ async function stubUpdater(page: Page): Promise<void> {
         invoke: async (cmd: string, args: Record<string, unknown> = {}) => {
           w.__calls.push(cmd);
           if (cmd === 'plugin:updater|check') {
-            const version = localStorage.getItem('__stubVersion') ?? '0.22.0';
+            const version = localStorage.getItem('__stubVersion') ?? next;
             return {
               rid: 7,
               available: true,
-              currentVersion: '0.21.1',
+              currentVersion: current,
               version,
               date: '2026-12-20T10:00:00Z',
               body: notes,
@@ -89,7 +95,7 @@ async function stubUpdater(page: Page): Promise<void> {
         metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
       };
     },
-    { notes: NOTES, total: TOTAL, first: FIRST }
+    { notes: NOTES, total: TOTAL, first: FIRST, current: CURRENT, next: NEXT }
   );
 }
 
@@ -107,7 +113,7 @@ test('the banner offers the new version; "Later" puts it off until a newer one',
   await stubUpdater(page);
   await page.goto('/#/home');
   await expect(banner(page)).toBeVisible({ timeout: 60_000 });
-  await expect(banner(page)).toContainText('TAMIAS 0.22.0 is available');
+  await expect(banner(page)).toContainText(`TAMIAS ${NEXT} is available`);
   await expect(banner(page).getByRole('button')).toHaveText([
     "What's new",
     'Install and restart',
@@ -131,9 +137,9 @@ test('the banner offers the new version; "Later" puts it off until a newer one',
   await expect(banner(page)).toHaveCount(0);
 
   // A newer one: the banner is back.
-  await page.evaluate(() => localStorage.setItem('__stubVersion', '0.22.1'));
+  await page.evaluate((v) => localStorage.setItem('__stubVersion', v), NEWER);
   await page.reload();
-  await expect(banner(page)).toContainText('TAMIAS 0.22.1 is available', { timeout: 60_000 });
+  await expect(banner(page)).toContainText(`TAMIAS ${NEWER} is available`, { timeout: 60_000 });
 });
 
 test('"What\'s new" opens the update page: both versions, the notes as written, and where updates come from', async ({
@@ -145,9 +151,9 @@ test('"What\'s new" opens the update page: both versions, the notes as written, 
   const region = updates(page);
   await expect(region).toBeVisible();
   await expect(region).toContainText('This version');
-  await expect(region).toContainText('0.21.1');
+  await expect(region).toContainText(CURRENT);
   await expect(region).toContainText('New version');
-  await expect(region).toContainText('0.22.0');
+  await expect(region).toContainText(NEXT);
   // The notes, rendered: a heading, a list, bold, code and a link, not markdown marks.
   await expect(region.getByRole('heading', { name: 'What changed' })).toBeVisible();
   await expect(region.getByRole('listitem')).toHaveCount(2);
@@ -207,7 +213,7 @@ test('with a study open, "Install and restart" first says what restarting closes
   await openCtAvm(page);
   await expect(banner(page)).toBeVisible({ timeout: 60_000 });
   await banner(page).getByRole('button', { name: 'Install and restart' }).click();
-  const dialog = page.getByRole('dialog', { name: 'TAMIAS 0.22.0 is available' });
+  const dialog = page.getByRole('dialog', { name: `TAMIAS ${NEXT} is available` });
   await expect(dialog).toContainText('Restarting closes the open study; open it again afterwards.');
   expect(await calls(page)).not.toContain('plugin:updater|download_and_install');
   await dialog.getByRole('button', { name: 'Restart to update' }).click();

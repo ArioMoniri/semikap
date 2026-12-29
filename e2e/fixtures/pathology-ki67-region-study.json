@@ -149,7 +149,7 @@
         "changedFields": [],
         "lockedAt": "2026-12-28T10:00:00.000Z",
         "sameDataInOtherStudies": [],
-        "planSha256": "6f875d9b0d041d04b02faf36d2e10d1008c3f88d797edac64741d4b1b6409c21",
+        "planSha256": "ee7d9082be4eb6768ba05fc70f245e9584c43e8c03799ac4fd03abb3d0de9a29",
         "plan": {
           "schema": "tamias.plan.v1",
           "title": "Ki-67 in the invasive tumour, local check",
@@ -214,7 +214,7 @@
           },
           "delongMinPerClass": 10,
           "alpha": 0.05,
-          "appVersion": "0.21.1",
+          "appVersion": "0.22.0",
           "statsVersion": "tamias-stats-1",
           "dataSha256": "f39ff8792decdc75f0dded4b603e0bcf2941d7fb6d8946c11af501dfadc564f0",
           "scoring": {
@@ -312,7 +312,7 @@
           "slides": [],
           "slideBytes": "manifest-hashes"
         },
-        "lockSha256": "d16cdc47dd185472c06dd2a7a4a610dd4abc9937834d8e488216fb523419240a"
+        "lockSha256": "5d1730c42ff1f957d0ad8a6083f9aa16eaf34433992d5c3be28e47c4a89f748b"
       }
     ],
     "supersededBy": null,
@@ -338,17 +338,17 @@
         "kind": "plan.locked",
         "actor": "e2e",
         "data": {
-          "appVersion": "0.21.1",
+          "appVersion": "0.22.0",
           "dataSha256": "f39ff8792decdc75f0dded4b603e0bcf2941d7fb6d8946c11af501dfadc564f0",
-          "lockSha256": "d16cdc47dd185472c06dd2a7a4a610dd4abc9937834d8e488216fb523419240a",
-          "planSha256": "6f875d9b0d041d04b02faf36d2e10d1008c3f88d797edac64741d4b1b6409c21",
+          "lockSha256": "5d1730c42ff1f957d0ad8a6083f9aa16eaf34433992d5c3be28e47c4a89f748b",
+          "planSha256": "ee7d9082be4eb6768ba05fc70f245e9584c43e8c03799ac4fd03abb3d0de9a29",
           "sameDataInOtherStudies": [],
           "statsVersion": "tamias-stats-1",
           "studyId": "study_e2e_ki67_region",
           "version": 1
         },
         "prev": "4d0ca3a8eb26ba5bbe5622d61c15df34c9ee29f1f143cf7a63ea1baf61667ca5",
-        "hash": "60d5927634a501422254e9e0eb9f16eba3e02cfdf65cd7e1aac737bb5f6993a1"
+        "hash": "b5b56e30a66172ba61eb1fcbd253e61c6e4063e65450afb0bf456e5fce31d24c"
       }
     ]
   }

@@ -18,7 +18,7 @@
         "changedFields": [],
         "lockedAt": "2026-12-28T10:00:00.000Z",
         "sameDataInOtherStudies": [],
-        "planSha256": "874a91213790e304863264dd1a65983e4df85259b29296acccedb5aaa99a36ef",
+        "planSha256": "d6a53e05049bf656a0b5f7dd1a2e6beb2b94253dd8eb48ab28805edf410f11ca",
         "plan": {
           "schema": "tamias.plan.v1",
           "title": "Ki-67 nuclei in breast biopsies, made-up check",
@@ -132,7 +132,7 @@
           },
           "delongMinPerClass": 10,
           "alpha": 0.05,
-          "appVersion": "0.21.1",
+          "appVersion": "0.22.0",
           "statsVersion": "tamias-stats-1",
           "dataSha256": "1a2b35c5a01837f57e3cd996ce7ec49ae36e6bc1a03db4aae529037183dbe727"
         },
@@ -229,7 +229,7 @@
           ],
           "slideBytes": "manifest-hashes"
         },
-        "lockSha256": "36c6588ba343d14b3c5da1ebecda65a83ec64e24e10d4a812ae5b727df5782db"
+        "lockSha256": "d69ed3aa665af50f38267abc406d73c3d9deade1d99224c1aaaffae8ff4928b8"
       }
     ],
     "supersededBy": null,
@@ -255,17 +255,17 @@
         "kind": "plan.locked",
         "actor": "e2e",
         "data": {
-          "appVersion": "0.21.1",
+          "appVersion": "0.22.0",
           "dataSha256": "1a2b35c5a01837f57e3cd996ce7ec49ae36e6bc1a03db4aae529037183dbe727",
-          "lockSha256": "36c6588ba343d14b3c5da1ebecda65a83ec64e24e10d4a812ae5b727df5782db",
-          "planSha256": "874a91213790e304863264dd1a65983e4df85259b29296acccedb5aaa99a36ef",
+          "lockSha256": "d69ed3aa665af50f38267abc406d73c3d9deade1d99224c1aaaffae8ff4928b8",
+          "planSha256": "d6a53e05049bf656a0b5f7dd1a2e6beb2b94253dd8eb48ab28805edf410f11ca",
           "sameDataInOtherStudies": [],
           "statsVersion": "tamias-stats-1",
           "studyId": "study_e2e_ki67_cells",
           "version": 1
         },
         "prev": "5f9b66edd6e8ef9d52a532a775b0cf246668e291ad329dc76bb39e05e2e44d18",
-        "hash": "2343e7dbe806ea0be51d2b5fc16b094cf755239df6ebc91cb422d16d31394d37"
+        "hash": "4b2c8490d6f6113aeb3dea7b844e3a6d58b60f45fee11e34eaf19170252547cd"
       }
     ]
   }

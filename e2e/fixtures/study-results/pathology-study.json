@@ -18,7 +18,7 @@
         "changedFields": [],
         "lockedAt": "2026-12-27T10:00:00.000Z",
         "sameDataInOtherStudies": [],
-        "planSha256": "b10f5a77fd997d6172269484a847213e5f1c3730093d23b02bd73c5db4fe1a17",
+        "planSha256": "358a201585fb931c591ee51c455dbc5a187a786858bd146686130ea30dcb04ff",
         "plan": {
           "schema": "tamias.plan.v1",
           "title": "Colon biopsy triage, made-up cohort",
@@ -111,7 +111,7 @@
           },
           "delongMinPerClass": 10,
           "alpha": 0.05,
-          "appVersion": "0.21.1",
+          "appVersion": "0.22.0",
           "statsVersion": "tamias-stats-1",
           "dataSha256": "df6eac3c5530e061789977aec8f81888afa89bbe7e1a26c8f220e64d8b193149"
         },
@@ -200,7 +200,7 @@
           ],
           "slideBytes": "manifest-hashes"
         },
-        "lockSha256": "eb26cda5fa20395a5494d4e9efa041a5f610188464663962a28168660639c9de"
+        "lockSha256": "b98c4083eb9e5556550cedc68c8e7b1c1e58304108b4e8bd0d26140c06e13128"
       }
     ],
     "supersededBy": null,
@@ -226,17 +226,17 @@
         "kind": "plan.locked",
         "actor": "e2e",
         "data": {
-          "appVersion": "0.21.1",
+          "appVersion": "0.22.0",
           "dataSha256": "df6eac3c5530e061789977aec8f81888afa89bbe7e1a26c8f220e64d8b193149",
-          "lockSha256": "eb26cda5fa20395a5494d4e9efa041a5f610188464663962a28168660639c9de",
-          "planSha256": "b10f5a77fd997d6172269484a847213e5f1c3730093d23b02bd73c5db4fe1a17",
+          "lockSha256": "b98c4083eb9e5556550cedc68c8e7b1c1e58304108b4e8bd0d26140c06e13128",
+          "planSha256": "358a201585fb931c591ee51c455dbc5a187a786858bd146686130ea30dcb04ff",
           "sameDataInOtherStudies": [],
           "statsVersion": "tamias-stats-1",
           "studyId": "study_e2e_pathology_s3",
           "version": 1
         },
         "prev": "33d078584b47b887c5ea2f69c669e6ec650cfbcb58bebbf6c71240b6910123a2",
-        "hash": "c9c9e2a73ed041c86711e913eca587d04b45c431a7ff674a2b15193b72b3b801"
+        "hash": "bc3fe638444d62c1834d9d11925c5d417b4ef1e410a107b3b9e3cd7007750117"
       }
     ]
   }

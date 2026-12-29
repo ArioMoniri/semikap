@@ -450,12 +450,14 @@ describe('the e2e fixture', () => {
     // full-size slide), and the queue picks its control from the concordant slides by the lock hash. So the
     // fixture takes the first lock time, minute by minute from 10:00, whose lock hash picks that slide.
     // Any change to the plan's fields moves the hash: regenerating finds the time again.
+    // It is locked under an earlier TAMIAS than any release that runs it, so the e2e test opens its
+    // results through the "locked with another version" question whatever the app's own version is.
     const colon = sha('examples/pathology/colon_he_cptac_coad.jpg');
     let locked: Study | null = null;
     for (let minute = 0; minute < 120 && !locked; minute++) {
-      const at = { ...ctx, actor: 'e2e', now: new Date(Date.parse(ctx.now!) + minute * 60_000).toISOString() };
+      const at = { ...ctx, actor: 'e2e', appVersion: '0.21.1', now: new Date(Date.parse(ctx.now!) + minute * 60_000).toISOString() };
       const l = await lockStudy(await createStudy(p, { ...at, id: 'study_e2e_pathology_d2' }), s.fingerprint!, at);
-      const q = await buildReviewQueue(lockedAnalysis(l, { appVersion: ctx.appVersion, statsVersion: ctx.statsVersion }), s.units);
+      const q = await buildReviewQueue(lockedAnalysis(l, { appVersion: at.appVersion, statsVersion: ctx.statsVersion }), s.units);
       const key = l.versions[0]!.data.slides!.find((x) => x.sha256 === colon)!.slideKey;
       if (q.items.filter((i) => i.kind === 'control').map((i) => i.unitId).join() === key) locked = l;
     }
