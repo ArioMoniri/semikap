@@ -9,6 +9,8 @@
  */
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
+import { wideGamutTestProfile } from './fixtures/icc';
+import { realJpegTiledSlide } from './fixtures/real-jpeg-slide';
 
 const SLIDE = readFileSync('examples/pathology/colon_he_cptac_coad.jpg');
 /**
@@ -17,9 +19,15 @@ const SLIDE = readFileSync('examples/pathology/colon_he_cptac_coad.jpg');
  * which checks this file is exactly that study.
  */
 const FIXTURE = JSON.parse(readFileSync('e2e/fixtures/pathology-locked-study.json', 'utf8')) as { salt: string; study: unknown };
+/**
+ * The same made-up study, with the plan applying the slide's colour profile
+ * (#286) and SL-0009 listed with the SHA-256 of the section as JPEG tiles
+ * with an embedded profile (realJpegTiledSlide). Built by the same test file.
+ */
+const PROFILE_FIXTURE = JSON.parse(readFileSync('e2e/fixtures/pathology-locked-study-profile.json', 'utf8')) as { salt: string; study: unknown };
 
 /** Open pathology, give the active profile a known salt, and store the locked study. */
-async function seed(page: Page) {
+async function seed(page: Page, fixture = FIXTURE) {
   await page.addInitScript(() => {
     const w = window as unknown as Record<string, unknown>;
     delete w.showOpenFilePicker;
@@ -29,7 +37,7 @@ async function seed(page: Page) {
   const profile = await page.evaluate(() => localStorage.getItem('tamias.activeProfile.v1'));
   expect(profile).toBeTruthy();
   // The profile's salt is read each time a pseudonym is made, so the study's pseudonyms apply from now on.
-  await page.evaluate(([id, salt]) => localStorage.setItem(`tamias.monitor.salt.v1__u_${id}`, salt), [profile!, FIXTURE.salt] as const);
+  await page.evaluate(([id, salt]) => localStorage.setItem(`tamias.monitor.salt.v1__u_${id}`, salt), [profile!, fixture.salt] as const);
   await page.evaluate(
     ([id, value]) =>
       new Promise<void>((resolve, reject) => {
@@ -43,7 +51,7 @@ async function seed(page: Page) {
           tx.onerror = () => reject(tx.error);
         };
       }),
-    [profile!, { schema: 'tamias.studies.v1', audit: 'tamias.audit.v1', studies: [FIXTURE.study], index: [] }] as const,
+    [profile!, { schema: 'tamias.studies.v1', audit: 'tamias.audit.v1', studies: [fixture.study], index: [] }] as const,
   );
 }
 
@@ -69,4 +77,25 @@ test('the slide the study was locked on matches, and no mismatch is shown', asyn
   await openLocal(page, 'SL-0009.jpg');
   await expect(page.getByTestId('locked-slide-check')).toHaveText('This file matches the slide list of a locked study.');
   await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+test("a slide of a locked study opens with the colour-profile switch locked to the plan's setting (#286)", async ({ page }) => {
+  await seed(page, PROFILE_FIXTURE);
+  const tiled = Buffer.from(await realJpegTiledSlide({ iccProfile: wideGamutTestProfile() }));
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: /Open slide/ }).click();
+  await (await chooser).setFiles({ name: 'SL-0009.tif', mimeType: 'application/octet-stream', buffer: tiled });
+  await expect(page.getByRole('status', { name: 'Slide metadata' })).toContainText('2,560 × 1,024 px');
+  await expect(page.getByTestId('locked-slide-check')).toHaveText('This file matches the slide list of a locked study.');
+  // The plan applies the profile: the switch is on and cannot be turned off.
+  const display = page.getByRole('group', { name: 'Slide display' });
+  const profileSwitch = display.getByRole('switch', { name: /Apply the slide's colour profile/ });
+  await expect(profileSwitch).toBeChecked();
+  await expect(profileSwitch).toBeDisabled();
+  await expect(display.getByTestId('colour-profile-note')).toHaveText('Set by the locked study plan.');
+  await page.getByRole('button', { name: 'Show details' }).click();
+  await expect(page.getByTestId('slide-colour-profile')).toContainText('applied');
+  await expect(page.getByTestId('slide-colour-profile')).not.toContainText('not applied');
+  // The sliders stay free.
+  await expect(display.getByLabel('Brightness')).toBeEnabled();
 });

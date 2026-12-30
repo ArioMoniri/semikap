@@ -90,7 +90,7 @@ the plan's cut-off, with Lin's CCC and ICC as secondary results, and ordinal sco
 exact agreement and weighted kappa. A change after the lock is kept as an amendment with its
 reason, and a review queue lists every miss and false alarm the locked result counts.
 
-There is no form to set up a scored plan yet, and no way to import a plan file.
+A pathology plan is set up in the same form: yes or no at a threshold, or scored with its scale, cut-offs, region and readers, and optionally cell detection by class or a slide-QC product; its slide tables load beside it. Save plan file and Load a plan file move a plan as JSON. A loaded plan is a draft, shown in short lines first, and is locked in the app.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/readme/study-results-dark.png"><img src="docs/assets/screenshots/readme/study-results-light.png" width="100%" alt="The results of a locked Ki-67 study on made-up score tables: no target was set, so no verdict; sensitivity, specificity and overall agreement at the 30% cut-off, each with its patient bootstrap and Wilson interval"></picture>
 
