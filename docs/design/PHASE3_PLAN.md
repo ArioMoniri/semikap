@@ -48,7 +48,7 @@ Saved under the scratch folder of this session, not committed:
 
 ## 2. Mobbin references
 
-Patterns only. No wording or code is copied from any of these, and nothing from Annotate HQ (non-commercial licence).
+Patterns only. No wording or code is copied from any of these.
 
 ### 2.1 Stop-rule sheet and Home alert card
 
