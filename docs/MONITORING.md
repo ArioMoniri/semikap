@@ -239,8 +239,10 @@ same name appears in the result and the HTML report. Two sets are compared only 
 model (same weights hash, or same name and version when there is no hash) and have the same width.
 
 To try the check without your own encoder, **Use the example encoder and images** loads the toy
-encoder from `examples/foundation/` and compares the 8 central-square images (repeated 3 times) with
-the 16 off-centre ones (repeated twice), all bundled with the app, so it runs offline. Repetition
+encoder from `examples/foundation/` and compares the toy demo's 8 CT lung patches (repeated 3 times)
+with its 8 CT bone and 8 H&E colon patches (repeated twice). The patches are crops of the real chest
+CT and H&E slide that ship with the app (`examples/foundation/SOURCES.json`); the encoder is made up.
+All are bundled with the app, so it runs offline. Repetition
 only reaches the 20-image minimum and applies to the bundled toy images only (`toyExampleSets`),
 never to your images. The example result is shown only: it writes no audit record, is not checked
 against stop rules, cannot be saved as a set, and ends when you change the encoder or a set. Before a run
@@ -314,8 +316,9 @@ miss ones it does not. Defaults are in `EMBEDDING_DRIFT_DEFAULTS`.
 
 All defaults are in `DRIFT_DEFAULTS` (`src/lib/monitor/drift.ts`) and are printed with every report.
 Choose your own h by simulation for your own exam volume and tolerable false-alarm rate. The panel
-lets you change three limits next to the baseline date: **CUSUM h**, **PSI alarm** and **alpha**.
-A value is used only when it is valid (h above 0, PSI alarm above 0, alpha between 0 and 0.5);
+lets you change three limits next to the baseline date: **Running-total limit (CUSUM h)**,
+**Mix-shift limit (PSI)** and **alpha**. A value is used only when it is valid (running-total limit
+above 0, mix-shift limit above 0, alpha between 0 and 0.5);
 each change is written to the audit log and kept for the profile (section 7).
 
 ## 4. Subgroups
@@ -456,12 +459,12 @@ that arrives while the form is open is not decided unseen, and one decided on it
 skipped (`decisionTargets` in `alert-rules.ts`). The rule's name opens its firings, one line each (status,
 what fired, the field, when); the statistics, window, model and every decision sit behind each
 line's own disclosure, the same chevron button as the rule's. Each firing has its own **Record decision** (or **Change decision**) button
-that opens its form in place: **Continue**, **Pause the model** or **Retrain or escalate**, a reason (required) and
+that opens its form in place: **Continue**, **Pause the model** or **Inform the vendor / report an incident**, a reason (required) and
 who decided, which is the name of the open profile. A decision can be changed later; every
 decision is kept, and the latest one is the event's status. TAMIAS does not stop the model
 itself: it records what the people responsible decided.
 
-The reason goes into the audit log, which cannot be edited, so the form says "Don't type patient
+The reason goes into the audit log, where changes to it can be detected, so the form says "Don't type patient
 names or IDs." and runs the identifier scan on the reason before it is logged (`decisionEvent` in
 `stop-rules.ts`, `scanIdentifierText` in `src/lib/benchmark/network-log.ts`): record and NHS-style
 numbers (943 476 5919), dates (2024-03-11, 03/04/1980, 12.05.2023, 3 Apr 1980, April 3, 1980),
@@ -564,7 +567,7 @@ are added to its end with their original times and written. A chain is never wri
 stored one that could not be read, and a stored log in a format this version does not know is
 never overwritten (that profile's log stays in memory for the session).
 
-The limits shown in the panel (CUSUM h, PSI alarm, alpha), the baseline end date, the minimum
+The limits shown in the panel (running-total limit, mix-shift limit, alpha), the baseline end date, the minimum
 subgroup n and the reference are kept per profile too (`tamias.data.monitorSettings.v1`), so the
 limits in force after a reload are the ones the log last recorded.
 

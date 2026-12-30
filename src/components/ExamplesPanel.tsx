@@ -16,7 +16,7 @@ import { SavedExampleError, loadExampleModel, openExample, openExampleOf } from 
 import { useAppStore } from '../lib/state/store';
 import { useBenchmarkStore } from '../lib/state/benchmarkStore';
 import {
-  REOPEN_EVENT,
+  watchReopen,
   RUN_MODEL_EVENT,
   examplePicker,
   requestReopen,
@@ -270,15 +270,14 @@ export function ExamplesPanel({ onOpenPanel }: { onOpenPanel?(p: 'run' | 'segmen
 
   // An example asked for from Home, the empty viewer or a recent file: taken
   // when this mounts (a first visit) or when the request comes.
-  useEffect(() => {
-    const take = () => {
-      const id = takeExampleReopen();
-      if (id !== null) setRequested(exampleById(id)?.id ?? null);
-    };
-    take();
-    window.addEventListener(REOPEN_EVENT, take);
-    return () => window.removeEventListener(REOPEN_EVENT, take);
-  }, []);
+  useEffect(
+    () =>
+      watchReopen(() => {
+        const id = takeExampleReopen();
+        if (id !== null) setRequested(exampleById(id)?.id ?? null);
+      }),
+    []
+  );
   useEffect(() => {
     if (requested === null) return;
     // An open or a model load ends in a moment: wait for it. A download can take minutes: do not.
@@ -587,7 +586,9 @@ function ManageDownloads({
                   <span className="block truncate text-fg" title={f.name}>
                     {f.name}
                   </span>
-                  <span className="block truncate text-caption text-subtle">{f.description}</span>
+                  <span className="block truncate text-caption text-subtle" title={f.description}>
+                    {f.description}
+                  </span>
                 </span>
                 <span className="shrink-0 text-caption text-muted tabular-nums">{formatBytes(saved!.get(f.name)!)}</span>
                 <Button

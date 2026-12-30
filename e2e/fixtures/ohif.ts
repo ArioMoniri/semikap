@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
-import { expect, type Frame, type Locator, type Page } from '@playwright/test';
+import { expect, type Frame, type JSHandle, type Locator, type Page } from '@playwright/test';
 import { EXAMPLE_CT } from './example-ct';
+import { attachViewerStartReport, recordViewerStart } from './viewer-start-diagnostics';
 
 /** Helpers shared by the radiology (OHIF) specs. */
 
@@ -13,9 +14,9 @@ export function example(name: string): DropFile {
   return { name, base64: readFileSync(`examples/${name}`).toString('base64') };
 }
 
-/** Drop files on an element through a synthetic DataTransfer. */
-export async function dropFiles(target: Locator, files: DropFile[]): Promise<void> {
-  const dataTransfer = await target.page().evaluateHandle((list: DropFile[]) => {
+/** The files as a DataTransfer in the page, ready to drop (decoded there now, not at the drop). */
+export function dataTransferOf(page: Page, files: DropFile[]): Promise<JSHandle<DataTransfer>> {
+  return page.evaluateHandle((list: DropFile[]) => {
     const dt = new DataTransfer();
     for (const f of list) {
       const bin = atob(f.base64);
@@ -25,8 +26,16 @@ export async function dropFiles(target: Locator, files: DropFile[]): Promise<voi
     }
     return dt;
   }, files);
+}
+
+async function dropDataTransfer(target: Locator, dataTransfer: JSHandle<DataTransfer>): Promise<void> {
   await target.dispatchEvent('dragover', { dataTransfer });
   await target.dispatchEvent('drop', { dataTransfer });
+}
+
+/** Drop files on an element through a DataTransfer built in the page. */
+export async function dropFiles(target: Locator, files: DropFile[]): Promise<void> {
+  await dropDataTransfer(target, await dataTransferOf(target.page(), files));
 }
 
 export async function ohifFrame(page: Page): Promise<Frame> {
@@ -53,8 +62,37 @@ export async function viewportInk(frame: Frame): Promise<number> {
   }).catch(() => 0); // the frame is navigating / reloading
 }
 
-export async function waitForViewer(page: Page): Promise<void> {
-  await expect(page.getByRole('status', { name: 'Study' })).toContainText('No study open', { timeout: 90_000 });
+/**
+ * Wait until the viewer has started ("No study open" in the top bar, or
+ * `study` when the page reopens one). When it does not start in 90 s, the
+ * test's report gets a "viewer start" attachment, also printed: the start
+ * watchdog's decisions, the viewer frame's state, and the page's and the
+ * frame's console lines, navigations and requests, recorded from this wait
+ * on, and on any page opened later in the same context from when it opens
+ * (e2e/fixtures/viewer-start-diagnostics.ts, #255).
+ */
+export async function waitForViewer(page: Page, study: string | RegExp = 'No study open'): Promise<void> {
+  recordViewerStart(page);
+  try {
+    await expect(page.getByRole('status', { name: 'Study' })).toContainText(study, { timeout: 90_000 });
+  } catch (e) {
+    await attachViewerStartReport(page, 'waitForViewer: the viewer did not start in 90 s.');
+    throw e;
+  }
+}
+
+/**
+ * Open the real chest CT (examples/real/chest_ct.nii.gz, the file of the
+ * example that ships with the app) as a dropped local file, and wait until
+ * the viewport shows it.
+ */
+export async function openChestCt(page: Page): Promise<Frame> {
+  await dropFiles(page.getByTestId('image-dropzone'), [example(EXAMPLE_CT.repoPath.slice('examples/'.length))]);
+  await expect(page.getByRole('status', { name: 'Study' })).toContainText(EXAMPLE_CT.fileName, { timeout: 120_000 });
+  await expect(page.getByRole('status', { name: 'Study' })).toContainText(EXAMPLE_CT.dimsText);
+  const frame = await ohifFrame(page);
+  await expect.poll(() => viewportInk(frame), { timeout: 60_000 }).toBeGreaterThan(2000);
+  return frame;
 }
 
 /** Open examples/CT_AVM.nii.gz in OHIF and wait until the viewport shows it. */
@@ -165,4 +203,78 @@ export async function addModelInSheet(page: Page, files: DropFile[]): Promise<vo
 export async function addModelInReview(page: Page, files: DropFile[]): Promise<void> {
   await page.getByTestId('radiology-run-picker').getByTestId('run-add-model').click();
   await addModelInSheet(page, files);
+}
+
+export interface Box {
+  index: number;
+  slices: number[];
+  x: [number, number];
+  y: [number, number];
+}
+
+/**
+ * A segmentation made in the viewer itself, as its brush does: OHIF creates
+ * the labelmap and the voxels are set in its slice images (as in
+ * e2e/label-volumes.spec.ts). TAMIAS writes nothing.
+ */
+export async function drawByHand(frame: Frame, name: string, boxes: Box[]): Promise<string> {
+  return frame.evaluate(
+    async ({ name, boxes }) => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const w = window as any;
+      const s = w.services;
+      const vpId = s.viewportGridService.getActiveViewportId();
+      const ds = s.displaySetService.getDisplaySetByUID(
+        s.viewportGridService.getDisplaySetsUIDsForViewport(vpId)[0]
+      );
+      const id: string = await s.segmentationService.createLabelmapForDisplaySet(ds, {
+        label: name,
+        segments: { 1: { label: 'Lesion', active: true } },
+      });
+      const lm = s.segmentationService.getSegmentation(id).representationData.Labelmap;
+      const refIndex = new Map<string, number>(
+        ds.imageIds.map((imageId: string, k: number) => [imageId, k])
+      );
+      lm.imageIds.forEach((segImageId: string, idx: number) => {
+        const ref = lm.referencedImageIds?.[idx];
+        const k = ref !== undefined ? (refIndex.get(ref) ?? -1) : idx;
+        const img = w.cornerstone.cache.getImage(segImageId);
+        if (!img || k < 0) return;
+        const px = img.voxelManager ? img.voxelManager.getScalarData() : img.getPixelData();
+        const cols: number = img.columns ?? img.width;
+        for (const b of boxes) {
+          if (!b.slices.includes(k)) continue;
+          for (let y = b.y[0]; y <= b.y[1]; y++)
+            for (let x = b.x[0]; x <= b.x[1]; x++) px[y * cols + x] = b.index;
+        }
+      });
+      w.cornerstoneTools.segmentation.triggerSegmentationEvents.triggerSegmentationDataModified(id);
+      await s.segmentationService.addSegmentationRepresentation(vpId, { segmentationId: id });
+      return id;
+    },
+    { name, boxes }
+  );
+}
+
+/**
+ * Reload the viewer's frame and wait for the new viewer document (its
+ * services), so nothing is read from the old one while it unloads (an
+ * evaluate there fails with "Execution context was destroyed").
+ */
+export async function reloadViewerFrame(page: Page, frame: Frame): Promise<Frame> {
+  await frame.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (window as any).__oldDocument = true;
+    // After this evaluate has answered: the reload destroys the context it runs in.
+    setTimeout(() => location.reload(), 0);
+  });
+  const again = await ohifFrame(page);
+  await expect
+    .poll(
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      () => again.evaluate(() => !(window as any).__oldDocument && !!(window as any).services).catch(() => false),
+      { timeout: 90_000, message: 'a new viewer document' }
+    )
+    .toBe(true);
+  return again;
 }

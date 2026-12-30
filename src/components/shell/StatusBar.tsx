@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { memo, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useAppStore } from '../../lib/state/store';
 import { useBenchmarkStore } from '../../lib/state/benchmarkStore';
 import { getProfile } from '../../lib/workspace/profiles';
@@ -116,7 +116,8 @@ function useTimeLeft(): string | null {
  * version. It replaces the GPU card, the No-upload badge, the header badges
  * and every floating card.
  */
-export function StatusBar() {
+// Memoised: it reads the store itself; the shell's own renders need not render it (#240).
+export const StatusBar = memo(function StatusBar() {
   const backend = useAppStore((s) => s.backend);
   const nativeOrt = useAppStore((s) => s.nativeOrt);
   const runMeta = useAppStore((s) => s.runMeta);
@@ -140,7 +141,7 @@ export function StatusBar() {
     // 24 px items: the top line is drawn over them, not above them (L2).
     <footer
       aria-label="Status"
-      className="relative flex h-6 shrink-0 items-stretch overflow-hidden bg-canvas text-caption text-muted tabular-nums before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:z-10 before:border-t before:border-line"
+      className="relative flex h-6 shrink-0 items-stretch overflow-hidden glass text-caption text-muted tabular-nums before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:z-10 before:border-t before:border-line"
     >
       {hint ? (
         <RailHint hint={hint} />
@@ -152,7 +153,9 @@ export function StatusBar() {
       {segmentation && (
         <Item title={segmentation.title}>
           <StatusDot status={segmentation.status} className="min-w-0">
-            <span className="truncate">{segmentation.label}</span>
+            <span className="truncate" title={segmentation.label}>
+              {segmentation.label}
+            </span>
           </StatusDot>
         </Item>
       )}
@@ -185,4 +188,4 @@ export function StatusBar() {
       </div>
     </footer>
   );
-}
+});

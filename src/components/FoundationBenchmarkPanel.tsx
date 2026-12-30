@@ -595,7 +595,7 @@ export function FoundationBenchmarkPanel() {
           }
           accept={mode === 'hallucination' ? '.json,.csv,application/json,text/csv' : '.csv,text/csv'}
           testId="foundation-bench-csv"
-          help={csv ? (csv.name === `${TOY_DATASET_NAME}.csv` ? 'Using the toy demo labels (synthetic).' : `Using ${csv.name}.`) : undefined}
+          help={csv ? (csv.name === `${TOY_DATASET_NAME}.csv` ? 'Using the toy demo labels (lung, bone, colon tissue).' : `Using ${csv.name}.`) : undefined}
           onFiles={(f) => setCsv(f[0] ?? null)}
         />
       )}

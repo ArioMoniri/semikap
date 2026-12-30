@@ -27,6 +27,7 @@ import {
   type CompareMetric,
 } from '../lib/eval/compare-records';
 import type { Adjustment, Leaderboard, PairComparison } from '../lib/stats/paired-t';
+import { fewClustersNote } from '../lib/stats/paired-tests';
 import { parseClsResultsFile, type ClsResultRow } from '../lib/stats/results-import';
 import { exampleResultsFile } from '../lib/benchmark/example-results';
 import {
@@ -49,6 +50,7 @@ import { Term } from './ui/Term';
 import type { PairedComparison } from './usePairedComparison';
 import { RankVerdictChip } from './ui/VerdictChip';
 import { ciLabel as intervalLabel, familySize, metricInfo, pairInterval, rankChips } from '../lib/benchmark/verdict';
+import { maxOf } from '../lib/stats/extent';
 
 const SELECT =
   'mt-1 block h-7 w-full rounded-sm border border-line-control bg-raised px-2 text-body text-fg hover:border-muted';
@@ -127,6 +129,9 @@ function ComparisonItem({ c, lb, margin }: { c: PairComparison; lb: Leaderboard;
           Patient-level bootstrap ({c.clusterBootstrap.clusters} patients, not used for the decision): {ci} [
           {fmt(c.clusterBootstrap.ciLow, 4)}, {fmt(c.clusterBootstrap.ciHigh, 4)}], p {formatP(c.clusterBootstrap.pValue)}
         </div>
+      )}
+      {c.clusterBootstrap && fewClustersNote(c.clusterBootstrap.clusters) && (
+        <div className="text-warning">{fewClustersNote(c.clusterBootstrap.clusters)}</div>
       )}
       {margin > 0 && c.tost && (
         <div className={`tabular-nums ${MUTED}`}>
@@ -426,9 +431,9 @@ export function DecisionSection({ records, alpha }: { records: BenchmarkRecord[]
     result && result.da.length
       ? Math.max(
           0.05,
-          ...result.da.map((p) => p.treatAll),
-          ...result.da.map((p) => p.netBenefit),
-          ...result.db.map((p) => p.netBenefit),
+          maxOf(result.da.map((p) => p.treatAll)),
+          maxOf(result.da.map((p) => p.netBenefit)),
+          maxOf(result.db.map((p) => p.netBenefit)),
         )
       : 1;
   const d = data.data;
@@ -589,6 +594,9 @@ export function DecisionSection({ records, alpha }: { records: BenchmarkRecord[]
               , p{' '}
               {formatP(result.cmp.bootstrapP)} (paired t p {formatP(result.cmp.t.pTwoSided)})
             </div>
+            {result.grouped && fewClustersNote(result.cmp.clusters) && (
+              <div className="text-warning">{fewClustersNote(result.cmp.clusters)}</div>
+            )}
             <div className="font-semibold">
               {result.cmp.ciHigh < 0
                 ? 'Model A has the lower decision loss.'

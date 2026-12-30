@@ -42,3 +42,46 @@ export function labelCounts(mask: Uint8Array): Record<number, number> {
   }
   return out;
 }
+
+/** Labels a one-byte mask holds: 0 to 255. */
+export const MAX_CLASSES = 256;
+
+/** The sentence for a model with more classes than a mask holds (sliding window and whole volume). */
+export function tooManyClassesMessage(C: number, max = MAX_CLASSES): string {
+  return `The model returns ${C} classes; a mask holds at most ${max} (labels 0 to ${max - 1}).`;
+}
+
+/**
+ * The label of each voxel from a whole-volume model's output `[C, Z, Y, X]`
+ * (x fastest): the class with the largest value. Refuses a model with more
+ * classes than a one-byte mask holds, before any label is written (#179), with
+ * the sliding window's sentence. Counts the voxels where a class value is not a
+ * number, as the sliding window's `nonFiniteVoxels` (#172).
+ */
+export function wholeVolumeArgmax(
+  data: ArrayLike<number>,
+  C: number,
+  dims: [number, number, number]
+): { mask: Bytes; numClasses: number; nonFiniteVoxels: number } {
+  if (C > MAX_CLASSES) throw new Error(tooManyClassesMessage(C));
+  const [X, Y, Z] = dims;
+  const n = X * Y * Z;
+  const mask = new Uint8Array(new ArrayBuffer(n)) as Bytes;
+  let nonFiniteVoxels = 0;
+  for (let idx = 0; idx < n; idx++) {
+    let best = 0;
+    let bestVal = -Infinity;
+    let finite = true;
+    for (let c = 0; c < C; c++) {
+      const v = data[c * n + idx]!;
+      if (v - v !== 0) finite = false;
+      if (v > bestVal) {
+        bestVal = v;
+        best = c;
+      }
+    }
+    if (!finite) nonFiniteVoxels++;
+    mask[idx] = best;
+  }
+  return { mask, numClasses: C, nonFiniteVoxels };
+}

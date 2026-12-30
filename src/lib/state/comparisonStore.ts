@@ -21,6 +21,7 @@ import {
 import type { FrozenState } from '../benchmark/freeze';
 import type { AsyncKV } from './profile-data';
 import { useBenchmarkStore } from './benchmarkStore';
+import { forgetCaseMasks } from '../benchmark/case-masks';
 
 interface ComparisonState {
   /** Whose list this is. */
@@ -91,6 +92,10 @@ export const useComparisonStore = create<ComparisonState>((set, get) => ({
     if (!profileId) return;
     await deleteComparison(profileId, id, backing);
     const gone = new Set(typeof id === 'string' ? [id] : id);
+    // The cases kept for its "Open in Review" go too, unless another comparison still lists them.
+    const recordIds = (cs: Comparison[]) => cs.flatMap((c) => (c.results.store === 'benchmark-records' ? c.results.recordIds : []));
+    const still = new Set(recordIds(get().list.filter((c) => !gone.has(c.id))));
+    forgetCaseMasks(recordIds(get().list.filter((c) => gone.has(c.id))).filter((r) => !still.has(r)));
     if (get().profileId === profileId) set({ list: get().list.filter((x) => !gone.has(x.id)) });
   },
 }));

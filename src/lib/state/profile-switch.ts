@@ -18,6 +18,7 @@
  */
 
 import { closeViewerStudy } from '../ohif/session';
+import { clearCaseMasks } from '../benchmark/case-masks';
 import { startedFoundationRuntime } from '../foundation/runtime';
 import { useFoundationStore } from '../foundation/store';
 import { useBenchmarkStore } from './benchmarkStore';
@@ -28,6 +29,8 @@ import { useAppStore } from './store';
 /** Close the study, empty the viewer and unload the model and its results. */
 export function resetForProfileSwitch(): void {
   closeViewerStudy();
+  // The images and masks kept for "Open in Review" are the previous profile's.
+  clearCaseMasks();
   const s = useAppStore.getState();
   s.setModel(null);
   s.setResult(null);

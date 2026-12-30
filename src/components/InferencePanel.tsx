@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as Comlink from 'comlink';
 import { Play, Loader2 } from 'lucide-react';
 import { useAppStore } from '../lib/state/store';
-import type { InferenceApi, InferenceProgressEvent } from '../workers/inference.worker';
+import { selectVolume, useAppStoreLater } from '../lib/state/use-app-store-later';
+import type { InferenceProgressEvent } from '../workers/inference.worker';
 import { Button } from './ui/Button';
 import { Progress } from './ui/Progress';
 import { EmptyState } from './ui/EmptyState';
@@ -14,7 +15,7 @@ import { resampleLabelsToGeometry, segmentSpecsFromManifest } from '../lib/ohif/
 import { geometryToAffine } from '../lib/ohif/geometry';
 import { ensureStudyDisplayed, sourceVolumeFor } from '../lib/ohif/session';
 import { lpsAffineToRas, modelInput } from '../lib/inference/orientation';
-import { watchWorker } from '../lib/diagnostics/crash-log';
+import { endReviewInference, noteReviewModel, reviewRun } from '../lib/inference/worker-runs';
 import { useLabelSchemaStore } from '../lib/labels/store';
 import { schemaSegments } from '../lib/labels/schema';
 import { activeList, type LabelList } from '../lib/labels/lists';
@@ -38,6 +39,7 @@ import {
 import { LabelMappingSheet } from './library/LabelMappingSheet';
 import { OptionsSummary } from './ui/OptionsSummary';
 import { logRun } from '../lib/benchmark/runtime-log';
+import { noValueWarning } from '../lib/inference/non-finite';
 import { useBenchmarkStore } from '../lib/state/benchmarkStore';
 import { ensureBundledModel, bundledStudy } from '../lib/fs/bundled-examples';
 import { openLocalFiles } from '../lib/ohif/session';
@@ -47,6 +49,10 @@ import { holdFocus } from '../lib/ui/focus';
 import { getEntry } from '../lib/registry/registry';
 import { modelRunIdentity, modelRunInputs, recordedRun, ttaFor } from '../lib/inference/run-inputs';
 import { Checkbox } from './ui/Input';
+import { leastSure, leastSureLine, MARGIN_DESCRIPTION, marginUnavailable, sliceScoresOn, type RunMargins } from '../lib/inference/margins';
+import { setSliceMarks } from '../lib/review/slice-marks';
+import type { VolumeGeometry } from '../lib/ohif/geometry';
+import { BoxRunPanel } from './BoxRunPanel';
 
 /** The mapping a run uses: the rows the reader confirmed, and the list they are for. */
 interface RunMapping {
@@ -71,6 +77,11 @@ const MODEL_PROBLEMS_FAILED = 'This model could not be started. Library › Deta
  * sheet until a mapping is saved for this model and list, and again when the
  * saved one is out of date. With no label list, or a one-label model, Run
  * starts at once.
+ *
+ * "Margin between the top two class scores" (#135, off by default): the run also
+ * gives the margin per slice, and the panel says in one line where the model was
+ * least sure; those slices are marked on the slice map ("least sure") for each
+ * label drawn on them.
  */
 interface Props {
   /** Switches the left panel to the Open step. */
@@ -78,7 +89,8 @@ interface Props {
 }
 
 export function InferencePanel({ onOpenData }: Props = {}) {
-  const volume = useAppStore((s) => s.volume);
+  // The open study, in a render after the one that shows it (#240).
+  const volume = useAppStoreLater(selectVolume);
   const model = useAppStore((s) => s.model);
   const progress = useAppStore((s) => s.progress);
   const setProgress = useAppStore((s) => s.setProgress);
@@ -87,7 +99,11 @@ export function InferencePanel({ onOpenData }: Props = {}) {
   const backend = useAppStore((s) => s.backend);
   const profileId = useBenchmarkStore((s) => s.currentProfileId);
 
-  const ready = !!volume && !!model && !progress.active;
+  // `volume` follows a render later; a study that has just closed disables
+  // Run at once. True only from the close until `volume` follows, so opening
+  // a study does not render this panel in that task (#240).
+  const justClosed = useAppStore((s) => volume !== null && s.volume === null);
+  const ready = !!volume && !justClosed && !!model && !progress.active;
   /** Ensembles with mirror TTA: the reader's choice, for the model it was made for (another model starts from its default). */
   const [ttaChoice, setTtaChoice] = useState<{ hash: string; on: boolean } | null>(null);
   const ensemble = model?.manifest.ensemble;
@@ -124,14 +140,24 @@ export function InferencePanel({ onOpenData }: Props = {}) {
 
   // The label mapping of this model under the active label list.
   const list = useLabelSchemaStore((s) => activeList(s.record));
+  // A box detector draws boxes, not label maps: no label mapping.
+  const detector = !!model && model.manifest.output.type !== 'segmentation';
   const modelLabels = model?.manifest.output.labels;
-  const mappingList = modelLabels && mappingApplies(modelLabels, list) ? list : null;
+  const mappingList = modelLabels && !detector && mappingApplies(modelLabels, list) ? list : null;
   const mappingKey = model && mappingList ? `${profileId ?? ''}|${model.hash}|${mappingList.id}` : null;
   /** The saved mapping, with the model and list it was read for. */
   const [saved, setSaved] = useState<{ key: string; mapping: SavedMapping | null } | null>(null);
   const [sheet, setSheet] = useState<{ action: 'run' | 'save'; draft: MappingDraft; list: LabelList } | null>(null);
   /** What the last run's mapping left out, in one line. */
   const [leftOut, setLeftOut] = useState('');
+  // The image had voxels with no value (NaN), filled as background (#218).
+  const [noValue, setNoValue] = useState('');
+  /** Work out the margin between the top two class scores (#135). */
+  const [marginsOn, setMarginsOn] = useState(false);
+  /** The last run's line about its margins. */
+  const [marginLine, setMarginLine] = useState('');
+  const noMargin = model && !detector ? marginUnavailable(model.manifest) : null;
+  const wantMargins = marginsOn && !noMargin;
   const asking = useRef(false);
 
   /** Read the saved mapping for the loaded model and the active list (kept for the session when there is no profile). */
@@ -157,16 +183,20 @@ export function InferencePanel({ onOpenData }: Props = {}) {
     [modelLabels, mappingList, saved, mappingKey]
   );
 
+  // Another model or profile: the session kept for the last one is released (#162).
+  const modelHash = model?.hash ?? null;
+  useEffect(() => noteReviewModel(modelHash ? `${profileId ?? ''}|${modelHash}` : null), [modelHash, profileId]);
+
   const handleRun = useCallback(async (mapping: RunMapping | null = null) => {
     if (!volume || !model) return;
     setLeftOut('');
+    setNoValue('');
+    setMarginLine('');
     const startedAt = new Date().toISOString();
     const t0 = performance.now();
     let readMs: number | undefined;
     setRunMeta(null);
     setProgress({ active: true, stage: 'starting', fraction: 0 });
-    const worker = watchWorker(new Worker(new URL('../workers/inference.worker.ts', import.meta.url), { type: 'module' }), 'inference');
-    const api = Comlink.wrap<InferenceApi>(worker);
     try {
       const onProgress = Comlink.proxy((e: InferenceProgressEvent) => {
         const p: { active: boolean; stage: string; fraction: number; message?: string } = {
@@ -188,13 +218,15 @@ export function InferencePanel({ onOpenData }: Props = {}) {
         model.manifest.orientation ?? 'native'
       );
       readMs = performance.now() - t0;
-      const res = await api.run(
+      // Review's one worker: a repeat run uses the session the last run of this model kept (#162).
+      const res = await reviewRun(
         {
           voxels: input.voxels,
           dims: input.dims,
           spacing: input.spacing,
           origin: input.origin,
           ...modelRunInputs(model, tta === undefined ? {} : { tta }),
+          ...(wantMargins ? { margins: true } : {}),
         },
         onProgress
       );
@@ -242,7 +274,10 @@ export function InferencePanel({ onOpenData }: Props = {}) {
         labelCounts: res.labelCounts,
         elapsedMs: res.elapsedMs,
         segmentationId,
+        ...(res.noValueVoxels ? { noValueVoxels: res.noValueVoxels } : {}),
       });
+      if (res.noValueVoxels) setNoValue(noValueWarning(res.noValueVoxels));
+      if (res.margins) setMarginLine(marginsOnViewer(res.margins, input, display, onViewer, segmentationId));
       if (mapped) setLeftOut(leftOutText(mapped.leftOut));
       setProgress({
         active: false,
@@ -282,10 +317,10 @@ export function InferencePanel({ onOpenData }: Props = {}) {
         message: `Inference failed: ${msg}`,
         details: { model: model.manifest.name, modelHash: model.hash, stack },
       });
-    } finally {
-      worker.terminate();
+      // The worker may be out of memory after a failed run: the next run starts a fresh one.
+      endReviewInference();
     }
-  }, [volume, model, tta, setProgress, setResult, setRunMeta, pushError, backend, profileId]);
+  }, [volume, model, tta, wantMargins, setProgress, setResult, setRunMeta, pushError, backend, profileId]);
 
   /**
    * Run, through the label mapping when it applies: with a mapping saved for
@@ -293,7 +328,7 @@ export function InferencePanel({ onOpenData }: Props = {}) {
    * one is out of date, the sheet opens first.
    */
   const requestRun = useCallback(async () => {
-    if (!volume || !model || asking.current) return;
+    if (!volume || !model || asking.current || model.manifest.output.type !== 'segmentation') return;
     if (!mappingList || !mappingKey) return handleRun();
     asking.current = true;
     try {
@@ -390,6 +425,8 @@ export function InferencePanel({ onOpenData }: Props = {}) {
             ? 'Open a series in the Open step, then choose a model above.'
             : 'Choose a model above, or add one to Library.'}
         </EmptyState>
+      ) : detector ? (
+        <BoxRunPanel model={model} />
       ) : (
         <Button
           ref={runButton}
@@ -424,6 +461,19 @@ export function InferencePanel({ onOpenData }: Props = {}) {
           data-testid="ensemble-tta"
         />
       )}
+      {volume && model && !detector && (
+        <div>
+          <Checkbox
+            checked={wantMargins}
+            disabled={!!noMargin || progress.active}
+            onChange={(e) => setMarginsOn(e.target.checked)}
+            label="Margin between the top two class scores"
+            title={noMargin ? `Not available: ${noMargin}` : MARGIN_DESCRIPTION}
+            data-testid="run-margins"
+          />
+          {noMargin && <p className="pl-6 text-caption text-muted">Not available: {noMargin}</p>}
+        </div>
+      )}
       {volume && model && modelLabels && mappingList && draft && (
         <MappingOptions
           draft={draft}
@@ -455,7 +505,11 @@ export function InferencePanel({ onOpenData }: Props = {}) {
             {smoothed.hasDeterminate && <span className="tabular-nums">{pct}%</span>}
           </div>
           <Progress value={smoothed.hasDeterminate ? pct : undefined} />
-          {progress.message && <div className="truncate text-caption text-subtle">{progress.message}</div>}
+          {progress.message && (
+            <div className="truncate text-caption text-subtle" title={progress.message}>
+              {progress.message}
+            </div>
+          )}
         </div>
       )}
       {finished && (
@@ -463,12 +517,27 @@ export function InferencePanel({ onOpenData }: Props = {}) {
           Finished {progress.message}
         </InlineMessage>
       )}
+      {finished && noValue && (
+        <InlineMessage tone="warning" role="note">
+          {noValue}
+        </InlineMessage>
+      )}
       {finished && leftOut && (
         <InlineMessage role="note">{leftOut}</InlineMessage>
+      )}
+      {finished && marginLine && (
+        <p className="text-body-sm text-muted" data-testid="run-least-sure">
+          {marginLine}
+        </p>
       )}
       {volume?.spacingWarning && (
         <InlineMessage tone="warning" role="note">
           {volume.spacingWarning}
+        </InlineMessage>
+      )}
+      {volume?.orientationWarning && (
+        <InlineMessage tone="warning" role="note">
+          {volume.orientationWarning}
         </InlineMessage>
       )}
     </Section>
@@ -521,4 +590,31 @@ function MappingOptions({
       </div>
     </OptionsSummary>
   );
+}
+
+/**
+ * The run's margins on the viewer (#135): one line, and the least sure slices marked on the
+ * slice map for every label drawn on them (bridge numbering along the series' images).
+ */
+function marginsOnViewer(
+  r: RunMargins,
+  input: { dims: [number, number, number]; affineRas: number[][] },
+  display: VolumeGeometry,
+  shown: { labels: ArrayLike<number>; segments: ReadonlyArray<{ index: number }> },
+  segmentationId: string
+): string {
+  if (!r.available) return `Margin not available: ${r.reason}`;
+  const scores = sliceScoresOn(r.slices, input, display);
+  if (!scores) return 'Margin per slice not available: the model’s slices are not the viewer’s.';
+  const least = leastSure(scores);
+  if (!least) return 'Nothing labelled, so no margin.';
+  const per = display.dims[0] * display.dims[1];
+  for (const seg of shown.segments) {
+    const slices = least.slices.filter((k) => {
+      for (let i = k * per; i < (k + 1) * per; i++) if (shown.labels[i] === seg.index) return true;
+      return false;
+    });
+    setSliceMarks({ segmentationId, segmentIndex: seg.index, axis: 2, slices, note: 'least sure' });
+  }
+  return leastSureLine(least, (index) => ohifBridge.readerSliceNumber({ axis: 2, index })?.position ?? index + 1);
 }

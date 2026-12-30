@@ -21,6 +21,7 @@ import { profileScope, type KVStore } from '../workspace/profiles';
 import { profileDataKV, type AsyncKV } from '../state/profile-data';
 import type { BackendInfo } from '../../types';
 import { pushTo } from '../collections/group';
+import { maxOf } from '../stats/extent';
 
 /** Time per stage, in ms. Stages a path does not have are left out. */
 export interface RuntimeTimings {
@@ -390,7 +391,7 @@ export function summarizeRuntime(samples: readonly RuntimeSample[]): RuntimeSumm
       failureRate: failures / list.length,
       median: stat(50),
       p95: stat(95),
-      peakHeapMb: heaps.length ? Math.max(...heaps) : NaN,
+      peakHeapMb: heaps.length ? maxOf(heaps) : NaN,
       errors: [...new Set(list.filter((s) => !s.ok && s.error).map((s) => s.error!))],
     };
   });

@@ -75,7 +75,7 @@ export function PrerequisiteLink({ href, children }: { href: string; children: R
   return (
     <a
       href={href}
-      className="rounded-sm text-body-sm text-accent underline-offset-2 hover:underline focus-visible:underline"
+      className="inline-flex min-h-6 items-center rounded-sm text-body-sm text-accent underline-offset-2 hover:underline focus-visible:underline"
     >
       {children}
     </a>

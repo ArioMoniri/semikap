@@ -19,6 +19,7 @@ import { Button } from '../ui/Button';
 import { FilePicker } from '../ui/FilePicker';
 import { Field, Input, Select } from '../ui/Input';
 import { InlineMessage } from '../ui/Panel';
+import { ADDING_READS_WAIT } from '../../lib/benchmark/comparison-setup';
 
 /** A small table to start from: four readers and an AI, the readers' majority as the reference. */
 const TEMPLATE = ['case,Reader 1,Reader 2,Reader 3,Reader 4,AI', 'case001,present,present,absent,present,present', 'case002,absent,absent,absent,present,absent', ''].join('\n');
@@ -43,7 +44,8 @@ export function ReadsImport({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const pending = table && ai === null ? CHOOSE_AI_WAIT : null;
+  // While the reads are converted and saved, Next waits too: pressed then, it would find no reads.
+  const pending = busy ? ADDING_READS_WAIT : table && ai === null ? CHOOSE_AI_WAIT : null;
   useEffect(() => {
     onPending?.(pending);
     return () => onPending?.(null);

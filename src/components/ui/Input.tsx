@@ -99,7 +99,7 @@ export function Checkbox({
   return (
     <label
       className={cn(
-        'inline-flex items-center gap-2 text-body text-fg has-[:disabled]:cursor-not-allowed has-[:disabled]:text-subtle',
+        'inline-flex min-h-6 items-center gap-2 text-body text-fg has-[:disabled]:cursor-not-allowed has-[:disabled]:text-subtle',
         className
       )}
     >

@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { addModelInReview, addModelInSheet, addModelSheet, dropFiles, example, ohifFrame, openShippedExample, waitForViewer, type DropFile } from './fixtures/ohif';
 import { EXAMPLE_CT } from './fixtures/example-ct';
+import { answerQuestions } from './fixtures/ask';
 
 /**
  * Library (UX spec §3.5, PR 13): one list of task and foundation models, one
@@ -125,10 +126,13 @@ test.describe('with no third-party hosts', () => {
 
     // Library, filtered to foundation models (Home's "Try a foundation model").
     await page.goto('/#/library/models?kind=foundation');
-    await expect(library(page).getByRole('button', { name: /^Encoders/, pressed: true })).toBeVisible();
+    await expect(page).toHaveURL(/#\/library\/models\?kind=foundation$/);
+    // An empty Library shows no filter (only while it reads the models did it, briefly):
+    // the filter is checked once the models are there.
     await library(page).getByRole('button', { name: 'Add the example models' }).click();
     const toy = library(page).getByTestId('library-row').filter({ hasText: 'Toy encoder A (toy demo)' });
     await expect(toy).toHaveCount(1);
+    await expect(library(page).getByRole('button', { name: /^Encoders/, pressed: true })).toBeVisible();
     // The filter keeps task models out of the list.
     await expect(library(page).getByTestId('library-row').filter({ hasText: 'Threshold' })).toHaveCount(0);
     await toy.getByRole('button', { name: 'Toy encoder A (toy demo)' }).click();
@@ -231,6 +235,8 @@ async function switchProfile(page: Page, to: { create: string } | { open: string
 test('two profiles add the same file with different manifests; each runs its own', async ({ page }) => {
   const errors = watchErrors(page);
   page.on('dialog', (d) => void d.accept());
+  // The app's own question (Close the open study?) is answered yes too (#234).
+  await answerQuestions(page);
   await page.goto('/#/library/models');
   await library(page).getByTestId('library-add').click();
   await addModelInSheet(page, [example('threshold_seg.onnx'), thresholdAs({ name: 'Liver', version: '1.0', modality: 'CT' }, 'liver-ct.json')]);
@@ -260,6 +266,8 @@ test('two profiles add the same file with different manifests; each runs its own
 test('an older entry whose shared sidecar is another profile’s manifest asks for its settings, and does not take them', async ({ page }) => {
   const errors = watchErrors(page);
   page.on('dialog', (d) => void d.accept());
+  // The app's own question (Close the open study?) is answered yes too (#234).
+  await answerQuestions(page);
   // Reader2 adds the file as Liver 2.0 MR first, so the shared sidecar holds Reader2's manifest.
   await page.goto('/#/library/models');
   await switchProfile(page, { create: 'Reader2' });
@@ -430,20 +438,20 @@ test.describe('Datasets', () => {
     await region.getByRole('button', { name: 'Use the example set' }).click();
     const row = region.getByTestId('dataset-row');
     await expect(row).toHaveCount(1);
-    await expect(row).toContainText('Example: synthetic CT');
+    await expect(row).toContainText('Example: chest CT');
     await expect(row.getByRole('cell').nth(1)).toHaveText('1');
     await expect(row).toContainText('Example');
 
-    await row.getByRole('button', { name: 'Example: synthetic CT' }).click();
-    await expect(row.getByRole('button', { name: 'Example: synthetic CT' })).toHaveAttribute('aria-current', 'true');
+    await row.getByRole('button', { name: 'Example: chest CT' }).click();
+    await expect(row.getByRole('button', { name: 'Example: chest CT' })).toHaveAttribute('aria-current', 'true');
     const info = details(page).getByTestId('dataset-details');
     await expect(info).toContainText('1 case');
     await expect(info).toContainText(/Version [0-9a-f]{6} · 1 case/);
     await expect(info).toContainText('Case list fingerprint');
-    await expect(info).toContainText('ABDOMEN');
+    await expect(info).toContainText('CHEST');
     await page.keyboard.press('Escape');
     await expect(info).toHaveCount(0);
-    await expect(row.getByRole('button', { name: 'Example: synthetic CT' })).toBeFocused();
+    await expect(row.getByRole('button', { name: 'Example: chest CT' })).toBeFocused();
 
     // The page survives a reload; the address is its own.
     await page.reload();

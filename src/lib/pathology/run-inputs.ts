@@ -2,7 +2,7 @@
 // with a message that names the problem instead of an ONNX or geotiff error
 // deep inside the patch walk.
 
-import type { DisplayRange, PathologyManifest, PathologyROI, SlideFile } from '../../types';
+import type { DisplayRange, MppPair, PathologyManifest, PathologyROI, SlideFile, SlideMetadata } from '../../types';
 import { parsePathologyManifest } from './manifest';
 
 export interface PathologyRunInputs {
@@ -13,9 +13,9 @@ export interface PathologyRunInputs {
   modelBytes: Uint8Array;
   manifest: PathologyManifest;
   roi: PathologyROI;
-  /** Microns per pixel to use when the slide file carries none (from a
-   *  sidecar or entered by the user). The file's own value wins. */
-  mppOverride?: number | null;
+  /** Microns per pixel on each axis from a sidecar or entered by the user.
+   *  It wins over the file's own value, which may be wrong (#262). */
+  mppOverride?: MppPair | null;
   /** Display window for slides with more than 8 bits per sample, so the
    *  model sees what the viewer shows. */
   displayRange?: DisplayRange | null;
@@ -61,7 +61,7 @@ export function validatePathologyRunInputs(inputs: PathologyRunInputs): Patholog
     throw new Error('Inference region must have finite coordinates and a positive size.');
   }
   const mpp = inputs.mppOverride;
-  if (mpp !== undefined && mpp !== null && !(finite(mpp) && mpp > 0)) {
+  if (mpp !== undefined && mpp !== null && !(finite(mpp?.x) && mpp.x > 0 && finite(mpp.y) && mpp.y > 0)) {
     throw new Error('Slide resolution must be a positive number of µm per pixel.');
   }
   const range = inputs.displayRange;
@@ -69,4 +69,17 @@ export function validatePathologyRunInputs(inputs: PathologyRunInputs): Patholog
     throw new Error('Display window needs a finite minimum below its maximum.');
   }
   return manifest;
+}
+
+/** The resolution a run uses on each axis: the one given with the request
+ *  (sidecar or entered by the user) over the file's own, which the user may
+ *  have corrected (#262). Pixels need not be square (#282). Null when
+ *  neither gives one. */
+export function runSlideMpp(
+  meta: Pick<SlideMetadata, 'mppX' | 'mppY'>,
+  override: MppPair | null | undefined
+): MppPair | null {
+  if (override) return { x: override.x, y: override.y };
+  if (meta.mppX === null) return null;
+  return { x: meta.mppX, y: meta.mppY ?? meta.mppX };
 }

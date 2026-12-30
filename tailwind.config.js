@@ -102,19 +102,26 @@ export default {
       },
       borderColor: { DEFAULT: token('border') },
       spacing: { 4.5: '18px', 13: '52px' },
+      /*
+       * Page widths. Every full-width page (Home, Evaluate, Monitor, Library,
+       * Settings) starts at the same left edge, next to its navigation, and
+       * stops at one of these widths; none is centred in the window.
+       */
+      maxWidth: { page: '1200px', 'page-narrow': '880px' },
       boxShadow: { overlay: 'var(--shadow-overlay)' },
       keyframes: {
         indeterminate: {
           from: { transform: 'translateX(-100%)' },
           to: { transform: 'translateX(300%)' },
         },
+        // Clipped while it moves (clip-path, not overflow: a clipped box cannot be scrolled, #274).
         'accordion-down': {
-          from: { height: '0' },
-          to: { height: 'var(--radix-collapsible-content-height)' },
+          from: { height: '0', clipPath: 'inset(0)' },
+          to: { height: 'var(--radix-collapsible-content-height)', clipPath: 'inset(0)' },
         },
         'accordion-up': {
-          from: { height: 'var(--radix-collapsible-content-height)' },
-          to: { height: '0' },
+          from: { height: 'var(--radix-collapsible-content-height)', clipPath: 'inset(0)' },
+          to: { height: '0', clipPath: 'inset(0)' },
         },
       },
       animation: {

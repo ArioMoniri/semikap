@@ -1,0 +1,188 @@
+{
+  "verdict": {
+    "kind": "no-target",
+    "headline": "No target was set in the plan, so no verdict is given",
+    "detail": null
+  },
+  "endpoint": "Primary endpoint: sensitivity at the 1+ cut-off of Product A, intention-to-diagnose.",
+  "scope": "Made-up biopsies, at site-1, site-2. 8 slides; 7 with a usable reference, from 5 patients (5 at 1+ or higher and 2 at 0 by the reference); 1 left out with no usable reference.",
+  "heading": "Product A 1.0: agreement with the reference scores",
+  "failures": "No product score on 1 slide with a reference score.",
+  "sections": [
+    {
+      "id": "cutoff-0",
+      "role": "primary",
+      "heading": "Primary: agreement at the 1+ cut-off (1+ or higher against 0)",
+      "note": ""
+    },
+    {
+      "id": "cutoff-1",
+      "role": "secondary",
+      "heading": "Secondary: agreement at the 3+ cut-off (3+ against 2+ or lower)",
+      "note": ""
+    },
+    {
+      "id": "ordinal",
+      "role": "secondary",
+      "heading": "Secondary: agreement over all levels (0, 1+, 2+, 3+)",
+      "note": "Weighted kappa uses the plan’s quadratic weights (a disagreement of d levels out of k counts (d / (k − 1))²); unweighted kappa counts every disagreement the same. 1 slide with a reference grade and no product grade is left out here.",
+      "table": {
+        "levels": [
+          "0",
+          "1+",
+          "2+",
+          "3+"
+        ],
+        "counts": [
+          [
+            1,
+            1,
+            0,
+            0
+          ],
+          [
+            1,
+            0,
+            1,
+            0
+          ],
+          [
+            0,
+            0,
+            1,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            1
+          ]
+        ],
+        "caption": "Slides by grade: reference down, product across"
+      }
+    }
+  ],
+  "measures": {
+    "A:cutoff-0:intention-to-diagnose:sensitivity": {
+      "label": "Sensitivity at the 1+ cut-off",
+      "value": "60.0%",
+      "interval": "95% CI 0.0% to 100.0% (patient bootstrap)",
+      "other": "95% CI 23.1% to 88.2% (Wilson, assumes independent slides)",
+      "n": "3 of 5 slides at 1+ or higher by the reference",
+      "unit": "slide"
+    },
+    "A:cutoff-0:intention-to-diagnose:specificity": {
+      "label": "Specificity at the 1+ cut-off",
+      "value": "50.0%",
+      "interval": "95% CI 0.0% to 100.0% (patient bootstrap)",
+      "other": "95% CI 9.5% to 90.5% (Wilson, assumes independent slides)",
+      "n": "1 of 2 slides at 0 by the reference",
+      "unit": "slide"
+    },
+    "A:cutoff-0:intention-to-diagnose:overall-agreement": {
+      "label": "Overall agreement at the 1+ cut-off",
+      "value": "57.1%",
+      "interval": "95% CI 12.5% to 100.0% (patient bootstrap)",
+      "other": "95% CI 25.0% to 84.2% (Wilson, assumes independent slides)",
+      "n": "4 of 7 slides with a reference score",
+      "unit": "slide"
+    },
+    "A:cutoff-0:exclude:sensitivity": {
+      "label": "Sensitivity at the 1+ cut-off",
+      "value": "75.0%",
+      "interval": "95% CI 0.0% to 100.0% (patient bootstrap)",
+      "other": "95% CI 30.1% to 95.4% (Wilson, assumes independent slides)",
+      "n": "3 of 4 slides at 1+ or higher by the reference",
+      "unit": "slide"
+    },
+    "A:cutoff-0:exclude:specificity": {
+      "label": "Specificity at the 1+ cut-off",
+      "value": "50.0%",
+      "interval": "95% CI 0.0% to 100.0% (patient bootstrap)",
+      "other": "95% CI 9.5% to 90.5% (Wilson, assumes independent slides)",
+      "n": "1 of 2 slides at 0 by the reference",
+      "unit": "slide"
+    },
+    "A:cutoff-0:exclude:overall-agreement": {
+      "label": "Overall agreement at the 1+ cut-off",
+      "value": "66.7%",
+      "interval": "95% CI 20.0% to 100.0% (patient bootstrap)",
+      "other": "95% CI 30.0% to 90.3% (Wilson, assumes independent slides)",
+      "n": "4 of 6 slides with a reference score",
+      "unit": "slide"
+    },
+    "A:cutoff-1:intention-to-diagnose:sensitivity": {
+      "label": "Sensitivity at the 3+ cut-off",
+      "value": "100.0%",
+      "interval": "95% CI 100.0% to 100.0% (patient bootstrap; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
+      "other": "95% CI 20.7% to 100.0% (Wilson, assumes independent slides)",
+      "n": "1 of 1 slide at 3+ by the reference",
+      "unit": "slide"
+    },
+    "A:cutoff-1:intention-to-diagnose:specificity": {
+      "label": "Specificity at the 3+ cut-off",
+      "value": "83.3%",
+      "interval": "95% CI 62.5% to 100.0% (patient bootstrap)",
+      "other": "95% CI 43.6% to 97.0% (Wilson, assumes independent slides)",
+      "n": "5 of 6 slides at 2+ or lower by the reference",
+      "unit": "slide"
+    },
+    "A:cutoff-1:intention-to-diagnose:overall-agreement": {
+      "label": "Overall agreement at the 3+ cut-off",
+      "value": "85.7%",
+      "interval": "95% CI 62.5% to 100.0% (patient bootstrap)",
+      "other": "95% CI 48.7% to 97.4% (Wilson, assumes independent slides)",
+      "n": "6 of 7 slides with a reference score",
+      "unit": "slide"
+    },
+    "A:cutoff-1:exclude:sensitivity": {
+      "label": "Sensitivity at the 3+ cut-off",
+      "value": "100.0%",
+      "interval": "95% CI 100.0% to 100.0% (patient bootstrap; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
+      "other": "95% CI 20.7% to 100.0% (Wilson, assumes independent slides)",
+      "n": "1 of 1 slide at 3+ by the reference",
+      "unit": "slide"
+    },
+    "A:cutoff-1:exclude:specificity": {
+      "label": "Specificity at the 3+ cut-off",
+      "value": "100.0%",
+      "interval": "95% CI 100.0% to 100.0% (patient bootstrap; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
+      "other": "95% CI 56.6% to 100.0% (Wilson, assumes independent slides)",
+      "n": "5 of 5 slides at 2+ or lower by the reference",
+      "unit": "slide"
+    },
+    "A:cutoff-1:exclude:overall-agreement": {
+      "label": "Overall agreement at the 3+ cut-off",
+      "value": "100.0%",
+      "interval": "95% CI 100.0% to 100.0% (patient bootstrap; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
+      "other": "95% CI 61.0% to 100.0% (Wilson, assumes independent slides)",
+      "n": "6 of 6 slides with a reference score",
+      "unit": "slide"
+    },
+    "A:ordinal:exact-agreement": {
+      "label": "Exact agreement (the same grade)",
+      "value": "50.0%",
+      "interval": "95% CI 0.0% to 87.5% (patient bootstrap)",
+      "other": "95% CI 18.8% to 81.2% (Wilson, assumes independent slides)",
+      "n": "3 of 6 slides with both grades",
+      "unit": "slide"
+    },
+    "A:ordinal:weighted-kappa": {
+      "label": "Weighted kappa (quadratic)",
+      "value": "0.791",
+      "interval": "95% CI −0.429 to 0.954 (patient bootstrap, B = 2000, seed 20261227)",
+      "other": "95% CI 0.528 to 1.000 (asymptotic, Fleiss, Cohen & Everitt 1969, assumes independent slides, bounded at ±1)",
+      "n": "6 slides with both grades, from 5 patients",
+      "unit": "kappa, −1 to 1"
+    },
+    "A:ordinal:kappa": {
+      "label": "Kappa (unweighted)",
+      "value": "0.333",
+      "interval": "95% CI −0.563 to 0.810 (patient bootstrap, B = 2000, seed 20261227)",
+      "other": "95% CI −0.209 to 0.875 (asymptotic, Fleiss, Cohen & Everitt 1969, assumes independent slides)",
+      "n": "6 slides with both grades, from 5 patients",
+      "unit": "kappa, −1 to 1"
+    }
+  }
+}

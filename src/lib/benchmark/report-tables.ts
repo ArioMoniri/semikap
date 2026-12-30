@@ -50,6 +50,7 @@ import { mulberry32 } from '../stats/paired-tests';
 import { csvNumber, csvText } from '../plots/export';
 import { zipStored } from '../export/zip';
 import type { Bytes } from '../../types';
+import { minOf } from '../stats/extent';
 
 /** Deterministic percentile bootstrap CI of the median of `d` (mulberry32, fixed seed). */
 export function bootstrapMedianCI(d: readonly number[], reps = 2000, seed = 1): [number, number] {
@@ -587,7 +588,7 @@ function reportFiles(
           }
         }
         const pw = pairwiseWilcoxonHolm(m.values, m.models);
-        const minP = Math.min(...pw.map((p) => p.pRaw));
+        const minP = minOf(pw.map((p) => p.pRaw));
         const holmFirst = 0.05 / Math.max(1, pw.length);
         const nExact = pw.filter((p) => p.method === 'exact').length;
         const rows = m.models

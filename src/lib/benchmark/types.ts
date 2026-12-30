@@ -81,6 +81,12 @@ export interface BenchmarkCaseRef {
    * hash or name under the profile's salt), used to match it with readers.
    */
   caseKey?: string;
+  /**
+   * Version of the reader that read the reference (Score cases, issue #188;
+   * lib/benchmark/reference-reader.ts). Absent on older records: one scored
+   * against a DICOM file then may have read a DICOM-SEG before the #174 fix.
+   */
+  referenceReader?: number;
   /** Fingerprint of a consensus reference (tamias.consensus.v1), when the reference is one. */
   referenceFingerprint?: string;
   /** Pseudonymous patient id, when several cases (lesions, images) share a patient. */
@@ -172,6 +178,11 @@ export interface BenchmarkRecord {
    * applied. Names only.
    */
   labelMapping?: BenchmarkLabelMapping;
+  /**
+   * Voxels of the case's image that had no value (NaN) and were filled as
+   * background before the model ran (#218). Absent when there were none.
+   */
+  noValueVoxels?: number;
   /** Reproducibility environment (Phase 3). */
   env?: ReproEnv;
   /**

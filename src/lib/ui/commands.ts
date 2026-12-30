@@ -7,7 +7,7 @@
  * Pure, so ranking and coverage are unit-tested (tests/commands.test.ts).
  */
 
-import { recentWorkspace, type RecentFile } from '../state/recent-files';
+import { isNeutralSlideEntry, recentWorkspace, type RecentFile } from '../state/recent-files';
 // The words only: this file is also loaded outside Vite, so nothing it imports may import an image or a model.
 import { SHIPPED_EXAMPLE_TEXT } from '../fs/shipped-example-text';
 import { formatLocalDateTime, relativeTime } from './format';
@@ -31,6 +31,7 @@ import {
   type WorkspaceId,
 } from './workspace';
 import type { SettingsPlace } from './settings-pages';
+import { maxOf } from '../stats/extent';
 
 // ---------------------------------------------------------------- titles
 
@@ -82,6 +83,7 @@ const PANEL_INFO: { [W in WorkspaceId]: Record<PanelId<W>, { title: string; hint
     comparisons: { title: 'Comparisons', hint: 'Your saved comparisons' },
     score: { title: 'Score cases', hint: 'Reference, score, batch' },
     import: { title: 'Import results', hint: 'From a spreadsheet' },
+    study: { title: 'Product evaluation', hint: 'Cases, reference and product outputs' },
     leaderboard: { title: 'Leaderboard', hint: 'Paired comparison' },
     'many-models': { title: 'Many models', hint: 'Rank many models, across datasets' },
     tasks: { title: 'Classification and detection', hint: 'ROC, FROC' },
@@ -184,7 +186,7 @@ export const SETTINGS = [
     page: 'storage',
     section: 'Storage',
     description: 'Open files and cached model weights.',
-    keywords: ['recent files', 'cached weights', 'browser storage', 'storage', 'sam weights'],
+    keywords: ['recent files', 'cached weights', 'browser storage', 'storage', 'sam weights', 'unsaved masks', 'restore your work', 'autosave', 'recover'],
   },
   {
     id: 'offline',
@@ -302,13 +304,23 @@ export type CommandAction =
    * is loaded from there; anything else has to be chosen again, since the
    * browser keeps no handle to it: its page opens with the file picker focused.
    */
-  | { kind: 'reopen'; to: NavTarget; picker: ReopenPicker; modelHash?: string };
+  | {
+      kind: 'reopen';
+      to: NavTarget;
+      picker: ReopenPicker;
+      modelHash?: string;
+      /**
+       * Why the file is not opened at once (#152): a file of one's own the
+       * app keeps no access to, or a catalogue model no longer stored here.
+       */
+      chooseAgain?: ChooseAgain;
+    };
 
 /**
  * Dispatched on window (detail: the ReopenPicker) before a picker is focused,
  * so a page can show the part that holds it (Radiology's Local data source).
  */
-export const REOPEN_EVENT = 'tamias:reopen';
+const REOPEN_EVENT = 'tamias:reopen';
 
 /** The last picker asked for, kept for a page that mounts after the event (first visit). */
 let pendingReopen: ReopenPicker | null = null;
@@ -317,6 +329,20 @@ let pendingReopen: ReopenPicker | null = null;
 export function requestReopen(picker: ReopenPicker): void {
   pendingReopen = picker;
   window.dispatchEvent(new CustomEvent(REOPEN_EVENT, { detail: picker }));
+}
+
+/**
+ * Deliver open requests to a page, from an effect: `take` is called now with
+ * the picker still pending (asked for before the page mounted, or between its
+ * render and its effects, which a lazily loaded workspace makes likely, #160)
+ * and then with every picker asked for later. `take` decides what it takes
+ * (takeReopen). Returns a stop function for the effect's cleanup.
+ */
+export function watchReopen(take: (picker: ReopenPicker | null) => void): () => void {
+  const onReopen = (e: Event) => take((e as CustomEvent<ReopenPicker>).detail);
+  take(pendingReopen);
+  window.addEventListener(REOPEN_EVENT, onReopen);
+  return () => window.removeEventListener(REOPEN_EVENT, onReopen);
 }
 
 /** The picker asked for, if it is one of `pickers`; it is then forgotten. */
@@ -438,6 +464,7 @@ const PANEL_KEYWORDS: { [W in WorkspaceId]: Record<PanelId<W>, string[]> } = {
       'consensus',
     ],
     import: ['import results from a spreadsheet', 'csv', 'scores file'],
+    study: ['study', 'product', 'vendor', 'case list', 'reference labels', 'product outputs', 'same exams', 'boxes'],
     leaderboard: [
       'ranking',
       'summary',
@@ -664,7 +691,7 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
   {
     id: 'task:compare-models',
     title: 'Compare two models',
-    description: 'Score both on the same cases and see which is better',
+    description: 'Score both on the same cases and see whether they differ',
     // "Try with example data" and "verdict": the words the Leaderboard and Get started use.
     keywords: [
       'compare',
@@ -683,9 +710,27 @@ const TASKS: ReadonlyArray<Omit<Command, 'group' | 'where'>> = [
   {
     id: 'task:compare-examples',
     title: 'Compare the two example models',
-    description: 'Two segmentation models scored on 24 made-up cases; works offline',
-    keywords: ['example pair', 'example models', 'try', 'demo', 'offline'],
+    description: 'Two example models scored on 24 cases, enough for a verdict. The scores are made up; works offline',
+    keywords: [
+      'example pair',
+      'example models',
+      'try',
+      'demo',
+      'offline',
+      'example comparison',
+      'made-up',
+      'example results',
+      'example scores',
+      'demo table',
+    ],
     action: { kind: 'go', to: { view: 'evaluate', panel: 'new', sub: 'review?example=segmentation' } },
+  },
+  {
+    id: 'task:compare-example-ct',
+    title: 'Run two test models on the chest CT',
+    description: 'Two test models run on the chest CT that comes with the app. One case: it shows the steps, too few for a verdict',
+    keywords: ['chest ct', 'run on images', 'test models', 'masks'],
+    action: { kind: 'go', to: { view: 'evaluate', panel: 'new', sub: 'review?example=chest-ct' } },
   },
   {
     id: 'task:compare-on-dataset',
@@ -1094,7 +1139,13 @@ export function recentEntries(files: readonly RecentFile[], opts: RecentOptions 
       group: 'recent',
       keywords: [f.kind],
       where: '',
-      action: { kind: 'reopen', ...target, ...(reload ? { modelHash: reload } : {}) },
+      action: {
+        kind: 'reopen',
+        ...target,
+        ...(reload ? { modelHash: reload } : {}),
+        // Also for a model in storage: what to say should it have gone.
+        ...(f.path.startsWith('example:') ? {} : { chooseAgain: chooseAgainOf(f) }),
+      },
     };
     command.where = commandPath(command);
     return {
@@ -1107,6 +1158,37 @@ export function recentEntries(files: readonly RecentFile[], opts: RecentOptions 
       iso: f.loadedAt,
     };
   });
+}
+
+/** A recent file that is not opened at once, and why. */
+export interface ChooseAgain {
+  name: string;
+  /** A file of one's own, a slide of one's own listed by format and size (#262), or a model downloaded from the catalogue. */
+  from: 'file' | 'slide' | 'catalogue';
+}
+
+/** Catalogue models are recorded as "<name> (catalogue)" from "huggingface.co · <repo>" (AddModelSheet). */
+const CATALOGUE_SUFFIX = ' (catalogue)';
+
+function chooseAgainOf(f: RecentFile): ChooseAgain {
+  if (f.kind === 'model' && f.name.endsWith(CATALOGUE_SUFFIX)) {
+    return { name: f.name.slice(0, -CATALOGUE_SUFFIX.length), from: 'catalogue' };
+  }
+  return { name: f.name, from: isNeutralSlideEntry(f) ? 'slide' : 'file' };
+}
+
+/** Why a recent file opens its picker instead of the file (#152). The desktop app is not a browser. */
+export function chooseAgainText(c: ChooseAgain, opts: { desktop: boolean }): string {
+  if (c.from === 'catalogue') return `${c.name} is no longer on this device. Download it again from Library › Add a model.`;
+  // "this JPEG slide (2,560 × 1,024 px)": the slide's file name is not kept (#262).
+  if (c.from === 'slide') {
+    return opts.desktop
+      ? `Choose this ${c.name} again to open it.`
+      : `The browser no longer has access to this ${c.name}. Choose it again to open it.`;
+  }
+  return opts.desktop
+    ? `Choose ${c.name} again to open it.`
+    : `The browser no longer has access to ${c.name}. Choose it again to open it.`;
 }
 
 /** The profile's recent files as palette commands (see `recentEntries`). */
@@ -1275,7 +1357,7 @@ export function searchCommands(
       .filter(inFilter)
       .map((command) => ({ command, score: scoreCommand(command, query) }))
       .filter((h) => h.score >= MIN_SCORE);
-    const top = Math.max(0, ...hits.map((h) => h.score));
+    const top = Math.max(0, maxOf(hits.map((h) => h.score)));
     hits = hits.filter((h) => h.score >= top * RELATIVE_CUT);
   }
   const groups: CommandResultGroup[] = [];

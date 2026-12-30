@@ -219,19 +219,17 @@ test('monitoring panel pseudonymises raw accession numbers on request', async ({
   await expect(panel).not.toContainText('12345678');
 
   // The import is logged as "CSV import" with the file's hash; Forget logs no name either.
-  // Forget asks first; cancelling keeps the records.
+  // Forget asks first, in a dialog of the app (#234); cancelling keeps the records.
   const forget = panel.getByRole('button', { name: 'Forget records' });
-  const asked: string[] = [];
-  page.once('dialog', (d) => {
-    asked.push(d.message());
-    void d.dismiss();
-  });
+  const question = page.getByRole('alertdialog', { name: 'Forget 2 records on this device?' });
   await forget.click();
-  await expect.poll(() => asked.length).toBe(1);
-  expect(asked[0]).toContain('Forget 2 records on this device?');
+  await expect(question).toBeVisible();
+  await expect(question).toContainText('The audit log keeps a record that they were removed');
+  await question.getByRole('button', { name: 'Cancel' }).click();
+  await expect(question).toHaveCount(0);
   await expect(panel).toContainText('2 exams');
-  page.once('dialog', (d) => void d.accept());
   await forget.click();
+  await question.getByRole('button', { name: 'Forget records' }).click();
   await expect(forget).toHaveCount(0);
   await openTab(page, 'Alerts');
   const audit = panel.getByTestId('monitoring-audit');

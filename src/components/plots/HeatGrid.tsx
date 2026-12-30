@@ -79,6 +79,7 @@ import {
   type MarkBox,
 } from './ChartParts';
 import { markProps, useChartWidth, useMarks, useMeasure } from './useMarks';
+import { maxOf } from '../../lib/stats/extent';
 
 export interface HeatGridProps extends HeatGridData {
   /** The chart's accessible name: what it shows, in one sentence. */
@@ -170,14 +171,14 @@ function layOut(
   );
 
   // A cell is never narrower than the widest value printed in it.
-  const widestText = Math.max(0, ...texts.flat().map((t) => measure(t.text, LABEL, 500)));
+  const widestText = Math.max(0, maxOf(texts.flat().map((t) => measure(t.text, LABEL, 500))));
   const least = Math.max(30, Math.ceil(widestText) + 6);
   const natural = Math.min(
     96,
-    Math.max(48, least, Math.ceil(Math.max(0, ...columns.map((c) => measure(c, LABEL)))) + 10)
+    Math.max(48, least, Math.ceil(Math.max(0, maxOf(columns.map((c) => measure(c, LABEL))))) + 10)
   );
   // A row label gets the room it measures (whole pixels, rounded up, so the fit below never cuts it), up to a share of the width.
-  const labelWant = Math.ceil(Math.max(40, ...rows.map((r) => measure(r, LABEL)))) + 10;
+  const labelWant = Math.ceil(Math.max(40, maxOf(rows.map((r) => measure(r, LABEL))))) + 10;
   const labelW = Math.min(labelWant, Math.round(Math.max(56, room * 0.35)));
   const fits = Math.floor((room - labelW - EDGE - (nCols - 1) * GAP) / Math.max(1, nCols));
   const cellW = p.cellWidth ?? Math.max(least, Math.min(natural, fits));
@@ -188,7 +189,7 @@ function layOut(
       ? lines
       : [lines[0]!, fitLabel(lines.slice(1).join(' '), cellW + GAP - 2, LABEL, measure)];
   });
-  const HEAD = Math.max(1, ...heads.map((h) => h.length)) * HEAD_LINE + HEAD_GAP;
+  const HEAD = Math.max(1, maxOf(heads.map((h) => h.length))) * HEAD_LINE + HEAD_GAP;
   const gridW = nCols * cellW + (nCols - 1) * GAP;
   const gridH = rows.length * cellHeight + (rows.length - 1) * GAP;
   const bodyW = labelW + gridW + EDGE;

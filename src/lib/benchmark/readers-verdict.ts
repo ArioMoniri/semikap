@@ -11,6 +11,7 @@
 
 import type { ReadersVsAi } from '../agreement/reader-band';
 import { count } from '../ui/format';
+import { maxOf, minOf } from '../stats/extent';
 
 export type ReadersChip = 'within' | 'unclear' | 'below' | 'above' | 'too-few';
 
@@ -72,7 +73,7 @@ function tooFew(r: ReadersVsAi): string | null {
 
 export function readersVerdict(r: ReadersVsAi): ReadersVerdict {
   const values = r.readers.map((x) => x.agreement).filter(Number.isFinite);
-  const range = values.length ? { min: Math.min(...values), max: Math.max(...values) } : null;
+  const range = values.length ? { min: minOf(values), max: maxOf(values) } : null;
   const column = r.reference === 'column';
   const base = {
     range,

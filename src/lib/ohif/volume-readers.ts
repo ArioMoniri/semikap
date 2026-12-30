@@ -17,6 +17,12 @@ export interface ScalarVolume {
   dims: Vec3;
   /** Voxel (i, j, k) → RAS millimetres, 4×4 row-major. */
   affineRas: Affine;
+  /**
+   * The file does not say how it is oriented (NIfTI with sform_code and
+   * qform_code both 0): `affineRas` is the old Analyze guess, so left and
+   * right may be swapped (issue #176).
+   */
+  orientationUnknown?: true;
 }
 
 async function gunzipIfNeeded(bytes: Uint8Array): Promise<Uint8Array> {
@@ -133,12 +139,15 @@ export async function readNifti(input: Uint8Array): Promise<ScalarVolume> {
   ];
   const qformCode = view.getInt16(252, le);
   const sformCode = view.getInt16(254, le);
-  let affineRas: Affine;
-  if (sformCode > 0) {
-    affineRas = [0, 1, 2].map((r) => [0, 1, 2, 3].map((c) => view.getFloat32(280 + 16 * r + 4 * c, le)));
+  // Which transform to use is nibabel's rule (get_best_affine): sform, then
+  // qform, whenever its code is not 0.
+  if (sformCode !== 0) {
+    const affineRas: Affine = [0, 1, 2].map((r) => [0, 1, 2, 3].map((c) => view.getFloat32(280 + 16 * r + 4 * c, le)));
     affineRas.push([0, 0, 0, 1]);
-  } else if (qformCode > 0) {
-    affineRas = quaternionAffine({
+    return { voxels, dims, affineRas };
+  }
+  if (qformCode !== 0) {
+    const affineRas = quaternionAffine({
       b: view.getFloat32(256, le),
       c: view.getFloat32(260, le),
       d: view.getFloat32(264, le),
@@ -146,15 +155,24 @@ export async function readNifti(input: Uint8Array): Promise<ScalarVolume> {
       pixdim,
       offset: [view.getFloat32(268, le), view.getFloat32(272, le), view.getFloat32(276, le)],
     });
-  } else {
-    affineRas = [
-      [pixdim[0], 0, 0, 0],
-      [0, pixdim[1], 0, 0],
-      [0, 0, pixdim[2], 0],
-      [0, 0, 0, 1],
-    ];
+    return { voxels, dims, affineRas };
   }
-  return { voxels, dims, affineRas };
+  // No orientation in the header: the Analyze rule nibabel (and most tools)
+  // follow, so the file opens the same way round as there: x stored right
+  // to left (LAS), origin at the centre of the grid. The caller shows that
+  // the file does not say which side is which (issue #176).
+  const zoom = (d: number) => {
+    const v = view.getFloat32(76 + 4 * d, le);
+    return Number.isFinite(v) && v !== 0 ? v : 1;
+  };
+  const z: Vec3 = [-zoom(1), ndim >= 2 ? zoom(2) : 1, ndim >= 3 ? zoom(3) : 1];
+  const affineRas: Affine = [0, 1, 2].map((r) => {
+    const row = [0, 0, 0, -((dims[r]! - 1) / 2) * z[r]!];
+    row[r] = z[r]!;
+    return row.map((v) => (Object.is(v, -0) ? 0 : v));
+  });
+  affineRas.push([0, 0, 0, 1]);
+  return { voxels, dims, affineRas, orientationUnknown: true };
 }
 
 const NRRD_TYPES: Record<string, Parameters<typeof readTyped>[3]> = {

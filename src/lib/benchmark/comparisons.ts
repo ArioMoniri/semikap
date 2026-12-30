@@ -101,6 +101,12 @@ export interface Comparison {
   frozen?: FrozenState;
   /** Every freeze and unfreeze, oldest first. */
   history?: FreezeEvent[];
+  /**
+   * Set on the example comparison made from the chest CT that comes with the
+   * app (lib/benchmark/image-example.ts): its reference was made by the app,
+   * not drawn by a person, and its result pages say so.
+   */
+  example?: 'chest-ct';
 }
 
 export type NewComparison = Omit<Comparison, 'schema' | 'id' | 'createdAt' | 'updatedAt' | 'frozen' | 'history'>;
@@ -167,7 +173,8 @@ export function isComparison(v: unknown): v is Comparison {
     typeof c.createdAt === 'string' &&
     typeof c.updatedAt === 'string' &&
     (c.frozen === undefined || isFrozenState(c.frozen)) &&
-    (c.history === undefined || (Array.isArray(c.history) && c.history.every(isFreezeEvent)))
+    (c.history === undefined || (Array.isArray(c.history) && c.history.every(isFreezeEvent))) &&
+    (c.example === undefined || c.example === 'chest-ct')
   );
 }
 

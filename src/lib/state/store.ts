@@ -14,6 +14,7 @@ import type { PickedFile } from '../fs/filesystem';
 import type { SamPrompt, SamManifest } from '../sam/types';
 import type { SegmentationSummary } from '../ohif/bridge';
 import { loadRecentFiles, saveRecentFiles, withRecentFile, type RecentFile } from './recent-files';
+import { nextTask } from '../ohif/next-task';
 
 /**
  * The series shown in the OHIF viewer. Pixel data is not kept here: OHIF
@@ -34,6 +35,11 @@ export interface VolumeRecord {
   meta: VolumeMetadata;
   /** Set when the series' slices are unevenly spaced (shown, not fatal). */
   spacingWarning?: string;
+  /**
+   * Set when the NIfTI file does not say how it is oriented (#176): shown on
+   * the study for as long as it is open, and written into exports.
+   */
+  orientationWarning?: string;
 }
 
 export interface ModelRecord {
@@ -73,7 +79,7 @@ export interface RunMeta {
   model?: RecordedRun;
 }
 
-interface AppState {
+export interface AppState {
   backend: BackendInfo | null;
   setBackend(b: BackendInfo): void;
 
@@ -90,9 +96,18 @@ interface AppState {
   /** True once the embedded OHIF viewer has started. */
   viewerReady: boolean;
   setViewerReady(ready: boolean): void;
+  /**
+   * A way back to the page that opened the study (a comparison's case, #155):
+   * shown beside the study name while `study` (its file name) is the one open.
+   */
+  returnTo: { href: string; label: string; study: string } | null;
+  setReturnTo(r: { href: string; label: string; study: string } | null): void;
   /** /ohif/ could not load: offline before the viewer was ever downloaded. */
   viewerUnavailable: boolean;
   setViewerUnavailable(on: boolean): void;
+  /** The viewer did not start, after one automatic reload; "Try again" is offered (#190). */
+  viewerStartFailed: boolean;
+  setViewerStartFailed(on: boolean): void;
 
   /** OHIF segmentations (labelmaps) currently loaded, for panel pickers. */
   segmentations: SegmentationSummary[];
@@ -121,6 +136,10 @@ interface AppState {
 
   progress: ProgressState;
   setProgress(p: Partial<ProgressState>): void;
+
+  /** What opening a local study is doing (NIfTI / NRRD conversion), or null. */
+  studyProgress: string | null;
+  setStudyProgress(text: string | null): void;
 
   /** The latest 10 different errors; a repeat moves to the end with its count raised. */
   errors: AppError[];
@@ -200,7 +219,15 @@ export interface SamState {
 
 export type SamBusy =
   | { stage: 'fetching'; label: string; bytesLoaded: number; bytesTotal?: number }
-  | { stage: 'encoding'; label: string }
+  | {
+      stage: 'encoding';
+      label: string;
+      /** When it started (ms since the epoch), for the seconds it has taken. */
+      startedAt?: number;
+      /** A run over slices (propagation): slices done of `total`. */
+      done?: number;
+      total?: number;
+    }
   | { stage: 'decoding'; label: string };
 
 export interface SamPathologyState {
@@ -292,6 +319,11 @@ function rememberDropped(e: AppError): void {
   if (droppedErrors.size > 200) droppedErrors.delete(droppedErrors.keys().next().value!);
 }
 
+/** Progress with nothing running and nothing to say. */
+function isIdle(p: ProgressState): boolean {
+  return !p.active && p.stage === 'idle' && p.fraction === 0 && p.message === undefined;
+}
+
 export const useAppStore = create<AppState>((set) => ({
   backend: null,
   setBackend: (b) => set({ backend: b }),
@@ -304,8 +336,10 @@ export const useAppStore = create<AppState>((set) => ({
     // A real file landed: it joins the profile's recent files. The browser
     // gives no absolute path, so `path` is the name hint (the desktop file
     // picker gives a full path).
+    // In a task after the one that shows the study: the list is saved, and
+    // the views showing it render again (#240).
     if (v?.source) {
-      useAppStore.getState().addRecentFile({
+      const file: RecentFile = {
         id: `${Date.now()}-${(v.source.name ?? '?').slice(-12)}`,
         kind: 'image',
         name: v.source.name ?? '(unnamed)',
@@ -313,6 +347,12 @@ export const useAppStore = create<AppState>((set) => ({
         bytes: v.source.bytes?.byteLength ?? 0,
         loadedAt: new Date().toISOString(),
         workspace: 'radiology',
+      };
+      // The profile it was opened in: a profile switch can come before that task.
+      const profile = useAppStore.getState().recentFilesProfile;
+      void nextTask().then(() => {
+        if (useAppStore.getState().recentFilesProfile === profile) useAppStore.getState().addRecentFile(file);
+        else saveRecentFiles(profile, withRecentFile(loadRecentFiles(profile), file));
       });
     }
     // v0.8.16 — when the volume is unloaded (v === null), cascade-clear
@@ -348,7 +388,19 @@ export const useAppStore = create<AppState>((set) => ({
       }));
       return;
     }
-    set({ volume: v, result: null });
+    // Another series: what the Run tab said about the last run (finished, failed) was about the
+    // series before (#157, F-33). A run under way keeps its progress.
+    set((s) =>
+      s.volume?.seriesInstanceUID === v.seriesInstanceUID || s.progress.active
+        ? { volume: v, result: null }
+        : {
+            volume: v,
+            result: null,
+            runMeta: null,
+            // Already idle: the same object, so what shows the progress does not render again (#240).
+            progress: isIdle(s.progress) ? s.progress : { active: false, stage: 'idle', fraction: 0 },
+          }
+    );
   },
 
   model: null,
@@ -371,8 +423,12 @@ export const useAppStore = create<AppState>((set) => ({
 
   viewerReady: false,
   setViewerReady: (ready) => set({ viewerReady: ready }),
+  returnTo: null,
+  setReturnTo: (returnTo) => set({ returnTo }),
   viewerUnavailable: false,
   setViewerUnavailable: (on) => set({ viewerUnavailable: on }),
+  viewerStartFailed: false,
+  setViewerStartFailed: (on) => set({ viewerStartFailed: on }),
 
   segmentations: [],
   setSegmentations: (list) => set({ segmentations: list }),
@@ -398,6 +454,9 @@ export const useAppStore = create<AppState>((set) => ({
 
   runMeta: null,
   setRunMeta: (m) => set({ runMeta: m }),
+
+  studyProgress: null,
+  setStudyProgress: (text) => set({ studyProgress: text }),
 
   progress: { active: false, stage: 'idle', fraction: 0 },
   setProgress: (p) =>
@@ -428,7 +487,8 @@ export const useAppStore = create<AppState>((set) => ({
     }),
   clearErrors: (kind) =>
     set((s) => {
-      if (kind) return { errors: s.errors.filter((e) => e.kind !== kind) };
+      // Nothing to clear: the same list, so nothing showing it renders again (#240).
+      if (kind) return s.errors.some((e) => e.kind === kind) ? { errors: s.errors.filter((e) => e.kind !== kind) } : s;
       droppedErrors.clear();
       return { errors: [], errorsEarlier: 0 };
     }),

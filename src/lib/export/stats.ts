@@ -18,6 +18,7 @@
  */
 import type { Vec3, VolumeGeometry } from '../ohif/geometry';
 import type { SegmentOrigin } from '../ohif/seg-provenance';
+import { maxOf } from '../stats/extent';
 
 /** The voxel grid a label map lies on. */
 export interface LabelGrid {
@@ -334,8 +335,8 @@ const MAX_DIGITS = 6;
 export function mlDecimals(volumes: readonly (number | null)[]): number {
   const known = volumes.filter((v): v is number => v !== null && v > 0);
   if (!known.length) return 2;
-  const intDigits = String(Math.floor(Math.max(...known))).length;
-  return Math.max(1, Math.min(Math.max(...known.map(decimalsFor)), MAX_DIGITS - intDigits));
+  const intDigits = String(Math.floor(maxOf(known))).length;
+  return Math.max(1, Math.min(maxOf(known.map(decimalsFor)), MAX_DIGITS - intDigits));
 }
 
 /** U+2007 FIGURE SPACE: as wide as a digit in tabular figures, so padding keeps the points aligned. */

@@ -302,3 +302,19 @@ describe('netChangedVoxels', () => {
     expect(netChangedVoxels(new VoxelChangeLog())).toBe(0);
   });
 });
+
+describe('promptsOnPlane (#153: the prompts a Clear takes out of the viewer)', () => {
+  it('keeps the viewer id of each prompt on the plane, in the order of samPromptsForPlane', async () => {
+    const { promptsOnPlane, samPromptsForPlane } = await import('../src/lib/ohif/planes');
+    const prompts = [
+      { uid: 'a', toolName: 'Probe', kind: 'point' as const, points: [[2, 3, 1]] as [number, number, number][] },
+      { uid: 'b', toolName: 'Probe', kind: 'point' as const, points: [[2, 3, 2]] as [number, number, number][] },
+      { uid: 'c', toolName: 'RectangleROI', kind: 'box' as const, points: [[0, 0, 1], [3, 2, 1]] as [number, number, number][] },
+    ];
+    const plane = { axis: 2 as const, index: 1, orientation: 'axial' as const };
+    const on = promptsOnPlane(prompts, plane);
+    expect(on.map((p) => p.uid)).toEqual(['a', 'c']);
+    expect(on.map((p) => p.kind)).toEqual(['point', 'box']);
+    expect(on.map((p) => p.prompt)).toEqual(samPromptsForPlane(prompts, plane));
+  });
+});

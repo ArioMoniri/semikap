@@ -6,7 +6,7 @@
  * profile removes its data from this computer (lib/state/profile-delete.ts).
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Check, Lock, LogOut, Plus, Trash2 } from 'lucide-react';
 import {
   listProfiles,
@@ -17,12 +17,15 @@ import {
   type Profile,
 } from '../lib/workspace/profiles';
 import { listRecords } from '../lib/benchmark/store';
-import { deleteProfileAndData } from '../lib/state/profile-delete';
+import { deleteProfileWhenAsked } from '../lib/workspace/delete-profile';
 import { useBenchmarkStore } from '../lib/state/benchmarkStore';
 import { confirmCloseStudy } from '../lib/ohif/session';
-import { Button } from './ui/Button';
+import { ActionButton, Button } from './ui/Button';
 import { Input } from './ui/Input';
 import { InlineMessage } from './ui/Panel';
+
+/** Why the one profile, open now, has no Delete. */
+const ONLY_PROFILE = 'The only profile can’t be deleted. Create another one first.';
 
 export function WorkspacePicker() {
   const currentProfileId = useBenchmarkStore((s) => s.currentProfileId);
@@ -32,6 +35,7 @@ export function WorkspacePicker() {
   const tick = useBenchmarkStore((s) => s.tick);
 
   const [open, setOpen] = useState(false);
+  const onlyId = useId();
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [newName, setNewName] = useState('');
   const [newPass, setNewPass] = useState('');
@@ -70,13 +74,13 @@ export function WorkspacePicker() {
    * Leaving the profile closes its study and unloads its model
    * (lib/state/profile-switch.ts); ask first when segmentations would be lost.
    */
-  function mayLeave(action: string): boolean {
-    return confirmCloseStudy(action, 'Continue?');
+  function mayLeave(action: string): Promise<boolean> {
+    return confirmCloseStudy(action);
   }
 
   /** `asked`: the caller already had the user confirm leaving (no second question). */
   async function activate(id: string, asked = false) {
-    if (!asked && id !== currentProfileId && !mayLeave('Switching profiles')) return;
+    if (!asked && id !== currentProfileId && !(await mayLeave('Switch profiles'))) return;
     setActiveProfileId(id);
     setCurrentProfile(id);
     setRecords(await listRecords(id));
@@ -107,7 +111,7 @@ export function WorkspacePicker() {
 
   async function onCreate() {
     setError(null);
-    if (!mayLeave('Switching to a new profile')) return;
+    if (!(await mayLeave('Create a profile'))) return;
     try {
       const p = await createProfile(newName, newPass || undefined);
       setNewName('');
@@ -121,32 +125,32 @@ export function WorkspacePicker() {
 
   async function onDelete(p: Profile) {
     setError(null);
-    const active = currentProfileId === p.id;
-    if (active && !mayLeave('Deleting the active profile')) return;
-    const sure =
-      typeof window.confirm !== 'function' ||
-      window.confirm(
-        `Delete the profile ${p.name}? Its recent files, model lists, foundation-model settings and saved results are removed from this computer, with the stored models no other profile uses. This cannot be undone.`
-      );
-    if (!sure) return;
-    if (active) {
-      setCurrentProfile(null);
-      setRecords([]);
-    }
     try {
-      await deleteProfileAndData(p.id);
+      const deleted = await deleteProfileWhenAsked(p, {
+        active: currentProfileId === p.id,
+        leave: () => {
+          setCurrentProfile(null);
+          setRecords([]);
+        },
+      });
+      if (!deleted) return;
     } catch (e) {
       setError(`Could not delete all of the profile's data: ${(e as Error).message}`);
     }
     bump();
+    // Its row (and the button that asked) is gone: focus the menu's button.
+    triggerRef.current?.focus();
   }
 
-  function signOut() {
-    if (!mayLeave('Signing out')) return;
+  async function signOut() {
+    if (!(await mayLeave('Sign out'))) return;
     setCurrentProfile(null);
     setRecords([]);
     setOpen(false);
   }
+
+  // The one profile, open now, is never deleted: that would leave no profile at all (#270).
+  const onlyActive = (p: Profile) => profiles.length === 1 && p.id === currentProfileId;
 
   const initial = (current?.name ?? '?').trim().charAt(0).toUpperCase() || '?';
 
@@ -168,14 +172,14 @@ export function WorkspacePicker() {
         >
           {initial}
         </span>
-        <span className="max-w-[12ch] truncate">{current ? current.name : 'No profile'}</span>
+        <span className="hidden max-w-[12ch] truncate sm:inline">{current ? current.name : 'No profile'}</span>
       </button>
 
       {open && (
         <div
           role="dialog"
           aria-label="Profiles"
-          className="absolute right-0 z-50 mt-1 w-72 rounded-md border border-line bg-panel text-fg shadow-overlay"
+          className="absolute right-0 z-50 mt-1 w-72 rounded-md border border-line glass-float text-fg"
         >
           <div className="border-b border-line px-3 py-2">
             <div className="text-title font-semibold">Profiles</div>
@@ -202,7 +206,17 @@ export function WorkspacePicker() {
                     </span>
                     <span className="truncate">{p.name}</span>
                   </button>
-                  <Button variant="ghost" size="icon-sm" onClick={() => void onDelete(p)} aria-label={`Delete profile ${p.name}`}>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    onClick={() => void onDelete(p)}
+                    aria-label={`Delete profile ${p.name}`}
+                    title={onlyActive(p) ? ONLY_PROFILE : `Delete profile ${p.name}`}
+                    disabled={onlyActive(p)}
+                    aria-describedby={onlyActive(p) ? onlyId : undefined}
+                    // Disabled here only for the reason: the menu's look stays as it is.
+                    className="disabled:border-0 disabled:bg-transparent"
+                  >
                     <Trash2 />
                   </Button>
                 </div>
@@ -227,6 +241,11 @@ export function WorkspacePicker() {
               </li>
             ))}
           </ul>
+          {profiles.length === 1 && profiles[0]!.id === currentProfileId && (
+            <p id={onlyId} className="px-3 pb-2 text-caption text-subtle">
+              {ONLY_PROFILE}
+            </p>
+          )}
           <div className="space-y-1.5 border-t border-line p-3">
             <Input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="New profile name" aria-label="New profile name" />
             <Input
@@ -236,14 +255,21 @@ export function WorkspacePicker() {
               placeholder="Passphrase (optional)"
               aria-label="Passphrase for the new profile (optional)"
             />
-            <Button variant="secondary" className="w-full" onClick={() => void onCreate()} disabled={!newName.trim()}>
+            <ActionButton
+              variant="secondary"
+              className="w-full"
+              wrapperClassName="flex w-full flex-col items-stretch"
+              onClick={() => void onCreate()}
+              disabled={!newName.trim()}
+              reason="Type a name for the new profile first."
+            >
               <Plus /> Create profile
-            </Button>
+            </ActionButton>
             {error && <InlineMessage tone="danger">{error}</InlineMessage>}
           </div>
           {current && (
             <div className="border-t border-line p-1">
-              <Button variant="ghost" className="w-full justify-start" onClick={signOut}>
+              <Button variant="ghost" className="w-full justify-start" onClick={() => void signOut()}>
                 <LogOut /> Sign out of {current.name}
               </Button>
             </div>

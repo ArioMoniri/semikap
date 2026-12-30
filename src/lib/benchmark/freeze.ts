@@ -35,6 +35,7 @@ import { scoredCasesDataset } from './bundle';
 import { sanitizeForExport } from './export-privacy';
 import { computeDatasetLockV2 } from '../datasets/lock';
 import { sha256Hex } from '../monitor/audit-log';
+import { canonical } from '../plan/canonical';
 import { answerReport, type Answer } from './answer';
 import { pairedAtDefaults } from './comparison-verdict';
 import { exportStudyDate } from '../datasets/dicom-manifest';
@@ -128,22 +129,6 @@ export interface FreezeEvent {
   definitionId: string;
   inputsSha256: string;
   settingsSha256: string;
-}
-
-/** JSON with sorted keys at every depth; NaN and ±Infinity are kept as strings, so they hash too. */
-function canonical(v: unknown): string {
-  if (v === null || v === undefined) return 'null';
-  if (typeof v === 'number') return Number.isFinite(v) ? JSON.stringify(v) : JSON.stringify(String(v));
-  if (Array.isArray(v)) return `[${v.map(canonical).join(',')}]`;
-  if (typeof v === 'object') {
-    const o = v as Record<string, unknown>;
-    return `{${Object.keys(o)
-      .filter((k) => o[k] !== undefined)
-      .sort()
-      .map((k) => `${JSON.stringify(k)}:${canonical(o[k])}`)
-      .join(',')}}`;
-  }
-  return JSON.stringify(v) ?? 'null';
 }
 
 /** A value as JSON stores it (NaN and ±Infinity become null, undefined goes), so a stored or written copy hashes the same. */

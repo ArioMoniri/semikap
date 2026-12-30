@@ -4,14 +4,18 @@
 // stain colours ARE the signal), so the radiology preprocessor's
 // auto-window step would corrupt them. This RGB variant only does:
 //
-//   1. Bilinear resize from (srcW, srcH) → (1024, 1024).
+//   1. Bilinear resize from (srcW, srcH) → (1024, 1024), on pixel centres
+//      like SAM 2.1's own transforms (resample.ts, #236), antialiased when
+//      the patch is larger than the input (#249).
 //   2. Per-channel ImageNet normalise:
 //         (x/255 - mean) / std
 //      with mean = [0.485, 0.456, 0.406], std = [0.229, 0.224, 0.225].
-//   3. HWC → CHW transpose into the [1, 3, 1024, 1024] output tensor.
+//   3. Each channel plane into the [1, 3, 1024, 1024] CHW output tensor.
 //
 // Input is a flat RGBA Uint8ClampedArray (4 bytes per pixel) — that's
 // what `TileLoader.readRegion` returns. The alpha channel is dropped.
+
+import { resizePlane } from './resample';
 
 const SAM_INPUT_HW = 1024;
 const IMAGENET_MEAN = [0.485, 0.456, 0.406] as const;
@@ -49,47 +53,14 @@ export function preprocessRgbPatchForSam(
   const T = targetHW;
   const out = new Float32Array(3 * T * T);
   const channelStride = T * T;
-  const sx = srcW / T;
-  const sy = srcH / T;
-  const meanR = IMAGENET_MEAN[0]!;
-  const meanG = IMAGENET_MEAN[1]!;
-  const meanB = IMAGENET_MEAN[2]!;
-  const stdR = IMAGENET_STD[0]!;
-  const stdG = IMAGENET_STD[1]!;
-  const stdB = IMAGENET_STD[2]!;
-
-  for (let y = 0; y < T; y++) {
-    const fy = y * sy;
-    const y0 = Math.floor(fy);
-    const y1 = Math.min(y0 + 1, srcH - 1);
-    const ty = fy - y0;
-    for (let x = 0; x < T; x++) {
-      const fx = x * sx;
-      const x0 = Math.floor(fx);
-      const x1 = Math.min(x0 + 1, srcW - 1);
-      const tx = fx - x0;
-
-      // 4 RGBA samples for each of the 4 surrounding source pixels.
-      const i00 = (y0 * srcW + x0) * 4;
-      const i10 = (y0 * srcW + x1) * 4;
-      const i01 = (y1 * srcW + x0) * 4;
-      const i11 = (y1 * srcW + x1) * 4;
-
-      // Per-channel bilinear blend. Divide by 255 here, normalise below.
-      const blend = (a: number, b: number, c: number, d: number): number => {
-        const ab = a * (1 - tx) + b * tx;
-        const cd = c * (1 - tx) + d * tx;
-        return ab * (1 - ty) + cd * ty;
-      };
-      const r = blend(rgba[i00]!, rgba[i10]!, rgba[i01]!, rgba[i11]!) / 255;
-      const g = blend(rgba[i00 + 1]!, rgba[i10 + 1]!, rgba[i01 + 1]!, rgba[i11 + 1]!) / 255;
-      const b = blend(rgba[i00 + 2]!, rgba[i10 + 2]!, rgba[i01 + 2]!, rgba[i11 + 2]!) / 255;
-
-      const dstIdx = y * T + x;
-      out[0 * channelStride + dstIdx] = (r - meanR) / stdR;
-      out[1 * channelStride + dstIdx] = (g - meanG) / stdG;
-      out[2 * channelStride + dstIdx] = (b - meanB) / stdB;
-    }
+  for (let c = 0; c < 3; c++) {
+    // One channel of the RGBA bytes, resized in place (antialiased when
+    // shrinking, like SAM 2.1, #249); divide by 255 and normalise here.
+    const v = resizePlane(rgba, srcW, srcH, T, T, 4, c);
+    const mean = IMAGENET_MEAN[c]!;
+    const std = IMAGENET_STD[c]!;
+    const base = c * channelStride;
+    for (let i = 0; i < channelStride; i++) out[base + i] = (v[i]! / 255 - mean) / std;
   }
 
   return { data: out, scaleX: T / srcW, scaleY: T / srcH, srcW, srcH };

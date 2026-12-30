@@ -3,8 +3,8 @@
  * profile's datasets, one row each (Name · Cases · Reference · Source ·
  * Added), with the selected one in Details; Esc closes Details. One primary
  * action, "Add a folder of cases"; Import a manifest and Download a template
- * wait in the overflow menu. Empty, it offers the example set: the bundled
- * synthetic CT as a one-case dataset, nothing downloaded.
+ * wait in the overflow menu. Empty, it offers the example set: the real
+ * chest CT that ships with the app as a one-case dataset, nothing downloaded.
  */
 
 import { useEffect, useId, useState, type KeyboardEvent } from 'react';
@@ -15,7 +15,7 @@ import {
   datasetFacts,
   SOURCE_LABELS,
 } from '../../lib/datasets/store';
-import { REOPEN_EVENT, takeReopen } from '../../lib/ui/commands';
+import { takeReopen, watchReopen } from '../../lib/ui/commands';
 import { DATASET_MANIFEST_TEMPLATE } from '../../lib/ui/templates';
 import { downloadText } from '../../lib/ui/download';
 import { cn } from '../../lib/ui/cn';
@@ -58,14 +58,13 @@ export function DatasetsPage() {
   const empty = ready && list.length === 0;
 
   // "Add a dataset…" from the palette opens the sheet (now, or once the page mounts).
-  useEffect(() => {
-    const take = () => {
-      if (takeReopen(['library-dataset'])) setSheet({ kind: 'folder' });
-    };
-    take();
-    window.addEventListener(REOPEN_EVENT, take);
-    return () => window.removeEventListener(REOPEN_EVENT, take);
-  }, []);
+  useEffect(
+    () =>
+      watchReopen(() => {
+        if (takeReopen(['library-dataset'])) setSheet({ kind: 'folder' });
+      }),
+    []
+  );
 
   /** Esc closes Details and puts focus back on the row. */
   function onKey(e: KeyboardEvent<HTMLDivElement>) {
@@ -93,7 +92,7 @@ export function DatasetsPage() {
   return (
     <div className="flex min-h-0 min-w-0 flex-1" onKeyDown={onKey}>
       <div className={cn('min-h-0 min-w-0 flex-1 overflow-y-auto bg-canvas', NARROW_CONTENT)}>
-        <div role="region" aria-labelledby={titleId} className="mx-auto max-w-[1200px] px-6 py-5">
+        <div role="region" aria-labelledby={titleId} className="max-w-page px-6 py-5">
           <PageHeader
             titleId={titleId}
             title="Datasets"
@@ -119,7 +118,7 @@ export function DatasetsPage() {
             }
           />
           {empty ? (
-            <div className="rounded-sm border border-line bg-panel">
+            <div className="border-t border-line">
               <EmptyState
                 title={unreadable ? 'An older saved dataset could not be read. It was left as it is.' : 'No datasets yet'}
                 actions={
@@ -170,7 +169,7 @@ export function DatasetsPage() {
                               type="button"
                               data-dataset-id={d.id}
                               aria-current={on ? 'true' : undefined}
-                              className="text-left hover:underline"
+                              className="min-h-6 text-left hover:underline"
                               onClick={(e) => {
                                 e.stopPropagation();
                                 setSelected(d.id);

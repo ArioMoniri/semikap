@@ -107,6 +107,12 @@ describe('monitoring section of the HTML report', () => {
     expect(html).toContain('concordance means agreement with the report, not clinical accuracy');
   });
 
+  it('names the alarm limits in the plain words Monitor uses, with the method in brackets (#157)', () => {
+    expect(html).toMatch(/mix-shift limit \(PSI\) 0\.25/);
+    expect(html).toMatch(/running-total limit \(CUSUM h\) \d/);
+    expect(html).not.toContain('PSI alarm');
+  });
+
   it('stays self-contained and escapes record text', () => {
     expect(html).not.toMatch(/<script|<link|https?:\/\//i);
     const evil = RECORDS.map((r, i) => (i === 0 ? { ...r, modelName: '<b>x</b>' } : r));

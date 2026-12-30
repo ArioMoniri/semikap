@@ -26,6 +26,7 @@ import { logGamma, studentTCdf } from '../stats/corrected-tests';
 import { normalCdf } from '../stats/normal';
 import { chi2Sf, mannWhitneyU, signedRankTest } from '../stats/multi-model';
 import { mulberry32 } from '../stats/paired-tests';
+import { maxOf } from '../stats/extent';
 
 /* ------------------------------------------------------------------ */
 /* Small stats helpers                                                 */
@@ -194,7 +195,7 @@ export function lesionStrips(records: readonly BenchmarkRecord[]): LesionStrip[]
       dataset,
       model,
       cases: recs.length,
-      minVolumeMl: Math.max(...recs.map((r) => r.lesions!.minVolumeMl)),
+      minVolumeMl: maxOf(recs.map((r) => r.lesions!.minVolumeMl)),
       lesions: recs.flatMap((r) =>
         (r.lesions!.refComponents ?? []).map((c, index) => ({
           caseId: r.case.caseId,

@@ -51,7 +51,10 @@ import { CollapsibleSection } from '../ui/Collapsible';
 import { EmptyState } from '../ui/EmptyState';
 import { Input } from '../ui/Input';
 import { InlineMessage, KeyValue, PageHeader, PanelHeader } from '../ui/Panel';
+import { IMAGE_EXAMPLE, IMAGE_EXAMPLE_NOTE } from '../../lib/benchmark/image-example';
 import { LabelListNote } from '../LabelListNote';
+import { OpenCase } from './OpenCase';
+import { noValueCasesNote } from '../../lib/inference/non-finite';
 import { ConfirmDialog } from '../ui/Dialog';
 import { Table, THead, Td, Th, Tr } from '../ui/Table';
 import { Tabs, tabPanelProps } from '../ui/Tabs';
@@ -59,18 +62,11 @@ import { Term } from '../ui/Term';
 import { RankVerdictChip } from '../ui/VerdictChip';
 import { Tag } from '../ui/Tag';
 import { FreezePanel } from './FreezePanel';
-import { ComparisonAnswer } from '../ComparisonAnswer';
+import { ComparisonAnswer, ModelName } from '../ComparisonAnswer';
 import { TraceEvalPanel } from '../TraceEvalPanel';
 import { SubgroupsTab } from './ComparisonSubgroups';
 import { useComparisonAnswer, usePairedComparison, type PairedComparison } from '../usePairedComparison';
 import { useLastShown, useSameItems } from '../useSteady';
-
-/**
- * Where "Open Review" goes: Review's Open step, to open the case's image from
- * this device. There is no link to one case yet, so the label says Review.
- */
-const VIEWER_HREF = '#/review/radiology/open';
-const VIEWER_TIP = "Opens Review, where you open this case's image from this device. It does not open the case itself.";
 
 /** The tabs drawn from today's Evaluate pages, for this comparison's results. */
 export interface ComparisonViews {
@@ -88,7 +84,7 @@ export interface ComparisonViews {
 
 function Shell({ titleId, children }: { titleId: string; children: ReactNode }) {
   return (
-    <div role="region" aria-labelledby={titleId} className="mx-auto max-w-[1280px] space-y-4 px-6 py-5">
+    <div role="region" aria-labelledby={titleId} className="max-w-page space-y-4 px-6 py-5">
       {children}
     </div>
   );
@@ -308,6 +304,12 @@ function Loaded({
       )}
       {error && <InlineMessage tone="danger">{error}</InlineMessage>}
       <ComparisonDetails comparison={c} />
+      {c.example === IMAGE_EXAMPLE && (
+        // Above the tabs: Summary, Cases and Report all say the reference is the app's, not a person's (#155).
+        <div data-testid="image-example-note">
+          <InlineMessage role="note">{IMAGE_EXAMPLE_NOTE}</InlineMessage>
+        </div>
+      )}
       {confirming && (
         <ConfirmDialog
           title="Delete this comparison?"
@@ -460,7 +462,10 @@ function shownValue(v: number | undefined, info: MetricInfo): string {
   return v === undefined || !Number.isFinite(v) ? '—' : v.toFixed(decimalsOf(info));
 }
 
-const LINK = 'text-accent underline-offset-2 hover:underline';
+// Stand-alone links: at least 24 px to hit (WCAG 2.5.8), with no change to how they look (#270).
+const LINK = 'inline-flex min-h-6 items-center text-accent underline-offset-2 hover:underline';
+/** A link inside a sentence: 24 px to click, while the line keeps its own height. */
+const INLINE_LINK = '-my-1 inline-block rounded-sm py-1 text-accent underline-offset-2 hover:underline';
 const H2 = 'text-title font-semibold text-fg';
 
 // ---------------------------------------------------------------- Summary
@@ -493,6 +498,7 @@ function SummaryTab({
   );
   const worst = topDisagreements(rows);
   const headingId = useId();
+  const noValue = useMemo(() => noValueCasesNote(paired.records), [paired.records]);
 
   return (
     <>
@@ -512,10 +518,15 @@ function SummaryTab({
         </EmptyState>
       )}
       <LabelListNote records={paired.records} />
+      {noValue && (
+        <InlineMessage tone="warning" role="note">
+          {noValue}
+        </InlineMessage>
+      )}
       <p className="text-body-sm text-muted">
         Analysis: {options.summary}
         {options.isDefault ? ', the defaults.' : `; changed: ${options.changed.join(', ')}.`}{' '}
-        <button type="button" className={LINK} onClick={() => onTab('statistics')}>
+        <button type="button" className={INLINE_LINK} onClick={() => onTab('statistics')}>
           Change in Statistics
         </button>
       </p>
@@ -630,8 +641,9 @@ function CaseTable({
         <tr>
           <Th>Case</Th>
           {order.map((id) => (
-            <Th key={id} numeric className="max-w-[16ch] truncate" title={id}>
-              {names(id)}
+            // Whole names, wrapping only between words (#270).
+            <Th key={id} numeric className="max-w-[18ch] whitespace-normal" title={id}>
+              <ModelName name={names(id)} />
               <span className="block font-normal text-muted">
                 <MeasureLabel info={info} />
               </span>
@@ -659,10 +671,11 @@ function CaseTable({
           const isSelected = selected === r.caseId;
           return (
             <Tr key={r.caseId} aria-current={isSelected || undefined} className={cn(isSelected && 'bg-accent-soft')}>
+              {/* The cell truncates, so the case link's focus ring is drawn inside it. */}
               <Td className="max-w-[18ch] truncate font-medium" title={r.caseId}>
                 {onSelect ? (
-                  <button type="button" data-case={r.caseId} className={cn(LINK, 'text-left')} onClick={() => onSelect(r.caseId)}>
-                    {r.caseId}
+                  <button type="button" data-case={r.caseId} className={cn(LINK, '-mx-1 max-w-full rounded-sm px-1 text-left focus-visible:-outline-offset-2')} onClick={() => onSelect(r.caseId)}>
+                    <span className="truncate">{r.caseId}</span>
                   </button>
                 ) : (
                   r.caseId
@@ -680,9 +693,7 @@ function CaseTable({
               </Td>
               {viewer && (
                 <Td>
-                  <a className={LINK} href={VIEWER_HREF} aria-label={`Open Review for ${r.caseId}`} title={VIEWER_TIP}>
-                    Open Review
-                  </a>
+                  <OpenCase records={paired.records} caseId={r.caseId} />
                 </Td>
               )}
             </Tr>
@@ -768,7 +779,6 @@ function CaseDetails({ caseId, paired, onClose }: { caseId: string; paired: Pair
     return records.find((r) => keyOf(r, r.case.caseId) === caseId)?.case;
   }, [records, caseId]);
   const panel = useRef<HTMLElement>(null);
-  const panelId = useId();
   // Focus moves into Details when it opens (not on Previous and Next, which keep it).
   useEffect(() => panel.current?.focus(), []);
   const facts: [ReactNode, ReactNode][] = [['Case', <span title={caseId}>{caseId}</span>]];
@@ -789,7 +799,7 @@ function CaseDetails({ caseId, paired, onClose }: { caseId: string; paired: Pair
       <PanelHeader
         title="Details"
         actions={
-          <Button size="icon-sm" variant="ghost" aria-label="Close details" onClick={onClose}>
+          <Button size="icon-sm" variant="ghost" aria-label="Close details" title="Close details" onClick={onClose}>
             <X />
           </Button>
         }
@@ -808,12 +818,7 @@ function CaseDetails({ caseId, paired, onClose }: { caseId: string; paired: Pair
         </CollapsibleSection>
       ))}
       <div className="space-y-0.5 p-3">
-        <a className={LINK} href={VIEWER_HREF} aria-describedby={`${panelId}-viewer`}>
-          Open Review
-        </a>
-        <p id={`${panelId}-viewer`} className="text-caption text-muted">
-          Open this case&apos;s image from this device there. A link to the case itself is not available yet.
-        </p>
+        <OpenCase records={records} caseId={caseId} variant="details" />
       </div>
     </aside>
   );

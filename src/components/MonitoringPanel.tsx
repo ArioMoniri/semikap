@@ -12,13 +12,23 @@
  * the embedding-drift run survives switching tabs.
  */
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { clearMonitoring, loadMonitorRecords, loadMonitorSettings, saveMonitorSettings, saveMonitoring } from '../lib/state/profile-data';
 import { AlertTriangle, ArrowRight, Database, Download, FileJson, FileText, Info, Shield } from 'lucide-react';
 import type { BenchmarkRecord } from '../lib/benchmark/types';
 import { generateHtmlReport } from '../lib/benchmark/report';
 import { checklistCounts, checklistToJson } from '../lib/monitor/checklist';
-import { concordanceSeries, monitorConcordance, type PeriodPoint, type PeriodUnit, type Proportion, type ReferenceKind } from '../lib/monitor/concordance';
+import {
+  concordanceSeries,
+  DEFAULT_FAILURE_HANDLING,
+  monitorConcordance,
+  type FailureHandling,
+  type PeriodPoint,
+  type PeriodUnit,
+  type Proportion,
+  type ReferenceKind,
+} from '../lib/monitor/concordance';
+import { agreementCautions } from '../lib/monitor/agreement-notes';
 import { DRIFT_DEFAULTS, type DriftAlarm, type DriftLayer, type DriftParameters } from '../lib/monitor/drift';
 import { auditLogToNdjson, importFileAudit, sha256Hex, type AuditEvent, type ImportFileAudit } from '../lib/monitor/audit-log';
 import {
@@ -34,6 +44,13 @@ import {
 import { clearAlertsFocus, onAlertsFocus, peekAlertsFocus } from '../lib/monitor/focus-firing';
 import { useMonitorAudit } from '../lib/monitor/useMonitorAudit';
 import { monitorAuditStore } from '../lib/state/audit-store';
+import {
+  commitSettingsChange,
+  dropPendingSettings,
+  keepPendingSettings,
+  readPendingSettings,
+  type PendingSettingsChange,
+} from '../lib/state/monitor-settings-scratch';
 import type { EmbeddingDriftResult } from '../lib/monitor/embedding-drift';
 import { buildMonitoringReport, type MonitoringReport } from '../lib/monitor/report';
 import { applyLabelsToMonitorRecords, type ApplyOptions, type LabelRow } from '../lib/monitor/report-labels';
@@ -65,9 +82,11 @@ import { LineChart } from './plots/Plots';
 import { ReportLabelsPanel } from './ReportLabelsPanel';
 import { Button } from './ui/Button';
 import { EmptyState } from './ui/EmptyState';
+import { InlineMessage } from './ui/Panel';
 import { exampleMonitoringFile, monitoringTemplate } from '../lib/ui/templates';
 import { FilePicker } from './ui/FilePicker';
 import { count, fieldLabel } from '../lib/ui/format';
+import { askToForgetRecords } from '../lib/monitor/forget';
 import { AuditLogSection, type FiringActions } from './MonitoringAudit';
 import { MonitoringRegistry } from './MonitoringRegistry';
 import { parseMonitorImport } from '../lib/monitor/assess-ai-io';
@@ -131,7 +150,7 @@ function kappaCi(k: { kappa: number; low: number; high: number }): string {
 type LimitKey = 'cusumH' | 'psiAlarm' | 'alpha';
 const LIMITS: { key: LimitKey; label: string; valid: (v: number) => boolean; hint: string }[] = [
   { key: 'cusumH', label: 'Running-total limit (CUSUM h)', valid: (v) => v > 0 && v <= 100, hint: 'above 0' },
-  { key: 'psiAlarm', label: 'PSI alarm', valid: (v) => v > 0 && v <= 10, hint: 'above 0' },
+  { key: 'psiAlarm', label: 'Mix-shift limit (PSI)', valid: (v) => v > 0 && v <= 10, hint: 'above 0' },
   { key: 'alpha', label: 'alpha', valid: (v) => v > 0 && v < 0.5, hint: 'between 0 and 0.5' },
 ];
 type Limits = Pick<DriftParameters, LimitKey>;
@@ -174,6 +193,9 @@ function LimitField({ label, value, valid, hint, onChange }: { label: string; va
   );
 }
 
+/** Names one settings change in its audit record, so a commit repeated after a reload logs it once. */
+const newChangeId = () => `c${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+
 function recordsHash(recs: readonly MonitorRecord[]): Promise<string> {
   return sha256Hex(monitorRecordsToNdjson([...recs]));
 }
@@ -214,8 +236,8 @@ function PeriodChart({ series, metric, label, periodWord }: { series: PeriodPoin
         xTickLabel={(v) => (Number.isInteger(v) && series[v] ? series[v]!.period : '')}
         series={[
           { label: 'Estimate', color: 1, points: pts((e) => e.estimate) },
-          { label: 'Upper 95% limit (Wilson)', color: 'ref', dash: true, points: pts((e) => e.high) },
-          { label: 'Lower 95% limit (Wilson)', color: 'ref', dash: true, points: pts((e) => e.low) },
+          { label: 'Upper 95% CI limit (Wilson)', color: 'ref', dash: true, points: pts((e) => e.high) },
+          { label: 'Lower 95% CI limit (Wilson)', color: 'ref', dash: true, points: pts((e) => e.low) },
         ]}
       />
       <div className="text-caption text-subtle">
@@ -379,6 +401,8 @@ export function MonitoringPanel({
   const [minN, setMinN] = useState(DEFAULT_MIN_N);
   const [embedding, setEmbedding] = useState<{ result: EmbeddingDriftResult; encoder: ModelVersion } | null>(null);
   const [limits, setLimits] = useState<Limits>(DEFAULT_LIMITS);
+  /** Agreement › Measures: failed AI outputs count as negative (default) or are left out; display only. */
+  const [failures, setFailures] = useState<FailureHandling>(DEFAULT_FAILURE_HANDLING);
   /** Agreement shows only the exams behind a firing ("Open the exams behind it"); display only. */
   // "Open the exams behind it": kept with the records it was opened on, so an import or the sample drops it.
   const [examFocusState, setExamFocus] = useState<{ from: string; to: string; title: string; data: MonitorRecord[] } | null>(null);
@@ -408,13 +432,42 @@ export function MonitoringPanel({
   const loggedRef = useRef<MonitorSettings | null>(null);
   const latestRef = useRef<MonitorSettings>(settings);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** The id of the change being typed: kept in the scratch copy at once, committed once typing stops. */
+  const openChangeRef = useRef<string | null>(null);
+  /** Settings changes are committed one at a time, in the order they were made. */
+  const commitsRef = useRef<Promise<unknown>>(Promise.resolve());
   // The records whose import is in the log (restored records were logged when imported).
   const [loggedRecords, setLoggedRecords] = useState<MonitorRecord[] | null>(null);
 
+  /**
+   * Commit a settings change kept in the scratch copy: its audit record
+   * (once), then the settings (lib/state/monitor-settings-scratch.ts).
+   * Rejects if the settings cannot be saved; the copy then stays for the next load.
+   */
+  const commit = useCallback(
+    (change: PendingSettingsChange) => {
+      const run = () =>
+        commitSettingsChange(pid, change, {
+          append: (events) => appendAudit(events),
+          save: (s) => saveMonitorSettings(pid, s),
+          persistent: () => monitorAuditStore().persistent(pid),
+        });
+      const done = commitsRef.current.then(run, run);
+      commitsRef.current = done.catch((e: unknown) => console.warn('[TAMIAS] Monitor settings: not saved; kept for the next load', e));
+      return done;
+    },
+    [pid, appendAudit],
+  );
+  const commitRef = useRef(commit);
+  commitRef.current = commit;
+
   useEffect(() => {
     let cancelled = false;
-    void loadMonitorSettings(pid).then((saved) => {
+    void loadMonitorSettings(pid).then(async (stored) => {
       if (cancelled) return;
+      // Changes kept before a reload (or a closed tab) that were not committed yet: the last one is in force.
+      const pending = readPendingSettings(pid);
+      const saved = pending.at(-1)?.settings ?? stored;
       if (saved) {
         const next = { ...DEFAULT_LIMITS };
         for (const l of LIMITS) {
@@ -430,6 +483,9 @@ export function MonitoringPanel({
         setRules(kept);
         setRestored((n) => n + 1);
       }
+      // They are committed before anything else is logged, so the log and the settings agree.
+      for (const change of pending) await commitRef.current(change).catch(() => undefined);
+      if (cancelled) return;
       setSettingsReady(true);
     });
     return () => {
@@ -443,18 +499,28 @@ export function MonitoringPanel({
     timerRef.current = null;
     const before = loggedRef.current;
     const now = latestRef.current;
-    if (!before) return;
-    const changes = settingChanges(before, now);
-    loggedRef.current = now;
-    if (changes.length > 0) {
-      void saveMonitorSettings(pid, { ...now, stopRules: rulesRef.current });
-      await appendAudit([{ kind: 'settings.change', actor, data: { changes } }]);
+    const id = openChangeRef.current;
+    openChangeRef.current = null;
+    if (before) {
+      const changes = settingChanges(before, now);
+      loggedRef.current = now;
+      if (changes.length > 0) {
+        const change: PendingSettingsChange = { id: id ?? newChangeId(), actor, settings: { ...now, stopRules: rulesRef.current }, changes };
+        keepPendingSettings(pid, change);
+        await commit(change).catch(() => undefined);
+      }
+      setLoggedSettings(now);
     }
-    setLoggedSettings(now);
-  }, [pid, actor, appendAudit]);
+    // Exports and decisions come after every change made before them.
+    await commitsRef.current;
+  }, [pid, actor, commit]);
 
-  // Log each change once typing has paused (not every keystroke); exports and decisions flush first.
-  useEffect(() => {
+  // Each change is kept at once in a synchronous scratch copy (a reload or a
+  // closed tab can come before an asynchronous write starts), and logged and
+  // saved once typing has paused (not every keystroke); exports and decisions
+  // flush first. A layout effect, so the copy is written in the same task as
+  // the edit.
+  useLayoutEffect(() => {
     latestRef.current = settings;
     if (!settingsReady) return;
     if (loggedRef.current === null) {
@@ -462,9 +528,18 @@ export function MonitoringPanel({
       setLoggedSettings(settings);
       return;
     }
+    const changes = settingChanges(loggedRef.current, settings);
+    if (changes.length === 0) {
+      // Typed back to the logged settings: nothing to log.
+      if (openChangeRef.current) dropPendingSettings(pid, openChangeRef.current);
+      openChangeRef.current = null;
+    } else {
+      openChangeRef.current ??= newChangeId();
+      keepPendingSettings(pid, { id: openChangeRef.current, actor, settings: { ...settings, stopRules: rulesRef.current }, changes });
+    }
     if (timerRef.current) clearTimeout(timerRef.current);
     timerRef.current = setTimeout(() => void flushSettings(), 800);
-  }, [settings, settingsReady, flushSettings]);
+  }, [settings, settingsReady, flushSettings, pid, actor]);
   const flushOnLeave = useRef(flushSettings);
   flushOnLeave.current = flushSettings;
   useEffect(() => () => void flushOnLeave.current(), []);
@@ -494,15 +569,9 @@ export function MonitoringPanel({
     if (profileId) void saveMonitoring(profileId, recs, name);
   }
 
-  function onForget() {
-    // Same pattern as deleting a profile: say what goes and ask first.
-    const sure =
-      monitor.length === 0 ||
-      typeof window.confirm !== 'function' ||
-      window.confirm(
-        `Forget ${count(monitor.length, 'record')} on this device? The audit log keeps a record that they were removed (count and hash, no content). Import the file again to get them back.`
-      );
-    if (!sure) return;
+  async function onForget() {
+    // Same pattern as deleting a profile: say what goes and ask first, in the app (#234).
+    if (!(await askToForgetRecords(monitor.length))) return;
     if (monitor.length) {
       const gone = monitor;
       setLoggedRecords(null);
@@ -563,8 +632,9 @@ export function MonitoringPanel({
   async function storeRules(next: CustomRule[], change: ReturnType<typeof ruleChange>) {
     await flushSettings();
     rulesRef.current = next;
-    await saveMonitorSettings(pid, { ...(loggedRef.current ?? latestRef.current), stopRules: next });
-    await appendAudit([{ kind: 'settings.change', actor, data: { changes: [change] } }]);
+    const pending: PendingSettingsChange = { id: newChangeId(), actor, settings: { ...(loggedRef.current ?? latestRef.current), stopRules: next }, changes: [change] };
+    keepPendingSettings(pid, pending);
+    await commit(pending);
     setRules(next);
   }
 
@@ -734,7 +804,12 @@ export function MonitoringPanel({
   const shown = useMemo(() => (examFocus ? examPeriods(monitor, examFocus, period) : null), [monitor, examFocus, period]);
   const shownRecords = shown?.records ?? null;
   // Display only: drift checks and alarms always use every record.
-  const c = report && shownRecords ? monitorConcordance(shownRecords, { reference }) : report?.concordance;
+  const c =
+    report && (shownRecords || failures !== DEFAULT_FAILURE_HANDLING)
+      ? monitorConcordance(shownRecords ?? monitor, { reference, failures })
+      : report?.concordance;
+  const cautions = useMemo(() => agreementCautions(shownRecords ?? monitor, reference), [shownRecords, monitor, reference]);
+  const refWord = reference === 'read' ? 'read' : 'truth';
   const shownPeriods = shown ? new Set(shown.periods) : null;
   const series = (report?.series ?? []).filter((p) => !shownPeriods || shownPeriods.has(p.period));
   const metricOf = (p: PeriodPoint): Proportion => p[seriesMetric];
@@ -826,6 +901,8 @@ export function MonitoringPanel({
       inputLabel="Import monitoring records (CSV or NDJSON)"
       hideLabel
       buttonLabel={compact ? 'Import other records…' : 'Import exam records…'}
+      // With no records yet, importing them is the one way forward (#270).
+      primary={!compact}
       accept=".csv,.tsv,.txt,.ndjson,.jsonl,.json"
       onFiles={(f) => void onFile(f[0])}
     />
@@ -904,7 +981,7 @@ export function MonitoringPanel({
       <span>from {source}</span>
       {importPicker(true)}
       {fromBenchmark}
-      <Button size="sm" variant="ghost" onClick={onForget} title="Remove these records from this profile on this device">
+      <Button size="sm" variant="danger" onClick={() => void onForget()} title="Remove these records from this profile on this device">
         Forget records
       </Button>
     </div>
@@ -926,7 +1003,7 @@ export function MonitoringPanel({
       {report.drift.windows.baselineEnd ? ` to ${report.drift.windows.baselineEnd.slice(0, 10)}` : ''}
       {baselineEnd ? '' : ' (earliest third)'}; monitoring {count(report.drift.windows.monitoring, 'exam')}. <Term id="cusum">Running-total limit</Term>{' '}
       {report.drift.parameters.cusumH}, shift ×{report.drift.parameters.shiftRatio}, one alarm per excursion; chi-square and KS at alpha{' '}
-      {report.drift.parameters.alpha} after Holm adjustment across fields; PSI alarm {report.drift.parameters.psiAlarm}. Change them under
+      {report.drift.parameters.alpha} after Holm adjustment across fields; <Term id="psi">mix-shift limit</Term> {report.drift.parameters.psiAlarm}. Change them under
       Agreement › Options.
     </div>
   );
@@ -945,7 +1022,7 @@ export function MonitoringPanel({
         { label: 'Period', value: period, defaultValue: 'month', text: period === 'month' ? 'by month' : 'by ISO week' },
         { label: 'Baseline', value: baselineEnd, defaultValue: '', text: baselineEnd ? `baseline to ${baselineEnd}` : 'baseline: earliest third' },
         { label: 'Running-total limit', value: limits.cusumH, defaultValue: DEFAULT_LIMITS.cusumH, text: `running-total limit ${limits.cusumH}` },
-        { label: 'PSI alarm', value: limits.psiAlarm, defaultValue: DEFAULT_LIMITS.psiAlarm, text: `PSI alarm ${limits.psiAlarm}` },
+        { label: 'Mix-shift limit', value: limits.psiAlarm, defaultValue: DEFAULT_LIMITS.psiAlarm, text: `mix-shift limit ${limits.psiAlarm}` },
         { label: 'alpha', value: limits.alpha, defaultValue: DEFAULT_LIMITS.alpha, text: `α ${limits.alpha}` },
       ]}
     >
@@ -1011,7 +1088,7 @@ export function MonitoringPanel({
               </span>
               <span>from {source}</span>
             </div>
-            <MonitorOverview models={overview} onAlerts={() => onTab('alerts')} onAgreement={() => onTab('agreement')} />
+            <MonitorOverview models={overview} reference={reference} onAlerts={() => onTab('alerts')} onAgreement={() => onTab('agreement')} />
             <p className="text-caption text-subtle">
               Alert: an alert waits for a decision. Watch: an alert was decided since the start of the latest 30 days of data, or a
               drift check shows a warning.
@@ -1054,7 +1131,25 @@ export function MonitoringPanel({
               </div>
             )}
 
-            <Section title="Agreement" description="How often the AI result matches the reader, with 95% confidence intervals." testId="monitoring-summary">
+            <Section title="Measures" description="Each with its 95% CI (Wilson)." testId="monitoring-summary">
+              <label className="inline-flex flex-wrap items-center gap-1 text-body-sm text-muted">
+                Failed AI outputs
+                <select
+                  aria-label="Failed AI outputs"
+                  value={failures}
+                  onChange={(e) => setFailures(e.target.value as FailureHandling)}
+                  className={SELECT}
+                >
+                  <option value="as-miss">count as negative (default)</option>
+                  <option value="exclude">exclude failures (sensitivity analysis)</option>
+                </select>
+              </label>
+              {failures === 'exclude' && (
+                <InlineMessage tone="warning" role="note">
+                  Exclude-failures view: failed AI outputs are left out, so these measures can read higher than in use. The default counts
+                  them as negative calls.
+                </InlineMessage>
+              )}
               <div className="overflow-x-auto">
                 <table className="w-full border-collapse text-left text-caption">
                   <tbody>
@@ -1066,9 +1161,9 @@ export function MonitoringPanel({
                     </tr>
                     {(
                       [
-                        ['Overall agreement (95% CI)', withCi(c.agreement)],
-                        ['PPA (95% CI)', withCi(c.ppa)],
-                        ['NPA (95% CI)', withCi(c.npa)],
+                        [`Sensitivity vs ${refWord} (PPA, 95% CI)`, `${withCi(c.ppa)}, ${c.ppa.x} of ${c.ppa.n}`],
+                        [`Specificity vs ${refWord} (NPA, 95% CI)`, `${withCi(c.npa)}, ${c.npa.x} of ${c.npa.n}`],
+                        ['Overall agreement (95% CI)', `${withCi(c.agreement)}, ${c.agreement.x} of ${c.agreement.n}`],
                         ["Cohen's kappa (95% CI)", kappaCi(c.kappa)],
                         ['PABAK', f3(c.pabak)],
                         ...(report.ordinal
@@ -1083,8 +1178,12 @@ export function MonitoringPanel({
                           : []),
                         ['AI / reference positive rate', `${f3(c.aiPositiveRate.estimate)} / ${f3(c.referencePositiveRate.estimate)}`],
                         [
+                          'Failed AI outputs',
+                          `${c.excluded.aiFailed}, ${c.failures === 'as-miss' ? `counted as negative (a miss when the ${refWord} is positive)` : 'excluded'}`,
+                        ],
+                        [
                           'Excluded',
-                          `AI indeterminate ${c.excluded.aiIndeterminate}, failed ${c.excluded.aiFailed}; reference uncertain ${c.excluded.referenceUncertain}, missing ${c.excluded.referenceMissing}`,
+                          `AI indeterminate ${c.excluded.aiIndeterminate}${c.failures === 'exclude' ? `, failed ${c.excluded.aiFailed}` : ''}; reference uncertain ${c.excluded.referenceUncertain}, missing ${c.excluded.referenceMissing}`,
                         ],
                       ] as const
                     ).map(([k, v]) => (
@@ -1096,6 +1195,12 @@ export function MonitoringPanel({
                   </tbody>
                 </table>
               </div>
+              {cautions.map((t) => (
+                <InlineMessage key={t} tone="warning" role="note" className="flex items-start gap-1.5">
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+                  <span data-testid="agreement-caution">{t}</span>
+                </InlineMessage>
+              ))}
               <p className="text-caption text-subtle">
                 Compared with the {reference === 'read' ? 'radiologist read' : 'adjudicated truth'}. Agreement with a report-derived read is
                 not clinical accuracy.
@@ -1130,7 +1235,7 @@ export function MonitoringPanel({
 
             <Section
               title="Over time"
-              description={`${seriesLabel} per ${periodWord}; the dashed lines are its 95% range (Wilson).`}
+              description={`${seriesLabel} per ${periodWord}; the dashed lines are its 95% CI (Wilson).`}
             >
               <div className="flex flex-wrap items-center gap-2 text-muted">
                 <select aria-label="Series metric" value={seriesMetric} onChange={(e) => setSeriesMetric(e.target.value as typeof seriesMetric)} className={SELECT}>
@@ -1295,7 +1400,7 @@ export function MonitoringPanel({
         ) : (
           <Section
             title="Subgroups"
-            description="Each row's estimate with its 95% range; the grey line is the overall value."
+            description="Each row's estimate with its 95% CI; the grey line is the overall value."
             testId="monitoring-subgroups"
           >
             <div className="flex flex-wrap items-center gap-2 text-muted">

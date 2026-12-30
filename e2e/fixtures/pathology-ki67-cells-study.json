@@ -1,0 +1,272 @@
+{
+  "salt": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+  "study": {
+    "schema": "tamias.study.v1",
+    "id": "study_e2e_ki67_cells",
+    "createdAt": "2026-12-28T10:00:00.000Z",
+    "follows": null,
+    "draft": null,
+    "versions": [
+      {
+        "schema": "tamias.lock.v1",
+        "version": 1,
+        "classification": "initial",
+        "dataSha256": "1a2b35c5a01837f57e3cd996ce7ec49ae36e6bc1a03db4aae529037183dbe727",
+        "prevLockSha256": null,
+        "reason": null,
+        "amendedAfterResultsOpened": false,
+        "changedFields": [],
+        "lockedAt": "2026-12-28T10:00:00.000Z",
+        "sameDataInOtherStudies": [],
+        "planSha256": "d6a53e05049bf656a0b5f7dd1a2e6beb2b94253dd8eb48ab28805edf410f11ca",
+        "plan": {
+          "schema": "tamias.plan.v1",
+          "title": "Ki-67 nuclei in breast biopsies, made-up check",
+          "notes": "",
+          "domain": "pathology",
+          "unitLevel": "slide",
+          "intendedUse": "Mark Ki-67 positive and negative tumour nuclei, and call a slide high at an index of 20% or more.",
+          "population": {
+            "description": "Made-up biopsies",
+            "sites": [
+              "site-1",
+              "site-2"
+            ]
+          },
+          "productUnderTest": "A",
+          "products": [
+            {
+              "id": "A",
+              "name": "Product A",
+              "version": "2.0"
+            }
+          ],
+          "endpoints": {
+            "primary": {
+              "id": "primary",
+              "metric": "sensitivity",
+              "productId": "A",
+              "target": null
+            },
+            "secondary": [
+              {
+                "id": "specificity",
+                "metric": "specificity",
+                "productId": "A",
+                "target": null
+              }
+            ]
+          },
+          "thresholds": [
+            {
+              "productId": "A",
+              "threshold": 0.2,
+              "positiveWhen": "score>=threshold"
+            }
+          ],
+          "failureHandling": {
+            "primary": "intention-to-diagnose",
+            "sensitivityAnalysis": "exclude",
+            "missingReference": "exclude"
+          },
+          "subgroup": null,
+          "caseMix": null,
+          "vendorPairs": [],
+          "matching": {
+            "criterion": "centre-distance",
+            "threshold": 8,
+            "unit": "um",
+            "assignment": "greedy-score",
+            "tieBreak": "score-desc-then-iou-desc-then-id",
+            "duplicates": "ignore",
+            "mpp": {
+              "x": 4,
+              "y": 4,
+              "source": "file"
+            },
+            "ignoreLabels": [],
+            "region": "whole-image",
+            "unitFromFindings": null
+          },
+          "detection": {
+            "tissue": {
+              "source": "none",
+              "modelSha256": null,
+              "modelThreshold": null
+            },
+            "areaMm2": 1,
+            "froc": null,
+            "counts": null,
+            "cellClasses": {
+              "property": "classification.name",
+              "values": {
+                "positive": [
+                  "Tumor: Positive",
+                  "Positive"
+                ],
+                "negative": [
+                  "Tumor: Negative"
+                ],
+                "excluded": [
+                  "Stroma",
+                  "Immune cells"
+                ]
+              },
+              "matching": "class-blind",
+              "index": "positive-of-positive-and-negative",
+              "primary": "index-agreement"
+            }
+          },
+          "aggregation": null,
+          "slideIds": {
+            "patientIdScope": "global",
+            "slidesWithoutPatient": "refuse"
+          },
+          "slideDisplay": {
+            "colourProfile": "not-applied"
+          },
+          "bootstrap": {
+            "resamples": 2000,
+            "seed": 20261227,
+            "cluster": "patient"
+          },
+          "delongMinPerClass": 10,
+          "alpha": 0.05,
+          "appVersion": "0.22.0",
+          "statsVersion": "tamias-stats-1",
+          "dataSha256": "1a2b35c5a01837f57e3cd996ce7ec49ae36e6bc1a03db4aae529037183dbe727"
+        },
+        "data": {
+          "schema": "tamias.data-fingerprint.v1",
+          "files": [
+            {
+              "role": "reference",
+              "productId": null,
+              "format": "csv",
+              "size": 109,
+              "bytesSha256": "ce67019c046aa144d23949106fed9a20e30429a07ab2b259f97dc45113f7cef0",
+              "contentSha256": "0aa45a9932f69889d028b57c9d2ebdb8e15fd6c375e901be428b79ea489e0c64"
+            },
+            {
+              "role": "output",
+              "productId": "A",
+              "format": "csv",
+              "size": 139,
+              "bytesSha256": "fcd264b5a78f30cecca44f269b918e879b948be3104ecc6ae6c63daef7738f90",
+              "contentSha256": "9508fa85ab0fcf052f68da2cc5115f82c133fc116a7604d07ab3d07edcce8cb5"
+            },
+            {
+              "role": "slide-manifest",
+              "productId": null,
+              "format": "csv",
+              "size": 1144,
+              "bytesSha256": "d0a9cd2eacadd74ec7a286a4dfe98c2ff03ce348a4a4bc9020bb5240bc9445ef",
+              "contentSha256": "a19b9c63fae7dbb87be1aba3d2349556face24c831234916d3c74ff2b31a2fab"
+            },
+            {
+              "role": "reference-cells",
+              "productId": null,
+              "format": "json",
+              "size": 80846,
+              "bytesSha256": "258380e765ee8ba57c78e8f21726e66bb22a3c152f1ad87e593cdcc543a1e3a7",
+              "contentSha256": "3c28da4fbb26d352156620c1cf0e9e061497987f01c7da95738f763d4338a6c5"
+            },
+            {
+              "role": "output-cells",
+              "productId": "A",
+              "format": "json",
+              "size": 85805,
+              "bytesSha256": "2eef974dc9880c22dc766738f08595d5d2e602465a7e23d5a972e1c92d77f5e3",
+              "contentSha256": "852edd6c6ac4514c4ebb8c86a5ee64876576d7c5340e67284a73969ebba3a0fc"
+            }
+          ],
+          "slides": [
+            {
+              "slideKey": "slide-3f5d53c13c7a4ef0",
+              "size": null,
+              "sha256": "05f2a568315553f74e872a2c582ca803b9dec08f3eba7e99c388265ed7f58156"
+            },
+            {
+              "slideKey": "slide-438963fd111f133f",
+              "size": null,
+              "sha256": "fa308693198447bf0d62d9f95808fe7eb8849ef43af4ac9fe1bf1fbd85b122b7"
+            },
+            {
+              "slideKey": "slide-596543abd71c9da8",
+              "size": null,
+              "sha256": "c3a05183e955ed754242ae89d4fbfb5edb10d259351373c1db277584b4a7cddf"
+            },
+            {
+              "slideKey": "slide-6fa70745d50e525e",
+              "size": null,
+              "sha256": "a3b0975c357c952c2e54ee08d11ae37c0ef69df3a5a89dec386e8a33c9422425"
+            },
+            {
+              "slideKey": "slide-a415744bb893f3c6",
+              "size": null,
+              "sha256": "e8ed7fcff964295b8c09abb445a066ad22c1d5534c2dcdc9dedf6adcd74884aa"
+            },
+            {
+              "slideKey": "slide-d325064a77c4732f",
+              "size": null,
+              "sha256": "2803156198789c8bc5944f0288a94cb82d6160945ef9b284b537fa7ae686522c"
+            },
+            {
+              "slideKey": "slide-d9afa798bfcb69a6",
+              "size": null,
+              "sha256": "1b05cf91b347318c98ce817863081e87539f4273e69a53de58b74733d8a68dd6"
+            },
+            {
+              "slideKey": "slide-f5744c2ee2f79344",
+              "size": null,
+              "sha256": "e12e29cd07e7683b50216e11e96917b8338de80bca4c81e3691b229467d59a34"
+            },
+            {
+              "slideKey": "slide-f9609d1db55e5370",
+              "size": null,
+              "sha256": "1c9ab3217dfbb760918e9cbdfb4d77e47d732f05db0abcffa84e29f9e7b93dea"
+            }
+          ],
+          "slideBytes": "manifest-hashes"
+        },
+        "lockSha256": "d69ed3aa665af50f38267abc406d73c3d9deade1d99224c1aaaffae8ff4928b8"
+      }
+    ],
+    "supersededBy": null,
+    "tombstone": null,
+    "audit": [
+      {
+        "v": 1,
+        "seq": 0,
+        "ts": "2026-12-28T10:00:00.000Z",
+        "kind": "plan.created",
+        "actor": "e2e",
+        "data": {
+          "follows": null,
+          "studyId": "study_e2e_ki67_cells"
+        },
+        "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+        "hash": "5f9b66edd6e8ef9d52a532a775b0cf246668e291ad329dc76bb39e05e2e44d18"
+      },
+      {
+        "v": 1,
+        "seq": 1,
+        "ts": "2026-12-28T10:00:00.000Z",
+        "kind": "plan.locked",
+        "actor": "e2e",
+        "data": {
+          "appVersion": "0.22.0",
+          "dataSha256": "1a2b35c5a01837f57e3cd996ce7ec49ae36e6bc1a03db4aae529037183dbe727",
+          "lockSha256": "d69ed3aa665af50f38267abc406d73c3d9deade1d99224c1aaaffae8ff4928b8",
+          "planSha256": "d6a53e05049bf656a0b5f7dd1a2e6beb2b94253dd8eb48ab28805edf410f11ca",
+          "sameDataInOtherStudies": [],
+          "statsVersion": "tamias-stats-1",
+          "studyId": "study_e2e_ki67_cells",
+          "version": 1
+        },
+        "prev": "5f9b66edd6e8ef9d52a532a775b0cf246668e291ad329dc76bb39e05e2e44d18",
+        "hash": "4b2c8490d6f6113aeb3dea7b844e3a6d58b60f45fee11e34eaf19170252547cd"
+      }
+    ]
+  }
+}

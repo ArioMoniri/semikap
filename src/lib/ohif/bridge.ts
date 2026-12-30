@@ -16,8 +16,20 @@
  */
 
 import {
+  bufferSignature,
+  measurementsPart,
+  noteSegmentationEdited,
+  noteSegmentationsEdited,
+  segmentationKey,
+  segmentationPart,
+  type MarkForWork,
+  type WorkPart,
+} from '../state/unsaved-work';
+import {
   manifestUrlFor,
   annotationSeriesLabel,
+  studyTextOf,
+  type StudyText,
   annotationsToPrompts,
   assembleVolume,
   buildViewerPath,
@@ -35,13 +47,19 @@ import {
   measurementText,
   measurementValues,
   worldToVoxel,
+  boxAnnotations,
+  type DrawnBox,
 } from './bridge-core';
 import type { DicomJsonManifest } from './dicom-json';
-import { segDatasetToPart10 } from './dicom-seg';
+import type { Finding } from '../geometry/types';
+import { overlayLayers, type LayerStyle, type OverlayLayer } from '../overlays/styles';
+import { annotationStyle, imageIndexOf, OVERLAY_UID_PREFIX, planOverlays, type OverlayAt, type OverlayPlan } from './overlays';
 import { proxyFailure, type IdcProxyError } from '../idc/proxy-errors';
 import { watchWindow } from '../diagnostics/crash-log';
 import { OfflineAssetsError } from '../offline/assets';
-import { prepareLocalStudy, type LocalStudy, type LocalStudyFile } from './local-study';
+import type { ViewerStartDiagnostics, ViewerStartProgress } from './viewer-start';
+// The DICOM writers (dcmjs) load on first use, not with the shell (#160).
+import type { LocalStudy, LocalStudyFile } from './local-study';
 import type { ConvertModality } from './nifti-to-dicom';
 import {
   checkPlaneWrite,
@@ -59,10 +77,15 @@ import {
   type VoxelAxis,
 } from './planes';
 import { geometryFromImagePlanes, sliceSpacingWarning, type ImagePlane, type Vec3, type VolumeGeometry } from './geometry';
+import { resetToolsAfterMpr } from './mpr-tools';
+import { nextTask } from './next-task';
+import { createPixelReader, type PixelReader } from './canvas-read';
 import { applySegmentOrigins, lo, SegmentProvenance, type SegmentAlgorithm, type SegmentOrigin } from './seg-provenance';
-import { applySchemaToSegDataset, type SegmentLabelRef } from '../labels/dicom';
+import type { SegmentLabelRef } from '../labels/dicom';
 import type { LabelList } from '../labels/lists';
 import type { LabelSchema } from '../labels/schema';
+import { dicomSegSaveOptions, dicomSegTypeOf, type DicomSegType } from '../export/dicom-seg-type';
+import { maxOf } from '../stats/extent';
 
 /* ----------------------------- OHIF surface ------------------------------ */
 
@@ -124,6 +147,15 @@ interface CsImage {
   voxelManager?: { getScalarData(): { [i: number]: number; length: number } };
 }
 
+/** The part of OHIF's DICOMweb data source used to add series to an open study. */
+interface OhifDataSource {
+  retrieve?: {
+    series?: { metadata?(opts: { StudyInstanceUID: string; filters?: { seriesInstanceUID?: string[] } }): Promise<unknown> };
+  };
+  /** Forget the study's cached metadata request (OHIF keys it `<data source name>:<StudyInstanceUID>`). */
+  deleteStudyMetadataPromise?(key: string): void;
+}
+
 export interface OhifWindowLike {
   services?: {
     displaySetService: PubSub & {
@@ -145,6 +177,8 @@ export interface OhifWindowLike {
       addSegmentationRepresentation(viewportId: string, opts: { segmentationId: string }): Promise<void>;
       getSegmentation(id: string): OhifSegmentation | undefined;
       getSegmentations(): OhifSegmentation[];
+      /** The segmentations a viewport shows. */
+      getSegmentationRepresentations?(viewportId: string): Array<{ segmentationId: string }>;
       setSegmentColor(viewportId: string, segmentationId: string, index: number, color: number[]): void;
       setActiveSegmentation?(viewportId: string, segmentationId: string): void;
       /** The segmentation a viewport's brush paints into. */
@@ -154,6 +188,8 @@ export interface OhifWindowLike {
       addSegment?(segmentationId: string, config?: { segmentIndex?: number; label?: string; color?: number[]; isLocked?: boolean }): void;
       setActiveSegment?(segmentationId: string, segmentIndex: number): void;
       setSegmentLocked?(segmentationId: string, segmentIndex: number, isLocked: boolean): void;
+      /** Renames a segment, as a rename in OHIF's segmentation panel does. */
+      setSegmentLabel?(segmentationId: string, segmentIndex: number, label: string): void;
       /**
        * What OHIF's segmentation panel calls to delete a segment. Pushes a step
        * on the undo history unless `skipRecordingHistory`.
@@ -169,7 +205,11 @@ export interface OhifWindowLike {
         highlightSegment?: boolean
       ): void;
     };
-    measurementService?: PubSub & { getMeasurements(): Array<Record<string, unknown>> };
+    measurementService?: PubSub & {
+      getMeasurements(): Array<Record<string, unknown>>;
+      /** Takes a measurement out of the viewer (its mark too), as the measurement panel's Delete does. */
+      remove?(measurementUID: string): void;
+    };
     cornerstoneViewportService?: Partial<PubSub> & {
       /** What a viewport was last mounted with (`getViewportData().data`: its display sets). */
       getViewportInfo?(viewportId: string): { getViewportData?(): unknown } | undefined;
@@ -180,22 +220,32 @@ export interface OhifWindowLike {
             element?: HTMLElement;
             /** 'stack', or 'orthographic' for a volume (MPR) viewport. */
             type?: string;
+            renderingEngineId?: string;
             getCurrentImageId?(): string | undefined;
             getCurrentImageIdIndex?(): number;
             getImageIds?(): string[];
             setImageIdIndex?(index: number): unknown;
             getCamera?(): { viewPlaneNormal?: number[]; focalPoint?: number[] };
+            setCamera?(camera: object): void;
+            render?(): void;
             /** The on-screen canvas cornerstone draws into. */
             canvas?: { width: number; height: number; getContext(type: '2d'): { getImageData(x: number, y: number, w: number, h: number): { data: ArrayLike<number> } } | null };
             /** The image the viewport has loaded for its current slice. */
             csImage?: CsImage & { imageId?: string; color?: boolean; rgba?: boolean };
             getProperties?(): { voiRange?: { lower: number; upper: number }; invert?: boolean };
+            setProperties?(props: { voiRange?: { lower: number; upper: number } }): void;
+            render?(): void;
           }
         | undefined;
     };
     uiNotificationService?: { show(opts: { title: string; message: string; type?: string }): void };
   };
   commandsManager?: { runCommand(name: string, args?: Record<string, unknown>): unknown };
+  /** OHIF's extension manager: the data source of the open route. */
+  extensionManager?: {
+    getActiveDataSource?(): Array<OhifDataSource | undefined> | undefined;
+    getDataSources?(name: string): Array<OhifDataSource | undefined> | undefined;
+  };
   cornerstone?: {
     metaData: { get(type: string, imageId: string): unknown };
     imageLoader: { loadAndCacheImage(imageId: string): Promise<CsImage> };
@@ -206,27 +256,70 @@ export interface OhifWindowLike {
     };
     /** Event names cornerstone dispatches on a viewport's element. */
     Enums?: { Events?: Record<string, string | undefined> };
+    /** Where cornerstone (and its tools) announce events of no one viewport, a tool made active among them. */
+    eventTarget?: { addEventListener(type: string, listener: (e: Event) => void): void };
     utilities?: {
       jumpToSlice?(element: HTMLElement, opts: { imageIndex: number }): Promise<void> | void;
       /** The undo history OHIF's undo and redo commands work on (cornerstone's DefaultHistoryMemo). */
-      HistoryMemo?: { DefaultHistoryMemo?: { push(memo: HistoryMemoItem): unknown } };
+      HistoryMemo?: {
+        DefaultHistoryMemo?: {
+          push(memo: HistoryMemoItem): unknown;
+          readonly canUndo?: boolean;
+          readonly canRedo?: boolean;
+          undo?(items?: number): void;
+          redo?(items?: number): void;
+        };
+      };
     };
   };
   cornerstoneTools?: {
     segmentation: { triggerSegmentationEvents: { triggerSegmentationDataModified(id: string): void } };
-    annotation: { state: { getAllAnnotations(): AnnotationLike[] } };
+    annotation: {
+      state: {
+        getAllAnnotations(): AnnotationLike[];
+        removeAnnotation?(annotationUID: string): void;
+        /** Add an annotation to the group of a frame of reference (or an element). */
+        addAnnotation?(annotation: Record<string, unknown>, group: unknown): string;
+        /**
+         * The store behind addAnnotation and removeAnnotation. Its own add and
+         * remove send no annotation events, so OHIF's measurement service
+         * never sees what goes through them (read-only overlays).
+         */
+        getAnnotationManager?(): {
+          addAnnotation(annotation: Record<string, unknown>, groupKey?: string): void;
+          removeAnnotation(annotationUID: string): void;
+          getGroupKey?(element: HTMLElement): string | undefined;
+        };
+      };
+      /** Locked annotations cannot be moved or edited in the viewer. */
+      locking?: { setAnnotationLocked?(annotationUID: string, locked?: boolean): void };
+      /** Per-annotation drawing styles (`textBoxVisibility` and the like). */
+      config?: { style?: { setAnnotationStyles?(annotationUID: string, styles: Record<string, unknown>): void } };
+    };
     /** The tool groups, to see whether a brush stroke is in progress (see OhifBridge.strokeInProgress). */
-    ToolGroupManager?: { getAllToolGroups?(): Array<{ _toolInstances?: Record<string, unknown> } | undefined> };
+    ToolGroupManager?: {
+      getAllToolGroups?(): Array<{ _toolInstances?: Record<string, unknown> } | undefined>;
+      getToolGroupForViewport?(
+        viewportId: string,
+        renderingEngineId?: string
+      ): { _toolInstances?: Record<string, unknown>; getActivePrimaryMouseButtonTool?(): string | undefined } | undefined;
+    };
+    Enums?: { Events?: Record<string, string | undefined> };
   };
   history: { pushState(data: unknown, unused: string, url: string): void };
   location: { origin: string; pathname: string; search: string; replace?(url: string): void };
   dispatchEvent(e: Event): boolean;
   addEventListener?(type: string, listener: (e: Event) => void, capture?: boolean): void;
   removeEventListener?(type: string, listener: (e: Event) => void, capture?: boolean): void;
-  performance?: { timeOrigin: number };
+  performance?: { timeOrigin: number; getEntriesByType?(type: string): unknown[] };
   /** Paused in a background tab, as cornerstone's drawing is. */
   requestAnimationFrame?(callback: () => void): unknown;
-  document?: { visibilityState?: string; readyState?: string };
+  document?: {
+    visibilityState?: string;
+    readyState?: string;
+    querySelectorAll?(selector: string): ArrayLike<{ src?: string }>;
+    addEventListener?(type: string, listener: (e: Event) => void, capture?: boolean): void;
+  };
   focus?(): void;
   console?: { error(...args: unknown[]): void };
   PopStateEvent?: typeof PopStateEvent;
@@ -241,6 +334,8 @@ export interface OhifWindowLike {
   __tamiasBoot?: boolean;
   /** Viewer scripts and stylesheets of this document that failed to load (ohif/tamias-boot.js). */
   __tamiasAssetFailures?: Array<{ url: string; at: number }>;
+  /** Set by tamias-boot.js when the document lost a WebGL context (#190 diagnostics). */
+  __tamiasWebglLost?: boolean;
   /**
    * Ids of the segmentations in this viewer document that are a tool's
    * working layer (see WriteLabelmapInput.scratch). Kept with the document,
@@ -253,8 +348,22 @@ export interface OhifWindowLike {
    * document, so every bridge agrees.
    */
   __tamiasRemovedSegments?: Map<string, Set<number>>;
+  /**
+   * The segmentations made for a person's brush when only a preview was
+   * there (#186): those being made (by preview id) and how each looked when
+   * made (all empty), by id. Kept with the document, so every bridge on it
+   * agrees and none makes a second one.
+   */
+  __tamiasBrush?: { making: Map<string, Promise<boolean>>; blank: Map<string, string | null>; guarded?: boolean;
+    /** The bridge that acts for the brush, and what it does on a labelmap tool made active and on a press in a viewport (true: held back). */
+    owner?: object;
+    onToolActivated?: () => void;
+    onPress?: (viewportId: string) => boolean;
+  };
   /** Above 0 while a bridge itself removes a segment (not a person's deletion). */
   __tamiasBridgeRemoving?: number;
+  /** Set on the viewer's window once the bridge listens to its errors; a reload of the frame starts without it. */
+  __tamiasErrorsWatched?: boolean;
   setTimeout?(callback: () => void, ms?: number): unknown;
 }
 
@@ -307,6 +416,14 @@ export interface WriteLabelmapInput {
    * blocked.
    */
   scratch?: boolean;
+  /**
+   * Made with no segment (`segments` is not used): the first plane write
+   * into it adds one, inside that write's undo step, so undoing it leaves no
+   * empty segment behind (SAM annotate's working segmentation, #153). OHIF
+   * always makes a segmentation with a segment; the bridge takes it out at
+   * once, before anyone is told.
+   */
+  empty?: boolean;
 }
 
 export interface SegmentationSummary {
@@ -545,6 +662,18 @@ const ECHO_WINDOW_MS = 10_000;
 const STROKE_WAIT_MS = 15_000;
 const STROKE_REFUSED = 'A brush stroke in the viewer has not ended; nothing was written. Try again when the stroke is done.';
 
+/** The name of the segmentation made for a person's brush when only a preview was there (#186). */
+const BRUSH_SEGMENTATION_NAME = 'Segmentation';
+/** Shown when that segmentation could not be made: the stroke was not painted. */
+const BRUSH_REFUSED = 'The brush does not paint into a preview. Add a segmentation in the panel, then paint.';
+/** Shown after a stroke was held back while that segmentation was being made. */
+const BRUSH_READY = 'Made a segmentation for the brush: paint again.';
+/**
+ * Labelmap tools of OHIF 3.13 without getOperationData that still write
+ * into the active segmentation: one-click segment and the contour edit.
+ */
+const LABELMAP_TOOLS_WITHOUT_OPERATION_DATA = new Set(['ClickSegment', 'LabelMapEditWithContour']);
+
 /** The name every scratch layer has in OHIF's own panel, whatever the tool asked for. */
 const SCRATCH_NAME = 'Preview (not saved)';
 
@@ -556,6 +685,12 @@ interface AddedSegment {
   label?: string;
   color?: number[];
   scratch: boolean;
+  /**
+   * The value was a segment the person had deleted (OHIF left its voxels
+   * behind): undo takes the segment out again, whatever voxels hold the
+   * value then, and the value is the person's deletion again (#186).
+   */
+  reAdded?: boolean;
 }
 
 /** True when any voxel of a label volume kept as one array per slice holds `value`. */
@@ -611,6 +746,26 @@ function nameSegDataset(dataset: Record<string, unknown>, label: string | undefi
 
 /** Where the viewer document lives (ohif/app-config.js routerBasename). */
 const OHIF_ROOT = '/ohif/';
+/** The data source of IDC studies (ohif/app-config.js). */
+const IDC_DATA_SOURCE = 'idc';
+
+/**
+ * A part of the viewer loaded on demand is still arriving (#190). OHIF's
+ * webpack loader adds a script element for each part (`<name>.bundle.<hash>.js`,
+ * with only nonce and src: no data-webpack attribute) and removes it once the
+ * part has arrived or failed. The document's own scripts (tamias-boot.js,
+ * app-config.js, app.bundle) stay in the page and are not counted.
+ */
+function lazyPartPending(doc: { querySelectorAll?(selector: string): ArrayLike<{ src?: string }> } | undefined): boolean {
+  const scripts = Array.from(doc?.querySelectorAll?.('script[src]') ?? []);
+  return scripts.some((el) => {
+    const src = el.src ?? '';
+    return src.includes(OHIF_ROOT) && /\/(?!app\.bundle\.)[\w-]+\.bundle\.\w+\.js(\?|$)/.test(src);
+  });
+}
+
+/** A wait for the viewer (Run, for one) while the viewer shows it did not start (#190). */
+export const VIEWER_DID_NOT_START = 'The viewer did not start. Press Try again in the viewer, then try once more.';
 
 /** A lazily loaded part of the viewer (webpack chunk) that could not be fetched. */
 const CHUNK_FAILED = /ChunkLoadError|Loading (CSS )?chunk \S+ failed/i;
@@ -655,6 +810,17 @@ export class NotDrawnError extends Error {
 const DRAW_POLL_MS = 150;
 
 type ViewportCanvas = NonNullable<ReturnType<NonNullable<NonNullable<OhifWindowLike['services']>['cornerstoneViewportService']>['getCornerstoneViewport']>>['canvas'];
+
+/** A copy of the canvas at w × h, made by the browser off the page's task; null where it cannot (#240). */
+async function smallCopy(canvas: NonNullable<ViewportCanvas>, w: number, h: number): Promise<ImageBitmap | null> {
+  const make = (globalThis as { createImageBitmap?: typeof createImageBitmap }).createImageBitmap;
+  if (!make) return null;
+  try {
+    return await make(canvas as unknown as ImageBitmapSource, { resizeWidth: w, resizeHeight: h, resizeQuality: 'low' });
+  } catch {
+    return null;
+  }
+}
 
 /** Counts the animation frames a viewer window runs (none in a background tab). */
 interface FrameBeat {
@@ -703,6 +869,39 @@ function fittedCoverage(image: CsImage, canvas: { width: number; height: number 
 
 /* --------------------------------- Bridge -------------------------------- */
 
+/**
+ * The orientation marker overlay of the viewport whose element is `el`: the
+ * closest ancestor that has one, while no other viewport is inside (as
+ * ohif/tamias-boot.js finds it).
+ */
+function markerBox(el: HTMLElement): Element | null {
+  let node: HTMLElement | null = el;
+  for (let i = 0; node && i < 8; i++, node = node.parentElement) {
+    if (node !== el && node.querySelectorAll('[data-viewport-uid]').length > 1) return null;
+    const box = node.querySelector('.ViewportOrientationMarkers');
+    if (box) return box;
+  }
+  return null;
+}
+
+/** What {@link OhifBridge.showFindings} shows (#258, V1): the reference, the products in their blind order, and where to open. */
+export interface ShowFindingsRequest {
+  reference: readonly Finding[];
+  /** Each product's findings, in the order the legend numbers them ("Product 1" first). */
+  products: readonly (readonly Finding[])[];
+  /** The image to open: its index in the series shown, or a DICOM instance (and frame). Default: the first finding's. */
+  at?: OverlayAt;
+}
+
+/** What was shown: findings drawn per layer, those not drawn, the image opened and the legend's layers. */
+export interface ShownFindings {
+  drawn: OverlayPlan['drawn'];
+  notShown: OverlayPlan['notShown'];
+  /** Index of the image opened, or null when nothing was drawn and no image was asked for. */
+  slice: number | null;
+  layers: { key: string; name: string; style: LayerStyle }[];
+}
+
 export class OhifBridge {
   private manifestCounter = 0;
   /** OHIF route TAMIAS opens studies in (see ohif/app-config.js). */
@@ -720,8 +919,6 @@ export class OhifBridge {
    */
   private seriesByDisplaySet = new Map<string, string>();
   private revokeUrl: (url: string) => void = (u) => URL.revokeObjectURL(u);
-  /** OHIF documents whose errors are recorded. */
-  private watched = new WeakSet<object>();
   /** Errors the OHIF document reported since the current open started. */
   private viewerErrors: string[] = [];
   /** What wrote each segmentation the bridge created, and whether a person may have edited it since. */
@@ -768,6 +965,17 @@ export class OhifBridge {
   drawLoadMs = 15_000;
   /** Reused for a small copy of the viewport canvas. */
   private drawSample: { canvas: OffscreenCanvas; ctx: OffscreenCanvasRenderingContext2D } | null = null;
+  /** The worker that reads the draw check's pixels, made on first use (#240). */
+  private pixels: PixelReader | null = null;
+  /** The worker cannot read them here (none, or no OffscreenCanvas in it): the page does. */
+  private pixelsOnPage = false;
+  /** Makes the pixel worker; tests replace it. */
+  makePixelWorker: () => Worker | null = () =>
+    new Worker(new URL('../../workers/canvas-read.worker.ts', import.meta.url), { type: 'module', name: 'canvas-read' });
+
+  private pixelReader(): PixelReader {
+    return (this.pixels ??= createPixelReader(() => this.makePixelWorker()));
+  }
 
   constructor(
     private readonly getWindow: () => OhifWindowLike | null,
@@ -794,6 +1002,37 @@ export class OhifBridge {
     } catch {
       // The browser's error page (another origin) when /ohif/ could not load.
       return false;
+    }
+  }
+
+  /**
+   * What is cheap to know about a viewer document that did not start (#190):
+   * its state only, never a file name or an identifier.
+   */
+  startDiagnostics(): ViewerStartDiagnostics {
+    const none = { services: false, commandsManager: false, cornerstone: false, cornerstoneTools: false };
+    let w: OhifWindowLike | null;
+    try {
+      w = this.getWindow();
+      void w?.services;
+    } catch {
+      return { readyState: 'error-page', bootRan: false, globals: none, assetFailures: 0, webglContextLost: false };
+    }
+    try {
+      return {
+        readyState: w?.document?.readyState ?? 'none',
+        bootRan: !!w?.__tamiasBoot,
+        globals: {
+          services: !!w?.services,
+          commandsManager: !!w?.commandsManager,
+          cornerstone: !!w?.cornerstone,
+          cornerstoneTools: !!w?.cornerstoneTools,
+        },
+        assetFailures: w?.__tamiasAssetFailures?.length ?? 0,
+        webglContextLost: !!w?.__tamiasWebglLost,
+      };
+    } catch {
+      return { readyState: 'unknown', bootRan: false, globals: none, assetFailures: 0, webglContextLost: false };
     }
   }
 
@@ -899,11 +1138,42 @@ export class OhifBridge {
     }
   }
 
-  async waitForReady(timeoutMs = 60_000): Promise<void> {
-    const t0 = Date.now();
+  /**
+   * The viewer's start as the shell supervises it (OhifViewer,
+   * viewer-start.ts): 'starting' until the viewer is ready, 'failed' while it
+   * shows "did not start" and waits for "Try again", 'none' otherwise. While
+   * it is not 'none' the start has its own bound: a study asked for meanwhile
+   * (`queue`) waits for it and opens after a successful retry (#190). Any
+   * other wait (Run) fails at once with {@link VIEWER_DID_NOT_START} once the
+   * start failed, instead of waiting without a word.
+   */
+  private startState: 'none' | 'starting' | 'failed' = 'none';
+
+  setStartState(state: 'none' | 'starting' | 'failed'): void {
+    this.startState = state;
+  }
+
+  /**
+   * Wait until the viewer is ready.
+   *  - `ownClock`: the shell's own start wait: times out after `timeoutMs`
+   *    whatever the start state, and never fails for "did not start";
+   *  - `queue`: a study open: waits through a failed start for "Try again";
+   *  - `signal`: stop waiting (rejects) once `signal.aborted` is true.
+   * Otherwise the clock only runs while no start is supervised.
+   */
+  async waitForReady(
+    timeoutMs = 60_000,
+    opts: { ownClock?: boolean; queue?: boolean; signal?: { aborted: boolean } } = {}
+  ): Promise<void> {
+    let t0 = Date.now();
     let checked = t0;
     while (!this.isReady()) {
+      if (opts.signal?.aborted) throw new Error('Stopped waiting for the OHIF viewer');
       if (this.unavailable) throw new OfflineAssetsError();
+      if (!opts.ownClock) {
+        if (this.startState === 'failed' && !opts.queue) throw new Error(VIEWER_DID_NOT_START);
+        if (this.startState !== 'none') t0 = Date.now();
+      }
       if (Date.now() - t0 > timeoutMs) throw new Error('Timed out waiting for the OHIF viewer to start');
       this.watchErrors();
       // Offline while the viewer is still starting: fail once it shows it cannot start.
@@ -912,6 +1182,29 @@ export class OhifBridge {
         await this.failIfAssetsMissing(this.cannotStart(t0));
       }
       await sleep(100);
+    }
+  }
+
+  /**
+   * Is the viewer document still getting its files (#190, #237)? The
+   * document at /ohif/ has not finished loading its scripts
+   * (`documentLoading`), or it has and a part it loads on demand is on its
+   * way (`partPending`, see {@link lazyPartPending}). Resources: how many
+   * files have arrived.
+   */
+  startProgress(): ViewerStartProgress {
+    try {
+      const w = this.getWindow();
+      if (!w) return { documentLoading: false, partPending: false, resources: 0 };
+      const atViewer = (w.location?.pathname ?? '').startsWith(OHIF_ROOT);
+      const doc = w.document;
+      const documentLoading = atViewer && doc?.readyState !== 'complete';
+      const partPending = atViewer && !documentLoading && lazyPartPending(doc);
+      const resources = w.performance?.getEntriesByType?.('resource').length ?? 0;
+      return { documentLoading, partPending, resources };
+    } catch {
+      // The browser's error page (another origin): nothing is arriving.
+      return { documentLoading: false, partPending: false, resources: 0 };
     }
   }
 
@@ -969,11 +1262,14 @@ export class OhifBridge {
     let w: OhifWindowLike | null;
     try {
       w = this.getWindow();
-      if (!w?.addEventListener || this.watched.has(w)) return;
+      // Marked on the window that holds the listeners, not on the frame: a reload of the
+      // frame gives it a new window (unmarked, #220) behind the same object, while the
+      // first document, which replaces about:blank, keeps that one's window and listeners.
+      if (!w?.addEventListener || w.__tamiasErrorsWatched) return;
+      w.__tamiasErrorsWatched = true;
     } catch {
       return; // The browser's error page (another origin): nothing to watch.
     }
-    this.watched.add(w);
     // Also into the crash log (Settings, Crash reports), scrubbed.
     watchWindow(w as unknown as Window, 'viewer');
     const add = (msg: string) => {
@@ -1143,7 +1439,7 @@ export class OhifBridge {
     path: (mode: OhifMode) => string,
     opts: { mode?: OhifMode; timeoutMs?: number; seq?: number }
   ): Promise<OhifDisplaySet> {
-    await this.waitForReady();
+    await this.waitForReady(undefined, { queue: true });
     // The viewer has started: try the open. Offline it may still work from
     // the files OHIF cached while it was used online.
     if (this.unavailable) throw new OfflineAssetsError();
@@ -1174,7 +1470,7 @@ export class OhifBridge {
     // destroyed"), and OHIF jumps to the first segmented slice anyway.
     const annotated = manifest.studies.some((st) => st.series.some((x) => SHOWN_ON_IMAGES.has(String(x.Modality ?? ''))));
     const attempt = async (restart: boolean): Promise<OhifDisplaySet> => {
-      await this.waitForReady();
+      await this.waitForReady(undefined, { queue: true });
       if (this.unavailable) throw new OfflineAssetsError();
       if (restart || uids.some((u) => this.win().__tamiasStudies?.includes(u))) {
         // Earlier manifests must not be served to the fresh document.
@@ -1233,7 +1529,7 @@ export class OhifBridge {
    * it is gone); `loading` (the image of its slice is not loaded yet);
    * `unknown` (a viewer that cannot tell, or a colour image).
    */
-  private drawState(): 'drawn' | 'blank' | 'missing' | 'loading' | 'unknown' {
+  private async drawState(): Promise<'drawn' | 'blank' | 'missing' | 'loading' | 'unknown'> {
     let s: OhifWindowLike['services'];
     try {
       s = this.getWindow()?.services;
@@ -1257,8 +1553,10 @@ export class OhifBridge {
     const props = vp.getProperties();
     if (!props?.voiRange || !canvas.width || !canvas.height) return 'loading';
     try {
-      const rgba = this.canvasPixels(canvas);
+      const rgba = await this.canvasPixels(canvas);
       if (!rgba) return 'unknown';
+      // The copy is made while the page does other work: the slice must still be the one checked.
+      if (vp.getCurrentImageId?.() !== csImage.imageId) return 'loading';
       const undrawn = looksUndrawn({
         pixels: csImage.getPixelData(),
         scaled: !!csImage.preScale?.scaled,
@@ -1279,13 +1577,28 @@ export class OhifBridge {
    * The viewport canvas's pixels: a copy at most 128 px on its long side
    * where the browser can make one (reading a 4K canvas every poll would
    * copy tens of megabytes), else the canvas itself.
+   *
+   * The small copy is an ImageBitmap the browser makes (createImageBitmap
+   * with a size); its pixels are read in a worker (lib/ohif/canvas-read.ts):
+   * reading them on the page made the page's task wait ~100 ms for the
+   * graphics process on CI (#240). No answer from the worker in time: null
+   * (`unknown`, not judged this time). No worker, or one that cannot read:
+   * the page reads the copy itself, as before.
    */
-  private canvasPixels(canvas: NonNullable<ViewportCanvas>): ArrayLike<number> | null {
+  private async canvasPixels(canvas: NonNullable<ViewportCanvas>): Promise<ArrayLike<number> | null> {
     const Offscreen = (globalThis as { OffscreenCanvas?: typeof OffscreenCanvas }).OffscreenCanvas;
     if (Offscreen) {
       const scale = Math.min(1, 128 / Math.max(canvas.width, canvas.height));
       const w = Math.max(1, Math.round(canvas.width * scale));
       const h = Math.max(1, Math.round(canvas.height * scale));
+      if (typeof Worker !== 'undefined' && !this.pixelsOnPage) {
+        const bitmap = await smallCopy(canvas, w, h);
+        if (bitmap) {
+          const read = await this.pixelReader().read(bitmap, w, h);
+          if (read !== 'unsupported') return read;
+          this.pixelsOnPage = true;
+        }
+      }
       try {
         let sample = this.drawSample;
         if (!sample || sample.canvas.width !== w || sample.canvas.height !== h) {
@@ -1295,8 +1608,12 @@ export class OhifBridge {
           this.drawSample = sample;
         }
         if (sample) {
+          const bitmap = await smallCopy(canvas, w, h);
           sample.ctx.clearRect?.(0, 0, w, h);
-          sample.ctx.drawImage(canvas as unknown as CanvasImageSource, 0, 0, w, h);
+          if (bitmap) {
+            sample.ctx.drawImage(bitmap, 0, 0, w, h);
+            bitmap.close();
+          } else sample.ctx.drawImage(canvas as unknown as CanvasImageSource, 0, 0, w, h);
           return sample.ctx.getImageData(0, 0, w, h).data;
         }
       } catch {
@@ -1318,6 +1635,17 @@ export class OhifBridge {
    * on until the tab is visible and frames run again.
    */
   private async waitUntilDrawn(seq?: number): Promise<boolean> {
+    // Not chained onto the open (the slice scroll before it) either.
+    await nextTask();
+    const drawn = await this.pollUntilDrawn(seq);
+    // The poll that saw the image read the canvas back: what follows (the
+    // open's own steps, then the page naming the study) runs in tasks of
+    // its own, not chained onto that one (#240).
+    await nextTask();
+    return drawn;
+  }
+
+  private async pollUntilDrawn(seq?: number): Promise<boolean> {
     let win: OhifWindowLike | null = null;
     let beat: FrameBeat | null = null;
     let seen = 0;
@@ -1339,7 +1667,7 @@ export class OhifBridge {
           beat = frameBeat(current);
           seen = beat?.frames() ?? 0;
         }
-        const state = this.drawState();
+        const state = await this.drawState();
         if (state === 'drawn' || state === 'unknown') return true;
         // Without requestAnimationFrame (a viewer that cannot tell), every poll counts.
         const frames = beat ? beat.frames() : seen + 1;
@@ -1375,6 +1703,8 @@ export class OhifBridge {
       revokeUrl?: (url: string) => void;
       /** Modality NIfTI / NRRD files are converted as (default: guessed). */
       modality?: ConvertModality;
+      /** What is being done, for the screen (NIfTI / NRRD conversion). */
+      onProgress?: (text: string) => void;
     } = {}
   ): Promise<{ study: LocalStudy; displaySet: OhifDisplaySet }> {
     this.opening++;
@@ -1391,10 +1721,28 @@ export class OhifBridge {
   ): Promise<{ study: LocalStudy; displaySet: OhifDisplaySet }> {
     const seq = ++this.openSeq;
     if (opts.revokeUrl) this.revokeUrl = opts.revokeUrl;
-    const study = await prepareLocalStudy(files, {
-      ...(opts.createUrl ? { createUrl: opts.createUrl } : {}),
-      ...(opts.modality ? { modality: opts.modality } : {}),
-    });
+    // A NIfTI / NRRD still converting for an earlier open is stopped (#164).
+    const convert = this.newConversion();
+    const { prepareLocalStudy, ConvertCancelled } = await import('./local-study');
+    let study: LocalStudy;
+    try {
+      study = await prepareLocalStudy(files, {
+        ...(opts.createUrl ? { createUrl: opts.createUrl } : {}),
+        ...(opts.modality ? { modality: opts.modality } : {}),
+        ...(opts.onProgress ? { onProgress: opts.onProgress } : {}),
+        revokeUrl: (u) => this.revokeUrl(u),
+        signal: convert.signal,
+      });
+    } catch (e) {
+      if (e instanceof ConvertCancelled) throw new SupersededOpenError();
+      throw e;
+    } finally {
+      if (this.conversion === convert) this.conversion = null;
+    }
+    // The manifest was built in this task; writing it out and navigating the
+    // viewer run in the next (#240).
+    await nextTask();
+    if (study.kind === 'volume' || Object.keys(study.convertedSeries).length > 0) opts.onProgress?.('Showing the images');
     let displaySet: OhifDisplaySet;
     try {
       this.checkCurrent(seq);
@@ -1413,6 +1761,16 @@ export class OhifBridge {
     return { study, displaySet };
   }
 
+  /** The NIfTI / NRRD conversion of the latest local open, while it runs. */
+  private conversion: AbortController | null = null;
+
+  /** Stop the conversion of an earlier open, if any, and start tracking a new one. */
+  private newConversion(): AbortController {
+    this.conversion?.abort();
+    this.conversion = new AbortController();
+    return this.conversion;
+  }
+
   private replaceShownUrls(next: string[]): void {
     const previous = this.shownUrls;
     this.shownUrls = next;
@@ -1426,19 +1784,25 @@ export class OhifBridge {
     opts: { mode?: OhifMode; timeoutMs?: number; jumpToMiddle?: boolean } = {}
   ): Promise<OhifDisplaySet> {
     const seq = ++this.openSeq;
+    // A local NIfTI / NRRD still converting is not shown any more (#164).
+    this.conversion?.abort();
+    this.conversion = null;
     this.opening++;
     let ds: OhifDisplaySet;
     try {
       ds = await this.openUntilDrawn(async (restart) => {
         if (restart) {
-          await this.waitForReady();
+          await this.waitForReady(undefined, { queue: true });
           await this.restartViewer(seq);
         }
+        // OHIF would answer this open with the series of an earlier open of
+        // the same study (#151).
+        this.forgetIdcMetadata(studyInstanceUID);
         const shown = await this.openPath(
           studyInstanceUID,
           seriesInstanceUIDs,
           (mode) =>
-            buildViewerPath({ mode, dataSource: 'idc', studyInstanceUIDs: [studyInstanceUID], seriesInstanceUIDs }),
+            buildViewerPath({ mode, dataSource: IDC_DATA_SOURCE, studyInstanceUIDs: [studyInstanceUID], seriesInstanceUIDs }),
           { ...opts, seq }
         );
         // The local study it replaced is gone from the viewer.
@@ -1453,6 +1817,169 @@ export class OhifBridge {
     }
     this.focusViewer();
     return ds;
+  }
+
+  /** The viewer's IDC data source, or null when this document has none. */
+  private idcDataSource(): OhifDataSource | null {
+    try {
+      const em = this.getWindow()?.extensionManager;
+      return em?.getDataSources?.(IDC_DATA_SOURCE)?.[0] ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * OHIF keeps one metadata request per study and answers every later
+   * request for that study with it, whatever series are asked for: a study
+   * opened with its CT, then opened again with the CT and a SEG, got the CT
+   * only, and the SEG never loaded (#151). Forget it before asking again.
+   */
+  private forgetIdcMetadata(studyInstanceUID: string): void {
+    const source = this.idcDataSource();
+    try {
+      source?.deleteStudyMetadataPromise?.(`${IDC_DATA_SOURCE}:${studyInstanceUID}`);
+      source?.deleteStudyMetadataPromise?.(studyInstanceUID);
+    } catch {
+      /* nothing cached */
+    }
+  }
+
+  /** True when the viewer shows `studyInstanceUID` from the IDC data source. */
+  showsIdcStudy(studyInstanceUID: string): boolean {
+    try {
+      const w = this.getWindow();
+      if (!w?.location.pathname.includes(`/${IDC_DATA_SOURCE}`) || !this.idcDataSource()) return false;
+      return this.tryActiveDisplaySet()?.StudyInstanceUID === studyInstanceUID;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Load more series of the IDC study on screen into the viewer, without
+   * opening it again: the view, its slice and window, and its segmentations
+   * stay as they are (opening the study again closed them, #151). Resolves
+   * once OHIF has a display set for each series.
+   */
+  async addIdcSeries(studyInstanceUID: string, seriesInstanceUIDs: string[], timeoutMs = 120_000): Promise<void> {
+    const seq = ++this.openSeq;
+    this.opening++;
+    try {
+      const has = (uid: string) => this.services().displaySetService.getActiveDisplaySets().some((d) => d.SeriesInstanceUID === uid);
+      const missing = seriesInstanceUIDs.filter((u) => !has(u));
+      if (missing.length === 0) return;
+      const source = this.idcDataSource();
+      const metadata = source?.retrieve?.series?.metadata;
+      if (!source || !metadata) throw new Error('The viewer cannot add series to this study. Open it again.');
+      const t0 = Date.now();
+      this.forgetIdcMetadata(studyInstanceUID);
+      try {
+        await metadata.call(source.retrieve!.series, { StudyInstanceUID: studyInstanceUID, filters: { seriesInstanceUID: missing } });
+      } catch {
+        // Not the viewer's message: it can name the study's URL.
+        throw this.proxyFailureSince(t0) ?? new Error('The viewer could not load the series from the archive.');
+      } finally {
+        // A later open of the study must ask for all of its series again.
+        this.forgetIdcMetadata(studyInstanceUID);
+      }
+      for (;;) {
+        this.checkCurrent(seq);
+        if (missing.every(has)) return;
+        const failure = this.proxyFailureSince(t0);
+        if (failure) throw failure;
+        if (Date.now() - t0 > timeoutMs) throw new Error('The viewer did not load the series.');
+        await sleep(150);
+      }
+    } finally {
+      this.opening--;
+    }
+  }
+
+  /** The image series a loaded SEG / RTSTRUCT labels, or null when not known. */
+  referencedSeriesOf(seriesUID: string): string | null {
+    try {
+      const ds = this.services().displaySetService.getActiveDisplaySets().find((d) => d.SeriesInstanceUID === seriesUID);
+      const ref = (ds as { referencedDisplaySetInstanceUID?: string } | undefined)?.referencedDisplaySetInstanceUID;
+      return (ref && this.services().displaySetService.getDisplaySetByUID(ref)?.SeriesInstanceUID) || null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Show a loaded image series of the open study in the active viewport.
+   * Nothing changes when it is shown already (with its segmentations).
+   */
+  showImageSeries(seriesUID: string): void {
+    const s = this.services();
+    const viewportId = s.viewportGridService.getActiveViewportId();
+    if (this.tryActiveDisplaySet()?.SeriesInstanceUID === seriesUID) return;
+    const ds = this.findDisplaySetForSeries(seriesUID);
+    if (!ds) throw new Error('The viewer did not load the series.');
+    s.viewportGridService.setDisplaySetsForViewport?.({ viewportId, displaySetInstanceUIDs: [ds.displaySetInstanceUID] });
+  }
+
+  /**
+   * Show a DICOM-SEG / RTSTRUCT the viewer has loaded on the image series
+   * in the active viewport, as one more layer: segmentations already shown
+   * stay, and the slice and window are kept. Falls back to
+   * {@link showAnnotationSeries} when the active viewport shows another
+   * series or this viewer has no layers.
+   */
+  async addAnnotationLayer(seriesUID: string, timeoutMs = 60_000): Promise<void> {
+    const s = this.services();
+    const ds = s.displaySetService.getActiveDisplaySets().find((d) => d.SeriesInstanceUID === seriesUID);
+    if (!ds) throw new Error('The viewer did not load the annotation series.');
+    const viewportId = s.viewportGridService.getActiveViewportId();
+    const shown = s.viewportGridService.getDisplaySetsUIDsForViewport(viewportId) ?? [];
+    const refUid = (ds as { referencedDisplaySetInstanceUID?: string }).referencedDisplaySetInstanceUID;
+    const cm = this.win().commandsManager;
+    if (shown.includes(ds.displaySetInstanceUID)) return;
+    if (!cm || !refUid || shown[0] !== refUid) return this.showAnnotationSeries(seriesUID, timeoutMs);
+    const better = annotationSeriesLabel({ ...(ds.instance ?? {}), Modality: ds.Modality, SeriesDescription: ds.SeriesDescription });
+    if (better) ds.SeriesDescription = better;
+    const vp = () => s.cornerstoneViewportService?.getCornerstoneViewport(viewportId);
+    const voi = vp()?.getProperties?.()?.voiRange;
+    const known = new Set(s.segmentationService.getSegmentations().map((x) => x.segmentationId));
+    const represented = () => (s.segmentationService.getSegmentationRepresentations?.(viewportId) ?? []).map((r) => r.segmentationId);
+    const onView = represented();
+    const seq = this.openSeq;
+    this.viewerErrors = [];
+    this.watchErrors();
+    this.opening++;
+    try {
+      cm.runCommand('addDisplaySetAsLayer', { viewportId, displaySetInstanceUID: ds.displaySetInstanceUID });
+      const t0 = Date.now();
+      for (;;) {
+        this.checkCurrent(seq);
+        // A new segmentation, or (shown before on this series) the one OHIF still has, drawn again.
+        const loaded =
+          s.segmentationService.getSegmentations().some((x) => !known.has(x.segmentationId)) ||
+          represented().includes(ds.displaySetInstanceUID);
+        // The viewport is mounted again with the layer: wait for its image.
+        if (loaded && vp()?.getCurrentImageId?.()) break;
+        const errors = [...new Set(this.viewerErrors)].slice(-3).join('; ');
+        if (errors && Date.now() - t0 > 2_000) throw new Error(`The viewer could not load the ${ds.Modality} series (${errors}).`);
+        if (Date.now() - t0 > timeoutMs) {
+          throw new Error(`The viewer did not load the ${ds.Modality} series within ${Math.round(timeoutMs / 1000)} s.`);
+        }
+        await sleep(150);
+      }
+      // Segmentations shown before stay shown.
+      const now = new Set(represented());
+      for (const id of onView) {
+        if (!now.has(id) && s.segmentationService.getSegmentation(id)) await s.segmentationService.addSegmentationRepresentation(viewportId, { segmentationId: id });
+      }
+      // OHIF keeps the slice (its stored position); the window it resets.
+      const v = vp();
+      if (voi && v?.setProperties) {
+        v.setProperties({ voiRange: { lower: voi.lower, upper: voi.upper } });
+        v.render?.();
+      }
+    } finally {
+      this.opening--;
+    }
   }
 
   /**
@@ -1551,6 +2078,19 @@ export class OhifBridge {
     return this.remember(ds);
   }
 
+  /**
+   * Patient ID, study and series description of a display set, for the
+   * screen only: never log or store them. Null while the viewer has no such
+   * display set.
+   */
+  studyText(displaySetInstanceUID: string, converted: boolean): StudyText | null {
+    try {
+      return studyTextOf(this.getWindow()?.services?.displaySetService.getDisplaySetByUID(displaySetInstanceUID), converted);
+    } catch {
+      return null;
+    }
+  }
+
   /** Index (in display-set order) of the slice shown in the active viewport. */
   getCurrentSliceIndex(): number {
     const s = this.services();
@@ -1582,7 +2122,7 @@ export class OhifBridge {
     // Stack viewport without a camera API: the displayed image is the plane.
     const k = this.getCurrentSliceIndex();
     const n = g.direction.slice(6, 9).map(Math.abs);
-    const major = n.indexOf(Math.max(...n));
+    const major = n.indexOf(maxOf(n));
     return { axis: 2, index: k, orientation: major === 0 ? 'sagittal' : major === 1 ? 'coronal' : 'axial' };
   }
 
@@ -1879,6 +2419,7 @@ export class OhifBridge {
 
   /** The last active viewport OHIF announced (it applies a change a moment before announcing it). */
   private announcedActive: string | undefined;
+  /** Viewport grid services whose active-viewport announcements are followed: a reload of the frame makes a new one (#220). */
   private activeWatched = new WeakSet<object>();
 
   /**
@@ -1897,8 +2438,10 @@ export class OhifBridge {
     }
     const w = this.win();
     const grid = s.viewportGridService;
-    if (!this.activeWatched.has(w)) {
-      this.activeWatched.add(w);
+    if (!this.activeWatched.has(grid)) {
+      this.activeWatched.add(grid);
+      // What the previous viewer document announced says nothing about this one.
+      this.announcedActive = undefined;
       const changed = grid.EVENTS?.ACTIVE_VIEWPORT_ID_CHANGED;
       if (changed) grid.subscribe(changed, (p) => (this.announcedActive = (p as { viewportId?: string } | undefined)?.viewportId));
       const layout = grid.EVENTS?.GRID_STATE_CHANGED;
@@ -2060,23 +2603,87 @@ export class OhifBridge {
     }
   }
 
-  /** Keep the viewport on `target` for ~2.5 s against a reset to `start` (see jumpToMiddleSlice). */
+  /**
+   * Keep the viewport on `target` against a reset to `start` (see
+   * jumpToMiddleSlice): until 2.5 s pass without a reset, and never longer
+   * than 6 s after the jump, with at most 5 corrections. Under load OHIF's
+   * reset can come later than 2.5 s after the jump: a window fixed at the
+   * jump then left the study on its first slice (#190). It stops at once
+   * when the reader acts on the viewport (a key such as Home, the wheel, a
+   * click or touch): a slice they went to is never taken back.
+   */
   private async holdSlice(target: number, start: number, seq: number): Promise<void> {
     let retries = 0;
     const moves = this.sliceMoves;
-    for (const t0 = Date.now(); Date.now() - t0 < 2_500 && retries < 5; ) {
-      await sleep(100);
-      if (seq !== this.openSeq || moves !== this.sliceMoves) return;
-      const k = this.activeViewport()?.getCurrentImageIdIndex?.();
-      if (typeof k !== 'number' || k === target) continue;
-      if (k !== start) return; // the user scrolled
-      retries++;
-      try {
-        await this.scrollActiveViewport(target);
-      } catch {
-        return;
+    const jumpedAt = Date.now();
+    const el = this.activeViewport()?.element as EventTarget | undefined;
+    let touched = false;
+    const onInput = () => (touched = true);
+    const kinds = ['keydown', 'wheel', 'pointerdown', 'touchstart'];
+    for (const k of kinds) el?.addEventListener?.(k, onInput, { capture: true, passive: true } as AddEventListenerOptions);
+    try {
+      for (let t0 = jumpedAt; Date.now() - t0 < 2_500 && Date.now() - jumpedAt < 6_000 && retries < 5; ) {
+        await sleep(100);
+        if (touched || seq !== this.openSeq || moves !== this.sliceMoves) return;
+        const k = this.activeViewport()?.getCurrentImageIdIndex?.();
+        if (typeof k !== 'number' || k === target) continue;
+        if (k !== start) return; // the reader scrolled
+        retries++;
+        try {
+          await this.scrollActiveViewport(target);
+        } catch {
+          return;
+        }
+        t0 = Date.now();
       }
+    } finally {
+      for (const k of kinds) el?.removeEventListener?.(k, onInput, { capture: true } as EventListenerOptions);
     }
+  }
+
+  /**
+   * The images of a display set as the viewer shows them, for a 2D model:
+   * one x-fastest stack (i along a row, j down a column, k the image index),
+   * values with the modality rescale applied, and each image's SOP Instance
+   * UID. Unlike {@link getVolume} it needs no patient geometry (a DX or CR
+   * image has none); every image must have the same size.
+   */
+  async getImageStack(displaySetInstanceUID?: string): Promise<{
+    voxels: Float32Array;
+    dims: [number, number, number];
+    sopInstanceUids: string[];
+    displaySetInstanceUID: string;
+  }> {
+    const cs = this.win().cornerstone;
+    if (!cs) throw new Error('cornerstone is not available in the OHIF window');
+    const ds = this.displaySet(displaySetInstanceUID);
+    const imageIds = ds.imageIds ?? [];
+    if (!imageIds.length) throw new Error('This series has no images.');
+    let voxels: Float32Array | null = null;
+    let w = 0;
+    let h = 0;
+    const uids: string[] = [];
+    for (let k = 0; k < imageIds.length; k++) {
+      const id = imageIds[k]!;
+      const image = await cs.imageLoader.loadAndCacheImage(id);
+      const px = image.getPixelData();
+      const cols = image.columns ?? 0;
+      const rows = image.rows ?? 0;
+      if (!voxels) {
+        w = cols;
+        h = rows;
+        voxels = new Float32Array(w * h * imageIds.length);
+      } else if (cols !== w || rows !== h) {
+        throw new Error(`The images of this series differ in size (${w} × ${h}, then ${cols} × ${rows}); open one image at a time.`);
+      }
+      const slope = image.preScale?.scaled ? 1 : (image.slope ?? 1);
+      const intercept = image.preScale?.scaled ? 0 : (image.intercept ?? 0);
+      const base = k * w * h;
+      for (let i = 0; i < w * h; i++) voxels[base + i] = Number(px[i]) * slope + intercept;
+      const sop = cs.metaData.get('sopCommonModule', id) as { sopInstanceUID?: string } | undefined;
+      uids.push(sop?.sopInstanceUID ?? `image-${k}`);
+    }
+    return { voxels: voxels!, dims: [w, h, imageIds.length], sopInstanceUids: uids, displaySetInstanceUID: ds.displaySetInstanceUID };
   }
 
   /** Read a display set (default: active viewport) as one x-fastest volume in LPS. */
@@ -2126,8 +2733,10 @@ export class OhifBridge {
     }
     if (input.labels.length !== nx * ny * nz) throw new Error('Mask size does not match its dimensions');
     const segments: Record<number, { label: string; active?: boolean }> = {};
-    const specs: SegmentSpec[] = input.segments.length ? input.segments : [{ index: 1, label: 'Segment 1' }];
-    specs.forEach((seg, i) => {
+    const made: SegmentSpec[] = input.segments.length && !input.empty ? input.segments : [{ index: 1, label: 'Segment 1' }];
+    /** The segments it keeps (none for an empty one). */
+    const specs: SegmentSpec[] = input.empty ? [] : made;
+    made.forEach((seg, i) => {
       segments[seg.index] = { label: seg.label, ...(i === 0 ? { active: true } : {}) };
     });
     // A scratch layer is marked before OHIF announces it, so the app's lists never show it.
@@ -2190,9 +2799,153 @@ export class OhifBridge {
         }
       });
     }
+    // Made empty: OHIF's own segment goes once the segmentation is shown (before, OHIF would set it up again).
+    if (input.empty) for (const x of made) this.removeSegmentQuietly(segmentationId, x.index);
     // OHIF's statistics of the new segments arrive seconds later: an echo of this call, not news (see isEcho).
     this.recentWrites.set(segmentationId, { until: Date.now() + ECHO_WINDOW_MS, meta: this.segmentationMeta(segmentationId) });
     return segmentationId;
+  }
+
+  private markersWatched = new WeakSet<object>();
+  /**
+   * Orientation letters on a volume (MPR) viewport as soon as it is drawn
+   * (#175). OHIF 3.13 draws a viewport's letters after a camera change that
+   * its marker overlay hears; an MPR pane gets none once the overlay is
+   * mounted, so the letters stayed away until the reader scrolled or zoomed
+   * (ohif/tamias-boot.js looked again only 300 ms later). Once a viewport is
+   * mounted with its data, frame by frame for up to two seconds: as soon as
+   * the pane's marker overlay is there without letters, the camera is set
+   * to itself (the picture does not move), again every few frames until the
+   * letters show. On every mount (a second MPR mounts its panes again), one
+   * look at a time per viewport. Stack viewports get their camera event as
+   * they open. Followed per viewer document: keyed on its services, which a
+   * reload of the frame replaces while the frame's window stays.
+   */
+  private showMarkersOnMount(w: OhifWindowLike): void {
+    const cvs = w.services?.cornerstoneViewportService;
+    const event = cvs?.EVENTS?.VIEWPORT_DATA_CHANGED;
+    if (!cvs?.subscribe || !event || this.markersWatched.has(cvs)) return;
+    this.markersWatched.add(cvs);
+    /** The look under way for each viewport: a newer mount replaces it. */
+    const looking = new Map<string, object>();
+    const frame = (f: () => void) => (w.requestAnimationFrame ? w.requestAnimationFrame(f) : setTimeout(f, 16));
+    cvs.subscribe(event, (payload) => {
+      const p = (payload ?? {}) as { viewportId?: unknown; viewportData?: { data?: unknown } };
+      if (typeof p.viewportId !== 'string') return;
+      const viewportId = p.viewportId;
+      const token = {};
+      looking.set(viewportId, token);
+      let frames = 0;
+      let wait = 0;
+      const look = () => {
+        if (looking.get(viewportId) !== token) return;
+        try {
+          const vp = cvs.getCornerstoneViewport(viewportId);
+          if (vp?.type === 'stack') return;
+          const box = vp?.element?.isConnected ? markerBox(vp.element) : null;
+          if (box?.querySelector('.orientation-marker')) return; // letters shown
+          if (vp?.getCamera && vp.setCamera && box && wait-- <= 0) {
+            vp.setCamera(vp.getCamera());
+            vp.render?.();
+            wait = 10;
+          }
+        } catch {
+          return; // the viewport went away in the meantime
+        }
+        if (++frames < 120) frame(look);
+      };
+      frame(look);
+    });
+  }
+
+  /** The measurements as the leave-the-page check reads them (lib/state/unsaved-work.ts). */
+  marksForWork(): MarkForWork[] {
+    const m = this.getWindow()?.services?.measurementService;
+    if (!m) return [];
+    // Overlays are never measurements (addReadOnly); should one be listed all the same, it is not the reader's work.
+    const overlay = (uid: string) => uid.startsWith(OVERLAY_UID_PREFIX) || uid.startsWith('tamias-box-');
+    return m.getMeasurements().filter((x) => !overlay(String(x.uid ?? ''))).map((x) => ({
+      uid: String(x.uid ?? ''),
+      label: String(x.label ?? ''),
+      shape: JSON.stringify(x.points ?? null),
+      // Read in from a structured report: OHIF keeps the image it came from.
+      ...(x.predecessorImageId ? { loaded: true } : {}),
+    }));
+  }
+
+  /**
+   * A segmentation that came with the study: OHIF made it from a DICOM-SEG or
+   * RTSTRUCT display set of the study (one it made for a new segmentation is
+   * marked `madeInClient`).
+   */
+  private fromStudy(segmentationId: string): boolean {
+    try {
+      const ds = this.getWindow()?.services?.displaySetService.getDisplaySetByUID(segmentationId) as
+        | (OhifDisplaySet & { madeInClient?: boolean })
+        | undefined;
+      return !!ds && (ds.Modality === 'SEG' || ds.Modality === 'RTSTRUCT') && !ds.madeInClient;
+    } catch {
+      return false;
+    }
+  }
+
+  /** A checksum of a labelmap's voxels, read where the viewer keeps them; null when it has none (contours). */
+  private labelChecksum(segmentationId: string): string | null {
+    const w = this.getWindow();
+    try {
+      const seg = w?.services?.segmentationService.getSegmentation(segmentationId) as
+        | { representationData?: { Labelmap?: { imageIds?: string[] } } }
+        | undefined;
+      const ids = seg?.representationData?.Labelmap?.imageIds;
+      const cache = (w?.cornerstone as { cache?: { getImage(id: string): unknown } } | undefined)?.cache;
+      if (!ids?.length || !cache) return null;
+      const parts: string[] = [];
+      for (const id of ids) {
+        const img = cache.getImage(id) as
+          | { voxelManager?: { getScalarData(): ArrayLike<number> }; getPixelData?(): ArrayLike<number> }
+          | undefined;
+        const px = img?.voxelManager ? img.voxelManager.getScalarData() : img?.getPixelData?.();
+        parts.push(px ? bufferSignature(px) ?? '0' : '-');
+      }
+      return parts.join('.');
+    } catch {
+      return null;
+    }
+  }
+
+  /** How each segmentation of the study's own looked when it came, by id. */
+  private studyLabels = new Map<string, string | null>();
+
+  /** Note how a segmentation of the study's own looks now, as it came (`force`: it has just finished loading). */
+  private noteAsLoaded(segmentationId: string, force = false): void {
+    if (!force && this.studyLabels.has(segmentationId)) return;
+    if (this.fromStudy(segmentationId)) this.studyLabels.set(segmentationId, this.labelChecksum(segmentationId));
+  }
+
+  /**
+   * A segmentation's part of the work a reload would lose (#152), or null.
+   * One made here counts once labels were drawn or written in it, while it
+   * has a segment (an empty one, or one whose only Keep was undone, holds
+   * nothing to lose). One that came with the study (DICOM-SEG, RTSTRUCT)
+   * counts only once its voxels differ from how they came: the viewer may
+   * announce its labels as changed while it shows them, with nothing changed.
+   */
+  segmentationWork(segmentationId: string): WorkPart | null {
+    if (!this.fromStudy(segmentationId)) {
+      // No segment left (an empty one made here, or its only Keep undone): nothing to lose.
+      const seg = this.getWindow()?.services?.segmentationService.getSegmentation(segmentationId);
+      if (seg && !Object.values(seg.segments).some((v) => !!v)) return null;
+      // Made for the brush (#186): nothing to lose until something is painted in it.
+      if (this.blankForBrush(segmentationId)) return null;
+      return segmentationPart(segmentationId);
+    }
+    if (!this.studyLabels.has(segmentationId)) {
+      this.noteAsLoaded(segmentationId);
+      return null;
+    }
+    const now = this.labelChecksum(segmentationId);
+    if (now === this.studyLabels.get(segmentationId)) return null;
+    return { key: segmentationKey(segmentationId), signature: now ?? 'changed' };
   }
 
   /**
@@ -2203,12 +2956,21 @@ export class OhifBridge {
   private trackEdits(): void {
     const w = this.getWindow();
     const svc = w?.services?.segmentationService;
-    if (!w || !svc || this.editWatched.has(w)) return;
-    this.editWatched.add(w);
+    // Keyed by the service: OHIF may make its services again in the same document.
+    if (!w || !svc || this.editWatched.has(svc)) return;
+    this.editWatched.add(svc);
     // A new viewer document: what was kept about the old one's segmentations is of no use.
     this.addedSegments.clear();
     this.recentWrites.clear();
     this.watchRemovals(w);
+    this.guardBrush(w);
+    // The study's own segmentations already here: as they are, they came with it.
+    try {
+      for (const x of svc.getSegmentations?.() ?? []) this.noteAsLoaded((x as { segmentationId: string }).segmentationId);
+      measurementsPart(this.marksForWork());
+    } catch {
+      /* the viewer document is going away */
+    }
     const idOf = (payload: unknown): string | undefined => {
       const id = (payload as { segmentationId?: unknown } | null)?.segmentationId;
       return typeof id === 'string' ? id : undefined;
@@ -2218,6 +2980,13 @@ export class OhifBridge {
       svc.subscribe(modified, (p) => {
         const id = idOf(p);
         this.provenance.markModified(id);
+        // Changed labels are work a reload would lose until they are exported (#152).
+        // The study's own segmentations are compared with how they came instead (segmentationWork).
+        if (id === undefined) noteSegmentationsEdited(this.listSegmentations().map((x) => x.segmentationId));
+        else {
+          this.noteAsLoaded(id);
+          noteSegmentationEdited(id);
+        }
         // Labels changed by somebody else (a brush, undo): what follows is no longer only the echo of a bridge write.
         if (this.quiet === 0) {
           if (id) this.recentWrites.delete(id);
@@ -2225,6 +2994,20 @@ export class OhifBridge {
         }
       });
     }
+    // A DICOM-SEG or RTSTRUCT of the study: how it looks when it has finished
+    // loading is how it came (saved work). One that loaded before this was
+    // listening was noted above.
+    const loaded = svc.EVENTS?.SEGMENTATION_LOADING_COMPLETE;
+    if (loaded) {
+      svc.subscribe(loaded, (p) => {
+        const id = idOf(p);
+        if (id) this.noteAsLoaded(id, true);
+      });
+    }
+    // A measurement as it came from the study (a structured report) is saved work too.
+    const marks = w.services?.measurementService;
+    const added = marks?.EVENTS?.MEASUREMENT_ADDED;
+    if (marks && added) marks.subscribe(added, () => void measurementsPart(this.marksForWork()));
     const removed = svc.EVENTS?.SEGMENTATION_REMOVED;
     if (removed) {
       svc.subscribe(removed, (p) => {
@@ -2277,6 +3060,16 @@ export class OhifBridge {
       }
       return original.call(this, segmentationId, segmentIndex, options);
     };
+  }
+
+  /** Record `value` as deleted by the person from a segmentation (see {@link watchRemovals}). */
+  private noteRemovedByPerson(segmentationId: string, value: number): void {
+    const w = this.getWindow();
+    if (!w) return;
+    const all = (w.__tamiasRemovedSegments ??= new Map());
+    const set = all.get(segmentationId) ?? new Set<number>();
+    set.add(value);
+    all.set(segmentationId, set);
   }
 
   /** Segment values a person deleted from a segmentation of the viewer document as it is now. */
@@ -2359,7 +3152,8 @@ export class OhifBridge {
    * active segmentation (it does with any segmentation it has just shown, and
    * a click on the preview in its panel does), the person's is made active
    * again. With no segmentation of the person's in the viewport, the preview
-   * stays active (#149 review, N4).
+   * stays active (#149 review, N4) until a labelmap tool is in hand: then an
+   * empty one of the person's is made and painted into (#186).
    */
   private keepPersonPainting(viewportId?: string, previous?: string): void {
     const svc = this.getWindow()?.services?.segmentationService;
@@ -2383,6 +3177,8 @@ export class OhifBridge {
         const shownHere = (id: string) => !!svc.getSegmentation(id) && !scratch.has(id) && (svc.getViewportIdsWithSegmentation?.(id) ?? [vp]).includes(vp);
         const wanted = [previous, this.personPainting.get(vp)].find((id): id is string => !!id && shownHere(id)) ?? svc.getSegmentations().map((x) => x.segmentationId).find(shownHere);
         if (wanted) svc.setActiveSegmentation(vp, wanted);
+        // None of the person's here, and the brush (or another labelmap tool) is in hand: one is made for it (#186).
+        else if (this.labelmapToolActive(vp)) void this.segmentationForBrush(vp, active);
       }
     } catch {
       /* the viewer document is going away */
@@ -2390,6 +3186,176 @@ export class OhifBridge {
       this.guarding = false;
     }
   }
+
+  /**
+   * True when the primary mouse tool of a viewport paints labels: a brush,
+   * an eraser, a threshold brush, a scissor (cornerstone's labelmap tools
+   * have getOperationData), or one of the labelmap tools without it that
+   * still write into the active segmentation (#186). Every annotation tool
+   * (Length, Probe, a rectangle) has createMemo too: that tells nothing.
+   */
+  private labelmapToolActive(viewportId: string): boolean {
+    const w = this.getWindow();
+    try {
+      const vp = w?.services?.cornerstoneViewportService?.getCornerstoneViewport(viewportId);
+      const g = w?.cornerstoneTools?.ToolGroupManager?.getToolGroupForViewport?.(viewportId, vp?.renderingEngineId);
+      const name = g?.getActivePrimaryMouseButtonTool?.();
+      if (!name) return false;
+      const tool = g?._toolInstances?.[name] as { getOperationData?: unknown } | undefined;
+      return typeof tool?.getOperationData === 'function' || LABELMAP_TOOLS_WITHOUT_OPERATION_DATA.has(name);
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * True when a stroke in `viewportId` would paint into a tool's preview:
+   * a preview is the viewport's active segmentation and a labelmap tool is
+   * in hand (the person has no segmentation of their own shown there).
+   */
+  private wouldPaintPreview(viewportId: string): boolean {
+    try {
+      const active = this.getWindow()?.services?.segmentationService.getActiveSegmentation?.(viewportId)?.segmentationId;
+      return !!active && this.isScratch(active) && this.labelmapToolActive(viewportId);
+    } catch {
+      return false;
+    }
+  }
+
+  /** What is kept about the segmentations made for the brush, in the viewer document as it is now. */
+  private brushState(): NonNullable<OhifWindowLike['__tamiasBrush']> {
+    const w = this.getWindow();
+    if (!w) return { making: new Map(), blank: new Map() };
+    return (w.__tamiasBrush ??= { making: new Map(), blank: new Map() });
+  }
+
+  /**
+   * True when this bridge acts for the brush in its viewer document: the
+   * one that started following it last. The app has one bridge; a second
+   * one (a test's, bundled apart) takes over, so only one makes a
+   * segmentation for the brush, and it is the code under test.
+   */
+  private ownsBrush(): boolean {
+    const owner = this.getWindow()?.__tamiasBrush?.owner;
+    return !owner || owner === this;
+  }
+
+  /** True when a segmentation made for the brush holds nothing yet (#186). */
+  private blankForBrush(segmentationId: string): boolean {
+    const blank = this.getWindow()?.__tamiasBrush?.blank;
+    return !!blank?.has(segmentationId) && this.labelChecksum(segmentationId) === blank.get(segmentationId);
+  }
+
+  /**
+   * Give the brush in `viewportId` a segmentation of the person's to paint
+   * into, in place of the preview `scratchId` (#186). One of the person's on
+   * the preview's series that the viewport does not show yet (the one made
+   * for the brush first, as in a pane MPR has just opened) is shown there
+   * and made active. Only when there is none is a new one made: empty (one
+   * segment, nothing painted), shown and made the one painted into. A
+   * person's strokes never land in a tool's preview, which is not saved,
+   * exported or warned about. One made here is not work to lose, and is not
+   * listed, until something is painted in it. True once the brush has one.
+   */
+  private segmentationForBrush(viewportId: string, scratchId: string): Promise<boolean> {
+    if (!this.ownsBrush()) return Promise.resolve(false);
+    const state = this.brushState();
+    const making = state.making.get(scratchId);
+    if (making) return making;
+    const run = (async () => {
+      try {
+        const svc = this.services().segmentationService;
+        const { ds, dims } = this.labelPlanes(scratchId);
+        const onSeries = (id: string) => {
+          const seg = svc.getSegmentation(id);
+          return !!seg && !this.isScratch(id) && this.displaySetForSegmentation(seg)?.displaySetInstanceUID === ds.displaySetInstanceUID;
+        };
+        let id = [...state.blank.keys(), ...svc.getSegmentations().map((x) => x.segmentationId)].find(onSeries);
+        if (!id) {
+          id = await this.writeLabelmap({
+            labels: new Uint8Array(dims[0] * dims[1] * dims[2]),
+            dims,
+            name: BRUSH_SEGMENTATION_NAME,
+            segments: [{ index: 1, label: 'Segment 1' }],
+            displaySetInstanceUID: ds.displaySetInstanceUID,
+          });
+          state.blank.set(id, this.labelChecksum(id));
+        }
+        if (svc.getActiveSegmentation?.(viewportId)?.segmentationId !== id) {
+          if (!(svc.getViewportIdsWithSegmentation?.(id) ?? []).includes(viewportId)) await svc.addSegmentationRepresentation(viewportId, { segmentationId: id });
+          svc.setActiveSegmentation?.(viewportId, id);
+        }
+        const seg = svc.getSegmentation(id);
+        if (seg && !Object.values(seg.segments).some((v) => v?.active)) {
+          const first = Object.keys(seg.segments).find((k) => !!seg.segments[k]);
+          if (first !== undefined) svc.setActiveSegment?.(id, Number(first));
+        }
+        this.personPainting.set(viewportId, id);
+        return true;
+      } catch {
+        // The preview went in the meantime: nothing to paint into it, nothing to say.
+        if (this.getWindow()?.services?.segmentationService.getSegmentation(scratchId)) {
+          this.getWindow()?.services?.uiNotificationService?.show({ title: 'Segmentation', message: BRUSH_REFUSED, type: 'warning' });
+        }
+        return false;
+      } finally {
+        state.making.delete(scratchId);
+      }
+    })();
+    state.making.set(scratchId, run);
+    return run;
+  }
+
+  /** A stroke that would have painted into a preview was held back: once the brush has a segmentation, say so (L1). */
+  private strokeHeld(viewportId: string): void {
+    const active = this.getWindow()?.services?.segmentationService.getActiveSegmentation?.(viewportId)?.segmentationId;
+    this.keepPersonPainting(viewportId);
+    const making = active ? this.brushState().making.get(active) : undefined;
+    void making?.then((ok) => {
+      if (ok) this.getWindow()?.services?.uiNotificationService?.show({ title: 'Segmentation', message: BRUSH_READY, type: 'info' });
+    });
+  }
+
+  /**
+   * Keep the person's brush out of a tool's preview (#186): when a labelmap
+   * tool is made active while a preview is the segmentation painted into, a
+   * segmentation of the person's is given to it; a stroke that would still
+   * start in a preview (before that one is ready) is held back, not painted.
+   * Listened to once per viewer window, on behalf of the bridge that owns the brush (see ownsBrush).
+   */
+  private guardBrush(w: OhifWindowLike): void {
+    const state: NonNullable<OhifWindowLike['__tamiasBrush']> = (w.__tamiasBrush ??= { making: new Map(), blank: new Map() });
+    // This bridge acts from now on: the listeners below, added once, call whichever bridge owns the brush.
+    state.owner = this;
+    state.onToolActivated = () => {
+      if (this.quiet === 0) this.keepPersonPainting();
+    };
+    state.onPress = (vp) => {
+      if (!this.wouldPaintPreview(vp)) return false;
+      this.strokeHeld(vp);
+      return true;
+    };
+    if (state.guarded) return;
+    state.guarded = true;
+    const activated = w.cornerstoneTools?.Enums?.Events?.TOOL_ACTIVATED ?? 'CORNERSTONE_TOOLS_TOOL_ACTIVATED';
+    try {
+      w.cornerstone?.eventTarget?.addEventListener(activated, () => state.onToolActivated?.());
+    } catch {
+      /* no event target: the stroke guard below still holds */
+    }
+    const hold = (e: Event) => {
+      if ((e as MouseEvent).button !== undefined && (e as MouseEvent).button !== 0) return;
+      const el = (e.target as Element | null)?.closest?.('[data-viewport-uid]');
+      const vp = el?.getAttribute('data-viewport-uid');
+      if (!vp || !state.onPress?.(vp)) return;
+      e.stopImmediatePropagation();
+      e.preventDefault();
+    };
+    // On the document, caught on the way down (capture): before the viewport's own listeners.
+    w.document?.addEventListener?.('mousedown', hold, true);
+    w.document?.addEventListener?.('touchstart', hold, true);
+  }
+
 
   /** Set while {@link keepPersonPainting} changes the active segmentation itself. */
   private guarding = false;
@@ -2467,6 +3433,7 @@ export class OhifBridge {
     this.scratchIds().delete(segmentationId);
     this.recentWrites.delete(segmentationId);
     this.addedSegments.delete(segmentationId);
+    this.getWindow()?.__tamiasBrush?.blank.delete(segmentationId);
     this.getWindow()?.__tamiasRemovedSegments?.delete(segmentationId);
   }
 
@@ -2702,6 +3669,7 @@ export class OhifBridge {
         if (removed?.has(value)) {
           cleared = clearValue(slices, dims, value, log);
           removed.delete(value);
+          added.reAdded = true;
         }
         // OHIF makes a new segment the active one; the person's brush stays on theirs.
         if (painting !== undefined) svc.setActiveSegment?.(segmentationId, Number(painting));
@@ -2772,10 +3740,13 @@ export class OhifBridge {
       if (recorded) this.provenance.applyChanges(segmentationId, log, undo);
       const svc = this.services().segmentationService;
       const listed = added ? !!seg.segments[String(added.value)] : false;
-      if (added && undo && listed && !holdsValue(slices, added.value)) {
+      // A value the person had deleted: its left-behind voxels are back, the segment is not (#186).
+      if (added && undo && listed && (added.reAdded || !holdsValue(slices, added.value))) {
         this.addedSegments.get(segmentationId)?.delete(added.value);
         this.removeSegmentQuietly(segmentationId, added.value);
+        if (added.reAdded) this.noteRemovedByPerson(segmentationId, added.value);
       } else if (added && !undo && !listed && svc.addSegment) {
+        if (added.reAdded) this.removedByPerson(segmentationId)?.delete(added.value);
         const painting = Object.entries(seg.segments).find(([, v]) => v?.active)?.[0];
         this.quiet++;
         try {
@@ -2893,6 +3864,17 @@ export class OhifBridge {
     return this.provenance.origins(segmentationId, indices, current);
   }
 
+  /**
+   * Put back where each segment of a restored segmentation came from (#152):
+   * `origins` as {@link segmentOrigins} gave them when the masks were kept,
+   * `labels` the label volume written with {@link writeLabelmap}. A model's
+   * untouched segment exports as AUTOMATIC again; a person's change after
+   * the restore makes it SEMIAUTOMATIC.
+   */
+  restoreProvenance(segmentationId: string, origins: ReadonlyMap<number, SegmentOrigin>, labels: ArrayLike<number>): void {
+    this.provenance.recordRestored(segmentationId, origins, labels);
+  }
+
   private displaySetForSegmentation(seg: OhifSegmentation): OhifDisplaySet | null {
     const ref = seg.representationData.Labelmap?.referencedImageIds?.[0];
     if (!ref) return null;
@@ -2909,7 +3891,8 @@ export class OhifBridge {
     const s = this.getWindow()?.services;
     if (!s) return [];
     const scratch = this.scratchIds();
-    const all = s.segmentationService.getSegmentations();
+    // One made for the brush that holds nothing yet is not a result: not exported, counted or listed (#186).
+    const all = s.segmentationService.getSegmentations().filter((seg) => opts.includeScratch || !this.blankForBrush(seg.segmentationId));
     return (opts.includeScratch ? all : all.filter((seg) => !scratch.has(seg.segmentationId))).map((seg) => ({
       segmentationId: seg.segmentationId,
       label: seg.label ?? seg.segmentationId,
@@ -3014,6 +3997,273 @@ export class OhifBridge {
     }
   }
 
+  /**
+   * Take marks out of the viewer by their annotation ids (a tool's prompts,
+   * once used or cleared), as the measurement panel's Delete does: they
+   * leave the image and the measurement list. Ids the viewer does not have
+   * are passed over. Returns how many were taken out.
+   */
+  removeAnnotations(uids: readonly string[]): number {
+    const w = this.getWindow();
+    const m = w?.services?.measurementService;
+    if (!w || !uids.length) return 0;
+    const known = new Set((m?.getMeasurements() ?? []).map((x) => x.uid).filter((u): u is string => typeof u === 'string'));
+    const annotations = new Set((w.cornerstoneTools?.annotation.state.getAllAnnotations() ?? []).map((a) => a.annotationUID));
+    let n = 0;
+    for (const uid of uids) {
+      try {
+        if (m?.remove && known.has(uid)) m.remove(uid);
+        else if (annotations.has(uid) && w.cornerstoneTools?.annotation.state.removeAnnotation) w.cornerstoneTools.annotation.state.removeAnnotation(uid);
+        else continue;
+        n++;
+      } catch {
+        /* gone in the meantime */
+      }
+    }
+    if (n) this.renderActive();
+    return n;
+  }
+
+  /** Uids of the model boxes drawn last (drawBoxes), taken out before the next are drawn. */
+  private drawnBoxes: string[] = [];
+
+  /**
+   * Draw a box model's boxes on a display set, read-only: one locked
+   * rectangle per box on the image it names (`slice`, the index goToSlice
+   * takes), corners in continuous pixels of that image with the origin at the
+   * top-left corner of its top-left pixel (src/lib/boxes/coords.ts). The boxes
+   * drawn before are taken out first; `[]` only takes them out. Their ROI
+   * statistics are hidden: the text is the label. Like every overlay they are
+   * not measurements (see {@link addReadOnly}). Returns how many were drawn.
+   */
+  async drawBoxes(boxes: readonly DrawnBox[], displaySetInstanceUID?: string): Promise<number> {
+    const w = this.win();
+    this.removeReadOnly(this.drawnBoxes);
+    this.drawnBoxes = [];
+    if (!boxes.length) return 0;
+    const ds = this.displaySet(displaySetInstanceUID);
+    const cs = w.cornerstone!;
+    const run = `tamias-box-${Date.now().toString(36)}`;
+    const planeOf = (id: string) => cs.metaData.get('imagePlaneModule', id) as (ImagePlane & { frameOfReferenceUID?: string }) | undefined;
+    const anns = boxAnnotations(boxes, ds.imageIds ?? [], planeOf, (n) => `${run}-${n}`);
+    this.drawnBoxes = this.addReadOnly(anns.map((annotation) => ({ annotation, style: { textBoxVisibility: false } })));
+    this.renderActive();
+    return anns.length;
+  }
+
+  /**
+   * Add marks the reader cannot change: locked, styled, and kept out of
+   * OHIF's measurement service. They go into cornerstone's annotation store
+   * directly, which sends no "annotation added" event, so OHIF never makes
+   * measurements of them: they are not in the measurement list, not in its
+   * exports and not unsaved work (lib/state/unsaved-work.ts). A mark on an
+   * image with no frame of reference (DX, CR) goes in the group of the
+   * active viewport, where the viewer looks for it. Returns their ids.
+   */
+  private addReadOnly(items: readonly { annotation: Record<string, unknown>; style: Record<string, unknown> }[]): string[] {
+    if (!items.length) return [];
+    const ct = this.win().cornerstoneTools;
+    const manager = ct?.annotation.state.getAnnotationManager?.();
+    if (!manager) throw new Error('The viewer cannot draw overlays (its annotation store is not loaded).');
+    let viewportGroup: string | undefined;
+    try {
+      const el = this.activeViewport()?.element;
+      viewportGroup = el ? manager.getGroupKey?.(el) : undefined;
+    } catch {
+      viewportGroup = undefined;
+    }
+    const uids: string[] = [];
+    for (const { annotation, style } of items) {
+      const meta = annotation.metadata as { FrameOfReferenceUID?: string };
+      if (!meta.FrameOfReferenceUID && viewportGroup) meta.FrameOfReferenceUID = viewportGroup;
+      manager.addAnnotation(annotation, meta.FrameOfReferenceUID);
+      const uid = annotation.annotationUID as string;
+      try {
+        ct?.annotation.locking?.setAnnotationLocked?.(uid, true);
+        ct?.annotation.config?.style?.setAnnotationStyles?.(uid, style);
+      } catch {
+        /* cosmetic: the mark is drawn in the viewer's own style */
+      }
+      uids.push(uid);
+    }
+    return uids;
+  }
+
+  /** Take out marks added by {@link addReadOnly}, again without telling the measurement service. */
+  private removeReadOnly(uids: readonly string[]): void {
+    if (!uids.length) return;
+    const manager = this.getWindow()?.cornerstoneTools?.annotation.state.getAnnotationManager?.();
+    for (const uid of uids) {
+      try {
+        manager?.removeAnnotation(uid);
+      } catch {
+        /* gone with the viewer */
+      }
+    }
+    this.renderActive();
+  }
+
+  /** Uids of the findings shown last (showFindings), taken out before the next are shown. */
+  private shownFindings: string[] = [];
+  /** The key to the overlays shown, in a corner of the viewport. */
+  private legend: HTMLElement | null = null;
+
+  /**
+   * Show a reference's and products' findings on the series shown, read-only
+   * (#258, V1), and open it at an image: `at`, or else the image of the first
+   * finding (the reference's first). Each layer has its own colour and dash
+   * pattern (src/lib/overlays/styles.ts) and a key in the viewport names
+   * them: "Reference", "Product 1", … in the order given, never by a
+   * product's name. Findings are the shared geometry types; boxes, polygons,
+   * masks and points on DICOM instances of the series are drawn (see
+   * src/lib/ohif/overlays.ts), others are counted in `notShown`. The overlays
+   * are not measurements and not unsaved work ({@link addReadOnly}). The
+   * findings shown before are taken out first. Throws, before anything
+   * changes, when `at` is not an image of the series or there are more
+   * products than styles.
+   */
+  async showFindings(req: ShowFindingsRequest, displaySetInstanceUID?: string): Promise<ShownFindings> {
+    const layers = overlayLayers(req.reference, req.products);
+    const ds = this.displaySet(displaySetInstanceUID);
+    const cs = this.win().cornerstone!;
+    const imageIds = ds.imageIds ?? [];
+    const sops = imageIds.map((id) => (cs.metaData.get('sopCommonModule', id) as { sopInstanceUID?: string } | undefined)?.sopInstanceUID);
+    const at = req.at ? imageIndexOf(req.at, sops) : imageIds.length === 1 ? 0 : null;
+    if (at === -1) throw new Error('The image to open is not in the series shown.');
+    this.clearFindings();
+    const planeOf = (id: string) => cs.metaData.get('imagePlaneModule', id) as (ImagePlane & { frameOfReferenceUID?: string }) | undefined;
+    const plan = planOverlays(layers, { imageIds, sopInstanceUids: sops, planeOf }, at, Date.now().toString(36));
+    this.shownFindings = this.addReadOnly(plan.overlays.map((o) => ({ annotation: o.annotation, style: annotationStyle(o.style) })));
+    const slice = at ?? plan.firstSlice;
+    if (slice !== null) await this.goToSlice(slice);
+    this.showLegend(layers);
+    this.renderActive();
+    return { drawn: plan.drawn, notShown: plan.notShown, slice, layers: layers.map(({ key, name, style }) => ({ key, name, style })) };
+  }
+
+  /**
+   * SOP Instance UID of each image of the series shown, by index (undefined
+   * for an image without one). The review queue pseudonymises these with the
+   * profile's salt to find the image a pseudonymous finding names; they stay
+   * in memory.
+   */
+  sopInstanceUids(displaySetInstanceUID?: string): (string | undefined)[] {
+    const ds = this.displaySet(displaySetInstanceUID);
+    const cs = this.win().cornerstone!;
+    return (ds.imageIds ?? []).map((id) => (cs.metaData.get('sopCommonModule', id) as { sopInstanceUID?: string } | undefined)?.sopInstanceUID);
+  }
+
+  /** Take the findings shown by {@link showFindings} and their key out of the viewer. */
+  clearFindings(): void {
+    this.removeReadOnly(this.shownFindings);
+    this.shownFindings = [];
+    this.legend?.remove();
+    this.legend = null;
+  }
+
+  /** The key to the layers, at the foot of the active viewport: a line in each layer's style, and its name. */
+  private showLegend(layers: readonly OverlayLayer[]): void {
+    this.legend?.remove();
+    this.legend = null;
+    const el = this.activeViewport()?.element;
+    if (!el) return;
+    const doc = el.ownerDocument;
+    const box = doc.createElement('div');
+    box.setAttribute('data-tamias-overlay-legend', '');
+    box.setAttribute('role', 'group');
+    box.setAttribute('aria-label', 'Overlay key');
+    // Solid, never frosted: it sits on the image (src/index.css keeps glass off viewers).
+    box.style.cssText =
+      'position:absolute;left:50%;bottom:24px;transform:translateX(-50%);z-index:10;display:flex;gap:14px;align-items:center;' +
+      'padding:4px 10px;border-radius:4px;background:#000000;color:#ffffff;font:12px/16px system-ui,sans-serif;pointer-events:none;white-space:nowrap';
+    const svgNs = 'http://www.w3.org/2000/svg';
+    for (const l of layers) {
+      const item = doc.createElement('span');
+      item.setAttribute('data-layer', l.key);
+      item.style.cssText = 'display:inline-flex;gap:6px;align-items:center';
+      const svg = doc.createElementNS(svgNs, 'svg');
+      svg.setAttribute('width', '28');
+      svg.setAttribute('height', '8');
+      svg.setAttribute('aria-hidden', 'true');
+      const line = doc.createElementNS(svgNs, 'line');
+      for (const [k, v] of Object.entries({ x1: '1', y1: '4', x2: '27', y2: '4', stroke: l.style.color, 'stroke-width': String(l.style.lineWidth) })) line.setAttribute(k, v);
+      if (l.style.lineDash) line.setAttribute('stroke-dasharray', l.style.lineDash);
+      svg.append(line);
+      item.append(svg, doc.createTextNode(l.name));
+      box.append(item);
+    }
+    el.append(box);
+    this.legend = box;
+  }
+
+  /**
+   * Hide the text the viewer writes next to marks (a box prompt's ROI
+   * statistics): the mark stays, its numbers do not cover the image.
+   */
+  hideAnnotationText(uids: readonly string[]): void {
+    const style = this.getWindow()?.cornerstoneTools?.annotation.config?.style;
+    if (!style?.setAnnotationStyles || !uids.length) return;
+    for (const uid of uids) {
+      try {
+        style.setAnnotationStyles(uid, { textBoxVisibility: false });
+      } catch {
+        /* cosmetic */
+      }
+    }
+    this.renderActive();
+  }
+
+  /** Redraw the active viewport (marks and their text). */
+  private renderActive(): void {
+    const s = this.getWindow()?.services;
+    try {
+      const id = s?.viewportGridService.getActiveViewportId();
+      if (id) s?.cornerstoneViewportService?.getCornerstoneViewport(id)?.render?.();
+    } catch {
+      /* the viewer document is going away */
+    }
+  }
+
+  /** What the viewer's undo history holds now: something to take back, something to make again. */
+  historyState(): { canUndo: boolean; canRedo: boolean } {
+    const h = this.getWindow()?.cornerstone?.utilities?.HistoryMemo?.DefaultHistoryMemo;
+    return { canUndo: !!h?.canUndo, canRedo: !!h?.canRedo };
+  }
+
+  /**
+   * The viewer's own undo (what its Undo button and Ctrl+Z do): takes back
+   * the last step of its history, a brush stroke or a write of a tool.
+   * False when there was nothing to take back.
+   */
+  undo(): boolean {
+    const h = this.getWindow()?.cornerstone?.utilities?.HistoryMemo?.DefaultHistoryMemo;
+    if (!h?.undo || !h.canUndo) return false;
+    h.undo();
+    return true;
+  }
+
+  /** The viewer's own redo: makes the last step taken back again. False when there was none. */
+  redo(): boolean {
+    const h = this.getWindow()?.cornerstone?.utilities?.HistoryMemo?.DefaultHistoryMemo;
+    if (!h?.redo || !h.canRedo) return false;
+    h.redo();
+    return true;
+  }
+
+  /**
+   * Rename a segment in place, as a rename in OHIF's segmentation panel
+   * does. False, and nothing changed, for an empty name, or a segmentation
+   * or segment the viewer does not have.
+   */
+  renameSegment(segmentationId: string, segmentIndex: number, label: string): boolean {
+    const svc = this.getWindow()?.services?.segmentationService;
+    const name = label.trim();
+    const seg = svc?.getSegmentation(segmentationId);
+    if (!svc?.setSegmentLabel || !seg || !name || !seg.segments[String(segmentIndex)]) return false;
+    svc.setSegmentLabel(segmentationId, segmentIndex, name);
+    return true;
+  }
+
   /** Point / box annotations on a display set, as voxel prompts (for SAM). */
   async listPrompts(displaySetInstanceUID?: string): Promise<VoxelPrompt[]> {
     const w = this.win();
@@ -3095,24 +4345,67 @@ export class OhifBridge {
    * `generateSegmentation` command against the series it labels. Segments
    * get the coded concepts and colours of their label: found by the list and
    * value they were made from (in `lists`), else by name in `schema`.
+   *
+   * `type` is the kind of SEG: 'binary' (the classic Segmentation Storage,
+   * one 1-bit frame per segment and slice, uncompressed: what most PACS and
+   * older tools read; the default) or 'labelmap' (Label Map Segmentation
+   * Storage, one value per voxel, RLE). OHIF writes a segmentation whose
+   * segments overlap as binary whatever is asked, since a label map cannot
+   * hold two segments on one voxel; {@link dicomSeg} says what was written.
    */
   async dicomSegBytes(
     segmentationId: string,
-    opts: { schema?: LabelSchema | null; lists?: readonly LabelList[] } = {}
+    opts: {
+      schema?: LabelSchema | null;
+      lists?: readonly LabelList[];
+      type?: DicomSegType;
+      /** Written as ImageComments (a note about the source image, #176). */
+      comments?: string;
+    } = {}
   ): Promise<Uint8Array<ArrayBuffer>> {
+    return (await this.dicomSeg(segmentationId, opts)).bytes;
+  }
+
+  /** {@link dicomSegBytes}, with the kind of SEG that was written (binary when the segments overlap). */
+  async dicomSeg(
+    segmentationId: string,
+    opts: {
+      schema?: LabelSchema | null;
+      lists?: readonly LabelList[];
+      type?: DicomSegType;
+      /** Written as ImageComments (a note about the source image, #176). */
+      comments?: string;
+    } = {}
+  ): Promise<{ bytes: Uint8Array<ArrayBuffer>; type: DicomSegType }> {
     const cm = this.win().commandsManager;
     if (!cm) throw new Error('OHIF commands are not available');
     if (!this.services().segmentationService.getSegmentation(segmentationId)) throw new Error('Segmentation not found');
     if (this.isScratch(segmentationId)) throw new Error(SCRATCH_REFUSED);
-    const out = (await cm.runCommand('generateSegmentation', { segmentationId })) as { dataset?: Record<string, unknown> } | undefined;
+    const asked = opts.type ?? 'binary';
+    const generate = async (type: DicomSegType) =>
+      (await cm.runCommand('generateSegmentation', { segmentationId, options: dicomSegSaveOptions(type) })) as
+        | { dataset?: Record<string, unknown> }
+        | undefined;
+    let out = await generate(asked);
+    // Overlapping segments: the viewer falls back to a binary SEG but keeps
+    // the label map's RLE transfer syntax, so its 1-bit frames would be RLE.
+    // Write it again as classic binary, uncompressed, as readers expect.
+    if (asked === 'labelmap' && out?.dataset && dicomSegTypeOf(out.dataset.SOPClassUID) === 'binary') out = await generate('binary');
     if (!out?.dataset) throw new Error('The viewer did not produce a DICOM-SEG for this segmentation');
     // Copy into this window's realm: dcmjs tests ArrayBuffer / typed arrays
     // with instanceof, which fails for objects made in the viewer iframe.
     const dataset = structuredClone(out.dataset);
     const origins = await this.segmentOrigins(segmentationId);
     nameSegDataset(dataset, this.services().segmentationService.getSegmentation(segmentationId)?.label, origins);
+    const [{ applySchemaToSegDataset }, { segDatasetToPart10 }] = await Promise.all([
+      import('../labels/dicom'),
+      import('./dicom-seg'),
+    ]);
     applySchemaToSegDataset(dataset, opts.schema ?? null, { refs: this.segmentLabelRefs(segmentationId), lists: opts.lists ?? [] });
-    return segDatasetToPart10(dataset);
+    if (opts.comments) dataset.ImageComments = opts.comments;
+    const type = dicomSegTypeOf(dataset.SOPClassUID);
+    if (!type) throw new Error('The viewer did not produce a DICOM-SEG for this segmentation');
+    return { bytes: segDatasetToPart10(dataset), type };
   }
 
   /**
@@ -3135,6 +4428,10 @@ export class OhifBridge {
     const w = this.getWindow();
     const s = w?.services;
     if (!w || !s) return () => undefined;
+    this.showMarkersOnMount(w);
+    resetToolsAfterMpr(w);
+    // Edits made in the viewer itself (its brush) are followed from the start, not only after a bridge write (#152).
+    this.trackEdits();
     const subs: Array<{ unsubscribe(): void }> = [];
     const on = (svc: PubSub | undefined, names: string[], ev: BridgeEvent, then?: () => void) => {
       if (!svc) return;

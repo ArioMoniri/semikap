@@ -101,7 +101,7 @@ describe('bundled radiology example', () => {
     expect(isBundledSlide({ hint: 'slides/colon_he_cptac_coad.jpg' })).toBe(false);
     expect(sha256(ex.slide.bytes)).toBe(sha256(readFileSync('examples/pathology/colon_he_cptac_coad.jpg')));
     expect(sha256(ex.model.bytes)).toBe(sha256(readFileSync('examples/pathology/tissue_mask.onnx')));
-    expect(JSON.parse(new TextDecoder().decode(ex.model.manifest)).name).toBe('Tissue mask (reference manifest)');
+    expect(JSON.parse(new TextDecoder().decode(ex.model.manifest)).name).toBe('Tissue mask (example model)');
   });
 });
 
@@ -204,7 +204,7 @@ describe('ensureBundledModel', () => {
 });
 
 describe('Foundation toy demo', () => {
-  it('holds the toy encoders and 24 labelled synthetic images, byte for byte', async () => {
+  it('holds the toy encoders and 24 labelled real image patches, byte for byte', async () => {
     const d = toyDemoFiles();
     expect(d.images).toHaveLength(24);
     expect(d.images.map((f) => f.name)).toEqual([...d.images.map((f) => f.name)].sort());
@@ -221,12 +221,12 @@ describe('Foundation toy demo', () => {
     // Every image has a label: the benchmark skips none.
     const set = pairImagesWithLabels(d.images, parseImageLabels(await d.labels.text()));
     expect(set.items).toHaveLength(24);
-    expect(set.classes).toEqual(['central', 'left', 'upper']);
+    expect(set.classes).toEqual(['bone', 'colon', 'lung']);
   });
 
   it('names the toy models and dataset so exports and reports say what they are', () => {
     expect(toyDemoManifests().map((m) => m.name)).toEqual(['Toy encoder A (toy demo)', 'Toy encoder B (toy demo)']);
-    expect(TOY_DATASET_NAME).toBe('Toy demo (synthetic, not real models)');
+    expect(TOY_DATASET_NAME).toBe('Toy demo (real image patches, not real models)');
     // The benchmark takes the dataset name from the label file's name.
     expect(toyDemoFiles().labels.name).toBe(`${TOY_DATASET_NAME}.csv`);
     for (const m of toyDemoManifests()) expect(isToyDemo(m)).toBe(true);
@@ -276,6 +276,9 @@ describe('size of what ships with the app', () => {
     const files = [
       'examples/offline/threshold_demo_chest.json',
       'examples/threshold_seg.onnx',
+      // The second model of the example comparison (#155).
+      'examples/offline/vessel_band_demo_chest.json',
+      'examples/liver_vessel_band.onnx',
       'examples/pathology/colon_he_cptac_coad.jpg',
       'examples/pathology/colon_he_cptac_coad.json',
       'examples/pathology/tissue_mask.onnx',

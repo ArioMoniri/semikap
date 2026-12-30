@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { dropFiles, example, openCtAvm, waitForViewer } from './fixtures/ohif';
+import { answerQuestions } from './fixtures/ask';
 
 /**
  * Issue 124: a study opened again offline, after the viewer was used online,
@@ -31,6 +32,8 @@ async function serviceWorkerInControl(page: Page): Promise<void> {
 /** Online, with the service worker in control: open the CT once, so the viewer files it uses are cached. */
 async function useViewerOnline(page: Page): Promise<void> {
   page.on('dialog', (d) => void d.accept().catch(() => undefined));
+  // The app's own question (Close the open study?) is answered yes too (#234).
+  await answerQuestions(page);
   await page.goto('/#/review/radiology/open');
   await serviceWorkerInControl(page);
   // A return visit: the viewer loads with the service worker in control.

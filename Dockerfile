@@ -17,9 +17,10 @@ ENV NODE_ENV=production
 ENV PORT=5180
 ENV HOST=0.0.0.0
 
-# Copy only what's needed at runtime: built assets and the static server.
+# Copy only what's needed at runtime: built assets (with the .br/.gz copies
+# `npm run build` writes beside them) and the static server.
 COPY --from=build /app/dist ./dist
-COPY scripts/serve.mjs ./scripts/serve.mjs
+COPY scripts/serve.mjs scripts/static-encoding.mjs ./scripts/
 COPY package.json ./package.json
 
 # The static server uses only Node built-ins; no production deps required.

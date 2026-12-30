@@ -19,6 +19,7 @@ import { useContext, useId, useRef, useState, type ReactNode, type RefObject, ty
 import { cn } from '../../lib/ui/cn';
 import { hatchPath, offScalePath, type MarkTip } from '../../lib/plots/kit';
 import { ChartHintContext } from './useMarks';
+import { maxOf } from '../../lib/stats/extent';
 
 /** A box in the drawing's own units (CSS px). */
 export interface MarkBox {
@@ -227,7 +228,7 @@ export interface KeyEntry {
  * all carry them.
  */
 export function ChartKey({ entries, notes, y }: { entries: readonly KeyEntry[]; notes: readonly string[]; y: number }) {
-  const lines = entries.length ? Math.max(...entries.map((e) => e.line)) + 1 : 0;
+  const lines = entries.length ? maxOf(entries.map((e) => e.line)) + 1 : 0;
   return (
     <g aria-hidden="true" fontSize={TICK} className={INK_MUTED} data-chart-key="">
       {entries.map((e) => {

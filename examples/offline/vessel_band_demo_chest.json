@@ -1,0 +1,37 @@
+{
+  "name": "Example model: vessel band-pass",
+  "version": "1.0.0",
+  "license": "CC0-1.0",
+  "modality": "CT",
+  "spacing": [
+    1.316406,
+    1.316406,
+    5
+  ],
+  "orientation": "native",
+  "normalization": {
+    "type": "window",
+    "level": 175,
+    "width": 300
+  },
+  "inference": {
+    "type": "sliding_window",
+    "patch": [
+      64,
+      64,
+      32
+    ],
+    "overlap": 0.25
+  },
+  "output": {
+    "type": "segmentation",
+    "labels": {
+      "0": "background",
+      "1": "vessel_band"
+    },
+    "colors": {
+      "1": "#0ea5e9"
+    }
+  },
+  "sha256": "31039f6a9ac081d891380424079182f5204c0473dcdc1f980cfdf58708b5e982"
+}

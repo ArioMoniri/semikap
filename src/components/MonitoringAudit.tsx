@@ -171,7 +171,7 @@ function DecisionForm({
         className={`${FIELD} block w-full py-1`}
       />
       <div id={hintId} className="text-subtle">
-        {NO_IDENTIFIERS_HINT} The reason goes into the audit log, which cannot be edited. {IDENTIFIER_CHECK_NOTE}
+        {NO_IDENTIFIERS_HINT} The reason goes into the audit log. Changes to it can be detected. {IDENTIFIER_CHECK_NOTE}
       </div>
       {flagged && (
         <div role="alert" className="space-y-1 text-warning">
@@ -317,7 +317,7 @@ function FiringItem({ rule, decidedBy, onDecide, actions }: { rule: StopRuleEntr
             {comparing && (
               <p id={compareId} data-testid="firing-compare" className="break-words tabular-nums text-fg">
                 {compared
-                  ? `${compared.metric}, ${estimateText(compared.before)}; ${estimateText(compared.fired)}. Pooled over each period, with the 95% range.`
+                  ? `${compared.metric}, ${estimateText(compared.before)}; ${estimateText(compared.fired)}. Pooled over each period, with the 95% CI.`
                   : 'No exams in the periods just before, so there is nothing to compare.'}
               </p>
             )}

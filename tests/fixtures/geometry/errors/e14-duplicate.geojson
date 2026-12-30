@@ -1,0 +1,5 @@
+{"type": "FeatureCollection", "features": [
+ {"type": "Feature", "id": "box-1", "geometry": {"type": "Polygon", "coordinates": [[[1200, 400], [1456, 400], [1456, 592], [1200, 592], [1200, 400]]]}, "properties": {"classification": {"name": "Tumor"}}},
+ {"type": "Feature", "id": "box-2", "geometry": {"type": "Polygon", "coordinates": [[[1202, 401], [1456, 401], [1456, 592], [1202, 592], [1202, 401]]]}, "properties": {"classification": {"name": "Tumor"}}},
+ {"type": "Feature", "id": "box-1", "geometry": {"type": "Polygon", "coordinates": [[[300, 300], [400, 300], [400, 380], [300, 380], [300, 300]]]}, "properties": {"classification": {"name": "Tumor"}}}
+]}

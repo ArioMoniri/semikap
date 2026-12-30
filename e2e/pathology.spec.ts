@@ -65,8 +65,10 @@ async function loadExampleKit(page: Page) {
   const meta = page.getByRole('status', { name: 'Slide metadata' });
   await expect(meta).toContainText(SLIDE);
   await expect(meta).toContainText('2,560 × 1,024 px');
-  await expect(meta).toContainText('4.000 µm/px');
-  await expect(page.getByTestId('pathology-model-current')).toContainText('Tissue mask');
+  // #263: µm/px with the objective it corresponds to.
+  await expect(meta).toContainText('4.000 µm/px (≈ 2.5× objective, from the sidecar file)');
+  // #263: in pathology "reference" means ground truth; the example model is called an example.
+  await expect(page.getByTestId('pathology-model-current')).toContainText('Tissue mask (example model)');
 }
 
 async function pickFileVia(
@@ -77,6 +79,16 @@ async function pickFileVia(
   const chooser = page.waitForEvent('filechooser');
   await page.getByRole('button', { name: button }).click();
   await (await chooser).setFiles({ ...file, mimeType: 'application/octet-stream' });
+}
+
+/**
+ * Choose a file on disk by its path. Playwright streams it, so a real slide
+ * over 50 MB can be chosen (a buffer is capped at 50 MB).
+ */
+async function pickPathVia(page: Page, button: RegExp | string, path: string) {
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: button }).click();
+  await (await chooser).setFiles(path);
 }
 
 /** Review › Pathology › Run: add a model through the Add model sheet; it is loaded at once. */
@@ -211,6 +223,12 @@ test('example kit: open, navigate, run the tissue model, measure and export', as
     .toBeGreaterThan(1000);
   await expect(page.getByRole('button', { name: /Overlay PNG/ })).toBeVisible();
   await expect(page.getByRole('tab', { name: 'Export', selected: true })).toBeVisible();
+  // #263: the summary names the analysed area, glass included, not the tissue.
+  await step(page, 'Run');
+  const lastRun = page.getByRole('region', { name: 'Last run' });
+  await expect(lastRun).toContainText(/Analysed area [\d.]+ mm², 2 classes found/);
+  await expect(lastRun).toContainText('Shares are of the analysed area, glass included, not of the tissue.');
+  await step(page, 'Export');
 
   // Reset keeps the model overlay.
   await page.getByRole('button', { name: 'Reset' }).click();
@@ -218,6 +236,9 @@ test('example kit: open, navigate, run the tissue model, measure and export', as
   expect((await overlayPixels(page)).green).toBeGreaterThan(1000);
 
   // Measurement: drag 200 screen px; the line and its length stay after release.
+  // The slide pixels at the two ends, from the cursor readout.
+  const rulerFrom = await probeAt(page, cx - 100, cy + 40);
+  const rulerTo = await probeAt(page, cx + 100, cy + 40);
   await page.getByRole('button', { name: 'Measure', exact: true }).click();
   await page.mouse.move(cx - 100, cy + 40);
   await page.mouse.down();
@@ -231,9 +252,12 @@ test('example kit: open, navigate, run the tissue model, measure and export', as
   await expect(ruler).toBeVisible();
   const rulerText = (await ruler.innerText()).trim();
   const microns = Number(/^([\d.]+) mm$/.exec(rulerText)?.[1]) * 1000;
-  // 200 screen px at fit covers fitSpan slide px at 4 µm/px.
-  expect(microns).toBeGreaterThan(fitSpan * SLIDE_MPP * 0.8);
-  expect(microns).toBeLessThan(fitSpan * SLIDE_MPP * 1.2);
+  // The ruler is exact: the length between the two slide pixels the cursor
+  // readout gave for its ends, at 4 µm/px. ±0.5 % covers the readout's
+  // rounding (0.01 mm, and whole pixels at the ends).
+  const expectedMicrons =
+    Math.hypot(rulerTo[0] - rulerFrom[0], rulerTo[1] - rulerFrom[1]) * SLIDE_MPP;
+  expect(Math.abs(microns - expectedMicrons) / expectedMicrons).toBeLessThan(0.005);
 
   // A brush stroke for the annotation export.
   await page.getByRole('button', { name: 'Brush', exact: true }).click();
@@ -248,7 +272,7 @@ test('example kit: open, navigate, run the tissue model, measure and export', as
     page.getByRole('button', { name: /Overlay PNG/ }).click()
   );
   expect(overlay!.suggestedFilename()).toMatch(
-    /^colon_he_cptac_coad__Tissue_mask_reference_manifest__\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d__overlay\.png$/
+    /^colon_he_cptac_coad__Tissue_mask_example_model__\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d__overlay\.png$/
   );
   expect([...(await bytesOf(overlay!)).subarray(0, 8)]).toEqual(PNG_MAGIC);
   const stem = overlay!.suggestedFilename().replace(/__overlay\.png$/, '');
@@ -301,6 +325,17 @@ test('example kit: open, navigate, run the tissue model, measure and export', as
   expect(sidecar.files.overlay).toBe(`${stem}__overlay.png`);
   // The file has the length in full; the readout is the same length to 0.01 mm.
   expect(`${(sidecar.measurement.microns / 1000).toFixed(2)} mm`).toBe(rulerText);
+  // In full, the length is within 0.5 % of the ends' readout, and is its
+  // length in pixels at 4 µm/px.
+  expect(Math.abs(sidecar.measurement.microns - expectedMicrons) / expectedMicrons).toBeLessThan(0.005);
+  expect(sidecar.measurement.microns).toBeCloseTo(sidecar.measurement.pixels * SLIDE_MPP, 6);
+  for (const [got, want] of [
+    [sidecar.measurement.start, rulerFrom],
+    [sidecar.measurement.end, rulerTo],
+  ] as Array<[[number, number], [number, number]]>) {
+    expect(Math.abs(got[0] - want[0])).toBeLessThanOrEqual(1);
+    expect(Math.abs(got[1] - want[1])).toBeLessThanOrEqual(1);
+  }
 
   const annotations = await saveDownload(
     page,
@@ -318,10 +353,65 @@ test('example kit: open, navigate, run the tissue model, measure and export', as
   expect(annJson.researchUseOnly).toBe(true);
   expect(annJson.mask.level0).toEqual({ x: 0, y: 0, width: SLIDE_W, height: SLIDE_H });
 
+  // Current view PNG: the slide and its layers as on screen, at the
+  // viewer's size in device pixels (DPR 1 here), and under it a 28 px
+  // caption band with the display settings (#286).
+  await page.mouse.move(box.x + 2, box.y + 2);
+  await page.waitForTimeout(400);
+  const screen = await page.screenshot({ clip: box, animations: 'disabled' });
   const [view] = await saveDownload(page, () =>
     page.getByRole('button', { name: /Current view PNG/ }).click()
   );
-  expect([...(await bytesOf(view!)).subarray(0, 8)]).toEqual(PNG_MAGIC);
+  const viewPng = await bytesOf(view!);
+  expect([...viewPng.subarray(0, 8)]).toEqual(PNG_MAGIC);
+  const viewSize = await page.evaluate(() => {
+    const c = document.querySelector('[data-testid="pathology-viewer"] [role="img"][aria-label="Slide"]')!;
+    const r = c.getBoundingClientRect();
+    return { width: Math.round(r.width * devicePixelRatio), height: Math.round(r.height * devicePixelRatio) };
+  });
+  expect(viewPng.readUInt32BE(16)).toBe(viewSize.width);
+  expect(viewPng.readUInt32BE(20)).toBe(viewSize.height + 28);
+  // Its middle (clear of the tool bar, the readouts and the navigator) is
+  // the picture on screen, pixel for pixel, and holds tissue.
+  const match = await page.evaluate(
+    async ({ file, shot }) => {
+      const decode = async (b64: string) => {
+        const bytes = Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0));
+        const bmp = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+        const c = document.createElement('canvas');
+        c.width = bmp.width;
+        c.height = bmp.height;
+        const ctx = c.getContext('2d')!;
+        ctx.drawImage(bmp, 0, 0);
+        return { w: c.width, h: c.height, d: ctx.getImageData(0, 0, c.width, c.height).data };
+      };
+      const a = await decode(file);
+      const b = await decode(shot);
+      // The picture, without the caption band under it.
+      a.h = b.h;
+      let diff = 0;
+      let n = 0;
+      let stained = 0;
+      for (let y = Math.round(a.h * 0.2); y < Math.round(a.h * 0.8); y++) {
+        for (let x = Math.round(a.w * 0.2); x < Math.round(a.w * 0.8); x++) {
+          const i = (y * a.w + x) * 4;
+          const j = (y * b.w + x) * 4;
+          for (let k = 0; k < 3; k++) diff += Math.abs(a.d[i + k]! - b.d[j + k]!);
+          n++;
+          // Tissue (stained, or tinted by the mask) is coloured; glass and
+          // the background around the slide are grey.
+          const r = a.d[i]!;
+          const g = a.d[i + 1]!;
+          const bl = a.d[i + 2]!;
+          if (Math.max(r, g, bl) - Math.min(r, g, bl) > 30) stained++;
+        }
+      }
+      return { meanDiff: diff / (n * 3), stained: stained / n };
+    },
+    { file: viewPng.toString('base64'), shot: screen.toString('base64') }
+  );
+  expect(match.meanDiff).toBeLessThan(2);
+  expect(match.stained).toBeGreaterThan(0.1);
 
   expect(errors).toEqual([]);
 });
@@ -335,11 +425,11 @@ test('local files: pyramidal OME-TIFF, uncalibrated JPEG and the visible-region 
   await pickFileVia(page, 'Open slide', { name: 'fixture.ome.tif', buffer: Buffer.from(tiff) });
   const meta = page.getByRole('status', { name: 'Slide metadata' });
   await expect(meta).toContainText('fixture.ome.tif');
-  await expect(meta).toContainText('2,048 × 1,536 px · 3 levels · 0.250 µm/px · OME');
+  await expect(meta).toContainText('2,048 × 1,536 px · 3 levels · 0.250 µm/px (≈ 40× objective, from the slide file) · OME');
   // Slide info is in Details (the top bar toggle).
   await page.getByRole('button', { name: 'Show details' }).click();
   await expect(page.getByText('L2: 512 × 384 px')).toBeVisible();
-  await expect(page.getByText(/0\.2500 µm\/px \(from the slide file\)/)).toBeVisible();
+  await expect(page.getByText('0.2500 µm/px (≈ 40× objective, from the slide file)')).toBeVisible();
 
   // The example image opened as a plain file (without its sidecar) has no
   // calibration: running is blocked until a resolution is entered.
@@ -461,6 +551,44 @@ test('error states: unsupported files, broken TIFF and rejected manifests', asyn
   }
   // The example model loaded earlier is still the active one.
   await expect(page.getByTestId('pathology-model-current')).toContainText('Tissue mask');
+});
+
+test('a z-stack says which focal plane is shown, and a model runs only if it names the plane (#284)', async ({ page }) => {
+  const errors = await openPathology(page);
+  await loadExampleKit(page);
+  // Two focal planes of real pixels (scripts/build_zstack_fixture.py, from the example slide).
+  await page.getByRole('radio', { name: 'Local' }).click();
+  await pickFileVia(page, 'Open slide', {
+    name: 'zstack_2planes.ome.tif',
+    buffer: readFileSync(join(process.cwd(), 'tests/fixtures/pathology/zstack_2planes.ome.tif')),
+  });
+  const meta = page.getByRole('status', { name: 'Slide metadata' });
+  await expect(meta).toContainText('128 × 96 px · 1 level · 4.002 µm/px');
+  await expect(meta).toContainText('Focal plane 1 of 2 shown');
+  await page.getByRole('button', { name: 'Show details' }).click();
+  await expect(page.getByText('Focal plane 1 of 2 shown. Choosing another is not possible yet.')).toBeVisible();
+  await page.getByRole('button', { name: 'Hide details' }).click();
+
+  // The example model does not say which plane it takes: not run, and the reason is given.
+  await step(page, 'Run');
+  const run = page.getByRole('button', { name: 'Run on whole slide' });
+  await expect(run).toBeDisabled();
+  await expect(page.getByText(/This slide has 2 focal planes\. The model does not say which focal plane it takes/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Run on visible area' })).toBeDisabled();
+
+  // The same model, with a manifest that names the plane shown.
+  const manifest = JSON.parse(readFileSync(join(EXAMPLES, 'tissue_mask.json'), 'utf8'));
+  await addPathologyModel(page, [
+    { name: 'tissue_mask.onnx', buffer: readFileSync(join(EXAMPLES, 'tissue_mask.onnx')) },
+    {
+      name: 'tissue_mask.json',
+      buffer: Buffer.from(JSON.stringify({ ...manifest, name: 'Tissue mask, plane 1', inputFocalPlane: 1 })),
+    },
+  ]);
+  await expect(page.getByTestId('pathology-model-current')).toContainText('Tissue mask, plane 1');
+  await expect(run).toBeEnabled();
+  await expect(page.getByText(/This slide has 2 focal planes/)).toHaveCount(0);
+  expect(errors).toEqual([]);
 });
 
 test('SAM: a preset downloads through the CSP and failures are reported', async ({ page }) => {
@@ -715,7 +843,7 @@ test.describe('real slides', () => {
         if (m.type() === 'error' && /Tile .* failed/.test(m.text())) tileErrors.push(m.text());
       });
       await openPathology(page);
-      await pickFileVia(page, 'Open slide', { name: file, buffer: readFileSync(join(dir, file)) });
+      await pickPathVia(page, 'Open slide', join(dir, file));
       const meta = page.getByRole('status', { name: 'Slide metadata' });
       await expect(meta).toContainText(file);
       await expect(meta).toContainText(expected);
@@ -727,6 +855,48 @@ test.describe('real slides', () => {
       expect((await viewerShot(page)).teal).toBeLessThan(0.05);
     });
   }
+
+  // #284: the 3-channel fluorescence MRXS of Zenodo record 10966338 (CC BY 4.0;
+  // the .mrxs file and its folder 3-channel_jpg80/). It is opened by its folder
+  // path: Playwright refuses buffers over 50 MB.
+  test('3-channel_jpg80.mrxs lists its three filters and refuses a model that names none', async ({ page }) => {
+    const folder = join(dir, '3-channel_jpg80');
+    test.skip(!existsSync(folder), '3-channel_jpg80 not in E2E_WSI_DIR');
+    test.setTimeout(240_000);
+    const errors = await openPathology(page);
+    await loadExampleKit(page);
+    await page.getByRole('radio', { name: 'Local' }).click();
+    const chooser = page.waitForEvent('filechooser');
+    await page.getByRole('button', { name: 'Open folder' }).click();
+    await (await chooser).setFiles(folder);
+    const meta = page.getByRole('status', { name: 'Slide metadata' });
+    await expect(meta).toContainText('72,800 × 155,276 px', { timeout: 180_000 });
+    await expect(meta).toContainText('3 channels (DAPI 02, FITC 38, TRITC 43) shown together in one colour image');
+    await step(page, 'Run');
+    await expect(page.getByRole('button', { name: 'Run on whole slide' })).toBeDisabled();
+    await expect(page.getByText(/This slide has 3 channels \(DAPI 02, FITC 38, TRITC 43\)\. The model does not say which channel/)).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  // #283: a DICOM whole-slide image from IDC (CPTAC-COAD, CC BY 4.0: the
+  // instance the example slide is cut from; scripts/build_pathology_example.py).
+  // Its preamble holds a TIFF header; it must be refused as DICOM, not as a TIFF codec.
+  test('a DICOM whole-slide image is refused as DICOM, not with a codec error', async ({ page }) => {
+    const file = join(dir, 'c7b53ed9-3dd3-4e10-886e-9784ded4f017.dcm');
+    test.skip(!existsSync(file), 'the IDC DICOM instance is not in E2E_WSI_DIR');
+    await openPathology(page);
+    const chooser = page.waitForEvent('filechooser');
+    await page.getByRole('button', { name: 'Open slide' }).click();
+    await (await chooser).setFiles(file);
+    const problem = page.getByTestId('pathology-error');
+    await expect(problem.getByRole('alert')).toHaveText(
+      'c7b53ed9-3dd3-4e10-886e-9784ded4f017.dcm is a DICOM whole-slide image.'
+    );
+    await problem.getByRole('button', { name: 'What to try' }).click();
+    await expect(problem).toContainText('TAMIAS does not open DICOM whole-slide images yet, here or in Radiology.');
+    await expect(problem).not.toContainText(/JPEG 2000|compression|could not be decoded/);
+    await expect(page.getByRole('status', { name: 'Slide metadata' })).toHaveCount(0);
+  });
 
   // MRXS slides (the .mrxs file with its data folder) and CZI files found in
   // the folder. A CZI with JPEG XR subblocks must be refused by name.
@@ -744,7 +914,7 @@ test.describe('real slides', () => {
         await page.getByRole('button', { name: 'Open folder' }).click();
         await (await chooser).setFiles(join(dir, file.replace(/\.mrxs$/i, '')));
       } else {
-        await pickFileVia(page, 'Open slide', { name: file, buffer: readFileSync(join(dir, file)) });
+        await pickPathVia(page, 'Open slide', join(dir, file));
       }
       await expect(meta.or(page.getByRole('alert').first())).toBeVisible({ timeout: 60_000 });
       if (await page.getByRole('alert').first().isVisible()) {

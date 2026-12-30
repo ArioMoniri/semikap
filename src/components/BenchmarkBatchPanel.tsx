@@ -302,6 +302,7 @@ export function BenchmarkBatchPanel({ profileId, entries }: Props) {
                   >
                     <td className="py-1 pr-2 font-medium text-fg">
                       {o.error ? <span className="text-danger" title={o.error}>{o.caseId} (failed)</span> : o.caseId}
+                      {o.warning && <div className="font-normal text-caption text-warning">{o.warning}</div>}
                     </td>
                     {dice.models.length > 0 ? (
                       dice.models.map((m) => (

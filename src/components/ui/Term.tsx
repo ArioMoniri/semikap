@@ -137,7 +137,7 @@ export function Term({
         style={
           pos ? { top: pos.top, left: pos.left, width: POPOVER_WIDTH } : { width: POPOVER_WIDTH }
         }
-        className="fixed z-50 whitespace-normal rounded-md border border-line bg-panel p-2 text-left text-body-sm font-normal text-fg shadow-overlay"
+        className="fixed z-50 whitespace-normal rounded-md border border-line glass-float p-2 text-left text-body-sm font-normal text-fg"
       >
         <span role="tooltip" id={tipId}>
           <span className="block font-medium">{termLabel(t)}</span>

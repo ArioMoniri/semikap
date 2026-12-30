@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, type ComponentProps } from 'react';
 import { useAppStore } from '../../lib/state/store';
+import { selectVolume, useAppStoreLater } from '../../lib/state/use-app-store-later';
 import { openLocalFiles } from '../../lib/ohif/session';
 import { ohifBridge } from '../../lib/ohif/instance';
 import type { PickedFile } from '../../lib/fs/filesystem';
@@ -13,7 +14,7 @@ import { ExportPanel } from '../ExportPanel';
 import { OhifViewer } from '../OhifViewer';
 import { Segmented, Tabs, tabPanelProps } from '../ui/Tabs';
 import {
-  REOPEN_EVENT,
+  watchReopen,
   exampleOfPicker,
   examplePicker,
   panelNav,
@@ -26,8 +27,11 @@ import { SHIPPED_EXAMPLE } from '../../lib/fs/shipped-example';
 import type { OpenSource } from '../../lib/ui/open-source';
 import { useOpenSource } from './useOpenSource';
 import { cn } from '../../lib/ui/cn';
+import { leaveReview } from '../../lib/inference/worker-runs';
 import { LeftPanel } from './LeftPanel';
 import { RadiologyInspector } from './Inspector';
+import { ReviewBar } from './ReviewBar';
+import { useRadiologyReview } from './useRadiologyReview';
 
 const PANEL_TABS = panelNav('radiology').map(({ id, label }) => ({ id, label }));
 
@@ -81,13 +85,15 @@ const canFocus = (el: Element | null): el is HTMLElement =>
  * viewer instead of beside it, with a scrim: a click on it, or Escape,
  * closes the one that is open. The viewer under the scrim is inert.
  */
-export function RadiologyWorkspace({
+export const RadiologyWorkspace = memo(function RadiologyWorkspace({
   nav,
   hidden,
   width,
   maxWidth,
   onWidth,
   drawer,
+  panelDrawer,
+  detailsDrawer,
   onClosePanel,
   inspectorOpen,
   onCloseDetails,
@@ -100,8 +106,12 @@ export function RadiologyWorkspace({
   /** The widest the docked side panel can be dragged in this window. */
   maxWidth: number;
   onWidth(w: number): void;
-  /** The side panel and Details open over the viewer (lib/ui/review-layout.ts). */
+  /** A narrow window: the side panel and Details open over the viewer (lib/ui/review-layout.ts). */
   drawer: boolean;
+  /** The side panel opens over the viewer: a narrow window, or docked it would squeeze the image. */
+  panelDrawer: boolean;
+  /** Details opens over the viewer, likewise. */
+  detailsDrawer: boolean;
   /** Close the side panel (the drawer's scrim and Escape). */
   onClosePanel(): void;
   inspectorOpen: boolean;
@@ -110,25 +120,33 @@ export function RadiologyWorkspace({
   /** A model run finished (readies the Export panel without switching view). */
   onResultReady(): void;
 }) {
-  const volume = useAppStore((s) => s.volume);
   const result = useAppStore((s) => s.result);
   const pushError = useAppStore((s) => s.pushError);
+  // Review-queue items of a locked study open here (#258 Q2).
+  useRadiologyReview();
+  // Leaving Review ends its model worker, and the memory it holds (#162); the next run starts another.
+  useEffect(() => {
+    if (hidden) leaveReview();
+  }, [hidden]);
   // A recent image opened again from Home or the palette is chosen from Local;
   // an example (and "Open an example study") from Examples; "Search the public
   // archive (IDC)" and `#/radiology/idc` show the IDC source. On a first visit
   // the request came before this mounted, so it is taken here.
   // Otherwise the source used last comes back (kept for the profile).
-  const [source, setSource] = useOpenSource(() => sourceFor(takeReopen(SOURCE_PICKERS) ?? pendingReopenPicker()));
-  useEffect(() => {
-    const onReopen = (e: Event) => {
-      const s = sourceFor((e as CustomEvent<ReopenPicker>).detail);
-      if (!s) return;
-      takeReopen(SOURCE_PICKERS);
-      setSource(s);
-    };
-    window.addEventListener(REOPEN_EVENT, onReopen);
-    return () => window.removeEventListener(REOPEN_EVENT, onReopen);
-  }, [setSource]);
+  // The initializer only reads the request: a render can be thrown away and
+  // run again (this workspace mounts lazily, #160). It is taken after mount,
+  // with any request made between this render and its effects.
+  const [source, setSource] = useOpenSource(() => sourceFor(pendingReopenPicker()));
+  useEffect(
+    () =>
+      watchReopen((picker) => {
+        const s = sourceFor(picker);
+        if (!s) return;
+        takeReopen(SOURCE_PICKERS);
+        setSource(s);
+      }),
+    [setSource]
+  );
   const panel = nav.panel.radiology ?? 'open';
   /** Open › Examples, with focus on the list. */
   const showExamples = useCallback(() => {
@@ -162,12 +180,13 @@ export function RadiologyWorkspace({
 
   const mainRef = useRef<HTMLElement>(null);
   const collapsed = nav.collapsed.radiology;
-  // A drawer is open over the viewer.
-  const over = drawer && !hidden && (!collapsed || inspectorOpen);
+  // A drawer is open over the viewer: Details, or the side panel.
+  const detailsOver = detailsDrawer && inspectorOpen;
+  const over = !hidden && (detailsOver || (panelDrawer && !collapsed));
   const closeDrawer = useCallback(() => {
-    if (inspectorOpen) onCloseDetails();
+    if (detailsOver) onCloseDetails();
     else onClosePanel();
-  }, [inspectorOpen, onCloseDetails, onClosePanel]);
+  }, [detailsOver, onCloseDetails, onClosePanel]);
 
   // Escape closes the drawer wherever focus is on the page (the rail button
   // that opened it, say), unless a layer above took it (the palette, a sheet).
@@ -183,21 +202,39 @@ export function RadiologyWorkspace({
     return () => document.removeEventListener('keydown', onKey);
   }, [over, closeDrawer]);
 
+  // The viewer did not start (#190): in a narrow window the drawer covers the viewer and its
+  // message, and nothing in the panel works without the viewer: close the drawer, once per
+  // failure (the first time it covers the message). Opened again by the reader, it stays open.
+  // Focus that was in it goes to Try again (below).
+  const startFailed = useAppStore((s) => s.viewerStartFailed);
+  const closedForFailure = useRef(false);
+  useEffect(() => {
+    if (!startFailed) {
+      closedForFailure.current = false;
+      return;
+    }
+    // Shown, with no drawer left over the viewer (Details, then the side panel): done for this failure.
+    if (hidden || closedForFailure.current) return;
+    if (over) closeDrawer();
+    else closedForFailure.current = true;
+  }, [startFailed, over, hidden, closeDrawer]);
+
   // A drawer opened (the rail, the Details button) takes focus, and gives it
   // back to what opened it when it closes; failing that, to the workspace.
   // Not when it is only the window or the view that changed.
   const opener = useRef<HTMLElement | null>(null);
-  const was = useRef({ over, drawer, hidden });
+  const drawers = `${panelDrawer}/${detailsDrawer}`;
+  const was = useRef({ over, drawers, hidden });
   useEffect(() => {
     const prev = was.current;
-    was.current = { over, drawer, hidden };
-    if (prev.drawer !== drawer || prev.hidden !== hidden || prev.over === over) return;
+    was.current = { over, drawers, hidden };
+    if (prev.drawers !== drawers || prev.hidden !== hidden || prev.over === over) return;
     const main = mainRef.current;
     if (!main) return;
     if (over) {
       const from = document.activeElement;
       opener.current = from instanceof HTMLElement && !main.contains(from) ? from : null;
-      const box = main.querySelector(inspectorOpen ? '[data-drawer="details"]' : 'aside[aria-label="Radiology panel"]');
+      const box = main.querySelector(detailsOver ? '[data-drawer="details"]' : 'aside[aria-label="Radiology panel"]');
       const first = Array.from(box?.querySelectorAll(FOCUSABLE) ?? []).find(canFocus);
       first?.focus({ preventScroll: true });
       return;
@@ -205,10 +242,11 @@ export function RadiologyWorkspace({
     // Closed: focus that was in it (or on the scrim, or lost) goes back.
     const a = document.activeElement;
     if (a && a !== document.body && canFocus(a) && !main.contains(a)) return;
-    const back = canFocus(opener.current) ? opener.current : main;
+    const tryAgain = startFailed ? main.querySelector<HTMLElement>('[data-viewer-try-again]') : null;
+    const back = canFocus(tryAgain) ? tryAgain : canFocus(opener.current) ? opener.current : main;
     opener.current = null;
     back.focus({ preventScroll: true });
-  }, [over, drawer, hidden, inspectorOpen]);
+  }, [over, drawers, hidden, detailsOver, startFailed]);
 
   // Neither `visibility: hidden` nor `inert` on an ancestor reaches into a
   // frame's document: a script in the viewer could still take
@@ -326,12 +364,12 @@ export function RadiologyWorkspace({
       <LeftPanel
         width={width}
         // A drawer has one width: no resize handle.
-        {...(drawer ? {} : { onWidth, max: maxWidth })}
+        {...(panelDrawer ? {} : { onWidth, max: maxWidth })}
         collapsed={collapsed}
         // Kept while collapsed: the shell can close this panel to make room, and reopening shows it as it was.
         keepMounted
         label="Radiology panel"
-        {...(drawer ? { className: 'absolute inset-y-0 left-0 z-20 shadow-overlay' } : {})}
+        {...(panelDrawer ? { className: 'absolute inset-y-0 left-0 z-20 shadow-overlay' } : {})}
       >
         <Tabs
           items={PANEL_TABS}
@@ -345,7 +383,7 @@ export function RadiologyWorkspace({
             <div className="px-3 pt-3">
               <Segmented<DataSource>
                 label="Data source"
-                className="w-full [&>button]:flex-auto [&>button]:whitespace-nowrap"
+                fill
                 items={[
                   { id: 'local', label: 'Local' },
                   { id: 'examples', label: 'Examples' },
@@ -355,7 +393,7 @@ export function RadiologyWorkspace({
                 onChange={setSource}
               />
             </div>
-            {source === 'local' && <LocalFilePicker onPicked={(f) => void openFiles(f)} current={volume} />}
+            {source === 'local' && <OpenStudyPicker onPicked={(f) => void openFiles(f)} />}
             {source === 'examples' && <ExamplesPanel onOpenPanel={onOpenPanel} />}
             {source === 'idc' && <IdcBrowser />}
           </div>
@@ -388,6 +426,7 @@ export function RadiologyWorkspace({
           }}
           examplesListShown={panel === 'open' && source === 'examples' && !nav.collapsed.radiology}
         />
+        <ReviewBar domain="radiology" />
       </div>
       {over && (
         // Not a control for assistive technology: Escape and the panel's own toggle do the same.
@@ -395,7 +434,7 @@ export function RadiologyWorkspace({
         <div aria-hidden="true" data-testid="drawer-scrim" onClick={closeDrawer} className="absolute inset-0 z-10 bg-viewer/60" />
       )}
       {inspectorOpen &&
-        (drawer ? (
+        (detailsDrawer ? (
           <div data-drawer="details" className="absolute inset-y-0 right-0 z-20 flex shadow-overlay">
             <RadiologyInspector />
           </div>
@@ -404,4 +443,14 @@ export function RadiologyWorkspace({
         ))}
     </main>
   );
+});
+
+/**
+ * Open › Local with the open study's details. It reads the study itself, so
+ * opening one re-renders this, not the whole workspace, and in a render after
+ * the one that names the study (#240).
+ */
+function OpenStudyPicker({ onPicked }: Pick<ComponentProps<typeof LocalFilePicker>, 'onPicked'>) {
+  const volume = useAppStoreLater(selectVolume);
+  return <LocalFilePicker onPicked={onPicked} current={volume} />;
 }

@@ -17,8 +17,10 @@
  *      from http://127.0.0.1 since the localhost origin), and a worker would
  *      keep serving the previous version's files after an update.
  */
+import { leaveWithoutAsking } from '../state/unsaved-work';
 import { checkDesktopUpdate, isTauri } from '../desktop/updater';
 import { useNotices } from '../ui/notice-store';
+import { installErrorText } from '../ui/update-flow';
 import { watchServiceWorker, type SwContainer, type SwWatch } from './sw-update';
 
 const DESKTOP_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000; // 6h
@@ -35,11 +37,16 @@ function watchWebUpdates(): void {
       container: navigator.serviceWorker as unknown as SwContainer,
       url: `${base}sw.js`,
       scope: base,
-      onUpdateReady: () => useNotices.setState({ reloadForUpdate: () => watch?.apply() }),
+      // A newer waiting version brings the banner back after "Later".
+      onUpdateReady: () => useNotices.setState({ reloadForUpdate: () => watch?.apply(), webUpdateLater: false }),
       // Another tab applied an update: this page's files are gone from the cache.
       onOutOfDate: () => useNotices.setState({ outOfDate: true }),
       onError: (e) => console.warn('[TAMIAS] SW registration error:', e),
-      reload: () => window.location.reload(),
+      // After "Reload now", whose dialog said what a reload loses: the browser does not ask again.
+      reload: () => {
+        leaveWithoutAsking();
+        window.location.reload();
+      },
     });
     window.setInterval(() => void watch?.check(), WEB_CHECK_INTERVAL_MS);
   };
@@ -56,6 +63,25 @@ function watchDesktopUpdates(): void {
   };
   void run();
   window.setInterval(() => void run(), DESKTOP_CHECK_INTERVAL_MS);
+}
+
+/**
+ * "Install and restart" (the banner, the update page, the status bar's dialog):
+ * download the signed update with progress, install it and restart. A failure
+ * is kept as a plain sentence for the page; the raw error goes to the console.
+ */
+export async function installDesktopUpdate(): Promise<void> {
+  const { desktopUpdate, updateInstall } = useNotices.getState();
+  if (!desktopUpdate?.apply || updateInstall.phase === 'downloading') return;
+  useNotices.setState({ updateInstall: { phase: 'downloading', progress: { downloaded: 0, total: null } } });
+  try {
+    await desktopUpdate.apply((downloaded, total) =>
+      useNotices.setState({ updateInstall: { phase: 'downloading', progress: { downloaded, total } } })
+    );
+  } catch (e) {
+    console.error('[TAMIAS] Desktop update install failed:', e);
+    useNotices.setState({ updateInstall: { phase: 'failed', message: installErrorText(e) } });
+  }
 }
 
 /** Start watching for a new version (once, from main.tsx). */

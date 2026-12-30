@@ -1,17 +1,21 @@
+import { markWorkSaved, segmentationKey } from '../lib/state/unsaved-work';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Copy, Download, FileJson } from 'lucide-react';
 import { useAppStore } from '../lib/state/store';
+import { selectVolume, useAppStoreLater } from '../lib/state/use-app-store-later';
 import { gzipBytes, writeNifti1Uint8 } from '../lib/export/nifti';
 import { useLabelSchemaStore } from '../lib/labels/store';
 import { maskExportName } from '../lib/export/filenames';
 import { buildReproducibilityBundle, bundleToBytes } from '../lib/export/repro';
 import { runModelOf } from '../lib/inference/run-inputs';
-import { saveBytes } from '../lib/fs/filesystem';
+import { saveBytesAs, savedLine, type SavedFile } from '../lib/fs/filesystem';
+import { DICOM_SEG_TYPES, type DicomSegType } from '../lib/export/dicom-seg-type';
 import { appendAudit } from '../lib/fs/audit';
 import { ohifBridge } from '../lib/ohif/instance';
 import { maskForExport } from '../lib/export/mask-grid';
 import { affineSpacing } from '../lib/inference/orientation';
 import { convertedSeriesFor, ensureStudyDisplayed, sourceVolumeFor } from '../lib/ohif/session';
+import { ORIENTATION_UNKNOWN_WARNING } from '../lib/ohif/orientation-note';
 import { zipStored } from '../lib/export/zip';
 import {
   formatMl,
@@ -37,6 +41,7 @@ import { isExampleStudy } from '../lib/fs/bundled-examples';
 import { EmptyState } from './ui/EmptyState';
 import { Field, Select } from './ui/Input';
 import { InlineMessage, Section } from './ui/Panel';
+import { noValueWarning } from '../lib/inference/non-finite';
 import { Term } from './ui/Term';
 import { Table, THead, Td, Th, Tr } from './ui/Table';
 import { Button } from './ui/Button';
@@ -86,6 +91,11 @@ function breakable(name: string): ReactNode[] {
   return name.split(/(?<=[_\-/.])/).flatMap((part, i) => (i === 0 ? [part] : [<wbr key={i} />, part]));
 }
 
+/** The note exports of a series carry when its NIfTI file does not say how it is oriented (#176). */
+function orientationNoteFor(seriesInstanceUID: string | undefined): string | null {
+  return seriesInstanceUID && sourceVolumeFor(seriesInstanceUID)?.orientationUnknown ? ORIENTATION_UNKNOWN_WARNING : null;
+}
+
 /** Put text on the clipboard; the older command is the fallback where the clipboard API is refused. */
 async function copyText(text: string): Promise<boolean> {
   try {
@@ -127,6 +137,11 @@ function useShown(ref: RefObject<HTMLElement | null>): boolean {
   return shown;
 }
 
+/** The study's name without its extension or "(+N more)": the start of every file name saved here. */
+function baseNameOf(v: { name: string } | null | undefined): string {
+  return (v?.name ?? 'tamias').replace(/ \(\+\d+ more\)$/, '').replace(KNOWN_EXT, '');
+}
+
 /**
  * Export any OHIF segmentation, and show how large its labels are. Masks
  * are read from the viewer, so edits made with OHIF's segmentation tools are
@@ -134,7 +149,8 @@ function useShown(ref: RefObject<HTMLElement | null>): boolean {
  */
 export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examples (offered after an example's result). */ onOpenAnotherExample?(): void } = {}) {
   const result = useAppStore((s) => s.result);
-  const volume = useAppStore((s) => s.volume);
+  // The open study, in a render after the one that shows it (#240).
+  const volume = useAppStoreLater(selectVolume);
   const model = useAppStore((s) => s.model);
   const runMeta = useAppStore((s) => s.runMeta);
   /** The identity the latest run is recorded under (an ensemble with or without its mirror TTA). */
@@ -147,6 +163,9 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
   const [busy, setBusy] = useState<string | null>(null);
   const [picked, setPicked] = useState<string>('');
   const [copied, setCopied] = useState(false);
+  const [segType, setSegType] = useState<DicomSegType>('binary');
+  /** The last file saved from this step, for the "Saved …" line (screen only), and the segmentation selected then. */
+  const [savedAs, setSavedAs] = useState<{ file: SavedFile; note?: string; of: string } | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const shown = useShown(rootRef);
 
@@ -159,6 +178,9 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
     return segmentations[0]?.segmentationId ?? '';
   }, [picked, segmentations, result]);
   const segLabel = segmentations.find((s) => s.segmentationId === segmentationId)?.label ?? 'segmentation';
+  // The line is about the segmentation it was saved from: another one selected clears it.
+  const saved = savedAs?.of === segmentationId ? savedAs : null;
+  const setSaved = useCallback((x: { file: SavedFile; note?: string }) => setSavedAs({ ...x, of: segmentationId }), [segmentationId]);
 
   // The labels of the selected segmentation, re-read from the viewer when
   // OHIF reports a change (brush / eraser edits), so they never go stale.
@@ -198,23 +220,19 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
     };
   }, [segmentationId, segmentations, shown]);
 
-  const baseName = useMemo(() => {
-    const v = volume?.name ?? 'tamias';
-    return v.replace(/ \(\+\d+ more\)$/, '').replace(KNOWN_EXT, '');
-  }, [volume]);
+  // `volume` follows the store a render later (#240); what is saved is named
+  // after the study open now, read from the store when the file is written.
   // Masks are named after the series the segmentation was made on, which
   // need not be the one on screen: the name the study was opened under for
   // that series, as the Open step showed it.
-  const seriesNameOf = useCallback(
-    (seriesUID: string | undefined): string => {
-      if (!seriesUID || seriesUID === volume?.seriesInstanceUID) return volume?.name ?? baseName;
-      const conv = convertedSeriesFor(seriesUID);
-      if (conv) return conv.name;
-      const ds = ohifBridge.findDisplaySetForSeries(seriesUID);
-      return ds ? dicomSeriesLabel(ds) : 'series';
-    },
-    [volume, baseName]
-  );
+  const seriesNameOf = useCallback((seriesUID: string | undefined): string => {
+    const open = useAppStore.getState().volume;
+    if (!seriesUID || seriesUID === open?.seriesInstanceUID) return open?.name ?? baseNameOf(open);
+    const conv = convertedSeriesFor(seriesUID);
+    if (conv) return conv.name;
+    const ds = ohifBridge.findDisplaySetForSeries(seriesUID);
+    return ds ? dicomSeriesLabel(ds) : 'series';
+  }, []);
   // Export names carry the model when the mask is the latest model output.
   const modelOf = useCallback(
     (id: string) => (result?.segmentationId === id ? model?.manifest.name ?? null : null),
@@ -238,10 +256,16 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
       }
       const [srowX, srowY, srowZ] = out.affineRas.map((r) => [r[0]!, r[1]!, r[2]!, r[3]!] as [number, number, number, number]);
       const meta = { dims: out.dims, spacing: affineSpacing(out.affineRas) };
-      const bytes = await gzipBytes(writeNifti1Uint8({ mask: out.labels, dims: out.dims, spacing: meta.spacing, srowX: srowX!, srowY: srowY!, srowZ: srowZ! }));
+      // A file with no orientation gets a mask with none either, read the same way by every tool (#176).
+      const orientationUnknown = !!orientationNoteFor(seg.seriesInstanceUID);
+      const bytes = await gzipBytes(
+        writeNifti1Uint8({ mask: out.labels, dims: out.dims, spacing: meta.spacing, srowX: srowX!, srowY: srowY!, srowZ: srowZ!, orientationUnknown })
+      );
       const suggested = maskExportName({ series: seriesNameOf(seg.seriesInstanceUID), model: modelOf(segmentationId), segmentation: segLabel, kind: 'nifti' });
-      const ok = await saveBytes(bytes, suggested, 'NIfTI label mask', '.gz');
-      if (ok) {
+      const file = await saveBytesAs(bytes, suggested, 'NIfTI label mask', '.gz');
+      if (file) {
+        setSaved({ file });
+        markWorkSaved(segmentationKey(segmentationId));
         await appendAudit({
           kind: 'export',
           message: `Exported mask ${suggested} (${meta.dims.join('×')}, ${(bytes.byteLength / 1024).toFixed(1)} KB)`,
@@ -259,7 +283,7 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
     } finally {
       setBusy(null);
     }
-  }, [segmentationId, segLabel, seriesNameOf, modelOf, ran, pushError]);
+  }, [segmentationId, segLabel, seriesNameOf, modelOf, ran, pushError, setSaved]);
 
   // Colours and codes of the labels: from the label list a segment was made
   // from, else by name in the active list, else the colours the model declares.
@@ -297,8 +321,9 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
       });
       const mask = maskExportName({ series: seriesNameOf(seg.seriesInstanceUID), model: modelOf(segmentationId), segmentation: segLabel, kind: 'nifti' });
       const suggested = labelsFileName(mask);
-      const ok = await saveBytes(new TextEncoder().encode(labelsSidecarJson(file)), suggested, 'TAMIAS labels file', '.json');
-      if (ok) {
+      const out2 = await saveBytesAs(new TextEncoder().encode(labelsSidecarJson(file)), suggested, 'TAMIAS labels file', '.json');
+      if (out2) {
+        setSaved({ file: out2 });
         await appendAudit({
           kind: 'export',
           message: `Saved labels file ${suggested} (${file.labels.length} labels)`,
@@ -310,13 +335,14 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
     } finally {
       setBusy(null);
     }
-  }, [segmentationId, segLabel, seriesNameOf, modelOf, ran, detailsOf, pushError]);
+  }, [segmentationId, segLabel, seriesNameOf, modelOf, ran, detailsOf, pushError, setSaved]);
 
   // A NIfTI / NRRD source is shown as a DICOM series TAMIAS converted (UIDs
   // derived from the file). DICOM-SEG references that series, so offer it
   // for export next to the SEG.
   const converted = volume ? convertedSeriesFor(volume.seriesInstanceUID) : null;
   const handleExportSeries = useCallback(async () => {
+    const volume = useAppStore.getState().volume;
     if (!volume) return;
     const conv = convertedSeriesFor(volume.seriesInstanceUID);
     if (!conv) return;
@@ -330,9 +356,10 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
         }))
       );
       const bytes = zipStored(files);
-      const suggested = `${baseName}__dicom_series.zip`;
-      const ok = await saveBytes(bytes, suggested, 'DICOM series (ZIP)', '.zip');
-      if (ok) {
+      const suggested = `${baseNameOf(volume)}__dicom_series.zip`;
+      const file = await saveBytesAs(bytes, suggested, 'DICOM series (ZIP)', '.zip');
+      if (file) {
+        setSaved({ file });
         await appendAudit({
           kind: 'export',
           message: `Exported converted DICOM series ${suggested} (${files.length} instances)`,
@@ -344,29 +371,40 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
     } finally {
       setBusy(null);
     }
-  }, [volume, baseName, pushError]);
+  }, [pushError, setSaved]);
 
   const handleExportDicomSeg = useCallback(async () => {
     if (!segmentationId) return;
     try {
       await ensureStudyDisplayed();
       const labels = useLabelSchemaStore.getState();
-      const bytes = await ohifBridge.dicomSegBytes(segmentationId, { schema: labels.schema, lists: labels.lists });
       const series = table?.id === segmentationId ? table.seriesInstanceUID : undefined;
+      const note = orientationNoteFor(series ?? useAppStore.getState().volume?.seriesInstanceUID);
+      const { bytes, type } = await ohifBridge.dicomSeg(segmentationId, {
+        schema: labels.schema,
+        lists: labels.lists,
+        type: segType,
+        ...(note ? { comments: note } : {}),
+      });
       const suggested = maskExportName({ series: seriesNameOf(series), model: modelOf(segmentationId), segmentation: segLabel, kind: 'dicom-seg' });
-      if (await saveBytes(bytes, suggested, 'DICOM Segmentation', '.dcm')) {
+      const file = await saveBytesAs(bytes, suggested, 'DICOM Segmentation', '.dcm');
+      if (file) {
+        // A label map cannot hold two segments on one voxel: the viewer wrote the classic binary type instead.
+        setSaved({ file, note: type !== segType ? 'Some segments overlap, so it was saved as classic binary.' : `${type === 'binary' ? 'Classic binary' : 'Label map'} DICOM-SEG.` });
+        markWorkSaved(segmentationKey(segmentationId));
         await appendAudit({
           kind: 'export',
           message: `Exported DICOM-SEG ${suggested} for "${segLabel}"`,
-          details: { segmentation: segLabel, model: ran?.name, modelHash: ran?.sha256 },
+          details: { segmentation: segLabel, model: ran?.name, modelHash: ran?.sha256, segType: type },
         });
       }
     } catch (e) {
       pushError(`DICOM-SEG export failed: ${(e as Error).message}`);
     }
-  }, [segmentationId, segLabel, seriesNameOf, table, modelOf, ran, pushError]);
+  }, [segmentationId, segLabel, seriesNameOf, table, modelOf, ran, pushError, segType, setSaved]);
 
   const handleExportRepro = useCallback(async () => {
+    const volume = useAppStore.getState().volume;
     if (!result || !volume || !model) return;
     setBusy('repro');
     try {
@@ -387,9 +425,10 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
         appVersion: __APP_VERSION__,
       });
       const bytes = bundleToBytes(bundle);
-      const suggested = `${baseName}__${modelTag}__repro.json`;
-      const ok = await saveBytes(bytes, suggested, 'TAMIAS run details', '.json');
-      if (ok) {
+      const suggested = `${baseNameOf(volume)}__${modelTag}__repro.json`;
+      const file = await saveBytesAs(bytes, suggested, 'TAMIAS run details', '.json');
+      if (file) {
+        setSaved({ file });
         await appendAudit({
           kind: 'export',
           message: `Saved run details ${suggested}`,
@@ -401,7 +440,7 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
     } finally {
       setBusy(null);
     }
-  }, [result, volume, model, runMeta, ran, baseName, modelTag, pushError]);
+  }, [result, model, runMeta, ran, modelTag, pushError, setSaved]);
 
   useEffect(() => {
     if (result) {
@@ -434,6 +473,27 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
         </Select>
       </Field>
     ) : null;
+  const segTypeField = segmentationId ? (
+    <fieldset className="flex min-w-0 flex-col gap-1">
+      <legend className="mb-1 text-body-sm text-muted">DICOM-SEG type</legend>
+      {DICOM_SEG_TYPES.map((t) => (
+        <label key={t.value} className="flex min-w-0 items-start gap-2 text-body-sm text-fg">
+          <input
+            type="radio"
+            name="dicom-seg-type"
+            value={t.value}
+            checked={segType === t.value}
+            onChange={() => setSegType(t.value)}
+            className="mt-[3px] shrink-0"
+          />
+          <span className="min-w-0">
+            {t.label}
+            <span className="block text-caption text-subtle">{t.hint}</span>
+          </span>
+        </label>
+      ))}
+    </fieldset>
+  ) : null;
   const segButtons = (
     <div className="flex flex-wrap gap-2">
       <Button variant="primary" onClick={handleExportMask} disabled={busy !== null || !segmentationId}>
@@ -493,7 +553,11 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
     <div ref={rootRef}>
       <Section title="Export">
         {segmentPicker}
+        {segTypeField}
         {segButtons}
+        <p role="status" aria-label="Last saved file" className="text-body-sm text-muted [overflow-wrap:anywhere]">
+          {saved ? `${savedLine(saved.file)}.${saved.note ? ` ${saved.note}` : ''}` : ''}
+        </p>
         <div className="flex flex-wrap gap-x-1 gap-y-0.5">
           {segmentationId && (
             <Button
@@ -519,6 +583,11 @@ export function ExportPanel({ onOpenAnotherExample }: { /** Shows Open › Examp
           <p className="text-body-sm text-muted">
             Finished in {(result.elapsedMs / 1000).toFixed(1)} s{runMeta ? ` on ${providerLabel(runMeta.provider)}` : ''}.
           </p>
+          {result.noValueVoxels ? (
+            <InlineMessage tone="warning" role="note">
+              {noValueWarning(result.noValueVoxels)}
+            </InlineMessage>
+          ) : null}
           {isExampleStudy(volume) && onOpenAnotherExample && (
             <Button size="sm" onClick={onOpenAnotherExample}>
               Open another example

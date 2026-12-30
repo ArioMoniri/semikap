@@ -98,7 +98,10 @@ export default defineConfig({
       // The app registers the worker itself (src/components/UpdatePrompt.tsx).
       injectRegister: false,
       strategies: 'generateSW',
-      includeAssets: ['favicon.svg', 'coi-serviceworker.min.js'],
+      // The icons and coi-serviceworker.min.js in public/ are precached by
+      // workbox.globPatterns below; listing them here too (or the manifest
+      // icons) put each in the precache twice.
+      includeManifestIcons: false,
       manifest: {
         name: 'TAMIAS — Transparent locAl Medical Image AnalysiS',
         short_name: 'TAMIAS',
@@ -109,14 +112,13 @@ export default defineConfig({
         display: 'standalone',
         start_url: '/',
         scope: '/',
-        // The vector favicon scales to every launcher size.
+        // The vector favicon scales to every size; the PNGs are for launchers
+        // that need bitmaps, and the maskable one keeps the mark in the safe zone.
         icons: [
-          {
-            src: 'favicon.svg',
-            sizes: 'any',
-            type: 'image/svg+xml',
-            purpose: 'any',
-          },
+          { src: 'favicon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
+          { src: 'pwa-192x192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+          { src: 'pwa-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+          { src: 'pwa-maskable-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
         ],
       },
       workbox: {
@@ -125,11 +127,14 @@ export default defineConfig({
         // (autoUpdate used to turn this on; an update still waits, see above.)
         clientsClaim: true,
         skipWaiting: false,
+        // The `.br` / `.gz` copies scripts/precompress.mjs writes are never listed:
+        // they are written after this worker, and no pattern here matches them.
         // Precache only the small, always-needed shell. WASM (25+ MB ORT
         // bundle) and large model files are deliberately fetched on demand
         // via runtimeCaching, so the first install pays only ~1 MB.
-        // The JPEG 2000 decoder (OpenJPEG, about 260 KB) is the one WASM file
-        // precached, so JPEG 2000 slides open offline from the first visit.
+        // The JPEG 2000 decoder (OpenJPEG, about 260 KB) and LittleCMS (about
+        // 316 KB) are the WASM files precached, so JPEG 2000 slides open and
+        // slide colour profiles work offline from the first visit.
         // The example study that ships with the app (the NIfTI named in
         // src/lib/fs/shipped-example.ts; today examples/real/chest_ct.nii.gz,
         // about 2.4 MB) is precached, whatever its name, and the example tissue
@@ -139,8 +144,12 @@ export default defineConfig({
         // fetches those (the list is offline-pack.json, written above).
         globPatterns: [
           '**/*.{js,css,html,ico,png,svg,json,webmanifest}',
+          // The Inter font files (about 220 KB), so text keeps its face offline (#163).
+          'assets/*.woff2',
           'assets/colon_he_cptac_coad-*.jpg', // the example tissue slide (about 490 KB)
           '**/openjpegwasm_decode-*.wasm',
+          // LittleCMS (about 316 KB) for the slide's colour profile (#286).
+          '**/lcms-*.wasm',
           'assets/*.nii-*.gz',
         ],
         // Not precached, cached at runtime on first use (see runtimeCaching below) so

@@ -50,13 +50,33 @@ mL, the slices it covers as the viewer numbers them, and how it was made (tool, 
 assisted, hand, or not recorded). **Copy** puts the table on the clipboard. **Save labels
 file (JSON)** writes `<mask>_seg.labels.json` to keep next to the mask, with no patient
 fields (format `tamias.labels.v1`, described in [EVALUATION.md](EVALUATION.md)).
+After each save the step shows "Saved <file name> (<size>)".
+
+**Which DICOM-SEG type.** Export asks for the DICOM-SEG type:
+
+- **Classic binary** (the default; Segmentation Storage, 1.2.840.10008.5.1.4.1.1.66.4): one
+  1-bit frame per segment and slice, uncompressed. Most PACS and DICOM tools read it, and
+  segments may overlap. Pick this unless you know the reader takes label maps.
+- **Label map** (Label Map Segmentation Storage, 1.2.840.10008.5.1.4.1.1.66.7): one value
+  per voxel, RLE compressed, so the file is smaller, but only recent viewers and tools read
+  it and a voxel holds one segment. A segmentation whose segments overlap is saved as
+  classic binary even when label map is chosen, and the step says so.
+
+Both are checked on the example CT by `node scripts/check-dicom-seg.mjs <file>` (the
+attributes PS3.3 requires, and the voxels of each segment) in the end-to-end tests, and can
+be read back with highdicom by `python3 scripts/check_dicom_seg.py <file>`. The binary file
+loads back into the viewer with the same voxels. Not claimed: tested against any particular
+PACS.
 
 **Pathology.** Whole-slide images (OME-TIFF, Aperio SVS including JPEG 2000, Hamamatsu NDPI,
 Leica SCN, 3DHISTECH MRXS, Zeiss CZI, TIFF, JPEG 2000, PNG, JPEG) open in OpenSeadragon,
 decoded on the device. Tile models run for segmentation, classification, detection or
 heatmaps, on the whole slide or the visible area. Measurements use the slide's microns per
 pixel. Files TAMIAS cannot decode are refused with the conversion to use; see
-[PATHOLOGY.md](PATHOLOGY.md#support-by-format).
+[PATHOLOGY.md](PATHOLOGY.md#support-by-format). DICOM whole-slide images are not supported
+yet, in Pathology or in Radiology. One channel and one focal plane are shown; the slide details
+say which when the file holds more, and a model runs on such a slide only when its manifest
+names the one it takes.
 
 **Segment.** Segment Anything (SAM 2.1 Tiny, Base+ and MedSAM) runs in both viewers with
 point and box prompts. Weights are downloaded once from Hugging Face when you ask, and kept
@@ -69,7 +89,9 @@ the models, then review and run. Cases come from images you run the models on, f
 results spreadsheet, or from a dataset in Library. Each saved comparison has its own page.
 Summary gives the verdict in one sentence, the headline measures with their intervals, and
 the cases where the models disagree most; Cases, Statistics, Subgroups and Report hold the
-detail. "Compare the two example models" (palette) runs one on made-up example results.
+detail. "Compare the two example models" (palette, and "Try the example comparison" on Home)
+runs one on made-up example results for 24 cases, enough for a verdict. "Run two test models
+on the chest CT" runs the kit's two test models on the chest CT that comes with the app.
 
 Each model is scored against a reference (Dice, IoU, HD95, ASSD, volume difference; AUC,
 Brier and calibration for classifiers; FROC for detection), and the models are compared on

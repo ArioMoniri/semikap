@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><title>TAMIAS concept C: sliced chipmunk</title>
+<defs>
+<mask id="tail"><rect width="256" height="256" fill="#fff"/><circle cx="128" cy="166" r="67" fill="#000"/><circle cx="98" cy="92" r="51" fill="#000"/><rect y="218" width="256" height="38" fill="#000"/></mask>
+<mask id="cut"><rect width="256" height="256" fill="#fff"/><circle cx="106" cy="84" r="8" fill="#000"/><rect y="118" width="256" height="12" fill="#000"/><rect y="152" width="256" height="12" fill="#000"/><rect y="186" width="256" height="12" fill="#000"/></mask>
+</defs>
+<g transform="translate(-6 0)"><g fill="#000" mask="url(#cut)">
+<circle cx="162" cy="142" r="72" mask="url(#tail)"/>
+<path d="M107.2 218A56 56 0 1 1 148.8 218Z"/><path d="M42 112L82.6 128.9A40 40 0 1 0 62.7 73.2Z"/>
+<circle cx="116" cy="52" r="15"/>
+</g></g></svg>

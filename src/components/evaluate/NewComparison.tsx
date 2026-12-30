@@ -32,6 +32,7 @@ import {
   modelOptions,
   readDraft,
   nextWait,
+  readsArrivingWait,
   reachableStep,
   reviewNotes,
   setupPreview,
@@ -51,7 +52,8 @@ import { comparisonProblem, MAX_NAME, type CaseSource } from '../../lib/benchmar
 import { addExampleDataset, shortVersion } from '../../lib/datasets/store';
 import { deleteReads, readsLabel, type ReadsTable } from '../../lib/benchmark/reads';
 import { ReadsImport } from './ReadsImport';
-import { addExampleDatasetResults, addExampleResults } from '../../lib/benchmark/example-import';
+import { EXAMPLE_RESULT_SET, addExampleDatasetResults, addExampleResults } from '../../lib/benchmark/example-import';
+import { IMAGE_EXAMPLE, IMAGE_EXAMPLE_NOTE, prepareImageExample } from '../../lib/benchmark/image-example';
 import { pairImagesAndMasks } from '../../lib/benchmark/batch';
 import type { BatchProgress } from '../../lib/benchmark/batch-runner';
 import { mappingNote, runModelPair, saveRecords } from '../../lib/benchmark/batch-pair';
@@ -122,7 +124,7 @@ function CheckLine({ check }: { check: ModelCheck }) {
 /** A preview card: long names wrap to two lines (the full text in a tooltip) rather than cut at 1024 px. */
 function Kpi({ label, value, note }: { label: string; value: string | number; note?: string | null }) {
   return (
-    <div className="min-w-0 rounded-sm border border-line bg-panel px-3 py-2">
+    <div className="min-w-0 px-3 py-2">
       <div className="text-body-sm text-muted">{label}</div>
       <div
         className={cn(
@@ -281,16 +283,35 @@ export function NewComparison({
   const [draft, setDraft] = useState<SetupDraft>(() => readDraft(profileId));
   const [images, setImages] = useState<File[]>([]);
   const [masks, setMasks] = useState<File[]>([]);
+  /** The files are the example's (the chest CT and its made reference), not the person's own. */
+  const [exampleFiles, setExampleFiles] = useState(false);
+  /** When the example's files and models were set, until Library lists the models and Review opens. */
+  const [exampleWaiting, setExampleWaiting] = useState<number | null>(null);
   const pairs = useMemo(() => pairImagesAndMasks(images.map((f) => f.name), masks.map((f) => f.name)), [images, masks]);
   const files = useMemo(
     () => ({ images: images.length, masks: masks.length, paired: pairs.filter((c) => c.referenceName).length }),
     [images, masks, pairs]
   );
   const { ctx, ready } = useSetupContext(profileId, files);
+  // The example: Review opens when both models are listed and ready to run (at most a few seconds).
+  useEffect(() => {
+    if (exampleWaiting === null) return;
+    const done = () => {
+      setExampleWaiting(null);
+      setBusy(null);
+      onStep('review', true);
+      applied.current = null;
+    };
+    if (stepIssues('models', draft, ctx).length === 0) return done();
+    const t = window.setTimeout(done, Math.max(0, exampleWaiting + 10_000 - Date.now()));
+    return () => window.clearTimeout(t);
+  }, [exampleWaiting, draft, ctx, onStep]);
   const [showIssues, setShowIssues] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   /** Readers vs AI: a table is open in step 2 whose AI column is not chosen yet (ReadsImport). */
   const [readsPending, setReadsPending] = useState<string | null>(null);
+  /** Readers vs AI: the table of reads just added, until the setup's list of reads holds it. */
+  const [addedReads, setAddedReads] = useState<string | null>(null);
   /** Readers vs AI: the table of reads waiting for the person to confirm its deletion. */
   const [deletingReads, setDeletingReads] = useState<ReadsTable | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -330,30 +351,66 @@ export function NewComparison({
   /** A starting choice that would replace a setup in progress waits for a yes. */
   const [replacing, setReplacing] = useState<{ apply(): void } | null>(null);
   useEffect(() => {
+    // Once the address is tidied, the same starting choice can come again (Home's example link twice).
+    // Each tidy below (applied, declined, failed) also forgets it at once: the tidy and the same link
+    // opened again can reach a render together, and then no render ever shows the address without it;
+    // the setup waited for ever with "Run is available once your results are read" (#300 CI).
+    if (!pendingQuery) applied.current = null;
     if (!ready || !pendingQuery || applied.current === queryKey) return;
     const example = query.example === 'segmentation';
+    const imageExample = query.example === IMAGE_EXAMPLE;
     const current = draftRef.current;
-    const needsYes = current.type !== null && (example || applyQuery(current, query) !== current);
+    // The 24-case example is already the setup: opening it again replaces nothing, so it does not ask (#270).
+    const sameExample =
+      example && current.type === 'segmentation' && current.source === 'import' && current.dataset === EXAMPLE_RESULT_SET;
+    const needsYes = current.type !== null && !sameExample && (example || imageExample || applyQuery(current, query) !== current);
     // Never ask over another view: the question waits until Evaluate is shown.
     if (needsYes && hidden) return;
     applied.current = queryKey;
     const apply = () => {
+      if (imageExample) {
+        // The example from real images (#155): the chest CT and two test models, ready to run.
+        if (!profileId) {
+          setError('No workspace profile is open. Choose one in the profile menu, then try again.');
+          return;
+        }
+        setBusy('Preparing the example: the chest CT and two test models…');
+        void prepareImageExample(profileId)
+          .then((ex) => {
+            setImages([ex.image]);
+            setMasks([ex.reference]);
+            setExampleFiles(true);
+            setDraft({ ...EMPTY_DRAFT, type: 'segmentation', source: 'images', models: ex.models, images: 1, masks: 1 });
+            // Review opens once Library lists the two models (the effect below); busy until then.
+            setExampleWaiting(Date.now());
+          })
+          .catch((e: Error) => {
+            setError(`The example could not be added: ${e.message}`);
+            setBusy(null);
+            onStep(step, true);
+            applied.current = null;
+          });
+        return;
+      }
       if (example) {
         setBusy('Adding the example results…');
         void addExampleResults(profileId)
           .then((ex) => {
             setDraft({ ...EMPTY_DRAFT, type: 'segmentation', source: 'import', dataset: ex.dataset, models: ex.models });
             onStep('review', true);
+            applied.current = null;
           })
           .catch((e: Error) => {
             setError(`The example could not be added: ${e.message}`);
             onStep(step, true);
+            applied.current = null;
           })
           .finally(() => setBusy(null));
         return;
       }
       setDraft((d) => applyQuery(d, query));
       onStep(step, true);
+      applied.current = null;
     };
     if (needsYes) setReplacing({ apply });
     else apply();
@@ -432,6 +489,13 @@ export function NewComparison({
 
   // Readers vs AI: the newest table of reads until one is chosen, or when the chosen one is gone.
   const readsList = ctx.reads ?? [];
+  useEffect(() => {
+    if (!addedReads) return;
+    if (ctx.reads?.some((t) => t.id === addedReads)) return setAddedReads(null);
+    // A read of the list that fails gives an empty list: Next must not wait for ever.
+    const t = window.setTimeout(() => setAddedReads(null), 15_000);
+    return () => window.clearTimeout(t);
+  }, [addedReads, ctx.reads]);
   const reads = chosenReads(draft, ctx);
   const newestReads = readsList[readsList.length - 1]?.id ?? null;
   useEffect(() => {
@@ -456,7 +520,8 @@ export function NewComparison({
   // and Next or Run can be pressed. Until then the button is disabled and says why (#106).
   // Settled: the step's controls can show. Next also waits for a table of reads whose AI column is not chosen.
   const settled = !nextWait(step, { ready, pendingQuery, busy });
-  const wait = nextWait(step, { ready, pendingQuery, busy: busy ?? (step === 'cases' ? readsPending : null) });
+  const arriving = draft.type === 'readers' ? readsArrivingWait(addedReads, ctx.reads) : null;
+  const wait = nextWait(step, { ready, pendingQuery, busy: busy ?? (step === 'cases' ? readsPending ?? arriving : null) });
   const issues = stepIssues(step, draft, ctx);
   const options = useMemo(() => modelOptions(draft, ctx), [draft, ctx]);
   const preview = setupPreview(draft, ctx);
@@ -514,7 +579,9 @@ export function NewComparison({
         await saveRecords(startedIn, out.records);
         records = out.records;
       }
-      const input = comparisonFromDraft(draft, ctx, records);
+      // The example's own files (#155): its result pages say the reference was made by the app.
+      const example = exampleFiles && draft.type === 'segmentation' && draft.source === 'images';
+      const input = { ...comparisonFromDraft(draft, ctx, records), ...(example ? { example: IMAGE_EXAMPLE } : {}) };
       const problem = comparisonProblem(input);
       if (problem) throw new Error(problem);
       if (switched()) {
@@ -558,6 +625,12 @@ export function NewComparison({
 
   const typeControls = (
     <>
+      <InlineMessage role="note">
+        <span className="block">New here? Try the example: two test models on the chest CT that comes with the app, with both models chosen.</span>
+        <a className="mt-1.5 inline-flex min-h-6 items-center rounded-sm font-medium text-accent underline-offset-2 hover:underline" href={`#/evaluate/new/review?example=${IMAGE_EXAMPLE}`}>
+          Try the example comparison
+        </a>
+      </InlineMessage>
       <fieldset className="space-y-1.5">
         <legend className="sr-only">{SETUP_STEP_TITLES.type}</legend>
         {TYPE_OPTIONS.filter((o) => isAvailable(o.id)).map((o) => (
@@ -572,7 +645,7 @@ export function NewComparison({
         ))}
       </fieldset>
       <div className="space-y-1 text-body-sm text-muted">
-        <div className="text-caption font-semibold uppercase tracking-wide text-subtle">Not available yet</div>
+        <h3 className="text-body-sm font-medium text-muted">Not available yet</h3>
         {TYPE_OPTIONS.filter((o) => !isAvailable(o.id)).map((o) => (
           <p key={o.id}>
             <span className="text-fg">{o.title}.</span> {o.unavailable}{' '}
@@ -632,6 +705,7 @@ export function NewComparison({
             chosen={images.length ? count(images.length, 'image') : null}
             onFiles={(f) => {
               setImages(f);
+              setExampleFiles(false);
               update((d) => ({ ...d, images: f.length }));
             }}
           />
@@ -643,6 +717,7 @@ export function NewComparison({
             chosen={masks.length ? count(masks.length, 'mask') : null}
             onFiles={(f) => {
               setMasks(f);
+              setExampleFiles(false);
               update((d) => ({ ...d, masks: f.length }));
             }}
           />
@@ -794,6 +869,11 @@ export function NewComparison({
           onChange={(e) => update((d) => ({ ...d, surface: e.target.checked }))}
         />
       )}
+      {runsOnImages && exampleFiles && (
+        <div data-testid="image-example-note">
+          <InlineMessage role="note">{IMAGE_EXAMPLE_NOTE}</InlineMessage>
+        </div>
+      )}
       {notes.map((n) => (
         <InlineMessage key={n} tone="warning">
           {n}
@@ -928,7 +1008,10 @@ export function NewComparison({
   // Step 2's tool for bringing cases in: open while there is nothing to choose, folded after.
   const tool =
     draft.type === 'readers' ? (
-      <ReadsImport profileId={profileId} onAdded={(t) => update((d) => chooseReads(d, t.id))} onPending={setReadsPending} />
+      <ReadsImport profileId={profileId} onAdded={(t) => {
+          setAddedReads(t.id);
+          update((d) => chooseReads(d, t.id));
+        }} onPending={setReadsPending} />
     ) : draft.type === 'agent-workups' ? (
       <TraceEvalPanel key={`traces-${profileId ?? ''}`} />
     ) : draft.type === 'classification' ? (
@@ -1026,7 +1109,8 @@ export function NewComparison({
               </span>
             </div>
           )}
-          <div className="grid grid-cols-2 gap-2">
+          {/* Back or Cancel at its own width; the next step takes the rest, so its label always fits. */}
+          <div className="flex gap-2">
             {running && draft.source === 'images' ? (
               <Button size="md" onClick={() => (cancelRef.current = true)}>
                 Stop
@@ -1039,13 +1123,14 @@ export function NewComparison({
             <Button
               size="md"
               variant="primary"
+              className="min-w-0 flex-1"
               onClick={next}
               disabled={running || !!wait}
               aria-describedby={wait ? waitId : undefined}
               aria-keyshortcuts={IS_MAC ? 'Meta+Enter' : 'Control+Enter'}
             >
               {nextLabel}
-              <kbd aria-hidden="true" className="hidden rounded-sm border border-current px-1 text-caption font-normal opacity-70 xl:inline">
+              <kbd aria-hidden="true" className="hidden rounded-sm border border-current px-1 font-sans text-caption font-normal opacity-70 xl:inline">
                 {shortcut} ↵
               </kbd>
             </Button>
@@ -1054,12 +1139,12 @@ export function NewComparison({
       </div>
 
       <div className={cn('min-h-0 min-w-0 flex-1 overflow-y-auto bg-canvas', NARROW_CONTENT)}>
-        <div className="mx-auto max-w-[1040px] space-y-4 px-6 py-5">
+        <div className="max-w-page space-y-4 px-6 py-5">
           <div className="flex items-baseline justify-between gap-3">
             <h2 className="text-title font-semibold text-fg">Preview</h2>
             <span className="text-body-sm text-muted">Updates as you choose</span>
           </div>
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-3 divide-x divide-line rounded-sm border border-line bg-panel">
             <Kpi label="Cases" value={preview.cases ?? '—'} note={preview.casesNote} />
             <Kpi label="Models" value={preview.models.length || '—'} note={preview.models.length ? suggestedName(preview.models) : null} />
             <Kpi
@@ -1220,12 +1305,13 @@ export function NewComparison({
       {replacing && (
         <ConfirmDialog
           title="Replace the comparison you were setting up?"
-          description="Your choices so far are cleared. Keep them to carry on where you left off."
+          description="Opening this clears the choices you have made so far. Keep them to carry on where you left off."
           confirmLabel="Replace it"
           cancelLabel="Keep my choices"
           onClose={() => {
             setReplacing(null);
             onStep(step, true);
+            applied.current = null;
           }}
           onConfirm={() => {
             const { apply } = replacing;

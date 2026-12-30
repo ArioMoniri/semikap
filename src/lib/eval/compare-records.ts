@@ -21,7 +21,7 @@ import { classificationMetrics } from '../metrics/classification';
 import type { BenchmarkRecord, ClassificationCase } from '../benchmark/types';
 import { deLongTest, type DeLongResult } from '../stats/roc-compare';
 import { alignByCase, pairedTTest, type PairedTResult } from '../stats/paired-t';
-import { bootstrapDiffCI, pairedClusterBootstrap } from '../stats/paired-tests';
+import { bootstrapDiffCI, fewClustersNote, pairedClusterBootstrap } from '../stats/paired-tests';
 
 type BuiltinMetric = 'dice' | 'iou' | 'hd95' | 'assd' | 'auroc' | 'brier';
 /** A built-in metric, or a stored foundation-model metric "fm:<kind>:<metric>". */
@@ -488,6 +488,8 @@ export function compareClassificationRuns(
     notes.push(
       `${p.caseIds.length} cases come from ${nUnits} patients: the Brier CI resamples patients. DeLong treats cases as independent, so its CI may be too narrow when patients contribute several cases.`,
     );
+    const few = fewClustersNote(nUnits);
+    if (few) notes.push(few);
   }
   if (p.onlyA.length + p.onlyB.length > 0) {
     notes.push(`Left out ${p.onlyA.length} case(s) only in ${modelA} and ${p.onlyB.length} only in ${modelB}.`);

@@ -56,7 +56,7 @@ export function RunModelPicker({
     <Section
       title="Model"
       actions={
-        <a href="#/library/models" className="text-caption text-accent underline-offset-2 hover:underline">
+        <a href="#/library/models" className="inline-flex min-h-6 items-center rounded-sm text-caption text-accent underline-offset-2 hover:underline">
           Library
         </a>
       }
@@ -85,7 +85,8 @@ export function RunModelPicker({
                   aria-current={isCurrent || undefined}
                   disabled={busy}
                   onClick={() => onChoose(m)}
-                  title={`SHA-256 ${m.key}`}
+                  // The name and what it finds can be cut in a narrow panel: whole in the tooltip (#157).
+                  title={`${m.name} ${m.version}\n${m.what}\nSHA-256 ${m.key}`}
                   className={cn(
                     'flex w-full items-center gap-2 rounded-sm px-1 py-1 text-left',
                     isCurrent ? 'bg-accent-soft' : 'hover:bg-hover'

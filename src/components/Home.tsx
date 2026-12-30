@@ -18,8 +18,7 @@ import {
   Users,
   type LucideIcon,
 } from 'lucide-react';
-import { listRecords } from '../lib/benchmark/store';
-import type { BenchmarkRecord } from '../lib/benchmark/types';
+import { listRecordModelNames } from '../lib/benchmark/store';
 import { useAppStore } from '../lib/state/store';
 import { useBenchmarkStore } from '../lib/state/benchmarkStore';
 import { loadMonitoring } from '../lib/state/profile-data';
@@ -76,37 +75,38 @@ const LINK_ICONS: Record<string, LucideIcon> = {
 
 const MAX_RECENT = 3;
 
-/** One task card: the whole card is the button; its name is the title alone. */
+/**
+ * One task: a row of the task list, the whole row is the button; its name is
+ * the title alone. A line icon in the text colour, no tile behind it.
+ */
 function TaskCard({ command, onRun }: { command: Command; onRun(c: Command): void }) {
   const id = useId();
   const Icon = TASK_ICONS[command.id] ?? ArrowRight;
   return (
-    <li className="flex">
+    <li>
       <button
         type="button"
         onClick={() => onRun(command)}
         aria-labelledby={`${id}-t`}
         aria-describedby={`${id}-d ${id}-w`}
-        className="group flex w-full items-start gap-3 rounded-md border border-line bg-panel px-4 pb-2 pt-4 text-left transition-colors hover:border-line-strong hover:bg-hover motion-reduce:transition-none"
+        className="group flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-hover focus-visible:-outline-offset-2 motion-reduce:transition-none"
       >
-        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-accent-soft text-accent">
-          <Icon aria-hidden="true" className="h-4 w-4 stroke-[1.5]" />
-        </span>
+        <Icon aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 stroke-[1.5] text-muted group-hover:text-fg" />
         <span className="min-w-0 flex-1">
-          <span id={`${id}-t`} className="block text-title font-semibold text-fg">
+          <span id={`${id}-t`} className="block text-title font-medium text-fg">
             {command.title}
           </span>
-          <span id={`${id}-d`} className="mt-1 block text-body text-muted">
+          <span id={`${id}-d`} className="block text-body text-muted">
             {command.description}
           </span>
-          {/* Where it leads: shown on hover or keyboard focus, always in the accessible description. */}
-          <span
-            id={`${id}-w`}
-            data-testid="task-path"
-            className="mt-1 block text-caption text-subtle opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 motion-reduce:transition-none"
-          >
-            Opens {commandPath(command)}
-          </span>
+        </span>
+        {/* Where it leads: shown on hover or keyboard focus, always in the accessible description. */}
+        <span
+          id={`${id}-w`}
+          data-testid="task-path"
+          className="mt-0.5 hidden shrink-0 text-body-sm text-subtle opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 motion-reduce:transition-none sm:block"
+        >
+          Opens {commandPath(command)}
         </span>
       </button>
     </li>
@@ -130,7 +130,7 @@ function RecentRow({ entry, onRun }: { entry: RecentEntry; onRun(c: Command): vo
         aria-labelledby={`${id}-n`}
         aria-describedby={`${id}-m ${id}-a`}
         data-recent-kind={entry.file.kind}
-        className="flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-hover motion-reduce:transition-none"
+        className="flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-hover focus-visible:-outline-offset-2 motion-reduce:transition-none"
       >
         <Icon aria-hidden="true" className="h-4 w-4 shrink-0 stroke-[1.5] text-muted" />
         <span className="min-w-0 flex-1">
@@ -154,11 +154,15 @@ function RecentRow({ entry, onRun }: { entry: RecentEntry; onRun(c: Command): vo
   );
 }
 
-/** Reads what the profile has stored that the checklist needs. */
-function useProfileFacts(profileId: string | null) {
+/**
+ * Reads what the profile has stored that the checklist needs. Of the results
+ * file only the model names, up to the two that "compare" needs, and none
+ * once that step is done (#160): Home never parses the whole history.
+ */
+function useProfileFacts(profileId: string | null, needModels: boolean) {
   const [facts, setFacts] = useState<{
     profileId: string | null;
-    records: BenchmarkRecord[];
+    records: Array<{ model: { name: string } }>;
     monitoring: number;
   }>({ profileId: null, records: [], monitoring: 0 });
   useEffect(() => {
@@ -167,17 +171,17 @@ function useProfileFacts(profileId: string | null) {
     // All local: the profile's results file and its saved monitoring
     // records. A read that fails counts as nothing stored.
     void Promise.all([
-      listRecords(profileId).catch(() => []),
+      needModels ? listRecordModelNames(profileId, 2).catch(() => []) : Promise.resolve([]),
       loadMonitoring(profileId)
         .then((m) => m?.records.length ?? 0)
         .catch(() => 0),
-    ]).then(([records, monitoring]) => {
-      if (!cancelled) setFacts({ profileId, records, monitoring });
+    ]).then(([names, monitoring]) => {
+      if (!cancelled) setFacts({ profileId, records: names.map((name) => ({ model: { name } })), monitoring });
     });
     return () => {
       cancelled = true;
     };
-  }, [profileId]);
+  }, [profileId, needModels]);
   return facts.profileId === profileId ? facts : null;
 }
 
@@ -197,7 +201,7 @@ function MoreTasks({ onRun }: { onRun(c: Command): void }) {
         aria-expanded={open}
         aria-controls={id}
         onClick={() => setOpen((o) => !o)}
-        className="inline-flex items-center gap-1 rounded-sm text-accent underline-offset-2 hover:underline"
+        className="inline-flex min-h-6 items-center gap-1 rounded-sm text-accent underline-offset-2 hover:underline"
       >
         <ChevronRight
           aria-hidden="true"
@@ -311,6 +315,20 @@ function GettingStarted({
                   {step.title}
                 </span>
                 {step.done && <span className="sr-only"> (done)</span>}
+                {step.done && step.id === 'open-example' && (
+                  // The step is done once either example opened; the other one stays one click away (#270).
+                  <div>
+                    <button
+                      type="button"
+                      data-testid="home-example-slide-again"
+                      onClick={() => onRun(commandById('task:open-example-slide')!)}
+                      title={commandById('task:open-example-slide')!.description}
+                      className="inline-flex min-h-6 items-center rounded-sm text-body-sm text-accent underline-offset-2 hover:underline"
+                    >
+                      Open the tissue slide example
+                    </button>
+                  </div>
+                )}
                 {next && (
                   <>
                     {actions.length > 0 ? (
@@ -382,7 +400,7 @@ function GettingStarted({
         <button
           type="button"
           onClick={onHide}
-          className="rounded-sm text-body-sm text-accent underline-offset-2 hover:underline"
+          className="inline-flex min-h-6 items-center rounded-sm text-body-sm text-accent underline-offset-2 hover:underline"
         >
           Hide this list
         </button>
@@ -403,8 +421,8 @@ export function Home({ onRun }: { onRun(c: Command): void }) {
   const recentFiles = useAppStore((s) => s.recentFiles);
   const recentFor = useAppStore((s) => s.recentFilesProfile);
   const modelStorageChosen = useAppStore((s) => s.prefs.modelStorageChosen || Boolean(s.prefs.modelDownloadDirName));
-  const facts = useProfileFacts(profileId);
   const [checklist, updateList] = useChecklist(profileId);
+  const facts = useProfileFacts(profileId, !checklist.done.includes('compare'));
   const [justHidden, setJustHidden] = useState(false);
   const mainRef = useRef<HTMLElement>(null);
 
@@ -457,21 +475,33 @@ export function Home({ onRun }: { onRun(c: Command): void }) {
       aria-label="Home"
       className="min-h-0 min-w-0 flex-1 overflow-y-auto outline-none"
     >
-      <div className="mx-auto grid max-w-[1120px] gap-x-8 gap-y-6 px-8 py-10 lg:grid-cols-[minmax(0,1fr)_320px]">
+      <div className="grid max-w-page gap-x-10 gap-y-6 px-6 py-6 lg:grid-cols-[minmax(0,1fr)_320px]">
         <div className="min-w-0">
           <section aria-labelledby="home-title">
             <h1 id="home-title" className="text-display font-semibold text-fg">
               What do you want to do?
             </h1>
-            <p className="mt-1 text-body text-muted">
-              Pick a task and TAMIAS opens the page for it. Everything runs on this computer.
-            </p>
-            <ul aria-label="Tasks" className="mt-6 grid gap-3 sm:grid-cols-2">
+            <ul aria-label="Tasks" className="mt-4 divide-y divide-line overflow-hidden rounded-md border border-line bg-panel">
               {HOME_TASKS.map((c) => (
                 <TaskCard key={c.id} command={c} onRun={onRun} />
               ))}
             </ul>
             <MoreTasks onRun={onRun} />
+            <p className="mt-3 text-body-sm text-muted">
+              New to comparing models?{' '}
+              <button
+                type="button"
+                data-testid="home-example-compare"
+                className="inline-flex min-h-6 items-center rounded-sm align-middle text-accent underline-offset-2 hover:underline"
+                aria-describedby="home-example-compare-what"
+                onClick={() => onRun(commandById('task:compare-examples')!)}
+              >
+                Try the example comparison
+              </button>
+              <span id="home-example-compare-what" className="sr-only">
+                {commandById('task:compare-examples')!.description}
+              </span>
+            </p>
           </section>
 
           <section aria-labelledby="home-recent" className="mt-10">
@@ -556,9 +586,7 @@ export function Home({ onRun }: { onRun(c: Command): void }) {
               </button>
             </section>
           )}
-          <p className="rounded-md border border-line px-4 py-3 text-body-sm text-muted">
-            {PRIVACY_NOTE}
-          </p>
+          <p className="text-body-sm text-muted lg:px-1">{PRIVACY_NOTE}</p>
         </div>
       </div>
     </main>

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 
 /*
@@ -31,6 +31,65 @@ async function profileDataDump(page: Page): Promise<string> {
 }
 
 /**
+ * Says the reads were saved (as a save does), then waits until the page has read
+ * the list of reads again and drawn what it read: its read of the reads' key has
+ * returned and two frames have passed.
+ */
+async function readsReadAgain(page: Page): Promise<void> {
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        const get = IDBObjectStore.prototype.get;
+        IDBObjectStore.prototype.get = function (this: IDBObjectStore, query: IDBValidKey | IDBKeyRange) {
+          const req = get.call(this, query);
+          if (!String(query).includes('tamias.data.reads')) return req;
+          IDBObjectStore.prototype.get = get;
+          req.addEventListener('success', () => setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+          return req;
+        };
+        globalThis.dispatchEvent(new CustomEvent('tamias:reads', { detail: 'local-default' }));
+      })
+  );
+}
+
+type HeldReads = typeof globalThis & { __holdReads?: boolean; __heldReads?: CustomEvent<string>[] };
+
+/**
+ * Holds the next "reads saved" event until releaseReadsEvent. The listener is added before the
+ * page loads, so it runs before the page's own: a listener added later, even a capturing one,
+ * runs after them on `window` and holds nothing.
+ */
+async function holdNextReadsEvent(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    (globalThis as HeldReads).__holdReads = true;
+  });
+}
+
+async function releaseReadsEvent(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const e = (globalThis as HeldReads).__heldReads?.shift();
+    if (e) globalThis.dispatchEvent(new CustomEvent('tamias:reads', { detail: e.detail }));
+  });
+}
+
+/** Watches `button` for `ms`: true if it stayed disabled all along. */
+async function stillDisabledFor(button: Locator, ms: number): Promise<boolean> {
+  return button.evaluate(
+    (b, ms) =>
+      new Promise<boolean>((resolve) => {
+        const end = performance.now() + ms;
+        const check = () => {
+          if (!b.isConnected || !(b as HTMLButtonElement).disabled) return resolve(false);
+          if (performance.now() >= end) return resolve(true);
+          requestAnimationFrame(check);
+        };
+        check();
+      }),
+    ms
+  );
+}
+
+/**
  * Twelve cases, four named readers and an AI. Reader 4 disagrees on three
  * cases and the AI on one, so the AI sits inside the readers' range.
  */
@@ -53,9 +112,17 @@ test('four readers and an AI column: set up in four steps, placed on the readers
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto('/#/evaluate/new/type');
 
-  // 1. Readers vs AI is available.
-  await expect(setup(page)).not.toContainText('Not available yet');
-  await setup(page).getByRole('radio', { name: /^Readers vs AI/ }).check();
+  // 1. Readers vs AI is available: a choice of its own, not among the types
+  // listed under "Not available yet" (Detection is, for now). The old check, that
+  // the page had no "Not available yet" at all, only passed when it ran before
+  // the page was drawn.
+  const readers = setup(page).getByRole('radio', { name: /^Readers vs AI/ });
+  await expect(readers).toBeEnabled();
+  const notYet = setup(page).getByText('Not available yet', { exact: true });
+  await expect(notYet).toBeVisible();
+  await expect(notYet.locator('..')).toContainText('Detection');
+  await expect(notYet.locator('..')).not.toContainText('Readers vs AI');
+  await readers.check();
   await setup(page).getByRole('button', { name: /^Next: choose the cases/ }).click();
 
   // 2. A table of reads, from a local file.
@@ -136,6 +203,20 @@ test('four readers and an AI column: set up in four steps, placed on the readers
 test('a large table: "Working out the interval…" with progress and Cancel, then "Work it out" gives the result (#161)', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
+  await page.addInitScript(() => {
+    const g = globalThis as HeldReads;
+    g.__heldReads = [];
+    globalThis.addEventListener(
+      'tamias:reads',
+      (e) => {
+        if (!g.__holdReads) return;
+        g.__holdReads = false;
+        e.stopImmediatePropagation();
+        g.__heldReads?.push(e as CustomEvent<string>);
+      },
+      { capture: true }
+    );
+  });
   await page.goto('/#/evaluate/new/type');
   await setup(page).getByRole('radio', { name: /^Readers vs AI/ }).check();
   await setup(page).getByRole('button', { name: /^Next: choose the cases/ }).click();
@@ -148,8 +229,22 @@ test('a large table: "Working out the interval…" with progress and Cancel, the
   const csv = ['case,R1,R2,R3,R4,AI', ...rows, ''].join('\n');
   await setup(page).getByTestId('reads-file').setInputFiles({ name: 'large.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
   await expect(setup(page)).toContainText(/20,?000 cases, 4 readers/);
+  // 20,000 rows take a while to save and read back: Next waits (disabled, saying why) until
+  // the list of reads read back holds the new table, so a press is never lost to a list about
+  // to change. The save's event (after which the page reads the list back) is held here, as a
+  // busy CI runner can delay that read: Next must keep waiting until it is let through.
+  await holdNextReadsEvent(page);
   await setup(page).getByRole('button', { name: 'Add these reads' }).click();
-  await setup(page).getByRole('button', { name: /^Next: choose the models/ }).click();
+  const nextModels = setup(page).getByRole('button', { name: /^Next: choose the models/ });
+  await expect(nextModels).toBeDisabled();
+  await expect(setup(page)).toContainText('Adding the reads…');
+  // The save is done and its event held: the page has not read the new table back yet.
+  await expect.poll(() => page.evaluate(() => (globalThis as HeldReads).__heldReads?.length)).toBe(1);
+  expect(await stillDisabledFor(nextModels, 1000)).toBe(true);
+  await expect(setup(page)).toContainText('Adding the reads…');
+  await releaseReadsEvent(page);
+  await expect(nextModels).toBeEnabled();
+  await nextModels.click();
   await setup(page).getByRole('checkbox', { name: /^AI/ }).check();
   await setup(page).getByRole('button', { name: /^Next: review and run/ }).click();
   await setup(page).getByRole('button', { name: /^Run comparison/ }).click();
@@ -162,6 +257,11 @@ test('a large table: "Working out the interval…" with progress and Cancel, the
   await working.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(working.getByRole('status')).toHaveText('The interval was not worked out.');
   await expect(page.getByTestId('readers-sentence')).toHaveCount(0);
+  // The list of reads is read again after any save (on CI, a late copy of the save's event
+  // landed here, #293). The table did not change: the interval stays cancelled, and Work it out
+  // stays where it was, instead of a new run starting under the pointer with its Cancel.
+  await readsReadAgain(page);
+  await expect(working.getByRole('status')).toHaveText('The interval was not worked out.');
   await working.getByRole('button', { name: 'Work it out', exact: true }).click();
   const summary = page.getByRole('region', { name: 'Summary', exact: true });
   await expect(summary.getByTestId('readers-sentence')).toBeVisible({ timeout: 60_000 });

@@ -13,6 +13,7 @@ import {
   waitForViewer,
   type DropFile,
 } from './fixtures/ohif';
+import { answerQuestions } from './fixtures/ask';
 
 /**
  * Issue #150: a NIfTI must open in the radiological convention (A at the
@@ -344,6 +345,8 @@ test.describe('NIfTI orientation (issue #150)', () => {
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
     page.on('dialog', (d) => void d.accept());
+    // The app's own question (Close the open study?) is answered yes too (#234).
+    await answerQuestions(page);
     await captureSaves(page);
     const file = readNiftiFile('examples/CT_AVM.nii.gz');
     const vessel = lpsOf(file, [92, 22, 77]);
@@ -444,6 +447,8 @@ test.describe('NIfTI voxel mapping after the display reorder (issue #150)', () =
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
     page.on('dialog', (d) => void d.accept());
+    // The app's own question (Close the open study?) is answered yes too (#234).
+    await answerQuestions(page);
     await captureSaves(page);
     const file = readNiftiFile('examples/CT_AVM.nii.gz');
     const reference = thresholdIndices(file);

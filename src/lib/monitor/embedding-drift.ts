@@ -29,6 +29,7 @@ import { normalCdf } from '../stats/normal';
 import type { DriftAlarm } from './drift';
 import { ksTwoSample } from './stats';
 import { formatP } from '../ui/format';
+import { minOf } from '../stats/extent';
 
 /** Documented defaults. See docs/MONITORING.md, "Embedding drift". */
 export const EMBEDDING_DRIFT_DEFAULTS = {
@@ -515,7 +516,7 @@ export function ksPcaTest(X: Embeddings, Y: Embeddings, opts: { components?: num
       pAdjusted: Math.min(1, r.p * k),
     });
   }
-  return { components, minPAdjusted: Math.min(...components.map((c) => c.pAdjusted)) };
+  return { components, minPAdjusted: minOf(components.map((c) => c.pAdjusted)) };
 }
 
 // ---------------------------------------------------------------------------

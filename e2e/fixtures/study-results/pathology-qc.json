@@ -1,0 +1,280 @@
+{
+  "slideQc": {
+    "heading": "Slide QC",
+    "plan": [
+      "QC products under test: QC product Q 2.0.",
+      "Flag classes: blur, fold. Flags are given per tile (256 × 256 level-0 pixels), and per slide from its tiles.",
+      "QC reference: the study’s QC reference file, made by: blurred tiles known by construction (the fixture’s declared Gaussian blur).",
+      "TAMIAS does not flag slides itself: it compares the products’ flags with the reference’s."
+    ],
+    "reference": "The QC reference assessed 8 of 8 slides (120 tiles) and flags 4 slides (8 tiles): blur: 4 slides (8 tiles); fold: 0 slides (0 tiles).",
+    "products": [
+      {
+        "id": "Q",
+        "heading": "QC product Q 2.0",
+        "levels": [
+          {
+            "level": "slide",
+            "heading": "Per slide",
+            "note": "7 slides counted, from 5 patients; 1 slide the QC reference assessed has no line from the product and is left out. A slide carries a class when the slide or any of its tiles does; whole patients are resampled (patient bootstrap).",
+            "measures": [
+              {
+                "id": "qc:Q:slide:any:sensitivity",
+                "label": "Sensitivity, any flag",
+                "shown": {
+                  "value": "100.0%",
+                  "interval": "95% CI 100.0% to 100.0% (patient bootstrap; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
+                  "other": "95% CI 51.0% to 100.0% (Wilson, assumes independent slides)",
+                  "n": "4 of 4 slides the QC reference flags",
+                  "unit": "slide"
+                }
+              },
+              {
+                "id": "qc:Q:slide:any:specificity",
+                "label": "Specificity, any flag",
+                "shown": {
+                  "value": "33.3%",
+                  "interval": "95% CI 0.0% to 100.0% (patient bootstrap)",
+                  "other": "95% CI 6.1% to 79.2% (Wilson, assumes independent slides)",
+                  "n": "1 of 3 slides the QC reference does not flag",
+                  "unit": "slide"
+                }
+              },
+              {
+                "id": "qc:Q:slide:any:ppv",
+                "label": "PPV, any flag",
+                "shown": {
+                  "value": "66.7%",
+                  "interval": "95% CI 50.0% to 100.0% (patient bootstrap)",
+                  "other": "95% CI 30.0% to 90.3% (Wilson, assumes independent slides)",
+                  "n": "4 of 6 slides the product flags",
+                  "unit": "slide"
+                }
+              },
+              {
+                "id": "qc:Q:slide:blur:sensitivity",
+                "label": "Sensitivity, blur",
+                "shown": {
+                  "value": "100.0%",
+                  "interval": "95% CI 100.0% to 100.0% (patient bootstrap; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
+                  "other": "95% CI 51.0% to 100.0% (Wilson, assumes independent slides)",
+                  "n": "4 of 4 slides the QC reference flags for blur",
+                  "unit": "slide"
+                }
+              },
+              {
+                "id": "qc:Q:slide:blur:specificity",
+                "label": "Specificity, blur",
+                "shown": {
+                  "value": "66.7%",
+                  "interval": "95% CI 0.0% to 100.0% (patient bootstrap)",
+                  "other": "95% CI 20.8% to 93.9% (Wilson, assumes independent slides)",
+                  "n": "2 of 3 slides the QC reference does not flag for blur",
+                  "unit": "slide"
+                }
+              },
+              {
+                "id": "qc:Q:slide:blur:ppv",
+                "label": "PPV, blur",
+                "shown": {
+                  "value": "80.0%",
+                  "interval": "95% CI 57.1% to 100.0% (patient bootstrap)",
+                  "other": "95% CI 37.6% to 96.4% (Wilson, assumes independent slides)",
+                  "n": "4 of 5 slides the product flags for blur",
+                  "unit": "slide"
+                }
+              },
+              {
+                "id": "qc:Q:slide:fold:sensitivity",
+                "label": "Sensitivity, fold",
+                "shown": {
+                  "value": "Not estimable",
+                  "interval": "Not estimable: no slides the QC reference flags for fold.",
+                  "other": null,
+                  "n": "0 of 0 slides the QC reference flags for fold",
+                  "unit": "slide"
+                }
+              },
+              {
+                "id": "qc:Q:slide:fold:specificity",
+                "label": "Specificity, fold",
+                "shown": {
+                  "value": "85.7%",
+                  "interval": "95% CI 62.5% to 100.0% (patient bootstrap)",
+                  "other": "95% CI 48.7% to 97.4% (Wilson, assumes independent slides)",
+                  "n": "6 of 7 slides the QC reference does not flag for fold",
+                  "unit": "slide"
+                }
+              },
+              {
+                "id": "qc:Q:slide:fold:ppv",
+                "label": "PPV, fold",
+                "shown": {
+                  "value": "0.0%",
+                  "interval": "95% CI 0.0% to 0.0% (patient bootstrap; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
+                  "other": "95% CI 0.0% to 79.3% (Wilson, assumes independent slides)",
+                  "n": "0 of 1 slide the product flags for fold",
+                  "unit": "slide"
+                }
+              }
+            ]
+          },
+          {
+            "level": "tile",
+            "heading": "Per tile, clustered by slide",
+            "note": "105 tiles counted, from 7 slides; 15 tiles the QC reference assessed have no line from the product and are left out. Tiles of 256 × 256 level-0 pixels; the tiles of a slide are resampled together (slide bootstrap).",
+            "measures": [
+              {
+                "id": "qc:Q:tile:any:sensitivity",
+                "label": "Sensitivity, any flag",
+                "shown": {
+                  "value": "87.5%",
+                  "interval": "95% CI 60.0% to 100.0% (slide bootstrap)",
+                  "other": "95% CI 52.9% to 97.8% (Wilson, assumes independent tiles)",
+                  "n": "7 of 8 tiles the QC reference flags",
+                  "unit": "tile"
+                }
+              },
+              {
+                "id": "qc:Q:tile:any:specificity",
+                "label": "Specificity, any flag",
+                "shown": {
+                  "value": "97.9%",
+                  "interval": "95% CI 95.9% to 100.0% (slide bootstrap)",
+                  "other": "95% CI 92.8% to 99.4% (Wilson, assumes independent tiles)",
+                  "n": "95 of 97 tiles the QC reference does not flag",
+                  "unit": "tile"
+                }
+              },
+              {
+                "id": "qc:Q:tile:any:ppv",
+                "label": "PPV, any flag",
+                "shown": {
+                  "value": "77.8%",
+                  "interval": "95% CI 33.3% to 100.0% (slide bootstrap)",
+                  "other": "95% CI 45.3% to 93.7% (Wilson, assumes independent tiles)",
+                  "n": "7 of 9 tiles the product flags",
+                  "unit": "tile"
+                }
+              },
+              {
+                "id": "qc:Q:tile:blur:sensitivity",
+                "label": "Sensitivity, blur",
+                "shown": {
+                  "value": "87.5%",
+                  "interval": "95% CI 60.0% to 100.0% (slide bootstrap)",
+                  "other": "95% CI 52.9% to 97.8% (Wilson, assumes independent tiles)",
+                  "n": "7 of 8 tiles the QC reference flags for blur",
+                  "unit": "tile"
+                }
+              },
+              {
+                "id": "qc:Q:tile:blur:specificity",
+                "label": "Specificity, blur",
+                "shown": {
+                  "value": "99.0%",
+                  "interval": "95% CI 97.0% to 100.0% (slide bootstrap)",
+                  "other": "95% CI 94.4% to 99.8% (Wilson, assumes independent tiles)",
+                  "n": "96 of 97 tiles the QC reference does not flag for blur",
+                  "unit": "tile"
+                }
+              },
+              {
+                "id": "qc:Q:tile:blur:ppv",
+                "label": "PPV, blur",
+                "shown": {
+                  "value": "87.5%",
+                  "interval": "95% CI 50.0% to 100.0% (slide bootstrap)",
+                  "other": "95% CI 52.9% to 97.8% (Wilson, assumes independent tiles)",
+                  "n": "7 of 8 tiles the product flags for blur",
+                  "unit": "tile"
+                }
+              },
+              {
+                "id": "qc:Q:tile:fold:sensitivity",
+                "label": "Sensitivity, fold",
+                "shown": {
+                  "value": "Not estimable",
+                  "interval": "Not estimable: no tiles the QC reference flags for fold.",
+                  "other": null,
+                  "n": "0 of 0 tiles the QC reference flags for fold",
+                  "unit": "tile"
+                }
+              },
+              {
+                "id": "qc:Q:tile:fold:specificity",
+                "label": "Specificity, fold",
+                "shown": {
+                  "value": "99.0%",
+                  "interval": "95% CI 97.1% to 100.0% (slide bootstrap)",
+                  "other": "95% CI 94.8% to 99.8% (Wilson, assumes independent tiles)",
+                  "n": "104 of 105 tiles the QC reference does not flag for fold",
+                  "unit": "tile"
+                }
+              },
+              {
+                "id": "qc:Q:tile:fold:ppv",
+                "label": "PPV, fold",
+                "shown": {
+                  "value": "0.0%",
+                  "interval": "95% CI 0.0% to 0.0% (slide bootstrap; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
+                  "other": "95% CI 0.0% to 79.3% (Wilson, assumes independent tiles)",
+                  "n": "0 of 1 tile the product flags for fold",
+                  "unit": "tile"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "main": {
+      "heading": "Primary endpoint with and without the slides the QC reference flags",
+      "note": "The plan names every slide as primary; the verdict is read from it. Both are computed by the same results engine, primary analysis.",
+      "views": [
+        {
+          "view": "all-slides",
+          "label": "Every slide",
+          "primary": true,
+          "slides": "8 slides",
+          "measure": {
+            "id": "qc:main:all-slides",
+            "label": "Sensitivity",
+            "shown": {
+              "value": "50.0%",
+              "interval": "95% CI 0.0% to 100.0% (patient bootstrap)",
+              "other": "95% CI 15.0% to 85.0% (Wilson, assumes independent slides)",
+              "n": "2 of 4 reference-positive slides",
+              "unit": "slide"
+            }
+          },
+          "reason": null
+        },
+        {
+          "view": "without-flagged",
+          "label": "Without the slides the QC reference flags",
+          "primary": false,
+          "slides": "4 slides (4 flagged by the QC reference left out)",
+          "measure": {
+            "id": "qc:main:without-flagged",
+            "label": "Sensitivity",
+            "shown": {
+              "value": "100.0%",
+              "interval": "95% CI 100.0% to 100.0% (patient bootstrap; zero width: the resamples give no spread, so this interval does not show the uncertainty)",
+              "other": "95% CI 20.7% to 100.0% (Wilson)",
+              "n": "1 of 1 reference-positive slide",
+              "unit": "slide"
+            }
+          },
+          "reason": null
+        }
+      ]
+    }
+  },
+  "verdict": {
+    "kind": "no-target",
+    "headline": "No target was set in the plan, so no verdict is given",
+    "detail": null
+  },
+  "endpoint": "Primary endpoint: sensitivity of Product A, intention-to-diagnose."
+}

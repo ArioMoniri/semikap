@@ -27,14 +27,19 @@ export interface OmeTiffOptions {
   /** Level-0 pixel colour. Level k samples it at (x·factor^k, y·factor^k). */
   pixel?: (x: number, y: number) => [number, number, number];
   /** Associated images (SVS label, macro) appended to the IFD chain after
-   *  the pyramid, filled with solid blue. Only with layout 'ifd-chain'. */
-  associated?: Array<{ width: number; height: number }>;
+   *  the pyramid. Filled with solid blue unless `pixel` gives the colour at
+   *  each of the image's own pixels. `description`, `newSubfileType` and
+   *  `sourceLens` (NDPI tag 65421) are written to its IFD when given.
+   *  With layout 'subifds' they are top-level IFDs after IFD 0 (another
+   *  OME series). */
+  associated?: AssociatedImage[];
   /** 'II' little-endian (default) or 'MM' big-endian. */
   byteOrder?: 'II' | 'MM';
   /** XResolution / YResolution in pixels per unit at level 0, written as
-   *  RATIONAL tags; unit 2 = inch, 3 = centimetre. Lower levels get the
-   *  resolution divided by their downsample. */
-  resolution?: { x: number; y: number; unit: 2 | 3 };
+   *  RATIONAL tags; unit 1 = none, 2 = inch, 3 = centimetre, null = no
+   *  ResolutionUnit tag. Lower levels get the resolution divided by their
+   *  downsample. */
+  resolution?: { x: number; y: number; unit: 1 | 2 | 3 | null };
   /** Colour model. 'ycbcr' stores the pixels as JPEG/JFIF YCbCr (no
    *  subsampling), 'gray16' stores 16-bit BlackIsZero from `gray16`. */
   photometric?: 'rgb' | 'ycbcr' | 'gray16';
@@ -43,6 +48,13 @@ export interface OmeTiffOptions {
   /** Compression tag to write. The pixel data stays uncompressed unless
    *  `tileCodec` compresses it. */
   compressionTag?: number;
+  /** PhotometricInterpretation to write instead of the one `photometric`
+   *  implies, for a codec that changes the colour model itself: 6 (YCbCr)
+   *  for JFIF JPEG tiles encoded from RGB samples. */
+  photometricTag?: 2 | 6;
+  /** NewSubfileType of pyramid levels below level 0 (default 1, reduced
+   *  resolution; Aperio writes 0). */
+  levelSubfileType?: number;
   /** Compress each tile (full tile size, interleaved samples). */
   tileCodec?: (tile: Uint8Array, tileSize: number, samplesPerPixel: number) => Uint8Array;
   /** ImageDescription for level 0 instead of the OME-XML. */
@@ -51,6 +63,22 @@ export interface OmeTiffOptions {
   /** SampleFormat (339) values to write, e.g. [1]: Bio-Formats writes one
    *  value even for RGB. Omitted by default. */
   sampleFormat?: number[];
+  /** NDPI ZOffsetFromSlideCenter (tag 65424, nm) of the pyramid levels. */
+  zOffset?: number;
+
+  /** An ICC profile for level 0, written as InterColorProfile (34675). */
+  iccProfile?: Uint8Array;
+}
+
+export interface AssociatedImage {
+  width: number;
+  height: number;
+  pixel?: (x: number, y: number) => [number, number, number];
+  description?: string;
+  newSubfileType?: number;
+  sourceLens?: number;
+  /** NDPI ZOffsetFromSlideCenter (tag 65424, nm): another focal plane. */
+  zOffset?: number;
 }
 
 /** Default pattern: pink background with a grid of dark purple discs. */
@@ -65,6 +93,8 @@ interface LevelImage {
   width: number;
   height: number;
   tiles: Uint8Array[];
+  /** Tags of an associated image (label, macro). */
+  associated?: AssociatedImage;
 }
 
 const ASCII = 2;
@@ -72,6 +102,8 @@ const SHORT = 3;
 const LONG = 4;
 const RATIONAL = 5;
 const UNDEFINED = 7;
+const SLONG = 9;
+const FLOAT = 11;
 
 interface Entry {
   tag: number;
@@ -138,18 +170,30 @@ export function buildPyramidalOmeTiff(opts: OmeTiffOptions): Uint8Array {
     levels.push({ width: w, height: h, tiles });
   }
 
-  if (opts.associated?.length && layout !== 'ifd-chain') {
-    throw new Error('associated images need the ifd-chain layout');
-  }
   for (const a of opts.associated ?? []) {
     const tiles: Uint8Array[] = [];
-    const count = Math.ceil(a.width / tileSize) * Math.ceil(a.height / tileSize);
-    for (let i = 0; i < count; i++) {
-      const t = new Uint8Array(tileSize * tileSize * 3);
-      for (let o = 2; o < t.length; o += 3) t[o] = 255;
-      tiles.push(t);
+    const tilesX = Math.ceil(a.width / tileSize);
+    const tilesY = Math.ceil(a.height / tileSize);
+    for (let ty = 0; ty < tilesY; ty++) {
+      for (let tx = 0; tx < tilesX; tx++) {
+        const t = new Uint8Array(tileSize * tileSize * 3);
+        if (!a.pixel) {
+          for (let o = 2; o < t.length; o += 3) t[o] = 255;
+        } else {
+          for (let yy = 0; yy < tileSize; yy++) {
+            const y = ty * tileSize + yy;
+            if (y >= a.height) break;
+            for (let xx = 0; xx < tileSize; xx++) {
+              const x = tx * tileSize + xx;
+              if (x >= a.width) break;
+              t.set(a.pixel(x, y), (yy * tileSize + xx) * 3);
+            }
+          }
+        }
+        tiles.push(t);
+      }
     }
-    levels.push({ width: a.width, height: a.height, tiles });
+    levels.push({ width: a.width, height: a.height, tiles, associated: a });
   }
 
   const description =
@@ -185,8 +229,9 @@ export function buildPyramidalOmeTiff(opts: OmeTiffOptions): Uint8Array {
 
   const entriesFor = (k: number, extra: Entry[]): Entry[] => {
     const lvl = levels[k]!;
+    const a = lvl.associated;
     const e: Entry[] = [
-      { tag: 254, type: LONG, values: [k === 0 ? 0 : 1] },
+      { tag: 254, type: LONG, values: [k === 0 ? 0 : a ? (a.newSubfileType ?? 1) : (opts.levelSubfileType ?? 1)] },
       { tag: 256, type: LONG, values: [lvl.width] },
       { tag: 257, type: LONG, values: [lvl.height] },
       { tag: 258, type: SHORT, values: spp === 1 ? [16] : [8, 8, 8] },
@@ -194,7 +239,7 @@ export function buildPyramidalOmeTiff(opts: OmeTiffOptions): Uint8Array {
       {
         tag: 262,
         type: SHORT,
-        values: [photometric === 'gray16' ? 1 : photometric === 'ycbcr' ? 6 : 2],
+        values: [opts.photometricTag ?? (photometric === 'gray16' ? 1 : photometric === 'ycbcr' ? 6 : 2)],
       },
       { tag: 277, type: SHORT, values: [spp] },
       { tag: 284, type: SHORT, values: [1] },
@@ -204,27 +249,39 @@ export function buildPyramidalOmeTiff(opts: OmeTiffOptions): Uint8Array {
       { tag: 325, type: LONG, values: lvl.tiles.map((t) => t.length) },
       ...extra,
     ];
-    if (photometric === 'ycbcr') e.push({ tag: 530, type: SHORT, values: [1, 1] });
+    if (photometric === 'ycbcr' || opts.photometricTag === 6) e.push({ tag: 530, type: SHORT, values: [1, 1] });
     if (opts.sampleFormat) e.push({ tag: 339, type: SHORT, values: opts.sampleFormat });
     if (opts.resolution) {
       const ds = opts.width / lvl.width;
       const res = (v: number) => [Math.round((v / ds) * 1000), 1000];
       e.push({ tag: 282, type: RATIONAL, values: res(opts.resolution.x) });
       e.push({ tag: 283, type: RATIONAL, values: res(opts.resolution.y) });
-      e.push({ tag: 296, type: SHORT, values: [opts.resolution.unit] });
+      if (opts.resolution.unit !== null) e.push({ tag: 296, type: SHORT, values: [opts.resolution.unit] });
     }
     if (k === 0 && description) e.push({ tag: 270, type: ASCII, values: description });
+    if (k === 0 && opts.iccProfile) e.push({ tag: 34675, type: UNDEFINED, values: opts.iccProfile });
+    if (a?.description !== undefined) {
+      e.push({ tag: 270, type: ASCII, values: new TextEncoder().encode(`${a.description}\0`) });
+    }
+    if (a?.sourceLens !== undefined) e.push({ tag: 65421, type: FLOAT, values: [a.sourceLens] });
+    const z = a ? a.zOffset : opts.zOffset;
+    if (z !== undefined) e.push({ tag: 65424, type: SLONG, values: [z] });
     return e.sort((a, b) => a.tag - b.tag);
   };
 
   if (layout === 'subifds') {
     const subOffsets: number[] = [];
-    for (let k = 1; k < levels.length; k++) {
+    for (let k = 1; k < opts.levels; k++) {
       subOffsets.push(writeIfd(out, entriesFor(k, []), 0));
+    }
+    // Associated images: top-level IFDs chained after IFD 0.
+    let after = 0;
+    for (let k = levels.length - 1; k >= opts.levels; k--) {
+      after = writeIfd(out, entriesFor(k, []), after);
     }
     const extra: Entry[] =
       subOffsets.length > 0 ? [{ tag: 330, type: LONG, values: subOffsets }] : [];
-    const ifd0 = writeIfd(out, entriesFor(0, extra), 0);
+    const ifd0 = writeIfd(out, entriesFor(0, extra), after);
     out.patchU32(ifd0OffsetPos, ifd0);
   } else {
     // Write from the smallest level up so each IFD knows its successor.
@@ -277,7 +334,9 @@ function encodeValues(entry: Entry, le: boolean): Uint8Array {
   const buf = new Uint8Array(entry.values.length * size);
   const dv = new DataView(buf.buffer);
   Array.from(entry.values).forEach((v, i) => {
-    if (size === 2) dv.setUint16(i * 2, v, le);
+    if (entry.type === FLOAT) dv.setFloat32(i * 4, v, le);
+    else if (entry.type === SLONG) dv.setInt32(i * 4, v, le);
+    else if (size === 2) dv.setUint16(i * 2, v, le);
     else dv.setUint32(i * 4, v, le);
   });
   return buf;

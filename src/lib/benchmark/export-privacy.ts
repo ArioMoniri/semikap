@@ -22,7 +22,7 @@ import { exportDeidentificationMethod, exportStudyDate } from '../datasets/dicom
 import { hmacSha256Hex } from '../crypto/hmac';
 import { maskPaths, sanitizeErrorMessage } from './runtime-log';
 
-export type PseudonymKind = 'case' | 'image' | 'ref' | 'dataset' | 'run' | 'profile' | 'station';
+export type PseudonymKind = 'case' | 'patient' | 'image' | 'ref' | 'dataset' | 'run' | 'profile' | 'station';
 
 /** URLs: masked first, so the path rules below do not split one. */
 const URL_TEXT = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>()]*/gi;

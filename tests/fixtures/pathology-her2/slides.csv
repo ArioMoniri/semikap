@@ -1,0 +1,9 @@
+slide_id,patient_id,case_id,site,stain,specimen,tissue
+SL-0101,P-11,C-11,site-1,HER2,biopsy,breast
+SL-0102,P-12,C-12,site-1,HER2,biopsy,breast
+SL-0103,P-13,C-13,site-1,HER2,biopsy,breast
+SL-0104,P-13,C-14,site-1,HER2,biopsy,breast
+SL-0105,P-14,C-15,site-2,HER2,biopsy,breast
+SL-0106,P-15,C-16,site-2,HER2,biopsy,breast
+SL-0107,P-16,C-17,site-2,HER2,biopsy,breast
+SL-0108,P-16,C-18,site-2,HER2,biopsy,breast

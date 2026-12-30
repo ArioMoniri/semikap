@@ -8,6 +8,7 @@ import type { Bytes } from '../../types';
 import { asBytes } from '../../types';
 import { useAppStore } from '../state/store';
 import { downloadBlob } from '../ui/download';
+import { formatBytes } from '../ui/format';
 
 export interface PickedFile {
   /** Display name (basename only). */
@@ -167,17 +168,22 @@ function filePathHint(file: File): string {
   return file.name;
 }
 
+/** Where {@link saveBytesAs} put a file: the name it was saved under, and how. */
+export interface SavedFile {
+  /** The name the person gave in the save dialog (or the suggested one for a download). */
+  name: string;
+  /** 'picker': written through the save dialog; 'download': handed to the browser's downloads. */
+  via: 'picker' | 'download';
+  bytes: number;
+}
+
 /**
  * Save bytes back to local disk. Prefers File System Access API (silent save
  * to a previously-granted handle, or a save-as dialog). Falls back to a blob
- * download for browsers that don't support FSA.
+ * download for browsers that don't support FSA. Null when the person
+ * cancelled the dialog.
  */
-export async function saveBytes(
-  bytes: Bytes,
-  suggestedName: string,
-  description: string,
-  acceptExt: string
-): Promise<boolean> {
+export async function saveBytesAs(bytes: Bytes, suggestedName: string, description: string, acceptExt: string): Promise<SavedFile | null> {
   if (FSA_AVAILABLE && 'showSaveFilePicker' in window) {
     try {
       const handle = await window.showSaveFilePicker({
@@ -192,15 +198,26 @@ export async function saveBytes(
       const writable = await handle.createWritable();
       await writable.write(bytes);
       await writable.close();
-      return true;
+      const name = typeof handle.name === 'string' && handle.name ? handle.name : suggestedName;
+      return { name, via: 'picker', bytes: bytes.byteLength };
     } catch (err) {
-      if ((err as DOMException).name === 'AbortError') return false;
+      if ((err as DOMException).name === 'AbortError') return null;
       throw err;
     }
   }
 
   downloadBlob(suggestedName, new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/octet-stream' }));
-  return true;
+  return { name: suggestedName, via: 'download', bytes: bytes.byteLength };
+}
+
+/** {@link saveBytesAs}, true when saved. */
+export async function saveBytes(bytes: Bytes, suggestedName: string, description: string, acceptExt: string): Promise<boolean> {
+  return (await saveBytesAs(bytes, suggestedName, description, acceptExt)) !== null;
+}
+
+/** The line the app shows after a save: "Saved CT_seg.dcm (1.2 MB)". Screen only; never logged. */
+export function savedLine(f: SavedFile): string {
+  return `${f.via === 'download' ? 'Downloaded' : 'Saved'} ${f.name} (${formatBytes(f.bytes)})`;
 }
 
 /**

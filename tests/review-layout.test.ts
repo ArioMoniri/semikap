@@ -5,6 +5,7 @@ import {
   MIN_IMAGE,
   MIN_VIEWER,
   RAIL_WIDTH,
+  VIEWER_CHROME,
   reviewLayout,
   viewerWidth,
 } from '../src/lib/ui/review-layout';
@@ -19,13 +20,13 @@ const CSS_WIDTHS = WINDOWS.flatMap((w) => ZOOMS.map((z) => Math.round(w / z)));
  * The state the shell settles in after the user asks for `panel` and
  * `details`: where both do not fit, the one opened last stays (AppShell).
  */
-function settle(width: number, chosen: number, panel: boolean, details: boolean, last: 'panel' | 'details') {
-  const fits = reviewLayout(width, chosen, details).fitsBoth;
+function settle(width: number, chosen: number, panel: boolean, details: boolean, last: 'panel' | 'details', chrome = VIEWER_CHROME) {
+  const fits = reviewLayout(width, chosen, details, chrome).fitsBoth;
   if (panel && details && !fits) {
     if (last === 'details') panel = false;
     else details = false;
   }
-  const layout = reviewLayout(width, chosen, details);
+  const layout = reviewLayout(width, chosen, details, chrome);
   return { layout, panel, details, viewer: viewerWidth(width, layout, panel, details) };
 }
 
@@ -80,6 +81,35 @@ describe('Review layout: the image always has room (#139, L-02)', () => {
     expect(viewerWidth(width, l, true, true)).toBe(width);
     expect(l.drawerWidth).toBeLessThanOrEqual(width - 56);
     expect(l.drawerWidth).toBeGreaterThanOrEqual(PANEL_MIN);
+  });
+
+  it('keeps the image room with the viewer\'s segmentation panel open: what does not fit beside it opens over it (#158)', () => {
+    // 1440 px at 100, 125 and 150 % and the other windows of the scaling test.
+    const sizes = [911, 960, 1152, 1280, 1366, 1440, 1536, 1920];
+    // The segmentation panel open: 280 px and its handle beside the left strip.
+    const chrome = 327;
+    for (const css of sizes) {
+      const width = css - RAIL_WIDTH;
+      for (const chosen of [PANEL_MIN, PANEL_DEFAULT, PANEL_MAX]) {
+        for (const panel of [false, true]) {
+          for (const details of [false, true]) {
+            for (const last of ['panel', 'details'] as const) {
+              const s = settle(width, chosen, panel, details, last, chrome);
+              const where = `${css} px, panel ${chosen}, ${panel ? 'panel' : ''} ${details ? 'details' : ''}`;
+              expect(s.viewer - chrome, where).toBeGreaterThanOrEqual(MIN_IMAGE);
+            }
+          }
+        }
+      }
+    }
+    // 1152 px (1440 at 125 %): the side panel docks, Details opens over the viewer, and both may be open.
+    expect(reviewLayout(1152 - RAIL_WIDTH, PANEL_DEFAULT, true, chrome)).toMatchObject({ drawer: false, panelDrawer: false, detailsDrawer: true, fitsBoth: true });
+    // 960 px (1440 at 150 %): both open over the viewer, one at a time.
+    expect(reviewLayout(960 - RAIL_WIDTH, PANEL_DEFAULT, true, chrome)).toMatchObject({ drawer: false, panelDrawer: true, detailsDrawer: true, fitsBoth: false });
+    // Without the segmentation panel nothing changes there: both dock.
+    expect(reviewLayout(960 - RAIL_WIDTH, PANEL_DEFAULT, false)).toMatchObject({ panelDrawer: false, detailsDrawer: false });
+    // 1280 px, the size most tests run at: the side panel stays docked beside a result.
+    expect(reviewLayout(1280 - RAIL_WIDTH, PANEL_DEFAULT, false, chrome)).toMatchObject({ panelDrawer: false, detailsDrawer: false, fitsBoth: false });
   });
 
   it('never draws the side panel outside 260 to 480 px', () => {

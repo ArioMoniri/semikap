@@ -62,6 +62,13 @@ const PAIRS: Array<[string, string, number]> = [
   ['success', 'bg-canvas', 4.5],
   ['warning', 'bg-canvas', 4.5],
   ['danger', 'bg-canvas', 4.5],
+  // Status text on file cards and rows, which sit on the raised and hovered fills.
+  ['success', 'bg-raised', 4.5],
+  ['warning', 'bg-raised', 4.5],
+  ['danger', 'bg-raised', 4.5],
+  ['success', 'bg-hover', 4.5],
+  ['warning', 'bg-hover', 4.5],
+  ['danger', 'bg-hover', 4.5],
   ['focus', 'bg-panel', 3],
   ['focus', 'bg-canvas', 3],
   ['border-strong', 'bg-panel', 1.4],
@@ -74,6 +81,8 @@ const PAIRS: Array<[string, string, number]> = [
   ['border-control', 'bg-panel', 3],
   ['border-control', 'bg-raised', 3],
   ['border-control', 'bg-hover', 3],
+  // Focus ring around a segment of a segmented control, on its raised track (#270).
+  ['focus', 'bg-raised', 3],
   // Chart series and reference lines are graphics: 3:1 against the surface.
   ...['data-1', 'data-2', 'data-3', 'data-4', 'data-5', 'data-6', 'data-ref'].flatMap(
     (d): Array<[string, string, number]> => [
@@ -150,6 +159,13 @@ const RULES: Array<[string, RegExp, RegExp?]> = [
   ['gradient', /\bbg-gradient-/],
   ['wide tracking', /\btracking-\[0?\.(?:[1-9]|0[5-9])/],
   ['version number in UI', /['">]\s*v0\.\d+\.\d+/],
+  // Signs of a generated look (PR "designed, not generated"; checklist after heydamir/unslop, CC BY 4.0).
+  ['sparkle icon (use an icon that says what the thing does, or none)', /\bSparkles\b/],
+  ['pulsing placeholder (use Progress, or keep it still)', /\banimate-(?:pulse|ping)\b/],
+  ['uppercase label (sentence case)', /(?<![:-])\buppercase\b/],
+  ['wide-tracked label', /\btracking-wide(?:r)?\b/],
+  ['centred page column (pages start next to their navigation: max-w-page)', /\bmx-auto\b[^"'`]*\bmax-w-\[\d{3,4}px\]/],
+  ['pill-shaped control (radius by size: rounded-sm)', /\brounded-full\b[^"'`]*\bpx-\d|\bpx-\d[^"'`]*\brounded-full\b/],
 ];
 
 describe('components use the design system', () => {

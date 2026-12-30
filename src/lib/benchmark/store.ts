@@ -73,6 +73,30 @@ function parseLines(text: string): BenchmarkRecord[] {
   return out;
 }
 
+/**
+ * The names of the models in an NDJSON results file, in file order, stopping
+ * at the `atMost`-th distinct one: what Home's checklist needs, without
+ * parsing every record (#160). Skips the lines `parseNdjson` skips. Pure.
+ */
+export function recordModelNames(text: string, atMost: number): string[] {
+  const names: string[] = [];
+  let at = 0;
+  while (at < text.length && names.length < atMost) {
+    const end = text.indexOf('\n', at);
+    const line = text.slice(at, end < 0 ? text.length : end).trim();
+    at = end < 0 ? text.length : end + 1;
+    if (line.length === 0) continue;
+    try {
+      const obj = JSON.parse(line) as Partial<BenchmarkRecord> | null;
+      const name = obj?.schema === 'tamias.benchmark.v1' ? obj.model?.name : undefined;
+      if (typeof name === 'string' && !names.includes(name)) names.push(name);
+    } catch {
+      // skip corrupt line
+    }
+  }
+  return names;
+}
+
 /** OPFS folder, or memory for the session where OPFS is blocked (private window). */
 const store = sessionStore(ROOT_DIR);
 
@@ -174,6 +198,17 @@ export async function listRecords(profileId: string): Promise<BenchmarkRecord[]>
     const handle = await dir.getFileHandle(fileName(profileId));
     const file = await handle.getFile();
     return parseNdjson(await file.text());
+  } catch {
+    return [];
+  }
+}
+
+/** The first `atMost` distinct model names in a profile's results (see recordModelNames). */
+export async function listRecordModelNames(profileId: string, atMost: number): Promise<string[]> {
+  try {
+    const dir = await store.dir();
+    const handle = await dir.getFileHandle(fileName(profileId));
+    return recordModelNames(await (await handle.getFile()).text(), atMost);
   } catch {
     return [];
   }

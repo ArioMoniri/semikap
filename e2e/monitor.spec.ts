@@ -149,13 +149,20 @@ test('example records fill Overview and the Agreement charts', async ({ page }) 
   await expect(row).toContainText('ich-triage');
   await expect(row.getByTestId('monitor-status')).toHaveText('Alert');
   await expect(row).toContainText('Latest 30 days of data');
-  // Agreement as the Agreement tab shows it: a fraction with its 95% range, then x of n.
+  // Agreement as the Agreement tab shows it: a fraction with its 95% CI, then x of n.
   await expect(row.getByTestId('monitor-agreement')).toHaveText(/^0\.\d{3} \(0\.\d{3}–0\.\d{3}\), \d+ of \d+ exams$/);
+  // #263: sensitivity and specificity against the read lead, each with its CI and n; overall agreement is second.
+  await expect(row.getByTestId('monitor-ppa')).toHaveText(/^0\.\d{3} \(0\.\d{3}–0\.\d{3}\), \d+ of \d+ read-positive exams$/);
+  await expect(row.getByTestId('monitor-npa')).toHaveText(/^0\.\d{3} \(0\.\d{3}–0\.\d{3}\), \d+ of \d+ read-negative exams$/);
+  const terms = await row.locator('dt').allInnerTexts();
+  expect(terms.indexOf('Sensitivity vs read (PPA, 95% CI)')).toBeLessThan(terms.indexOf('Overall agreement (95% CI)'));
+  expect(terms.indexOf('Specificity vs read (NPA, 95% CI)')).toBeLessThan(terms.indexOf('Overall agreement (95% CI)'));
+  await expect(row.getByTestId('monitor-failed')).toHaveText('none');
 
   // Agreement: the chart, with its one-line description, and the options collapsed with their defaults written out.
   await openTab(page, 'Agreement');
   await expect(panel(page).getByRole('img', { name: /Agreement vs month/ })).toBeVisible();
-  await expect(panel(page)).toContainText('Agreement per month; the dashed lines are its 95% range (Wilson).');
+  await expect(panel(page)).toContainText('Agreement per month; the dashed lines are its 95% CI (Wilson).');
   const options = panel(page).getByRole('button', { name: /^Options/ });
   await expect(options).toHaveAttribute('aria-expanded', 'false');
   await expect(options).toContainText('compared with the radiologist read');
@@ -163,7 +170,56 @@ test('example records fill Overview and the Agreement charts', async ({ page }) 
 
   // Subgroups: the forest chart has its description too.
   await openTab(page, 'Subgroups');
-  await expect(panel(page)).toContainText("Each row's estimate with its 95% range; the grey line is the overall value.");
+  await expect(panel(page)).toContainText("Each row's estimate with its 95% CI; the grey line is the overall value.");
+  expect(errors).toEqual([]);
+});
+
+test('Agreement leads with PPA and NPA, warns about bias, and counts failed AI outputs as misses unless excluded', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto('/#/monitor/agreement');
+  // The sample with every 20th AI output marked failed.
+  const lines = readFileSync('examples/monitoring/sample.ndjson', 'utf8').trim().split('\n');
+  const failed = lines.map((l, i) => {
+    if (i % 20 !== 0) return l;
+    const r = JSON.parse(l);
+    r.aiResult.result = 'failed';
+    delete r.aiResult.score;
+    return JSON.stringify(r);
+  });
+  await panel(page).getByLabel('Import monitoring records (CSV or NDJSON)').setInputFiles({
+    name: 'with-failures.ndjson',
+    mimeType: 'application/x-ndjson',
+    buffer: Buffer.from(failed.join('\n') + '\n'),
+  });
+  await expect(panel(page)).toContainText('200 exams');
+  const summary = panel(page).getByTestId('monitoring-summary');
+  const value = (name: string) => summary.getByRole('row', { name: new RegExp(`^${name.replace(/[()]/g, '\\$&')}`) }).locator('td').nth(1);
+
+  // Default: the 10 failures count as negative calls and are not in "Excluded".
+  await expect(value('Failed AI outputs')).toHaveText('10, counted as negative (a miss when the read is positive)');
+  await expect(summary.getByLabel('Failed AI outputs')).toHaveValue('as-miss');
+  // The sample has exams with no read or an uncertain one; those stay out either way.
+  const analysed = Number((await value('Exams analysed').textContent())!.match(/^(\d+) /)![1]);
+  const ppaDefault = (await value('Sensitivity vs read (PPA, 95% CI)').textContent())!;
+  const rows = await summary.locator('tbody tr td:first-child').allInnerTexts();
+  expect(rows.indexOf('Sensitivity vs read (PPA, 95% CI)')).toBeLessThan(rows.indexOf('Overall agreement (95% CI)'));
+
+  // Readers saw the AI result for most of the sample: Agreement says so.
+  await expect(panel(page).getByTestId('agreement-caution')).toHaveText(
+    /^Readers saw the AI result before reading for \d+ of \d+ exams \(\d+%\); not recorded for \d+\. Agreement with their reads may be higher than the AI's accuracy\.$/,
+  );
+
+  // The exclude-failures view, labelled as such.
+  await summary.getByLabel('Failed AI outputs').selectOption('exclude');
+  await expect(summary).toContainText('Exclude-failures view: failed AI outputs are left out');
+  await expect(value('Failed AI outputs')).toHaveText('10, excluded');
+  await expect(value('Exams analysed')).toContainText(new RegExp(`^${analysed - 10} `));
+  await expect(value('Sensitivity vs read (PPA, 95% CI)')).not.toHaveText(ppaDefault);
+
+  // Against adjudicated truth on a subset, the caution names the subset.
+  await panel(page).getByRole('button', { name: /^Options/ }).click();
+  await panel(page).getByLabel('Reference').selectOption('truth');
+  await expect(panel(page).getByTestId('agreement-caution')).toHaveText(/^Adjudicated truth exists for \d+ of 200 exams\. If these exams were chosen/);
   expect(errors).toEqual([]);
 });
 
@@ -204,9 +260,9 @@ test('a stop rule made from a chip with the keyboard fires, shows on Home, and i
   await page.keyboard.press('Space');
   await expect(chip).toHaveAttribute('aria-pressed', 'true');
   await expect(sheet.getByRole('status')).toHaveText('Fires when: above 0.30 in the latest month, with at least 30 exams.');
-  // What one period at the minimum can show by chance (Wilson 95% range).
+  // What one period at the minimum can show by chance (Wilson 95% CI).
   await expect(sheet.getByTestId('rule-range')).toHaveText(
-    'With 30 exams, an observed 0.30 is consistent with a true AI positive rate of 0.17 to 0.48 (95% range).',
+    'With 30 exams, an observed 0.30 is consistent with a true AI positive rate of 0.17 to 0.48 (95% CI).',
   );
   // The metric's latest value sits beside the threshold.
   await expect(sheet.getByTestId('rule-latest')).toHaveText(/^Latest month: 0\.\d{3} \(2024-0\d, \d+ of \d+ exams\)$/);
@@ -247,6 +303,8 @@ test('a stop rule made from a chip with the keyboard fires, shows on Home, and i
 
   // Deciding goes through the identifier scan, then pauses the rule.
   await group.getByRole('button', { name: 'Record decision', exact: true }).click();
+  // #263: a bought product is not retrained here; the escalation says who to tell.
+  await expect(group.getByRole('combobox').locator('option')).toHaveText(['Choose…', 'Continue', 'Pause the model', 'Inform the vendor / report an incident']);
   await group.getByRole('combobox').selectOption('pause');
   await group.getByRole('textbox').fill('Called Smith, John about MRN 1234567.');
   await group.getByRole('button', { name: 'Record decision', exact: true }).click();
@@ -397,7 +455,7 @@ test('the sheet keeps a changed draft on an outside click and points the thresho
   await threshold.fill('0.85');
   await expect(sheet.getByRole('status')).toHaveText('Fires when: below 0.85 in each of the last 2 months, with at least 30 exams each.');
   await expect(sheet.getByTestId('rule-range')).toHaveText(
-    'With 30 exams, an observed 0.85 is consistent with a true agreement of 0.68 to 0.94 (95% range).',
+    'With 30 exams, an observed 0.85 is consistent with a true agreement of 0.68 to 0.94 (95% CI).',
   );
   await sheet.getByLabel('Periods').selectOption('week');
   await expect(sheet.getByTestId('rule-range')).toContainText('A weekly rule needs 30 exams every week: high-volume sites only.');
@@ -651,5 +709,49 @@ test('Settings › Activity log links to the monitoring audit log, opened and in
   await expect(audit.getByRole('heading', { name: 'Audit log' })).toBeFocused();
   await expect(audit.getByRole('button', { name: 'Export and verify' })).toHaveAttribute('aria-expanded', 'true');
   await expect(audit.getByRole('button', { name: 'Export audit log' })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+/** The `settings.change` records of the exported audit log that set `setting` to `to`. */
+async function exportedSettingChanges(page: Page, setting: string, to: number) {
+  await openTab(page, 'Alerts');
+  const audit = await openAudit(page);
+  await expect(audit.getByTestId('audit-status')).toContainText('hash chain intact');
+  const [file] = await Promise.all([page.waitForEvent('download'), audit.getByRole('button', { name: 'Export audit log' }).click()]);
+  const records = auditRecords(readFileSync((await file.path())!, 'utf8'));
+  return records.filter(
+    (r) => r.kind === 'settings.change' && (r.data.changes as { setting?: string; to?: unknown }[]).some((c) => c.setting === setting && c.to === to),
+  );
+}
+
+test('a limit changed just before a reload is kept, with exactly one audit record (#309)', async ({ page }) => {
+  const errors = watchErrors(page);
+  // E2E_CPU_THROTTLE=<n> slows the CPU n times, to show this does not depend on timing.
+  const throttle = Number(process.env.E2E_CPU_THROTTLE ?? 1);
+  if (throttle > 1) await (await page.context().newCDPSession(page)).send('Emulation.setCPUThrottlingRate', { rate: throttle });
+  await page.goto('/#/monitor/agreement');
+  await panel(page).getByRole('button', { name: 'Use the sample records' }).click();
+  await expect(panel(page)).toContainText('200 exams');
+  const options = panel(page).getByRole('button', { name: /^Options/ });
+  await options.click();
+  await panel(page).getByLabel('Alarm limit: Running-total limit (CUSUM h)').fill('7');
+  // Reload at once: well inside the 800 ms the change waits for typing to stop.
+  await page.reload();
+
+  await expect(panel(page)).toContainText('200 exams');
+  await expect(options).toContainText('running-total limit 7');
+  if ((await options.getAttribute('aria-expanded')) !== 'true') await options.click();
+  await expect(panel(page).getByLabel('Alarm limit: Running-total limit (CUSUM h)')).toHaveValue('7');
+  // The change has exactly one audit record, in an intact chain.
+  expect(await exportedSettingChanges(page, 'cusumH', 7)).toHaveLength(1);
+  // Restoring the change wrote it to the store and dropped the scratch copy.
+  const scratch = () => page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('tamias.monitor-settings-scratch')));
+  await expect.poll(scratch).toEqual([]);
+
+  // A second load neither logs the change again nor loses it.
+  await page.reload();
+  await openTab(page, 'Agreement');
+  await expect(options).toContainText('running-total limit 7');
+  expect(await exportedSettingChanges(page, 'cusumH', 7)).toHaveLength(1);
   expect(errors).toEqual([]);
 });

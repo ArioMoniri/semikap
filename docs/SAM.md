@@ -144,7 +144,7 @@ If decoder latency exceeds 200 ms on a target device, we fall back to running it
 
 When the user opens **SAM** for the first time, the panel offers three paths:
 
-1. **Pick local files** — same as the existing model picker; `manifest.json` first, then encoder + decoder ONNX.
+1. **Choose model files**: one file dialog takes `manifest.json`, the encoder and the decoder ONNX at once, in any order (told apart by the names in the manifest URLs, or by "encoder" and "decoder" in the file names). A missing file is named, and **Choose the missing file** asks for it.
 2. **Download from HuggingFace** — explicit consent prompt with model size + license info. URL is fetched once, cached in OPFS keyed by sha256, and verified on every load.
 3. **Use a custom URL** — paste a manifest URL (e.g. self-hosted on a research lab's intranet).
 
@@ -166,7 +166,7 @@ Prompts are OHIF annotations on the encoded slice. OHIF stays in its segmentatio
 
 ## Cross-slice propagation
 
-Phase D adds **±5** and **±15** propagate buttons in the SamPanel preview block. Once the user has produced a preview mask on the active slice, propagation walks neighbour slices of the same plane (along its normal) outward (alternating ±1, ±2, …, ±N), re-encodes each slice, and decodes with the previous slice's mask bounding box as a box prompt. The bbox is re-tightened from each new mask so the tracker drifts with the structure. The full multi-slice volume is then stitched and added to the viewer as one OHIF segmentation.
+Once a mask is kept, **±5**, **±15** and **Whole volume** carry it to the neighbouring slices of the same plane (axial, coronal or sagittal; an oblique view is refused). The walk (`src/lib/assist/propagate.ts`, #130) goes each way on its own, alternating ±1, ±2, …: each slice is re-encoded and decoded with the bounding box of the mask on the slice before it, that way, as a box prompt. A way stops where the mask comes back empty or its area changes more than 3 times from the slice before (the **Stop rule** option), at the edge of the volume, or at the radius; the panel says where and why for each way. A slice that already holds the label is left as drawn and prompts the slices after it. Cancel stops within the slice under way and keeps what is done. The slices go into the same label of the working segmentation as one undo step, and are marked "to check" on the slice map: each leaves the list once it has been the slice shown for a second; **Accept all** clears the list, and **Remove from this slice on** takes the label off the slices still to check from the slice shown outward.
 
 This is intentionally simpler than SAM 2's video tracker (no temporal embeddings) — it keeps the worker pipeline on a single `decode` call per slice and works with any backbone, not just SAM 2. Quality holds well for ~10–20 slices on coherent anatomy; beyond that the bbox tends to drift and the user is better served by hand-correcting a few keyframes.
 

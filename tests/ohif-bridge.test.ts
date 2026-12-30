@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { OhifBridge, type BridgeEvent, type HistoryMemoItem, type OhifWindowLike, type TamiasOhifRegistry } from '../src/lib/ohif/bridge';
 import type { DicomJsonManifest } from '../src/lib/ohif/dicom-json';
@@ -621,6 +622,41 @@ describe('OhifBridge', () => {
     );
   });
 
+  it('records the errors of a new viewer document after the frame reloads: the window stays, the document does not (#220)', async () => {
+    const { win, state } = fakeOhif();
+    let listeners = new Map<string, (e: Event) => void>();
+    win.addEventListener = (type, fn) => void listeners.set(type, fn);
+    win.document = {};
+    const { bridge } = bridgeWith(win);
+    await bridge.openIdcStudy('ST', ['SE']);
+    expect(listeners.has('unhandledrejection')).toBe(true);
+    // The frame reloads: the same window object, a new document with no listeners on it
+    // (and a new inner window, which carries none of the old one's expandos).
+    listeners = new Map();
+    win.document = {};
+    delete win.__tamiasErrorsWatched;
+    state.frozen = true;
+    const open = bridge.openIdcStudy('ST2', ['SE2'], { timeoutMs: 400 });
+    await new Promise((r) => setTimeout(r, 50));
+    const reason = { name: 'TypeError', message: 'the new document failed' };
+    listeners.get('unhandledrejection')?.(Object.assign(new Event('unhandledrejection'), { reason }));
+    await expect(open).rejects.toThrow(/viewer failed while loading the study \(TypeError: the new document failed/);
+  });
+
+  it('hooks the errors of the first viewer document once, though it replaced about:blank in the same window (#228 review)', async () => {
+    const { win } = fakeOhif();
+    const added: string[] = [];
+    win.addEventListener = (type) => void added.push(type);
+    // The frame's first document, about:blank: the bridge may look at it before OHIF's arrives.
+    win.document = {};
+    const { bridge } = bridgeWith(win);
+    await bridge.openIdcStudy('ST', ['SE']);
+    // OHIF's document replaces about:blank; the browser keeps the window and its listeners.
+    win.document = {};
+    await bridge.openIdcStudy('ST2', ['SE2']);
+    expect(added.filter((t) => t === 'unhandledrejection')).toHaveLength(2); // the bridge's and the crash log's, once each
+  });
+
   it('stops an IDC open at once when the image proxy refuses or cannot be reached, and says which', async () => {
     const { win, state } = fakeOhif();
     const { bridge } = bridgeWith(win);
@@ -1051,14 +1087,40 @@ describe('OhifBridge', () => {
     expect(revoked).toEqual(['blob:http://app.test/3', 'blob:http://app.test/4']);
     state.frozen = false;
     // Two opens racing: the first to start is superseded by the second.
-    const first = bridge.openLocal(a.files, io); // 5, 6
-    const second = bridge.openLocal(b.files, io); // 7, 8
+    // (Their URLs may be made interleaved: the page gets a turn between
+    // URLs, #164. Each open names its own.)
+    let m = 0;
+    const firstIo = { ...io, createUrl: () => `blob:http://app.test/first-${++m}` };
+    const secondIo = { ...io, createUrl: () => `blob:http://app.test/second-${++m}` };
+    const first = bridge.openLocal(a.files, firstIo);
+    const second = bridge.openLocal(b.files, secondIo);
     await expect(first).rejects.toThrow(/superseded/);
-    await second;
-    expect(revoked.slice(2).sort()).toEqual(['blob:http://app.test/1', 'blob:http://app.test/2', 'blob:http://app.test/5', 'blob:http://app.test/6']);
+    const shown = await second;
+    const firstUrls = revoked.slice(2).filter((u) => u.includes('first-'));
+    expect(firstUrls).toHaveLength(2);
+    expect(revoked.slice(2).sort()).toEqual(['blob:http://app.test/1', 'blob:http://app.test/2', ...firstUrls].sort());
+    expect(shown.study.urls.every((u) => u.includes('second-'))).toBe(true);
     await bridge.openIdcStudy('ST', ['SE']);
-    expect(revoked.slice(6).sort()).toEqual(['blob:http://app.test/7', 'blob:http://app.test/8']);
+    expect(revoked.slice(6).sort()).toEqual([...shown.study.urls].sort());
   });
+
+  for (const next of ['a local study', 'an IDC study'] as const) {
+    it(`opening ${next} stops a NIfTI still converting for the open before it: no instances of it are made (#164 review)`, async () => {
+      const { win } = fakeOhif();
+      const { bridge } = bridgeWith(win);
+      let made = 0;
+      const nifti = [{ name: 'chest_ct.nii.gz', bytes: new Uint8Array(readFileSync('examples/real/chest_ct.nii.gz')) }];
+      const first = bridge.openLocal(nifti, { createUrl: () => `blob:http://app.test/nifti-${++made}`, revokeUrl: () => undefined });
+      const b = await localSeries(2);
+      const second =
+        next === 'a local study'
+          ? bridge.openLocal(b.files, { createUrl: () => 'blob:http://app.test/dicom', revokeUrl: () => undefined })
+          : bridge.openIdcStudy('ST', ['SE']);
+      await expect(first).rejects.toThrow(/superseded/);
+      await second;
+      expect(made).toBe(0);
+    });
+  }
 
   it('reports the slice index shown in the active viewport', () => {
     const { win } = fakeOhif();
@@ -1120,7 +1182,9 @@ describe('OhifBridge', () => {
       },
     };
     const bytes = await bridge.dicomSegBytes(segId);
-    expect(calls).toContain(`generateSegmentation:{"segmentationId":"${segId}"}`);
+    // Classic binary, uncompressed, unless asked for a label map (#156).
+    const binary = { sopClassUID: '1.2.840.10008.5.1.4.1.1.66.4', transferSyntaxUID: '1.2.840.10008.1.2.1', transferSyntaxUid: '1.2.840.10008.1.2.1' };
+    expect(calls).toContain(`generateSegmentation:${JSON.stringify({ segmentationId: segId, options: binary })}`);
     expect(new TextDecoder().decode(bytes.subarray(128, 132))).toBe('DICM');
     const { parseDicomPart10 } = await import('../src/lib/ohif/dicom-json');
     const md = parseDicomPart10(bytes);
@@ -1147,6 +1211,92 @@ describe('OhifBridge', () => {
     await expect(bridge.dicomSegBytes('nope')).rejects.toThrow(/not found/);
     win.commandsManager = { runCommand: () => ({ dataset: { ...dataset, Modality: 'CT' } }) };
     await expect(bridge.dicomSegBytes(segId)).rejects.toThrow(/DICOM-SEG/);
+  });
+
+  it('writes a segmentation whose segments overlap as uncompressed classic binary when a label map was asked (#156)', async () => {
+    const { win, calls } = fakeOhif();
+    const { bridge } = bridgeWith(win);
+    // Two layers on one 3 × 2 slice: Liver on voxels 0-2, Vessel on 2-3; voxel 2 is in both.
+    const segId = await bridge.writeLabelmap({
+      labels: new Uint8Array(12).fill(1),
+      dims: [3, 2, 2],
+      segments: [
+        { index: 1, label: 'Liver' },
+        { index: 2, label: 'Vessel' },
+      ],
+      name: 'Two layers',
+    });
+    const LABELMAP_SOP = '1.2.840.10008.5.1.4.1.1.66.7';
+    const BINARY_SOP = '1.2.840.10008.5.1.4.1.1.66.4';
+    const dim = '2.25.77';
+    // One 1-bit frame per segment, as the viewer writes a binary SEG.
+    const frame = (segment: number) => ({
+      PlanePositionSequence: [{ ImagePositionPatient: [0, 0, 0] }],
+      FrameContentSequence: [{ DimensionIndexValues: [segment, 1] }],
+      SegmentIdentificationSequence: [{ ReferencedSegmentNumber: segment }],
+    });
+    const binaryDataset = (transferSyntax: string) => ({
+      _meta: { TransferSyntaxUID: { Value: [transferSyntax], vr: 'UI' } },
+      _vrMap: { PixelData: 'OB' },
+      SOPClassUID: BINARY_SOP,
+      SOPInstanceUID: '2.25.9',
+      StudyInstanceUID: '1.2.3',
+      SeriesInstanceUID: '2.25.10',
+      FrameOfReferenceUID: '2.25.11',
+      Modality: 'SEG',
+      SeriesNumber: 1,
+      InstanceNumber: 1,
+      ContentLabel: 'SEG',
+      SegmentationType: 'BINARY',
+      BitsAllocated: 1,
+      BitsStored: 1,
+      HighBit: 0,
+      SamplesPerPixel: 1,
+      PhotometricInterpretation: 'MONOCHROME2',
+      Rows: 2,
+      Columns: 3,
+      NumberOfFrames: 2,
+      SegmentSequence: [1, 2].map((n) => ({
+        SegmentNumber: n,
+        SegmentLabel: n === 1 ? 'Liver' : 'Vessel',
+        SegmentAlgorithmType: 'MANUAL',
+        SegmentedPropertyCategoryCodeSequence: [{ CodeValue: 'T-D0050', CodingSchemeDesignator: 'SRT', CodeMeaning: 'Tissue' }],
+        SegmentedPropertyTypeCodeSequence: [{ CodeValue: 'T-D0050', CodingSchemeDesignator: 'SRT', CodeMeaning: 'Tissue' }],
+      })),
+      DimensionOrganizationSequence: [{ DimensionOrganizationUID: dim }],
+      DimensionIndexSequence: [
+        { DimensionOrganizationUID: dim, DimensionIndexPointer: 0x0062000b, FunctionalGroupPointer: 0x0062000a },
+        { DimensionOrganizationUID: dim, DimensionIndexPointer: 0x00200032, FunctionalGroupPointer: 0x00209113 },
+      ],
+      SharedFunctionalGroupsSequence: [
+        { PlaneOrientationSequence: [{ ImageOrientationPatient: [1, 0, 0, 0, 1, 0] }], PixelMeasuresSequence: [{ PixelSpacing: [1, 1], SliceThickness: 1 }] },
+      ],
+      PerFrameFunctionalGroupsSequence: [frame(1), frame(2)],
+      ReferencedSeriesSequence: [{ SeriesInstanceUID: '2.25.5', ReferencedInstanceSequence: [] }],
+      // Frame 1: bits 0-2 (Liver); frame 2: bits 8-9 (Vessel, voxels 2-3 of its slice).
+      PixelData: new Uint8Array([0b00000111, 0b00001100]).buffer,
+    });
+    // OHIF 3.13: segments that overlap cannot be a label map, so it writes
+    // binary, but in the transfer syntax it was asked for.
+    win.commandsManager = {
+      runCommand: (name, args) => {
+        calls.push(`${name}:${JSON.stringify(args)}`);
+        const options = (args as { options: { sopClassUID: string; transferSyntaxUID: string } }).options;
+        return name === 'generateSegmentation' ? { dataset: binaryDataset(options.transferSyntaxUID) } : undefined;
+      },
+    };
+    const out = await bridge.dicomSeg(segId, { type: 'labelmap' });
+    expect(out.type).toBe('binary');
+    expect(calls.filter((c) => c.startsWith('generateSegmentation')).map((c) => JSON.parse(c.slice(c.indexOf(':') + 1)).options.sopClassUID)).toEqual([
+      LABELMAP_SOP,
+      BINARY_SOP,
+    ]);
+    const { checkDicomSeg } = await import('../scripts/check-dicom-seg.mjs');
+    const checked = checkDicomSeg(out.bytes);
+    expect(checked.problems).toEqual([]);
+    expect(checked.transferSyntax).toBe('1.2.840.10008.1.2.1');
+    // Read independently of the app: the overlap voxel counts in both segments.
+    expect(checked.segments).toEqual({ '1': { label: 'Liver', voxels: 3 }, '2': { label: 'Vessel', voxels: 2 } });
   });
 
   it('marks edited model segments SEMIAUTOMATIC and hand-drawn ones MANUAL in the DICOM-SEG', async () => {
@@ -1282,12 +1432,16 @@ describe('OhifBridge', () => {
    * false; `resetAfterJumps` puts it back on slice 0 after that many jumps (as
    * OHIF did on WebKit once the open settled).
    */
-  function sliceViewport(win: OhifWindowLike, n: number, opts: { ready?: () => boolean; resetAfterJumps?: number; jumpThrows?: boolean } = {}) {
-    const state = { index: 0, jumps: 0 };
+  function sliceViewport(
+    win: OhifWindowLike,
+    n: number,
+    opts: { ready?: () => boolean; resetAfterJumps?: number; jumpThrows?: boolean; resetDelayMs?: (jump: number) => number | null } = {}
+  ) {
+    const state = { index: 0, jumps: 0, element: new EventTarget() };
     const ids = Array.from({ length: n }, (_, k) => `img:${k}`);
     const ready = opts.ready ?? (() => true);
     win.services!.cornerstoneViewportService!.getCornerstoneViewport = () => ({
-      element: {} as HTMLElement,
+      element: state.element as unknown as HTMLElement,
       getCurrentImageId: () => ids[state.index],
       getCurrentImageIdIndex: () => state.index,
       getImageIds: () => (ready() ? ids : []),
@@ -1302,6 +1456,8 @@ describe('OhifBridge', () => {
         if (!ready()) return;
         state.index = o.imageIndex;
         if (opts.resetAfterJumps === state.jumps) setTimeout(() => (state.index = 0), 30);
+        const late = opts.resetDelayMs?.(state.jumps);
+        if (late != null) setTimeout(() => (state.index = 0), late);
       },
     };
     return state;
@@ -1315,6 +1471,55 @@ describe('OhifBridge', () => {
     expect(vp.index).toBe(77);
     await vi.waitFor(() => expect(vp.jumps).toBe(2), { timeout: 2000 });
     expect(vp.index).toBe(77);
+  });
+
+  it('keeps the middle slice when the viewer resets it again late, under load (#190)', async () => {
+    vi.useFakeTimers();
+    try {
+      const { win } = fakeOhif();
+      const { bridge } = bridgeWith(win);
+      // A first reset at once; a second one 2.45 s after the jump that undid it.
+      const vp = sliceViewport(win, 154, { resetDelayMs: (jump) => (jump === 1 ? 30 : jump === 2 ? 2_450 : null) });
+      await bridge.jumpToMiddleSlice();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(vp.jumps).toBe(3);
+      expect(vp.index).toBe(77);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('stops holding the middle slice after 6 s, however often the viewer resets it (#190)', async () => {
+    vi.useFakeTimers();
+    try {
+      const { win } = fakeOhif();
+      const { bridge } = bridgeWith(win);
+      const vp = sliceViewport(win, 154, { resetDelayMs: () => 2_000 });
+      await bridge.jumpToMiddleSlice();
+      await vi.advanceTimersByTimeAsync(20_000);
+      // The jump and the corrections within 6 s of it (resets 2 s apart): not one every 2 s for ever.
+      expect(vp.jumps).toBeLessThanOrEqual(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a reader who presses a key on the viewport (Home: the first slice) is not snapped back (#190)', async () => {
+    vi.useFakeTimers();
+    try {
+      const { win } = fakeOhif();
+      const { bridge } = bridgeWith(win);
+      const vp = sliceViewport(win, 154);
+      await bridge.jumpToMiddleSlice();
+      expect(vp.index).toBe(77);
+      vp.element.dispatchEvent(new Event('keydown'));
+      vp.index = 0; // Home
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(vp.index).toBe(0);
+      expect(vp.jumps).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('waits for the viewport to have its images before moving to the middle slice', async () => {
@@ -1971,6 +2176,69 @@ describe('OhifBridge: slices, plane writes and removing a segmentation', () => {
     await expect(bridge.goToSlice(1, { viewportId: 'vp9' })).rejects.toThrow('The viewer has no viewport "vp9"');
   });
 
+  it('follows the active viewport of a new viewer document after the frame reloads (#220)', async () => {
+    const { win } = fakeOhif(GRID);
+    const { bridge } = bridgeWith(win);
+    win.addEventListener = () => undefined;
+    win.removeEventListener = () => undefined;
+    const elements: Record<string, HTMLElement> = { vp1: {} as HTMLElement, vp2: {} as HTMLElement };
+    const index: Record<string, number> = { vp1: 0, vp2: 0 };
+    win.services!.cornerstoneViewportService!.getCornerstoneViewport = (vid: string) =>
+      vid === 'vp1' || vid === 'vp2'
+        ? { element: elements[vid]!, getCurrentImageId: () => `img:${index[vid]}`, getCurrentImageIdIndex: () => index[vid]!, getImageIds: () => ['img:0', 'img:1', 'img:2'] }
+        : undefined;
+    (win.cornerstone as unknown as { utilities: unknown }).utilities = {
+      jumpToSlice: async (el: HTMLElement, o: { imageIndex: number }) => void (index[el === elements.vp1 ? 'vp1' : 'vp2'] = o.imageIndex),
+    };
+    await bridge.getSliceInfo(); // following the first document's grid
+    // The frame reloads: same window, new services (OHIF's viewport grid among them).
+    const announce = new Set<(p?: unknown) => void>();
+    let active = 'vp1';
+    const old = win.services!.viewportGridService;
+    win.services!.viewportGridService = {
+      ...old,
+      EVENTS: { ACTIVE_VIEWPORT_ID_CHANGED: 'evt:new:ACTIVE_VIEWPORT_ID_CHANGED' },
+      subscribe: (_ev: string, cb: (p?: unknown) => void) => {
+        announce.add(cb);
+        return { unsubscribe: () => void announce.delete(cb) };
+      },
+      getActiveViewportId: () => active,
+    };
+    const setActive = (vid: string) => {
+      setTimeout(() => announce.forEach((cb) => cb({ viewportId: vid })), 0);
+      setTimeout(() => (active = vid), 30);
+    };
+    await bridge.getSliceInfo();
+    expect(announce.size).toBe(1);
+    setActive('vp2');
+    expect(await bridge.goToSlice(2)).toMatchObject({ index: 2, viewportId: 'vp2' });
+    expect(index).toEqual({ vp1: 0, vp2: 2 });
+  });
+
+  it('does not wait on what the previous viewer document announced as active (#228 review)', async () => {
+    const { win, emit } = fakeOhif(GRID);
+    const { bridge } = bridgeWith(win);
+    win.addEventListener = () => undefined;
+    win.removeEventListener = () => undefined;
+    const elements: Record<string, HTMLElement> = { vp1: {} as HTMLElement, vp2: {} as HTMLElement };
+    const index: Record<string, number> = { vp1: 0, vp2: 0 };
+    win.services!.cornerstoneViewportService!.getCornerstoneViewport = (vid: string) =>
+      vid === 'vp1' || vid === 'vp2'
+        ? { element: elements[vid]!, getCurrentImageId: () => `img:${index[vid]}`, getCurrentImageIdIndex: () => index[vid]!, getImageIds: () => ['img:0', 'img:1', 'img:2'] }
+        : undefined;
+    (win.cornerstone as unknown as { utilities: unknown }).utilities = {
+      jumpToSlice: async (el: HTMLElement, o: { imageIndex: number }) => void (index[el === elements.vp1 ? 'vp1' : 'vp2'] = o.imageIndex),
+    };
+    await bridge.getSliceInfo(); // following the first document's grid
+    // The old document announces vp2, then the frame reloads before it is applied.
+    emit('ACTIVE_VIEWPORT_ID_CHANGED', { viewportId: 'vp2' });
+    const old = win.services!.viewportGridService;
+    win.services!.viewportGridService = { ...old, subscribe: () => ({ unsubscribe: () => undefined }), getActiveViewportId: () => 'vp1' };
+    const t0 = Date.now();
+    expect(await bridge.goToSlice(1)).toMatchObject({ index: 1, viewportId: 'vp1' });
+    expect(Date.now() - t0).toBeLessThan(500);
+  });
+
   it('gives the number the reader sees: the overlay position and the Instance Number, also on a mirrored view', async () => {
     const { win } = fakeOhif(GRID);
     const { bridge } = bridgeWith(win);
@@ -2362,5 +2630,141 @@ describe('OhifBridge: the measurement list', () => {
   it('is an empty list when the viewer has no measurement service', () => {
     const { win } = fakeOhif();
     expect(bridgeWith(win).bridge.listMeasurements()).toEqual([]);
+  });
+});
+
+describe('OhifBridge: what SAM annotate does in the viewer (#153)', () => {
+  /** A fake viewer with a measurement service and annotation styles, as OHIF 3.13 has them. */
+  function withAnnotations() {
+    const fake = fakeOhif();
+    const removed: string[] = [];
+    const styles = new Map<string, Record<string, unknown>>();
+    const renders: string[] = [];
+    const annotations = new Map([
+      ['p1', { annotationUID: 'p1', metadata: { toolName: 'Probe', referencedImageId: 'img:1' }, data: { handles: { points: [[2, 1, 8]] } } }],
+      ['r1', { annotationUID: 'r1', metadata: { toolName: 'RectangleROI', referencedImageId: 'img:1' }, data: { handles: { points: [[0, 0, 8], [2, 0, 8], [0, 1, 8], [2, 1, 8]] } } }],
+    ]);
+    const services = fake.win.services as unknown as Record<string, unknown>;
+    services.measurementService = {
+      EVENTS: {},
+      subscribe: () => ({ unsubscribe() {} }),
+      getMeasurements: () => [...annotations.keys()].map((uid) => ({ uid })),
+      remove: (uid: string) => {
+        removed.push(uid);
+        annotations.delete(uid);
+      },
+    };
+    (fake.win.services!.cornerstoneViewportService as unknown as Record<string, unknown>).getCornerstoneViewport = () => ({
+      getCurrentImageId: () => 'img:0',
+      render: () => renders.push('render'),
+    });
+    const tools = fake.win.cornerstoneTools as unknown as Record<string, unknown>;
+    tools.annotation = {
+      state: { getAllAnnotations: () => [...annotations.values()] },
+      config: { style: { setAnnotationStyles: (uid: string, s: Record<string, unknown>) => styles.set(uid, s) } },
+    };
+    return { ...fake, removed, styles, renders, annotations };
+  }
+
+  it('removes prompt marks from the viewer by their ids, and only those (F-09)', () => {
+    const f = withAnnotations();
+    const { bridge } = bridgeWith(f.win);
+    expect(bridge.removeAnnotations(['p1', 'gone'])).toBe(1);
+    expect(f.removed).toEqual(['p1']);
+    expect([...f.annotations.keys()]).toEqual(['r1']);
+    expect(bridge.removeAnnotations([])).toBe(0);
+  });
+
+  it('hides the statistics text of box prompts and redraws (F-36)', () => {
+    const f = withAnnotations();
+    const { bridge } = bridgeWith(f.win);
+    bridge.hideAnnotationText(['r1']);
+    expect(f.styles.get('r1')).toEqual({ textBoxVisibility: false });
+    expect(f.renders.length).toBeGreaterThan(0);
+  });
+
+  it("runs the viewer's own undo and redo, and says whether there is something to take back (F-10)", () => {
+    const f = withAnnotations();
+    const { bridge } = bridgeWith(f.win);
+    expect(bridge.undo()).toBe(false);
+    const steps: string[] = [];
+    const memo = { undoAvailable: 1, redoAvailable: 0 };
+    (f.win.cornerstone as unknown as { utilities: unknown }).utilities = {
+      HistoryMemo: {
+        DefaultHistoryMemo: {
+          push: () => undefined,
+          get canUndo() {
+            return memo.undoAvailable > 0;
+          },
+          get canRedo() {
+            return memo.redoAvailable > 0;
+          },
+          undo: () => {
+            steps.push('undo');
+            memo.undoAvailable--;
+            memo.redoAvailable++;
+          },
+          redo: () => {
+            steps.push('redo');
+            memo.undoAvailable++;
+            memo.redoAvailable--;
+          },
+        },
+      },
+    };
+    expect(bridge.historyState()).toEqual({ canUndo: true, canRedo: false });
+    expect(bridge.undo()).toBe(true);
+    expect(bridge.undo()).toBe(false);
+    expect(bridge.historyState()).toEqual({ canUndo: false, canRedo: true });
+    expect(bridge.redo()).toBe(true);
+    expect(steps).toEqual(['undo', 'redo']);
+  });
+
+  it('renames a segment in place, and refuses an empty name or a segment that is not there', async () => {
+    const f = withAnnotations();
+    const { bridge } = bridgeWith(f.win);
+    const labelled: string[] = [];
+    (f.win.services!.segmentationService as unknown as Record<string, unknown>).setSegmentLabel = (id: string, index: number, label: string) => {
+      labelled.push(`${id}:${index}:${label}`);
+      f.segs.get(id)!.segments[String(index)]!.label = label;
+    };
+    const id = await bridge.writeLabelmap({ labels: new Uint8Array(12), dims: [3, 2, 2], name: 'SAM', segments: [{ index: 1, label: 'Structure 1' }] });
+    expect(bridge.renameSegment(id, 1, '  Left kidney ')).toBe(true);
+    expect(labelled).toEqual([`${id}:1:Left kidney`]);
+    expect(bridge.listSegmentations()[0]!.segments).toEqual([{ index: 1, label: 'Left kidney' }]);
+    expect(bridge.renameSegment(id, 1, '   ')).toBe(false);
+    expect(bridge.renameSegment(id, 9, 'x')).toBe(false);
+    expect(bridge.renameSegment('nope', 1, 'x')).toBe(false);
+  });
+
+  it('a segmentation made empty gets its segment from the first write, inside its undo step: undone, no empty segment and nothing to lose (L4)', async () => {
+    const f = withAnnotations();
+    const { bridge } = bridgeWith(f.win);
+    const history: HistoryMemoItem[] = [];
+    (f.win.cornerstone as unknown as { utilities: unknown }).utilities = { HistoryMemo: { DefaultHistoryMemo: { push: (m: HistoryMemoItem) => history.push(m) } } };
+    const id = await bridge.writeLabelmap({ labels: new Uint8Array(12), dims: [3, 2, 2], name: 'SAM annotation', segments: [], empty: true });
+    // OHIF made it with a "Segment 1"; the bridge took it out before anyone heard of it.
+    expect(bridge.listSegmentations().find((x) => x.segmentationId === id)!.segments).toEqual([]);
+    expect(bridge.segmentationWork(id)).toBeNull();
+    const out = await bridge.writePlanesIntoSegmentation({
+      segmentationId: id,
+      segmentValue: 1,
+      planes: [{ plane: { axis: 2, index: 1 }, mask: Uint8Array.from([1, 1, 0, 0, 0, 0]) }],
+      mode: 'fill-empty-and-same',
+      segment: { index: 1, label: 'Structure 1', color: '#e6194b' },
+      origin: 'semiautomatic',
+    });
+    expect(out.addedSegment).toBe(true);
+    expect(history).toHaveLength(1);
+    expect(bridge.listSegmentations().find((x) => x.segmentationId === id)!.segments).toEqual([{ index: 1, label: 'Structure 1' }]);
+    expect(bridge.segmentationWork(id)).not.toBeNull();
+    // Undo of the first Keep: its voxels and its segment go, and there is nothing to lose.
+    history[0]!.restoreMemo(true);
+    expect(bridge.listSegmentations().find((x) => x.segmentationId === id)!.segments).toEqual([]);
+    expect(bridge.segmentationWork(id)).toBeNull();
+    // Redo brings both back.
+    history[0]!.restoreMemo(false);
+    expect(bridge.listSegmentations().find((x) => x.segmentationId === id)!.segments).toEqual([{ index: 1, label: 'Structure 1' }]);
+    expect(bridge.segmentationWork(id)).not.toBeNull();
   });
 });

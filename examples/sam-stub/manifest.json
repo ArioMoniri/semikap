@@ -1,0 +1,45 @@
+{
+  "kind": "sam",
+  "name": "SAM test stub (draws the prompts)",
+  "version": "1.0.0",
+  "license": "Apache-2.0",
+  "family": "sam2",
+  "modality": "Multi",
+  "encoder": {
+    "url": null,
+    "inputShape": [
+      1,
+      3,
+      1024,
+      1024
+    ],
+    "embeddingShape": [
+      1,
+      256,
+      64,
+      64
+    ]
+  },
+  "decoder": {
+    "url": null,
+    "outputs": [
+      "pred_masks",
+      "iou_scores"
+    ]
+  },
+  "prompts": {
+    "supports": [
+      "point",
+      "box"
+    ],
+    "expectsNegativePoints": true
+  },
+  "preferredEP": "wasm",
+  "size": {
+    "input": [
+      1024,
+      1024
+    ],
+    "preprocessing": "imagenet"
+  }
+}

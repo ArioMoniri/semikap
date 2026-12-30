@@ -22,6 +22,7 @@ import { setAsideText, splitText } from './result-sets';
 import { casePairing } from '../eval/compare-records';
 import { comparedText, decisionLabel, type StopRuleEntry } from '../monitor/stop-rules';
 import { formatP } from '../ui/format';
+import { maxOf } from '../stats/extent';
 
 /** One row of the model-comparison table, pre-aggregated by the caller. */
 export interface ReportSummaryRow {
@@ -249,10 +250,11 @@ function monitoringHtml(m: MonitoringReport): string {
   out.push(tr(['Prevalence- and bias-adjusted kappa (PABAK)', fmt(c.pabak, 3)]));
   out.push(tr(['AI positive rate / reference positive rate', `${fmt(c.aiPositiveRate.estimate, 3)} / ${fmt(c.referencePositiveRate.estimate, 3)}`]));
   const ex = c.excluded;
+  out.push(tr(['Failed AI outputs', `${ex.aiFailed}, ${c.failures === 'exclude' ? 'excluded' : 'counted as negative (a miss when the reference is positive)'}`]));
   out.push(
     tr([
       'Excluded',
-      `AI indeterminate ${ex.aiIndeterminate}, AI failed ${ex.aiFailed}, reference uncertain ${ex.referenceUncertain}, reference missing ${ex.referenceMissing}`,
+      `AI indeterminate ${ex.aiIndeterminate}${c.failures === 'exclude' ? `, AI failed ${ex.aiFailed}` : ''}, reference uncertain ${ex.referenceUncertain}, reference missing ${ex.referenceMissing}`,
     ]),
   );
   out.push(tr(['Discordant exams', `AI+/ref− ${c.aiPositiveReferenceNegative.length}, AI−/ref+ ${c.aiNegativeReferencePositive.length}`]));
@@ -289,7 +291,7 @@ function monitoringHtml(m: MonitoringReport): string {
     out.push(
       `<p class="meta">Baseline ${w.baseline} exams${w.baselineEnd ? ` (to ${escapeHtml(w.baselineEnd.slice(0, 10))})` : ''}; ` +
         `monitoring ${w.monitoring} exams${w.monitoringStart ? ` (from ${escapeHtml(w.monitoringStart.slice(0, 10))})` : ''}. ` +
-        `Parameters: alpha ${pr.alpha}, PSI alarm ${pr.psiAlarm}, CUSUM h ${pr.cusumH}, shift ratio ${pr.shiftRatio}, ` +
+        `Parameters: alpha ${pr.alpha}, mix-shift limit (PSI) ${pr.psiAlarm}, running-total limit (CUSUM h) ${pr.cusumH}, shift ratio ${pr.shiftRatio}, ` +
         `Page-Hinkley lambda ${pr.phLambdaSigmas} SD.</p>`,
       '<table>',
       thead(['Severity', 'Layer', 'Method', 'Field / stratum', 'Date', 'Finding']),
@@ -323,7 +325,7 @@ function monitoringHtml(m: MonitoringReport): string {
       ]),
       tr([
         'KS per principal component (smallest adjusted p)',
-        fmt(Math.max(...e.ks.components.map((c) => c.d)), 3),
+        fmt(maxOf(e.ks.components.map((c) => c.d)), 3),
         pv(e.ks.minPAdjusted),
         `${e.ks.components.length} components, Bonferroni`,
       ]),

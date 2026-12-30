@@ -37,6 +37,7 @@ import { Progress } from './ui/Progress';
 import { OptionsSummary } from './ui/OptionsSummary';
 import { Term } from './ui/Term';
 import { VerdictLine } from './monitor/InputMix';
+import { maxOf } from '../lib/stats/extent';
 
 const SELECT = 'h-7 rounded-sm border border-line-control bg-raised px-2 text-body-sm text-fg hover:border-muted';
 const NUMBER = `${SELECT} w-20 tabular-nums`;
@@ -542,7 +543,7 @@ export function EmbeddingDriftPanel({
           <p className="text-body-sm text-fg">
             <Term id="domain-classifier-auc">How well a classifier tells the two sets apart (AUC)</Term>:{' '}
             <span className="tabular-nums">
-              {f3(result.classifier.auc)} ({f3(result.classifier.low)}–{f3(result.classifier.high)}, 95% range)
+              {f3(result.classifier.auc)} ({f3(result.classifier.low)}–{f3(result.classifier.high)}, 95% CI)
             </span>
           </p>
           <div className="text-caption text-subtle">
@@ -609,7 +610,7 @@ export function EmbeddingDriftPanel({
                     <td className="py-0.5 pr-2">
                       <Term id="ks" /> per principal component (Bonferroni over {result.ks.components.length})
                     </td>
-                    <td className="py-0.5 pr-2 tabular-nums">largest D {f3(Math.max(...result.ks.components.map((c) => c.d)))}</td>
+                    <td className="py-0.5 pr-2 tabular-nums">largest D {f3(maxOf(result.ks.components.map((c) => c.d)))}</td>
                     <td className="py-0.5 pr-2 tabular-nums">{formatP(result.ks.minPAdjusted)}</td>
                   </tr>
                 </tbody>

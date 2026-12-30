@@ -1,0 +1,5 @@
+# frame units=px order=xyxy
+exam_id,image,image_width,image_height,x0,y0,x1,y1
+EX-01000,slice-18,256,196,50,32,118,154
+EX-01000,slice-18,256,196,142,53,65,108
+EX-01021,slice-21,256,196,52,36,52,152

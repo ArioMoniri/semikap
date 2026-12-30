@@ -8,6 +8,7 @@
 import { useMemo } from 'react';
 import type { ImageSource } from '../foundation/image-source';
 import { useAppStore } from '../state/store';
+import { selectVolume, useAppStoreLater } from '../state/use-app-store-later';
 import { ohifBridge } from './instance';
 import { lazySeriesSource } from './series-source';
 import { sourceVolumeFor } from './session';
@@ -35,7 +36,8 @@ export function currentSeriesReordered(): boolean {
 }
 
 export function useCurrentSeriesSource(): ImageSource | null {
-  const volume = useAppStore((s) => s.volume);
+  // The open study, in a render after the one that shows it (#240).
+  const volume = useAppStoreLater(selectVolume);
   return useMemo(() => {
     if (!volume) return null;
     const { seriesInstanceUID, displaySetInstanceUID } = volume;

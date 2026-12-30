@@ -5,7 +5,8 @@
 // 64×64 embedding spatial extent). To overlay it on the user's slice we
 // have to:
 //
-//   1. Bilinearly up-sample to (sliceW, sliceH).
+//   1. Bilinearly up-sample to (sliceW, sliceH), on pixel centres like
+//      SAM 2.1's postprocess_masks (resample.ts, #236).
 //   2. Threshold at 0 (decoder logits are signed; >0 = foreground). The
 //      threshold is configurable for callers that want to surface the
 //      probability map instead of a hard mask.
@@ -14,6 +15,8 @@
 //      source isn't square; we currently do a non-letterbox resize in
 //      preprocess.ts so this crop is a no-op, but the function reserves
 //      the path for a future preprocess refactor.
+
+import { bilinearTaps } from './resample';
 
 export interface SamPostprocessResult {
   /** Source-slice-sized binary mask. 1 = inside SAM's segment, 0 = outside. */
@@ -45,20 +48,18 @@ export function upsampleSamMask(
   threshold = 0
 ): SamPostprocessResult {
   const mask = new Uint8Array(sliceW * sliceH);
-  const sx = maskW / sliceW;
-  const sy = maskH / sliceH;
+  const xs = bilinearTaps(maskW, sliceW);
+  const ys = bilinearTaps(maskH, sliceH);
   let positives = 0;
 
   for (let y = 0; y < sliceH; y++) {
-    const fy = y * sy;
-    const y0 = Math.floor(fy);
-    const y1 = Math.min(y0 + 1, maskH - 1);
-    const ty = fy - y0;
+    const y0 = ys.i0[y]!;
+    const y1 = ys.i1[y]!;
+    const ty = ys.t[y]!;
     for (let x = 0; x < sliceW; x++) {
-      const fx = x * sx;
-      const x0 = Math.floor(fx);
-      const x1 = Math.min(x0 + 1, maskW - 1);
-      const tx = fx - x0;
+      const x0 = xs.i0[x]!;
+      const x1 = xs.i1[x]!;
+      const tx = xs.t[x]!;
 
       const c00 = logits[y0 * maskW + x0]!;
       const c10 = logits[y0 * maskW + x1]!;

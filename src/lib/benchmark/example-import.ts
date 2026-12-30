@@ -27,13 +27,17 @@ export interface LoadedExample {
   records: BenchmarkRecord[];
 }
 
+const EXAMPLE_IMPORT = 'example';
+/** The 24-case example's result set key, as a fresh copy is stored (`resultSetKey`). */
+export const EXAMPLE_RESULT_SET = `import:${EXAMPLE_IMPORT}`;
+
 export async function addExampleResults(profileId: string | null): Promise<LoadedExample> {
-  return importExample(profileId, exampleResultsFile('segmentation'), 'example');
+  return importExample(profileId, exampleResultsFile('segmentation'), EXAMPLE_IMPORT);
 }
 
 /**
- * Example results for Library's example set (the bundled synthetic CT, one
- * case): the two example models' scores on that case, made up like the
+ * Example results for Library's example set (the real chest CT that ships
+ * with the app, one case): the two example models' scores on that case, made up like the
  * rest. One case is too few for a verdict; it shows the steps end to end.
  */
 export async function addExampleDatasetResults(profileId: string | null): Promise<LoadedExample> {

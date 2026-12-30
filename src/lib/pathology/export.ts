@@ -7,9 +7,10 @@ import { resolveLabelColors } from './overlay';
 import { activationFor } from './tile-inference';
 
 export const RUO_STATEMENT =
-  'Research use only. Not for diagnostic use. Generated locally by TAMIAS; no image data left the device.';
+  'Research use only. Not for diagnostic use. Generated on this device by TAMIAS; nothing was sent anywhere.';
 
-/** `<slide>__<model>__<UTC timestamp>` with only [A-Za-z0-9._-] characters. */
+/** `<slide>__<model>__<UTC timestamp>` with only [A-Za-z0-9._-] characters.
+ *  The slide part is its neutral name (neutral-name.ts), not its file name. */
 export function exportStem(parts: string[], date = new Date()): string {
   const clean = parts.map((p, i) => {
     const base = i === 0 ? p.replace(/(\.ome)?\.[a-z0-9]+$/i, '') : p;
@@ -25,6 +26,7 @@ export function exportStem(parts: string[], date = new Date()): string {
 export interface SidecarInputs {
   appVersion: string;
   slide: {
+    /** Neutral name (`slide-<sha>`, neutral-name.ts), never the file name. */
     name: string;
     bytes: number;
     /** SHA-256 of the slide file; null while it is still being computed. */
@@ -111,8 +113,10 @@ export function buildResultSidecar(i: SidecarInputs) {
       kind: i.result.kind,
       /** Level-0 rectangle the result covers. */
       roi: i.result.roi,
-      /** The result grid is sampled at this MPP. */
+      /** The result grid is sampled at this MPP, on both axes. */
       mpp: i.result.mpp,
+      /** The slide's level-0 resolution the run resampled each axis by (#282). */
+      slideMpp: i.result.slideMpp ?? null,
       width: i.result.resultWidth,
       height: i.result.resultHeight,
       /** Label-mask value drawn transparent on the overlay (null: none). */
@@ -120,10 +124,12 @@ export function buildResultSidecar(i: SidecarInputs) {
       provider: i.result.provider,
       attempted: i.result.attempted,
       durationMs: Math.round(i.result.durationMs),
-      ...(i.result.kind !== 'heatmap' && i.result.kind !== 'detection'
+      ...(i.result.kind !== 'heatmap' && i.result.kind !== 'detection' && i.result.kind !== 'instance-segmentation'
         ? { labelCounts: counts }
         : {}),
       ...(i.result.patches ? { patches: i.result.patches } : {}),
+      // Instance masks: at the result's µm/px, cropped to their box, COCO run lengths.
+      ...(i.result.instances ? { instances: i.result.instances } : {}),
     },
     files: i.files,
     ...(i.measurement ? { measurement: i.measurement } : {}),

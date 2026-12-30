@@ -7,6 +7,7 @@
 
 import { SETTINGS, scoreCommand, type Command, type SettingId } from './commands';
 import { settingsGroupOf, settingsPlaceLabel, type SettingsPlace } from './settings-pages';
+import { maxOf } from '../stats/extent';
 
 export interface SettingHit {
   id: SettingId;
@@ -47,6 +48,6 @@ export function searchSettings(query: string): SettingHit[] {
     place: row.page,
     score: scoreCommand(command, query),
   })).filter((h) => h.score >= MIN_SCORE);
-  const top = Math.max(0, ...hits.map((h) => h.score));
+  const top = Math.max(0, maxOf(hits.map((h) => h.score)));
   return hits.filter((h) => h.score >= top * RELATIVE_CUT).sort((a, b) => b.score - a.score);
 }

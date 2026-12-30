@@ -4,7 +4,7 @@ import { pickDirectoryFiles, pickFiles, readDroppedFiles } from '../lib/fs/files
 import type { PickedFile } from '../lib/fs/filesystem';
 import type { VolumeRecord } from '../lib/state/store';
 import { Button } from './ui/Button';
-import { KeyValue, Section } from './ui/Panel';
+import { InlineMessage, KeyValue, Section } from './ui/Panel';
 import { cn } from '../lib/ui/cn';
 
 const IMAGE_ACCEPT: Record<string, string[]> = {
@@ -78,6 +78,11 @@ export function LocalFilePicker({ onPicked, current }: Props) {
         <p className="text-caption text-subtle">For a DICOM series, choose its folder or all of its files.</p>
       </Section>
       <Section title="Open series">
+        {current?.orientationWarning && (
+          <InlineMessage tone="warning" role="note">
+            {current.orientationWarning}
+          </InlineMessage>
+        )}
         {current ? (
           <KeyValue
             rows={[

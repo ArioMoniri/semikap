@@ -1,9 +1,11 @@
 import { useCallback, useMemo, useState } from 'react';
-import { Camera, FileJson, Image as ImageIcon, Layers, PenTool, Sparkles } from 'lucide-react';
+import { Camera, FileJson, Image as ImageIcon, Layers, PenTool, Shapes } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { saveBytes } from '../../lib/fs/filesystem';
+import { markWorkSaved, PATHOLOGY_WORK } from '../../lib/state/unsaved-work';
 import { asBytes } from '../../types';
-import type { PickedSlide, SlideMetadata } from '../../types';
+import type { PathologyManifest, PickedSlide, SlideMetadata } from '../../types';
+import { slideBoxRecords } from '../../lib/boxes/coords';
 import type { SamPrompt } from '../../lib/sam/types';
 import {
   BRUSH_PALETTE,
@@ -20,6 +22,7 @@ import {
   type SidecarInputs,
 } from '../../lib/pathology/export';
 import type { Roi } from '../../lib/pathology/sam-roi';
+import { slideExportName } from '../../lib/pathology/neutral-name';
 import { BUNDLED_SLIDE_CREDIT, isBundledSlide } from '../../lib/fs/bundled-examples';
 import type { ModelResult, SlideCalibration } from './PathologyShell';
 
@@ -44,6 +47,13 @@ interface Props {
   /** SHA-256 of the slide file, computed in the background on open. */
   slideHash: Promise<string> | null;
   viewer(): OsdViewer | null;
+  /** The display settings in words, for the caption of the view figure (#286). */
+  figureCaption: string;
+}
+
+/** The manifest's name for a class index. */
+function labelName(output: PathologyManifest['output'], label: number): string {
+  return output.type === 'heatmap' ? output.label : (output.labels[label] ?? String(label));
 }
 
 const jsonBytes = (v: unknown) => asBytes(new TextEncoder().encode(JSON.stringify(v, null, 2)));
@@ -57,20 +67,38 @@ export function PathologyExportPanel({
   samMask,
   slideHash,
   viewer,
+  figureCaption,
 }: Props) {
   const [note, setNote] = useState<string | null>(null);
 
   // One timestamp per result so the PNGs and the JSON share a stem.
-  const resultStem = useMemo(
-    () => (result && slide ? exportStem([slide.name, result.model.manifest.name]) : null),
-    [result, slide]
+  const resultTime = useMemo(() => (result ? new Date() : null), [result]);
+
+  /** The slide's name in exports: neutral (`slide-<sha>`), never its file name (#262). */
+  const slideName = useCallback(async (): Promise<string | null> => {
+    if (!slide) return null;
+    const sha256 = slideHash ? await slideHash.catch(() => null) : null;
+    return slideExportName(slide, sha256, { example: isBundledSlide(slide) });
+  }, [slide, slideHash]);
+
+  const stemOf = useCallback(
+    async (what: string, date?: Date): Promise<string | null> => {
+      const name = await slideName();
+      return name === null ? null : exportStem([name, what], date);
+    },
+    [slideName]
+  );
+
+  const resultStemOf = useCallback(
+    () => (result && resultTime ? stemOf(result.model.manifest.name, resultTime) : Promise.resolve(null)),
+    [result, resultTime, stemOf]
   );
 
   const slideInfo = useCallback(async (): Promise<SidecarInputs['slide'] | null> => {
     if (!slide || !meta) return null;
     const sha256 = slideHash ? await slideHash.catch(() => null) : null;
     return {
-      name: slide.name,
+      name: slideExportName(slide, sha256, { example: isBundledSlide(slide) }),
       bytes: slide.bytes.byteLength,
       sha256,
       width: meta.width,
@@ -81,17 +109,18 @@ export function PathologyExportPanel({
     };
   }, [slide, meta, mpp, slideHash]);
 
-  const resultFiles = useCallback(() => {
+  const resultFiles = useCallback(async () => {
+    const resultStem = await resultStemOf();
     if (!resultStem || !result) return null;
     return {
       overlay: `${resultStem}__overlay.png`,
       [result.output.kind === 'heatmap' ? 'scoreMap' : 'labelMask']:
         `${resultStem}__${result.output.kind === 'heatmap' ? 'scores' : 'labels'}.png`,
     };
-  }, [resultStem, result]);
+  }, [resultStemOf, result]);
 
   const saveOverlay = useCallback(async () => {
-    const files = resultFiles();
+    const files = await resultFiles();
     if (!result || !files) return;
     const { output, model } = result;
     const rgba = labelBufferToRgba(
@@ -106,17 +135,18 @@ export function PathologyExportPanel({
   }, [result, resultFiles]);
 
   const saveLabelMask = useCallback(async () => {
-    const files = resultFiles();
+    const files = await resultFiles();
     if (!result || !files) return;
     const { output } = result;
     const png = await encodeGrayPng(output.buffer, output.resultWidth, output.resultHeight);
     const name = (files.labelMask ?? files.scoreMap) as string;
-    await saveBytes(asBytes(png), name, 'PNG image', '.png');
+    if (await saveBytes(asBytes(png), name, 'PNG image', '.png')) markWorkSaved(PATHOLOGY_WORK.result);
   }, [result, resultFiles]);
 
   const saveResultJson = useCallback(async () => {
-    const files = resultFiles();
+    const files = await resultFiles();
     const s = await slideInfo();
+    const resultStem = await resultStemOf();
     if (!result || !files || !s || !resultStem) return;
     const sidecar = buildResultSidecar({
       appVersion: __APP_VERSION__,
@@ -131,8 +161,10 @@ export function PathologyExportPanel({
       measurement,
       ...(isBundledSlide(slide) ? { slideSource: BUNDLED_SLIDE_CREDIT } : {}),
     });
-    await saveBytes(jsonBytes(sidecar), `${resultStem}.json`, 'JSON sidecar', '.json');
-  }, [result, resultFiles, slideInfo, resultStem, measurement, slide]);
+    if (await saveBytes(jsonBytes(sidecar), `${resultStem}.json`, 'JSON sidecar', '.json')) {
+      markWorkSaved(PATHOLOGY_WORK.result);
+    }
+  }, [result, resultFiles, slideInfo, resultStemOf, measurement, slide]);
 
   const saveAnnotations = useCallback(async () => {
     const v = viewer();
@@ -145,12 +177,14 @@ export function PathologyExportPanel({
       return;
     }
     setNote(null);
-    const stem = exportStem([slide.name, 'annotations']);
+    const stem = await stemOf('annotations');
+    if (!stem) return;
     const files: Record<string, string> = {};
+    let maskSaved = !painted;
     if (painted) {
       files.mask = `${stem}.png`;
       const png = await encodeGrayPng(brush.buffer, brush.width, brush.height);
-      await saveBytes(asBytes(png), files.mask, 'PNG image', '.png');
+      maskSaved = await saveBytes(asBytes(png), files.mask, 'PNG image', '.png');
     }
     const values: Record<number, string> = { 0: 'unlabelled' };
     for (const c of BRUSH_PALETTE) values[c.label] = `label ${c.label} (${c.name} ${c.hex})`;
@@ -165,17 +199,21 @@ export function PathologyExportPanel({
       files,
       measurement,
     });
-    await saveBytes(jsonBytes(sidecar), `${stem}.json`, 'JSON sidecar', '.json');
-  }, [viewer, slideInfo, slide, measurement]);
+    const jsonSaved = await saveBytes(jsonBytes(sidecar), `${stem}.json`, 'JSON sidecar', '.json');
+    // The strokes are in the mask file, the measurement in the JSON file.
+    if (maskSaved && jsonSaved) markWorkSaved(PATHOLOGY_WORK.brush, PATHOLOGY_WORK.measurement);
+    else if (jsonSaved) markWorkSaved(PATHOLOGY_WORK.measurement);
+  }, [viewer, slideInfo, slide, measurement, stemOf]);
 
   const saveSam = useCallback(async () => {
     const s = await slideInfo();
     if (!samMask || !s || !slide) return;
-    const stem = exportStem([slide.name, 'sam']);
+    const stem = await stemOf('sam');
+    if (!stem) return;
     const binary = new Uint8Array(samMask.mask.length);
     for (let i = 0; i < binary.length; i++) binary[i] = samMask.mask[i] ? 255 : 0;
     const png = await encodeGrayPng(binary, samMask.width, samMask.height);
-    await saveBytes(asBytes(png), `${stem}.png`, 'PNG image', '.png');
+    const pngSaved = await saveBytes(asBytes(png), `${stem}.png`, 'PNG image', '.png');
     const sidecar = buildMaskSidecar({
       appVersion: __APP_VERSION__,
       kind: 'sam',
@@ -189,23 +227,49 @@ export function PathologyExportPanel({
         sam: { model: samMask.modelName, prompts: samMask.prompts, promptFrame: 'level-0 pixels' },
       },
     });
-    await saveBytes(jsonBytes(sidecar), `${stem}.json`, 'JSON sidecar', '.json');
-  }, [samMask, slideInfo, slide]);
+    const jsonSaved = await saveBytes(jsonBytes(sidecar), `${stem}.json`, 'JSON sidecar', '.json');
+    if (pngSaved && jsonSaved) markWorkSaved(PATHOLOGY_WORK.sam);
+  }, [samMask, slideInfo, slide, stemOf]);
 
   const saveView = useCallback(async () => {
     const v = viewer();
     if (!v || !slide) return;
-    const blob = await v.screenshot();
-    if (!blob) return;
+    const blob = await v.screenshot(figureCaption);
+    const stem = await stemOf('view');
+    if (!blob || !stem) return;
     await saveBytes(
       asBytes(new Uint8Array(await blob.arrayBuffer())),
-      `${exportStem([slide.name, 'view'])}.png`,
+      `${stem}.png`,
       'PNG image',
       '.png'
     );
-  }, [viewer, slide]);
+  }, [viewer, slide, stemOf, figureCaption]);
 
   const isHeatmap = result?.output.kind === 'heatmap';
+  const boxModel =
+    !!result &&
+    ((result.model.manifest.output.type === 'detection' && 'decoder' in result.model.manifest.output) ||
+      result.model.manifest.output.type === 'instance-segmentation');
+
+  /** A box detector's boxes as the JSON the box import reads: level-0 pixels, the slide's µm/px, a case key from the slide's SHA-256. */
+  const saveBoxes = useCallback(async () => {
+    if (!result || !boxModel) return;
+    const level0Mpp = result.output.calibration?.x ?? mpp?.x;
+    if (!level0Mpp) return;
+    const hash = slideHash ? await slideHash : '';
+    const caseId = hash ? `slide-${hash.slice(0, 12)}` : 'slide-1';
+    const rows = slideBoxRecords(
+      caseId,
+      (result.output.patches ?? []).map((p) => ({
+        shape: { kind: 'box2d' as const, x0: p.x, y0: p.y, x1: p.x + p.width, y1: p.y + p.height },
+        label: labelName(result.model.manifest.output, p.label),
+        score: p.score,
+      })),
+      level0Mpp
+    );
+    const name = `${result.model.manifest.name.replace(/[^A-Za-z0-9._-]+/g, '-')}-boxes.json`;
+    await saveBytes(jsonBytes(rows), name, 'Boxes JSON', '.json');
+  }, [result, boxModel, mpp, slideHash]);
 
   return (
     <div className="space-y-2.5 text-body-sm">
@@ -220,13 +284,18 @@ export function PathologyExportPanel({
         <ExportButton icon={<FileJson />} disabled={!result} onClick={saveResultJson}>
           Result JSON (provenance and settings)
         </ExportButton>
+        {boxModel ? (
+          <ExportButton icon={<FileJson />} disabled={!result.output.patches?.length} onClick={saveBoxes}>
+            Boxes JSON (for Evaluate, Detection)
+          </ExportButton>
+        ) : null}
       </Group>
 
       <Group title="Annotations">
         <ExportButton icon={<PenTool />} disabled={!slide} onClick={saveAnnotations}>
           Brush mask and measurement
         </ExportButton>
-        <ExportButton icon={<Sparkles />} disabled={!samMask} onClick={saveSam}>
+        <ExportButton icon={<Shapes />} disabled={!samMask} onClick={saveSam}>
           SAM mask PNG and JSON
         </ExportButton>
         <ExportButton icon={<Camera />} disabled={!slide} onClick={saveView}>

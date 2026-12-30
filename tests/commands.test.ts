@@ -22,6 +22,7 @@ import {
   recentCommands,
   requestReopen,
   takeReopen,
+  chooseAgainText,
   recentEntries,
   scoreCommand,
   searchCommands,
@@ -221,6 +222,12 @@ describe('Home task copy', () => {
     const c = STATIC_COMMANDS.find((x) => x.id === 'task:check-over-time')!;
     expect(c.description).toBe('Track how a deployed model’s results and inputs change month by month');
   });
+
+  it('does not promise a winner when two models are compared (#263)', () => {
+    const c = STATIC_COMMANDS.find((x) => x.id === 'task:compare-models')!;
+    expect(c.description).toBe('Score both on the same cases and see whether they differ');
+    expect(STATIC_COMMANDS.some((x) => /which is better/i.test(x.description ?? ''))).toBe(false);
+  });
 });
 
 describe('recent files', () => {
@@ -268,6 +275,49 @@ describe('recent files', () => {
     expect(gone!.command.action).not.toHaveProperty('modelHash');
     expect(gone!.label).toBe('Open again…');
     expect(recentEntries([file()], { now })[0]!.label).toBe('Open again…');
+  });
+
+  it('a file of one\'s own says it has to be chosen again; an example does not (#152)', () => {
+    const own = recentEntries([file({ name: 'CT_chest.nii.gz' })], { now })[0]!;
+    expect(own.command.action).toMatchObject({ kind: 'reopen', chooseAgain: { name: 'CT_chest.nii.gz', from: 'file' } });
+    expect(chooseAgainText({ name: 'CT_chest.nii.gz', from: 'file' }, { desktop: false })).toBe(
+      'The browser no longer has access to CT_chest.nii.gz. Choose it again to open it.'
+    );
+    // The desktop app is not a browser.
+    expect(chooseAgainText({ name: 'CT_chest.nii.gz', from: 'file' }, { desktop: true })).toBe(
+      'Choose CT_chest.nii.gz again to open it.'
+    );
+    const example = recentEntries([file({ name: 'CT_AVM.nii.gz', path: 'example:avm' })], { now })[0]!;
+    expect(example.command.action).not.toHaveProperty('chooseAgain');
+    // A model in storage loads at once; should it have gone, it says the same as any file of one's own.
+    const [cached] = recentEntries([file({ kind: 'model', name: 'unet.onnx', hash: 'abc' })], { now, cachedModels: ['abc'] });
+    expect(cached!.command.action).toMatchObject({ modelHash: 'abc', chooseAgain: { name: 'unet.onnx', from: 'file' } });
+  });
+
+  it('a slide of one\'s own is named by its format and size, never its file name (#262)', () => {
+    const slide = file({ id: '1-slide-jpeg', name: 'JPEG slide (2,560 × 1,024 px)', path: 'JPEG slide (2,560 × 1,024 px)', workspace: 'pathology' });
+    const [entry] = recentEntries([slide], { now });
+    expect(entry!.command.action).toMatchObject({ chooseAgain: { name: 'JPEG slide (2,560 × 1,024 px)', from: 'slide' } });
+    expect(chooseAgainText({ name: 'JPEG slide (2,560 × 1,024 px)', from: 'slide' }, { desktop: false })).toBe(
+      'The browser no longer has access to this JPEG slide (2,560 × 1,024 px). Choose it again to open it.'
+    );
+    expect(chooseAgainText({ name: 'JPEG slide (2,560 × 1,024 px)', from: 'slide' }, { desktop: true })).toBe(
+      'Choose this JPEG slide (2,560 × 1,024 px) again to open it.'
+    );
+    // Radiology keeps its own names.
+    const ct = recentEntries([file({ name: 'CT_chest.nii.gz', workspace: 'radiology' })], { now })[0]!;
+    expect(ct.command.action).toMatchObject({ chooseAgain: { name: 'CT_chest.nii.gz', from: 'file' } });
+  });
+
+  it('a catalogue model no longer stored is downloaded again, not chosen from disk (#152)', () => {
+    const entry = file({ kind: 'model', name: 'TotalSegmentator lite (catalogue)', path: 'huggingface.co · org/model', hash: 'h1' });
+    const [gone] = recentEntries([entry], { now, cachedModels: [] });
+    expect(gone!.command.action).toMatchObject({ chooseAgain: { name: 'TotalSegmentator lite', from: 'catalogue' } });
+    for (const desktop of [false, true]) {
+      const text = chooseAgainText({ name: 'TotalSegmentator lite', from: 'catalogue' }, { desktop });
+      expect(text).toBe('TotalSegmentator lite is no longer on this device. Download it again from Library › Add a model.');
+      expect(text).not.toMatch(/browser|access/);
+    }
   });
 
   it('gives the time relative and in full', () => {
@@ -663,5 +713,27 @@ describe('a reopen request outlives a page that is not mounted yet', () => {
     } finally {
       if (!had) delete g.window;
     }
+  });
+});
+
+describe('the example comparisons (#270)', () => {
+  const byId = (id: string) => STATIC_COMMANDS.find((c) => c.id === id);
+  it('"Compare the two example models" builds the 24-case example, which gives a verdict', () => {
+    const c = byId('task:compare-examples')!;
+    expect(c.title).toBe('Compare the two example models');
+    expect(c.action).toEqual({ kind: 'go', to: { view: 'evaluate', panel: 'new', sub: 'review?example=segmentation' } });
+    expect(c.description).toMatch(/24 cases/);
+  });
+  it('one command per example: the made-up table is not offered twice', () => {
+    const subs = STATIC_COMMANDS.filter((c) => c.action.kind === 'go' && c.action.to.sub?.startsWith('review?example=')).map(
+      (c) => (c.action.kind === 'go' ? c.action.to.sub : '')
+    );
+    expect(new Set(subs).size).toBe(subs.length);
+  });
+  it('the example from the real chest CT stays in the palette, and says it gives no verdict', () => {
+    const c = byId('task:compare-example-ct')!;
+    expect(c.action).toEqual({ kind: 'go', to: { view: 'evaluate', panel: 'new', sub: 'review?example=chest-ct' } });
+    expect(c.description).toMatch(/too few for a verdict/);
+    expect(flat('chest ct').some((x) => x.id === 'task:compare-example-ct')).toBe(true);
   });
 });

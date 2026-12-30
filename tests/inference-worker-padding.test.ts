@@ -43,6 +43,8 @@ vi.mock('comlink', () => ({
         provider: 'wasm',
         attempted: ['wasm'],
         timings: { preprocessMs: 0, loadMs: 0, inferMs: 0, postprocessMs: 0 },
+        // The worker gives back the run id it was given (#162).
+        ...(inputs.runId !== undefined ? { runId: inputs.runId } : {}),
       };
     },
   }),

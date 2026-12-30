@@ -2,6 +2,11 @@
  * On-screen summary of a pathology run (tests/pathology-summary.test.ts):
  * area per class for segmentation, counts for classification and detection,
  * the share above 0.5 for heatmaps, and how long the run took.
+ *
+ * Wording (#263): the area is the analysed area, glass included, so a
+ * "background" share is glass plus anything the model did not call tissue,
+ * not a property of the tissue. The heatmap's 0.5 is a fixed cut-off on the
+ * model's score, not a calibrated probability or the vendor's operating point.
  */
 import type { PathologyRunOutput } from '../../types';
 import { count } from './format';
@@ -9,7 +14,7 @@ import { count } from './format';
 export interface PathologySummaryRow {
   label: string;
   value: string;
-  /** Share of the region (segmentation, heatmap) or of all patches, 0..1. */
+  /** Share of the analysed area (segmentation, heatmap) or of all patches, 0..1. */
   share: number;
 }
 
@@ -17,6 +22,8 @@ export interface PathologySummary {
   kind: PathologyRunOutput['kind'];
   headline: string;
   rows: PathologySummaryRow[];
+  /** What the shares are of, in a sentence; shown under the headline. */
+  note?: string;
   duration: string;
 }
 
@@ -75,7 +82,8 @@ export function summarizePathologyRun(
     const pct = `${number(share * 100, 1)}%`;
     return {
       kind: out.kind,
-      headline: `${pct} of the region scored 0.5 or more`,
+      headline: `${pct} of the analysed area scored 0.5 or more`,
+      note: 'Score 0.5 is a fixed cut-off, not a calibrated probability or the vendor\'s operating point.',
       rows: [
         { label: `${name} ≥ 0.5`, value: pct, share },
         { label: 'Mean score', value: (pixels ? sum / pixels / 255 : 0).toFixed(2), share: pixels ? sum / pixels / 255 : 0 },
@@ -84,10 +92,10 @@ export function summarizePathologyRun(
     };
   }
 
-  if (out.kind === 'classification' || out.kind === 'detection') {
+  if (out.kind === 'classification' || out.kind === 'detection' || out.kind === 'instance-segmentation') {
     const patches = out.patches ?? [];
-    const noun = out.kind === 'classification' ? 'patch' : 'detection';
-    const plural = out.kind === 'classification' ? 'patches' : 'detections';
+    const noun = out.kind === 'classification' ? 'patch' : out.kind === 'detection' ? 'detection' : 'instance';
+    const plural = out.kind === 'classification' ? 'patches' : `${noun}s`;
     const rows = [...tally(patches.map((p) => p.label))].sort(byCount).map(([i, n]) => ({
       label: labelOf(names, i),
       value: count(n, noun, plural),
@@ -95,7 +103,7 @@ export function summarizePathologyRun(
     }));
     return {
       kind: out.kind,
-      headline: out.kind === 'classification' ? `${count(patches.length, 'patch', 'patches')} classified` : count(patches.length, 'detection'),
+      headline: out.kind === 'classification' ? `${count(patches.length, 'patch', 'patches')} classified` : count(patches.length, noun),
       rows,
       duration,
     };
@@ -108,7 +116,8 @@ export function summarizePathologyRun(
   }));
   return {
     kind: out.kind,
-    headline: `Region of ${area(pixels * pixelArea)}, ${count(rows.length, 'class', 'classes')} found`,
+    headline: `Analysed area ${area(pixels * pixelArea)}, ${count(rows.length, 'class', 'classes')} found`,
+    note: 'Shares are of the analysed area, glass included, not of the tissue.',
     rows,
     duration,
   };

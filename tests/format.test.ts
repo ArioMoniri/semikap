@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   count,
+  ofCount,
   formatDate,
   formatDateTime,
   formatLocalDateTime,
@@ -30,6 +31,21 @@ describe('count (plural copy)', () => {
 
   it('groups thousands', () => {
     expect(count(12345, 'row')).toBe('12,345 rows');
+  });
+});
+
+describe('ofCount: "x of n <label>" with the label singular at n = 1 (UI test 2, finding 15)', () => {
+  it('singularises the counted noun, wherever it is in the label', () => {
+    expect(ofCount(1, 1, 'reference-positive slides')).toBe('1 of 1 reference-positive slide');
+    expect(ofCount(0, 1, 'slides the product flags for fold')).toBe('0 of 1 slide the product flags for fold');
+    expect(ofCount(1, 1, 'slides at 3+ by the reference')).toBe('1 of 1 slide at 3+ by the reference');
+    expect(ofCount(1, 1, 'reference-positive patients')).toBe('1 of 1 reference-positive patient');
+    expect(ofCount(1, 1, 'tiles the QC reference flags for blur')).toBe('1 of 1 tile the QC reference flags for blur');
+  });
+  it('keeps the plural for any other n, and a label with no counted noun as it is', () => {
+    expect(ofCount(1, 3, 'slides at 30% or more by the reference')).toBe('1 of 3 slides at 30% or more by the reference');
+    expect(ofCount(0, 0, 'reference-positive exams')).toBe('0 of 0 reference-positive exams');
+    expect(ofCount(1, 1, 'mm² of tissue')).toBe('1 of 1 mm² of tissue');
   });
 });
 
@@ -115,6 +131,14 @@ describe('relative time (recent files on Home)', () => {
     expect(relativeTime(at(7, 9), now)).toBe('yesterday');
     expect(relativeTime(at(7, 23, 50), now)).toBe('yesterday');
     expect(relativeTime(at(5, 9), now)).toBe('3 days ago');
+  });
+
+  it('says minutes, not "yesterday", for something a few minutes before midnight', () => {
+    const justAfter = new Date(2026, 11, 8, 0, 3).getTime();
+    expect(relativeTime(at(7, 23, 58), justAfter)).toBe('5 min ago');
+    expect(relativeTime(at(7, 23, 4), justAfter)).toBe('59 min ago');
+    // An hour or more: the calendar day says it better than "1 h ago" across midnight.
+    expect(relativeTime(at(7, 23, 3), justAfter)).toBe('yesterday');
   });
 
   it('shows the local date past a week, and nothing odd for the future or bad input', () => {

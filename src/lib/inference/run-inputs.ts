@@ -15,12 +15,16 @@ interface RunnableModel {
   hash: string;
 }
 
-/** The model part of the worker's inputs. `tta` applies to ensembles only. */
+/**
+ * The model part of the worker's inputs. `tta` applies to ensembles only. With the Library's
+ * `hash` (the SHA-256 of the file) a single network also gets it as `modelKey`, by which the
+ * worker keeps its session between runs (#162).
+ */
 export function modelRunInputs(
-  model: Omit<RunnableModel, 'hash'>,
+  model: Omit<RunnableModel, 'hash'> & { hash?: string },
   opts: { tta?: boolean } = {}
-): { modelBytes: Bytes; manifest: ModelManifest; memberBytes?: Bytes[]; ensembleTta?: boolean } {
-  if (!model.manifest.ensemble) return { modelBytes: model.bytes, manifest: model.manifest };
+): { modelBytes: Bytes; manifest: ModelManifest; memberBytes?: Bytes[]; ensembleTta?: boolean; modelKey?: string } {
+  if (!model.manifest.ensemble) return { modelBytes: model.bytes, manifest: model.manifest, ...(model.hash ? { modelKey: model.hash } : {}) };
   return {
     modelBytes: model.bytes,
     manifest: model.manifest,

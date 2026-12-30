@@ -77,6 +77,8 @@ const { writeNifti1Uint8 } = await import('../src/lib/export/nifti');
 const { runModelPair, scoringPrediction } = await import('../src/lib/benchmark/batch-pair');
 const { alignToLabelSchema } = await import('../src/lib/benchmark/label-names');
 const { scoreSegmentation } = await import('../src/lib/metrics/score');
+const { noValueCasesNote, noValueWarning } = await import('../src/lib/inference/non-finite');
+const { outsideBody } = await import('../e2e/fixtures/nan-background');
 
 class FakeWorker {
   addEventListener(): void {}
@@ -101,11 +103,15 @@ interface TestModel {
 }
 const json = (f: string) => JSON.parse(readFileSync(f, 'utf8')) as Record<string, unknown>;
 function model(onnxFile: string, manifest: Record<string, unknown>): TestModel {
-  const bytes = new Uint8Array(readFileSync(onnxFile));
+  // The Library keys a model by its file's SHA-256, and the worker keeps sessions by that key
+  // (#162). Two manifests of one network are two Library entries here, so each gets its own
+  // file: the network as read, with the manifest's digest in a field ONNX does not use (field
+  // 99, which ONNX Runtime skips), so the network and its output are unchanged.
+  const net = new Uint8Array(readFileSync(onnxFile));
+  const tag = new TextEncoder().encode(createHash('sha256').update(JSON.stringify(manifest)).digest('hex'));
+  const bytes = new Uint8Array([...net, 0x9a, 0x06, tag.length, ...tag]);
   const sha256 = createHash('sha256').update(bytes).digest('hex');
-  // Two manifests of one file are two Library entries: the hash keeps them apart here.
-  const hash = createHash('sha256').update(sha256).update(JSON.stringify(manifest)).digest('hex');
-  return { hash, bytes, manifest: parseManifest({ ...manifest, sha256 }) };
+  return { hash: sha256, bytes, manifest: parseManifest({ ...manifest, sha256 }) };
 }
 
 /** The stand-in that depends on voxel order, asking for `orientation`, on the image's own voxel size. */
@@ -124,7 +130,7 @@ const rising = (orientation: string, spacing: Vec3) =>
 const threshold = (spacing: Vec3) =>
   model('examples/threshold_seg.onnx', { ...json('examples/threshold_seg.json'), name: 'Threshold, RAS input', orientation: 'RAS', spacing, normalization: { type: 'window', level: 150, width: 100 } });
 /** Model B of each pair: cheap and orientation-free; its own record is not looked at. */
-const partner = (spacing: Vec3) => ({ ...rising('native', spacing), hash: 'f'.repeat(64) });
+const partner = (spacing: Vec3) => rising('native', spacing);
 
 /** The viewer's grid for a converted file: its slices' planes in instance order. */
 function displayGeometry(vol: ScalarVolume): VolumeGeometry {
@@ -482,4 +488,29 @@ describe('two models of several labels under the Brain AVM list', () => {
       'Vessel bands, model B 1.0.0: the label mapping saved for Brain AVM (CT angiography) is out of date, so it was not used. Check it in Review › Run, then try again.'
     );
   }, 900_000);
+});
+
+describe('the real chest CT with no value (NaN) outside the body (#218)', () => {
+  it('runs in the batch as in Review, with the warning on the case and the count on the record', async () => {
+    const vol = await readNifti(new Uint8Array(readFileSync('examples/real/chest_ct.nii.gz')));
+    const outside = outsideBody(vol.voxels, vol.dims);
+    const n = outside.reduce((s, v) => s + v, 0);
+    // A new array per run: the worker fills its own copy in place (in this thread there is no copy).
+    const withNaN = () => ({ ...vol, voxels: Float32Array.from(vol.voxels as ArrayLike<number>, (x, i) => (outside[i] ? NaN : x)) });
+    const lowest = withNaN().voxels.reduce((a, x) => (x < a ? x : a), Infinity);
+    const withLowest = () => ({ ...vol, voxels: Float32Array.from(vol.voxels as ArrayLike<number>, (x, i) => (outside[i] ? lowest : x)) });
+    const m = threshold(affineSpacing(vol.affineRas));
+    // Review's labels on the image with NaN replaced by its lowest value are the reference.
+    const ref = maskFile('ref.nii', await reviewRun(withLowest(), m, null), vol);
+    expect(await reviewRun(withNaN(), m, null)).toEqual(await reviewRun(withLowest(), m, null));
+    const out = await batchRun(imageFile('nan.nii', withNaN()), m, partner(affineSpacing(vol.affineRas)), ref);
+    const o = out.outcomes[0]!;
+    expect(o.error).toBeUndefined();
+    expect(o.warning).toBe(noValueWarning(n));
+    const rec = out.records.find((r) => r.model.name === m.manifest.name);
+    expect(differing(rec)).toBe(0);
+    expect(rec!.noValueVoxels).toBe(n);
+    // Evaluate's summary of a comparison made from these records: the case counts once, not once per model.
+    expect(noValueCasesNote(out.records)).toBe(`In 1 case the image had voxels with no value (NaN): ${n.toLocaleString('en-US')} voxels in all, filled with the image's lowest value, as background.`);
+  }, 300_000);
 });

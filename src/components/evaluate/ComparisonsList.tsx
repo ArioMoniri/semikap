@@ -8,6 +8,7 @@
 import { useEffect, useId, useMemo, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { COMPARISON_TYPE_LABELS, type Comparison } from '../../lib/benchmark/comparisons';
+import { IMAGE_EXAMPLE, IMAGE_EXAMPLE_NOTE } from '../../lib/benchmark/image-example';
 import { boundResults, pairedAtDefaults } from '../../lib/benchmark/comparison-verdict';
 import { frozenCheck, frozenNote } from '../../lib/benchmark/freeze';
 import { recordModelKey } from '../../lib/eval/compare-records';
@@ -80,7 +81,7 @@ export function ComparisonsList({
   const now = Date.now();
 
   return (
-    <div role="region" aria-labelledby={titleId} className="mx-auto max-w-[1280px] space-y-4 px-6 py-5">
+    <div role="region" aria-labelledby={titleId} className="max-w-page space-y-4 px-6 py-5">
       <PageHeader
         title="Comparisons"
         titleId={titleId}
@@ -111,7 +112,7 @@ export function ComparisonsList({
             Choose what to compare, bring in the cases and pick the models. The example works offline.
           </EmptyState>
           {storedModels >= 2 && (
-            <div className="mx-auto flex max-w-[64ch] flex-wrap items-center justify-center gap-x-3 gap-y-1 text-body text-muted">
+            <div className="flex max-w-[64ch] flex-wrap items-center gap-x-3 gap-y-1 text-body text-muted">
               <span>You have results for {count(storedModels, 'model')} in the Leaderboard.</span>
               <Button variant="ghost" size="xs" onClick={onOpenLeaderboard}>
                 Open Leaderboard
@@ -152,6 +153,11 @@ export function ComparisonsList({
                     >
                       {c.name}
                     </a>
+                    {c.example === IMAGE_EXAMPLE && (
+                      <span className="block truncate text-caption text-muted" data-testid="list-example" title={IMAGE_EXAMPLE_NOTE}>
+                        Example: reference made by the app, not drawn by a person
+                      </span>
+                    )}
                     {c.frozen && (
                       <span className="text-caption text-muted" data-testid="list-frozen">
                         Frozen

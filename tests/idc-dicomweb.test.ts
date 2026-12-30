@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { descriptionParts, listCollections, listSeries, parseStudyDate, preflightIdcSeries, searchStudies, seriesLabel } from '../src/lib/idc/dicomweb';
+import { listCollections, listSeries, parseStudyDate, preflightIdcSeries, searchStudies, seriesLabel } from '../src/lib/idc/dicomweb';
 import { IdcProxyError, proxyFailure } from '../src/lib/idc/proxy-errors';
 
 const json = (body: unknown, status = 200) =>
@@ -198,19 +198,5 @@ describe('IDC image proxy failures', () => {
     const hang = ((_u: string, init?: RequestInit) =>
       new Promise((_r, reject) => init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))))) as unknown as typeof fetch;
     await expect(preflightIdcSeries('1.2.3', [], { fetchImpl: hang, timeoutMs: 30 })).rejects.toMatchObject({ kind: 'timeout' });
-  });
-});
-
-describe('series descriptions in a narrow list', () => {
-  it('keeps the distinguishing end visible when the start is cut', () => {
-    expect(descriptionParts('Segmentation of Nodule 1 - Annotation Nodule 001')).toEqual({
-      head: 'Segmentation of Nodule 1 - Annotation',
-      tail: ' Nodule 001',
-    });
-    expect(descriptionParts('Nodule 1 - Annotation IL057_127364')).toEqual({ head: 'Nodule 1 - Annotation', tail: ' IL057_127364' });
-    expect(descriptionParts('Series 3000566')).toEqual({ head: 'Series 3000566', tail: '' });
-    const noSpace = descriptionParts('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghij');
-    expect(noSpace.head + noSpace.tail).toBe('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghij');
-    expect(noSpace.tail).toHaveLength(14);
   });
 });

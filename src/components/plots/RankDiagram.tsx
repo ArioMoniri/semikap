@@ -10,6 +10,7 @@
  * scrolls sideways when narrower, as the kit's charts do.
  */
 import { AXIS, GRID, INK, INK_MUTED, LABEL, MARK_FILL, MARK_STROKE, TICK } from './ChartParts';
+import { maxOf } from '../../lib/stats/extent';
 
 export interface RankDiagramProps {
   /** Best first. */
@@ -28,7 +29,7 @@ const TOP = 34;
 const PAD_RIGHT = 16;
 /** Room for model names: about 0.6 em per character, at most half the drawing. */
 const nameRoom = (labels: string[], width: number) =>
-  Math.min(width / 2, Math.max(80, ...labels.map((l) => l.length * LABEL * 0.6 + 12)));
+  Math.min(width / 2, Math.max(80, maxOf(labels.map((l) => l.length * LABEL * 0.6 + 12))));
 
 export function RankDiagram({ models, cd, cliques, summary, width = 560 }: RankDiagramProps) {
   const k = models.length;

@@ -25,6 +25,7 @@
 
 import * as dcmjsNs from 'dcmjs';
 import { randomUid } from './uids';
+import { ORIENTATION_UNKNOWN_WARNING } from './orientation-note';
 import { affineRasToLps, cross, dot, normalize, sliceGeometry, type Affine } from './geometry';
 import type { ScalarVolume, ScalarVoxels } from './volume-readers';
 import { axisCodes, reorientVolume, type AxisCode } from '../inference/orientation';
@@ -140,6 +141,8 @@ export interface ConvertOptions {
   uid?: () => string;
   /** DICOM DA (YYYYMMDD) of the acquisition, when known; empty by default. */
   date?: string;
+  /** Called after each slice is written: slices done, of all. */
+  onSlice?: (done: number, total: number) => void;
 }
 
 /** Naturalized DICOM attributes (dcmjs naming). */
@@ -194,6 +197,12 @@ export function volumeToDicomSeries(source: ScalarVolume, opts: ConvertOptions):
     if (v < lo) lo = v;
     if (v > hi) hi = v;
   }
+  // NaN ("no value", #218) is drawn as the background (#233): stored as the
+  // image's lowest finite value, as models get it (inference/non-finite.ts).
+  // Written as is it became 0, the middle of a float image's rescaled range,
+  // drawn white at W400/L40. Finite voxels are stored as before; the volume
+  // kept for models still has its NaN.
+  const background = Number.isFinite(lo) ? Math.round((lo - storage.intercept) / storage.slope) : 0;
   let wc = 40;
   let ww = 400;
   if ((modality !== 'CT' || lo >= 0) && Number.isFinite(lo)) {
@@ -226,6 +235,7 @@ export function volumeToDicomSeries(source: ScalarVolume, opts: ConvertOptions):
       Manufacturer: 'TAMIAS',
       ImageType: imageType,
       DerivationDescription: `Converted locally from ${opts.name} by TAMIAS`,
+      ...(source.orientationUnknown ? { ImageComments: ORIENTATION_UNKNOWN_WARNING } : {}),
       BurnedInAnnotation: 'NO',
       ImagePositionPatient: pos,
       ImageOrientationPatient: [...geo.rowCosines, ...geo.columnCosines].map(ds6),
@@ -252,10 +262,14 @@ export function volumeToDicomSeries(source: ScalarVolume, opts: ConvertOptions):
     const pixels = storage.signed ? new Int16Array(sliceSize) : new Uint16Array(sliceSize);
     const base = k * sliceSize;
     if (storage.slope === 1 && storage.intercept === 0) {
-      for (let i = 0; i < sliceSize; i++) pixels[i] = vol.voxels[base + i]!;
+      for (let i = 0; i < sliceSize; i++) {
+        const v = vol.voxels[base + i]!;
+        pixels[i] = v === v ? v : background;
+      }
     } else {
       for (let i = 0; i < sliceSize; i++) {
-        pixels[i] = Math.round((vol.voxels[base + i]! - storage.intercept) / storage.slope);
+        const v = vol.voxels[base + i]!;
+        pixels[i] = v === v ? Math.round((v - storage.intercept) / storage.slope) : background;
       }
     }
 
@@ -276,6 +290,7 @@ export function volumeToDicomSeries(source: ScalarVolume, opts: ConvertOptions):
     });
     const bytes = new Uint8Array(dict.write());
     instances.push({ metadata, bytes });
+    opts.onSlice?.(k + 1, nz);
   }
   return { studyInstanceUID, seriesInstanceUID, frameOfReferenceUID, instances };
 }

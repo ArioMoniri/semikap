@@ -15,8 +15,8 @@ import {
   CornerDownLeft,
   History,
   Search,
+  ListChecks,
   Settings2,
-  Sparkles,
   type LucideIcon,
 } from 'lucide-react';
 import { useAppStore } from '../../lib/state/store';
@@ -44,7 +44,7 @@ import { useComparisonStore } from '../../lib/state/comparisonStore';
 import { summarize } from '../../lib/benchmark/comparisons';
 
 const ICONS: Record<CommandGroup, LucideIcon> = {
-  tasks: Sparkles,
+  tasks: ListChecks,
   recent: History,
   goto: ArrowRight,
   settings: Settings2,
@@ -314,7 +314,7 @@ function PaletteDialog({
         data-command-palette=""
         onKeyDown={onDialogKey}
         onMouseDown={(e) => e.stopPropagation()}
-        className="flex max-h-[70vh] w-full max-w-[640px] flex-col overflow-hidden rounded-md border border-line bg-panel text-fg shadow-overlay"
+        className="flex max-h-[70vh] w-full max-w-[640px] flex-col overflow-hidden rounded-md border border-line glass-float text-fg"
       >
         <div className="flex items-center gap-2 border-b border-line px-4">
           <Search aria-hidden="true" className="h-4 w-4 shrink-0 text-muted" />
@@ -410,11 +410,12 @@ function PaletteDialog({
                       >
                         <Icon aria-hidden="true" className="h-4 w-4 shrink-0 text-muted" />
                         <span className="min-w-0 flex-1">
-                          <span className="block truncate text-body text-fg">
+                          <span className="block truncate text-body text-fg" title={c.title}>
                             <Highlighted text={c.title} query={query} />
                           </span>
                           {c.description && (
-                            <span className="block truncate text-body-sm text-muted">
+                            // Two lines before it is cut, and the whole text on hover.
+                            <span className="line-clamp-2 break-words text-body-sm text-muted" title={c.description}>
                               {c.description}
                             </span>
                           )}
@@ -426,9 +427,8 @@ function PaletteDialog({
                         ) : (
                           <span className="shrink-0 text-body-sm text-subtle">
                             {c.shortcut ? (
-                              <span className="font-mono text-caption">
-                                {shortcutLabel(c.shortcut, IS_MAC)}
-                              </span>
+                              // A key chip, as in the footer and the top bar (#270).
+                              <Kbd>{shortcutLabel(c.shortcut, IS_MAC)}</Kbd>
                             ) : (
                               c.where
                             )}

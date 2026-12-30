@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { dropFiles, example, ohifFrame, openCtAvm, viewportInk, waitForViewer } from './fixtures/ohif';
 import { shownError } from './fixtures/notices';
+import { answerQuestions } from './fixtures/ask';
 
 /**
  * #112: under load OHIF could finish an open with the series in the viewport
@@ -50,6 +51,8 @@ test.describe('a study the viewer did not draw', () => {
 
   test('opened after another study: the viewer restarts and shows it', async ({ page }) => {
     page.on('dialog', (d) => void d.accept());
+    // The app's own question (Close the open study?) is answered yes too (#234).
+    await answerQuestions(page);
     await page.goto('/#/radiology');
     await waitForViewer(page);
     await slowCpu(page);
@@ -68,6 +71,8 @@ test.describe('a study the viewer did not draw', () => {
 
   test('not drawn in a fresh viewer either: the open fails and says so', async ({ page }) => {
     page.on('dialog', (d) => void d.accept());
+    // The app's own question (Close the open study?) is answered yes too (#234).
+    await answerQuestions(page);
     await page.goto('/#/radiology');
     await waitForViewer(page);
     await slowCpu(page);

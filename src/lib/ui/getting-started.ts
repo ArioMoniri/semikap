@@ -25,6 +25,7 @@ import type { AuditRecord } from '../monitor/audit-log';
 import { profileScope, type KVStore } from '../workspace/profiles';
 import { commandById, type Command } from './commands';
 import { pushTo } from '../collections/group';
+import { nextTask } from '../ohif/next-task';
 
 export const GETTING_STARTED_STEPS = [
   {
@@ -47,7 +48,7 @@ export const GETTING_STARTED_STEPS = [
   {
     id: 'compare',
     title: 'Compare two models',
-    hint: 'Opens a new comparison with the two example models filled in. Choose Run.',
+    hint: 'Two example models scored on 24 cases, both chosen. Choose Run comparison for the verdict.',
     command: 'task:compare-examples',
   },
   {
@@ -291,4 +292,15 @@ export function updateChecklist(
     if (typeof window !== 'undefined') window.dispatchEvent(new Event(GETTING_STARTED_EVENT));
   }
   return after;
+}
+
+/**
+ * Mark a step done in a later task (opening a study does not write it in the
+ * task that shows the study, #240), for `profileId`: the profile it was done
+ * in, read when it was done, not when it is written; a profile switch can
+ * come in between.
+ */
+export async function markStepDoneLater(profileId: string | null, id: StepId, store: KVStore | null = defaultStore()): Promise<void> {
+  await nextTask();
+  if (profileId) updateChecklist(profileId, (s) => withStepDone(s, id), store);
 }

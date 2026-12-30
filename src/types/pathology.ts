@@ -5,7 +5,7 @@
 // (MPP). All coordinates in this module are in level-0 pixels unless the
 // type name says otherwise.
 
-import type { Bytes } from './index';
+import type { Bytes, DetectionOutputSpec, InstanceSegmentationOutputSpec } from './index';
 
 /** Microns per pixel. The single most important pathology calibration
  *  number: AI models are trained at a specific MPP (commonly 0.25 µm/px
@@ -13,6 +13,13 @@ import type { Bytes } from './index';
  *  resolution. Stored on the slide for measurement, on the manifest for
  *  inference. */
 export type Mpp = number;
+
+/** Microns per pixel on each axis. Most scanners give square pixels, but
+ *  not all (#282). */
+export interface MppPair {
+  x: number;
+  y: number;
+}
 
 /** Pathology-mode source format. Drives which tile-source loader runs
  *  and what error message to show when the file is unsupported. */
@@ -44,6 +51,20 @@ export function detectPathologyFormat(filename: string): PathologyFormat {
   return 'unknown';
 }
 
+/** Why a resolution read from a slide file was not used. */
+export interface MppIgnored {
+  /** The value the file gives, in µm/px. */
+  x: number;
+  y: number;
+  reason: 'default-dpi' | 'no-unit' | 'out-of-range';
+}
+
+/** Scan resolutions a slide scanner can give, in µm/px. Outside it the value is not a scan resolution. */
+export const PLAUSIBLE_MPP = { min: 0.05, max: 20 } as const;
+
+export const isPlausibleMpp = (v: number): boolean =>
+  Number.isFinite(v) && v >= PLAUSIBLE_MPP.min && v <= PLAUSIBLE_MPP.max;
+
 /** Calibration metadata extracted from the slide. MPP is the only field
  *  that matters for AI inference; vendor/scanner are surfaced in the UI
  *  for user trust but never drive code paths. */
@@ -63,10 +84,57 @@ export interface SlideMetadata {
   downsamples: number[];
   /** Per-level (width, height) in pixels. */
   levelDims: Array<[number, number]>;
+  /** A resolution the file states but that is not used (#262): only a
+   *  default of the program that wrote it (72 or 96 dpi), without an
+   *  absolute unit, or outside 0.05 to 20 µm/px. mppX and mppY are then
+   *  null and the user is asked for the value. */
+  mppIgnored?: MppIgnored;
   /** Vendor / scanner string, if the format exposes one. Display-only. */
   vendor?: string;
+  /** The colour profile embedded in the file (TIFF tag 34675), if any (#286). */
+  colourProfile?: ColourProfileInfo;
   /** Original file name, for the audit log. */
   sourceName: string;
+  /** Present only when the file holds more than one channel (#284). */
+  channels?: SlideChannels;
+  /** Present only when the file holds more than one focal plane (#284). */
+  focalPlanes?: SlideFocalPlanes;
+}
+
+/** The channels of a slide that has more than one (fluorescence MRXS, CZI,
+ *  OME-TIFF). Choosing a channel is not possible yet: `shown` says which
+ *  are on screen and given to a model. */
+export interface SlideChannels {
+  /** Channel names in file order, as the file gives them ("DAPI 02");
+   *  "Channel n" when it gives none. */
+  names: string[];
+  /** 0-based indices of the channels shown: one, or every channel the file
+   *  stores together in the colours of one image (3DHISTECH fluorescence). */
+  shown: number[];
+}
+
+/** The focal planes of a z-stack (CZI, OME-TIFF, NDPI). One plane is shown. */
+export interface SlideFocalPlanes {
+  count: number;
+  /** 0-based index of the plane shown: in Z order for CZI and OME-TIFF, in
+   *  order of focus depth for NDPI. */
+  shown: number;
+}
+
+/** An embedded ICC profile, from its header and description tag. */
+export interface ColourProfileInfo {
+  /** Size of the profile in bytes. */
+  bytes: number;
+  /** ICC version, for example "2.4" or "4.3". */
+  version: string;
+  /** Profile class: "scnr" (input device), "mntr" (display), … */
+  profileClass: string;
+  /** Data colour space: "RGB", "GRAY", "CMYK", … */
+  colourSpace: string;
+  /** The rendering intent the header names; the slide view converts with it. */
+  intent: 'perceptual' | 'relative colorimetric' | 'saturation' | 'absolute colorimetric';
+  /** The profile's own description, as text (at most 120 characters). */
+  description: string | null;
 }
 
 /** A single image tile served by a `TileLoader`. RGBA pixels are flat
@@ -102,14 +170,23 @@ export interface TileLoader {
   display?: SlideDisplayWindow;
   /** Read a level-0 rectangle resampled to `targetW × targetH`. The loader
    *  picks the stored pyramid level that best matches the downsample.
-   *  Parts of the rectangle outside the slide come back transparent. */
+   *  Parts of the rectangle outside the slide come back transparent.
+   *  When `read.signal` is aborted the read may stop early and reject with
+   *  an AbortError (the slide view does this for tiles that left the view). */
   readRegion(
     level0X: number,
     level0Y: number,
     level0W: number,
     level0H: number,
     targetW: number,
-    targetH: number
+    targetH: number,
+    read?: {
+      signal?: AbortSignal;
+      /** Display only (#286): convert through the slide's colour profile,
+       *  when it has one. Readers without profiles ignore it. Never set for
+       *  model input or exports. */
+      colourProfile?: boolean;
+    }
   ): Promise<TileBitmap>;
   /** Release any GPU/CPU resources. Called when the slide is replaced
    *  or pathology mode is exited. */
@@ -128,7 +205,7 @@ export interface TileLoader {
  *    as points/boxes; not exported as a mask.
  *  - `heatmap`: continuous 0..1 score per patch (e.g. tumor probability).
  *    Stitched into a coarse heatmap. */
-export type PathologyOutputKind = 'segmentation' | 'classification' | 'detection' | 'heatmap';
+export type PathologyOutputKind = 'segmentation' | 'classification' | 'detection' | 'heatmap' | 'instance-segmentation';
 
 export type PathologyNormalization =
   | { type: 'none' }
@@ -203,12 +280,33 @@ export interface PathologyManifest {
         type: 'detection';
         labels: Record<number, string>;
         colors?: Record<number, string>;
-      };
+      }
+    /** A DETR-family box detector (RF-DETR) run on each patch; `patch` is
+     *  the model's input size. A box found twice where patches overlap is
+     *  merged (`mergeOverlap`). See src/lib/boxes/detr.ts. */
+    | (DetectionOutputSpec & {
+        /** Two boxes of one class from neighbouring patches are one box when
+         *  their overlap covers this share of the smaller (default 0.5). */
+        mergeOverlap: number;
+      })
+    /** A SOLO-family instance segmenter run on each patch; `patch` is the
+     *  model's input size. An instance found twice where patches overlap is
+     *  merged by its box (`mergeOverlap`). See src/lib/instances/solo.ts. */
+    | (InstanceSegmentationOutputSpec & { mergeOverlap: number });
 
   /** Optional preferred ONNX execution provider. */
   preferredEP?: 'auto' | 'webgpu' | 'webnn' | 'wasm';
   /** Optional SHA-256 of the .onnx file. */
   sha256?: string;
+
+  // Slides with several channels or focal planes (#284) -----------------
+  /** The channel the model takes, by name as the slide gives it ("DAPI"
+   *  matches "DAPI 02"), or "all" for channels stored together in one
+   *  colour image. Without it the model is not run on a multi-channel slide. */
+  inputChannel?: string;
+  /** The focal plane the model takes (1 = the first), or "any" for any one
+   *  plane. Without it the model is not run on a z-stack. */
+  inputFocalPlane?: number | 'any';
 }
 
 // ── Picked file (mirrors radiology PickedFile, kept separate so the
@@ -251,8 +349,10 @@ export interface PathologyRunOutput {
   kind: PathologyOutputKind;
   /** ROI the run covered, level-0 source pixels. */
   roi: PathologyROI;
-  /** MPP the result is sampled at (= manifest.mpp). */
+  /** MPP the result is sampled at on both axes (= manifest.mpp). */
   mpp: Mpp;
+  /** Level-0 resolution of the slide the run resampled each axis by. */
+  slideMpp?: MppPair;
   /** Result image dimensions at `mpp`. */
   resultWidth: number;
   resultHeight: number;
@@ -261,9 +361,12 @@ export interface PathologyRunOutput {
   buffer: Uint8Array;
   /** Buffer value drawn transparent on the overlay: the manifest's
    *  background label for segmentation (default 0), 255 for detection
-   *  (no detection), null when every value is a class. */
+   *  (no detection), null when every value is a class. A box detector's
+   *  buffer holds the box outlines, painted with the class index. */
   transparentLabel: number | null;
-  /** For classification / detection: structured per-patch results. */
+  /** For classification / detection: structured per-patch results. For
+   *  a box detector: one row per box, its level-0 rectangle, merged across
+   *  patches. */
   patches?: Array<{
     /** Top-left of the patch at level 0. */
     x: number;
@@ -275,6 +378,11 @@ export interface PathologyRunOutput {
     label: number;
     score: number;
   }>;
+  /** For an instance segmenter: each instance, its level-0 box and its
+   *  mask at the model's µm/px, cropped to the box and run-length coded
+   *  (column-major, starting with a run of 0, as COCO RLE). The box, label
+   *  and score are also in `patches`. */
+  instances?: Array<{ x0: number; y0: number; x1: number; y1: number; label: number; score: number; mask: { width: number; height: number; counts: number[] } }>;
   /** Slide calibration the run used (µm/px at level 0), added by the UI
    *  so exports record it even if the calibration changes later. */
   calibration?: { x: number; y: number; source: 'file' | 'sidecar' | 'manual' };

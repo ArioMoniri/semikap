@@ -3,9 +3,11 @@
 // pyramidal TIFF, Aperio SVS including JPEG 2000, Hamamatsu NDPI, Leica SCN)
 // go through geotiff.js, stand-alone JPEG 2000 through OpenJPEG, 3DHISTECH
 // MRXS (Slidedat.ini plus its folder) through mrxs.ts, Zeiss CZI through
-// czi.ts, PNG / JPEG through the browser's image decoder.
+// czi.ts, PNG / JPEG through the browser's image decoder. DICOM files are
+// refused by name (#283): checked first, since a DICOM whole-slide image from
+// IDC holds a TIFF header in its preamble and would otherwise be read as TIFF.
 
-import { detectPathologyFormat } from '../../../types';
+import { detectPathologyFormat, isPlausibleMpp } from '../../../types';
 import type { SlideFile, TileLoader } from '../../../types';
 import { createCziTileLoader, isCziFile } from './czi';
 import { SlideFormatError } from './errors';
@@ -15,11 +17,27 @@ import { createMrxsTileLoader, isMrxsSlidedat } from './mrxs';
 import { createOmeTiffTileLoader } from './ome-tiff';
 import { createSingleFileTileLoader } from './single-file';
 
-export type SlideContainer = 'tiff' | 'png' | 'jpeg' | 'jp2' | 'mrxs' | 'czi' | 'unknown';
+export type SlideContainer = 'dicom' | 'tiff' | 'png' | 'jpeg' | 'jp2' | 'mrxs' | 'czi' | 'unknown';
+
+/** "DICM" after the 128-byte preamble of a DICOM Part 10 file. */
+function isDicomFile(b: Uint8Array): boolean {
+  return b.length >= 132 && b[128] === 0x44 && b[129] === 0x49 && b[130] === 0x43 && b[131] === 0x4d;
+}
+
+/** VL Whole Slide Microscopy Image Storage, the SOP class of a DICOM WSI. */
+const WSI_SOP_CLASS = '1.2.840.10008.5.1.4.1.1.77.1.6';
+
+/** True when the file meta group (at the start of the file) names the WSI SOP class. */
+function isDicomWsi(b: Uint8Array): boolean {
+  const head = new TextDecoder('latin1').decode(b.subarray(132, Math.min(b.length, 132 + 4096)));
+  return head.includes(WSI_SOP_CLASS);
+}
 
 /** Identify the container from the first bytes of the file. */
 export function sniffSlideContainer(bytes: Uint8Array): SlideContainer {
   const b = bytes;
+  // Before TIFF: a DICOM WSI's preamble may hold a TIFF header (#283).
+  if (isDicomFile(b)) return 'dicom';
   if (b.length >= 4) {
     // II*\0 / MM\0* (classic TIFF), II+\0 / MM\0+ (BigTIFF)
     if (b[0] === 0x49 && b[1] === 0x49 && (b[2] === 0x2a || b[2] === 0x2b) && b[3] === 0x00)
@@ -35,7 +53,26 @@ export function sniffSlideContainer(bytes: Uint8Array): SlideContainer {
   return 'unknown';
 }
 
-export async function openSlide({
+/** Every reader's resolution goes through the same check (#262): a value
+ *  outside 0.05 to 20 µm/px is not a scan resolution, so it is not used and
+ *  the metadata says what the file gave. */
+export function withPlausibleMpp(loader: TileLoader): TileLoader {
+  const { mppX, mppY } = loader.meta;
+  if (mppX === null || mppY === null || (isPlausibleMpp(mppX) && isPlausibleMpp(mppY))) return loader;
+  loader.meta = { ...loader.meta, mppX: null, mppY: null, mppIgnored: { x: mppX, y: mppY, reason: 'out-of-range' } };
+  return loader;
+}
+
+export async function openSlide(args: {
+  bytes: Uint8Array;
+  filename: string;
+  /** The other files of a multi-file slide (MRXS). */
+  files?: SlideFile[];
+}): Promise<TileLoader> {
+  return withPlausibleMpp(await openAnySlide(args));
+}
+
+async function openAnySlide({
   bytes,
   filename,
   files = [],
@@ -46,6 +83,7 @@ export async function openSlide({
   files?: SlideFile[];
 }): Promise<TileLoader> {
   const container = sniffSlideContainer(bytes);
+  if (container === 'dicom') throw dicomError(bytes, filename);
   if (container === 'mrxs') return createMrxsTileLoader(bytes, filename, files);
   if (detectPathologyFormat(filename) === 'mrxs') {
     throw new SlideFormatError(
@@ -70,8 +108,23 @@ export async function openSlide({
   throw new Error(
     `${filename} is not a supported slide. TAMIAS opens OME-TIFF, pyramidal TIFF, ` +
       `Aperio SVS, Hamamatsu NDPI, Leica SCN, 3DHISTECH MRXS, Zeiss CZI, JPEG 2000, PNG and ` +
-      `JPEG. DICOM whole-slide images are not opened in this view. Other vendor formats need ` +
+      `JPEG. DICOM whole-slide images are not supported yet. Other vendor formats need ` +
       `converting to OME-TIFF first, for example with bioformats2raw and raw2ometiff.`
+  );
+}
+
+/** A DICOM file in the slide view (#283). No view of TAMIAS opens a DICOM
+ *  whole-slide image yet: Radiology's viewer shows nothing for one. */
+function dicomError(bytes: Uint8Array, filename: string): SlideFormatError {
+  if (!isDicomWsi(bytes)) {
+    return new SlideFormatError(
+      `${filename} is a DICOM file, not a slide. Open it in Radiology, which reads DICOM series.`
+    );
+  }
+  return new SlideFormatError(
+    `${filename} is a DICOM whole-slide image. TAMIAS does not open DICOM whole-slide images yet, ` +
+      `here or in Radiology.\n\nConvert the slide to OME-TIFF and open that here, for example in ` +
+      `QuPath (File > Export > OME-TIFF) or with bioformats2raw and raw2ometiff.`
   );
 }
 

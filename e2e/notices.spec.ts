@@ -589,13 +589,13 @@ test.describe('storage that cannot save (a private window, simulated)', () => {
 test.describe('the desktop app with an update waiting (the updater is stubbed)', () => {
   test.use({ serviceWorkers: 'block' });
 
-  test('"Update ready" is a named button; its dialog has the short version, what restarting does, the full notes and one way out', async ({ page }) => {
+  test('"Update available" is a named button; its dialog has the short version, what restarting does, the full notes and one way out', async ({ page }) => {
     await stubDesktopUpdate(page);
     await page.goto('/');
-    const item = statusBar(page).getByRole('button', { name: 'Update ready' });
+    const item = statusBar(page).getByRole('button', { name: 'Update available' });
     await expect(item).toBeVisible({ timeout: 60_000 });
     // Said once, politely; highlighted for a moment.
-    await expect(statusBar(page).getByRole('status')).toContainText('Update ready.');
+    await expect(statusBar(page).getByRole('status')).toContainText('Update available.');
     await expect(item).toHaveAttribute('aria-haspopup', 'dialog');
     await expect(item).toHaveAttribute('aria-expanded', 'false');
     // Nothing opened by itself, and nothing is removed on a clock (the old card for "offline" left after 6 s).
@@ -610,7 +610,7 @@ test.describe('the desktop app with an update waiting (the updater is stubbed)',
     // Keyboard: Enter opens it, focus moves into the dialog.
     await item.focus();
     await page.keyboard.press('Enter');
-    const dialog = page.getByRole('dialog', { name: 'TAMIAS 0.16.0-rc.1 is ready to install' });
+    const dialog = page.getByRole('dialog', { name: 'TAMIAS 0.16.0-rc.1 is available' });
     await expect(dialog).toBeFocused();
     await expect(item).toHaveAttribute('aria-expanded', 'true');
     // The full version string is the title's tooltip.
@@ -647,7 +647,7 @@ test.describe('the desktop app with an update waiting (the updater is stubbed)',
   test('the item is reached by Tab in the status bar, before the page ends', async ({ page }) => {
     await stubDesktopUpdate(page);
     await page.goto('/#/library/models');
-    const item = statusBar(page).getByRole('button', { name: 'Update ready' });
+    const item = statusBar(page).getByRole('button', { name: 'Update available' });
     await expect(item).toBeVisible({ timeout: 60_000 });
     // From the last control of the page, the next stop is the status bar's item.
     await page.getByRole('main').last().evaluate((main) => {
@@ -656,6 +656,12 @@ test.describe('the desktop app with an update waiting (the updater is stubbed)',
       );
       all[all.length - 1]?.focus();
     });
+    // From the page, the next stops are the update banner's buttons, then the status bar's item.
+    const banner = page.getByRole('region', { name: 'Update', exact: true });
+    for (const name of ["What's new", 'Install and restart', 'Later']) {
+      await page.keyboard.press('Tab');
+      await expect(banner.getByRole('button', { name })).toBeFocused();
+    }
     await page.keyboard.press('Tab');
     await expect(item).toBeFocused();
   });
@@ -667,7 +673,7 @@ test('Pathology: nothing fixed lies on the whole-slide viewer, with the panel co
   await stubDesktopUpdate(page);
   await page.goto('/#/review/pathology/open');
   await expect(page.locator('section[aria-label="Whole-slide viewer"]')).toBeVisible();
-  await expect(statusBar(page).getByRole('button', { name: 'Update ready' })).toBeVisible({ timeout: 60_000 });
+  await expect(statusBar(page).getByRole('button', { name: 'Update available' })).toBeVisible({ timeout: 60_000 });
   await railItem(page, 'Review').click();
   await expect(railItem(page, 'Review')).toHaveAttribute('aria-expanded', 'false');
   const layout = await expectNothingFloatsOverWork(page, 'pathology, panel collapsed');

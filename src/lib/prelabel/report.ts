@@ -22,6 +22,7 @@ import type { LabelList } from '../labels/lists';
 import type { LeftOut, MappingRow } from '../labels/mapping';
 import type { LabelStat } from '../export/stats';
 import type { FileDigest, PrelabelCase } from './cases';
+import { MARGIN_DESCRIPTION } from '../inference/margins';
 
 export const PRELABEL_SCHEMA = 'tamias.prelabel.v1';
 const STATEMENT = 'Research use only; not for clinical decisions. Masks are a model’s output, to be checked and corrected.';
@@ -50,7 +51,31 @@ export interface PrelabelCaseRecord {
   labels?: PrelabelLabel[];
   /** Model labels the mapping left out of the mask, with their voxels (done cases under a mapping). */
   leftOut?: Array<{ value: number; name: string; voxels: number }>;
+  /** Voxels of the image that had no value (NaN) and were filled as background (done cases; absent when none). */
+  noValueVoxels?: number;
+  /** Runs with the margin option (#135), done cases: the margin between the top two class scores, or why there is none. */
+  margin?: CaseMargin;
 }
+
+/**
+ * A case's margin between the top two class scores (#135; src/lib/inference/margins.ts):
+ * the mean over the voxels the model labels, per case, per label and per slice (slices
+ * numbered from 1 along the viewer's stack, as the labels file numbers them; `slices` null
+ * when the model's slices are not the viewer's). Or, for a model with one output channel or
+ * without scores, why there is none.
+ */
+export type CaseMargin =
+  | {
+      available: true;
+      /** null when the model labelled nothing. */
+      mean: number | null;
+      voxels: number;
+      labels: Array<{ value: number; name: string; mean: number; voxels: number }>;
+      /** The slice with the lowest mean margin; null when none is labelled, or slices are not known. */
+      leastSureSlice: number | null;
+      slices: Array<{ slice: number; mean: number; voxels: number }> | null;
+    }
+  | { available: false; reason: string };
 
 export interface PrelabelMappingRecord {
   label: { value: number; name: string };
@@ -77,6 +102,8 @@ export interface PrelabelRecord {
   earlierFiles: string[];
   /** Every file this record vouches for as this tool's, with its size and SHA-256 when written. */
   files: FileDigest[];
+  /** Runs with the margin option (#135): what each case's `margin` is. Absent without it. */
+  margins?: { description: string };
 }
 
 /** What a case's entry is built from. */
@@ -87,8 +114,12 @@ export interface CaseEntry {
   ms?: number;
   stats?: readonly LabelStat[];
   leftOut?: readonly LeftOut[];
+  /** Voxels of the image that had no value (NaN) and were filled as background (#218). */
+  noValueVoxels?: number;
   /** The size and SHA-256 of the two files written (done cases). */
   written?: { mask: FileDigest; labels: FileDigest };
+  /** With the margin option (done cases). */
+  margin?: CaseMargin;
 }
 
 export interface PrelabelRecordInput {
@@ -101,6 +132,8 @@ export interface PrelabelRecordInput {
   entries: readonly CaseEntry[];
   /** Files of an earlier run still in the folder and not written again. */
   earlierFiles?: readonly FileDigest[];
+  /** The run worked out the margin between the top two class scores (#135). */
+  margins?: boolean;
 }
 
 /** The mapping by name and value: each list label with the model labels that fill it. */
@@ -129,7 +162,9 @@ export function buildPrelabelRecord(input: PrelabelRecordInput): PrelabelRecord 
     if (e.status === 'done' && e.stats) {
       rec.labels = e.stats.map((s) => ({ value: s.index, name: s.label, voxels: s.voxels, volumeMl: s.ml }));
     }
+    if (e.status === 'done' && e.noValueVoxels) rec.noValueVoxels = e.noValueVoxels;
     if (e.status === 'done' && input.mapping) rec.leftOut = (e.leftOut ?? []).map((l) => ({ value: l.value, name: l.name, voxels: l.voxels }));
+    if (e.status === 'done' && input.margins) rec.margin = marginRecord(e.margin);
     return rec;
   });
   const count = (s: CaseStatus) => cases.filter((c) => c.status === s).length;
@@ -150,6 +185,24 @@ export function buildPrelabelRecord(input: PrelabelRecordInput): PrelabelRecord 
       ...input.entries.flatMap((e) => (e.status === 'done' && e.written ? [e.written.mask, e.written.labels] : [])),
       ...(input.earlierFiles ?? []),
     ].map((f) => ({ name: String(f.name), sha256: String(f.sha256), bytes: Number(f.bytes) })),
+    ...(input.margins ? { margins: { description: MARGIN_DESCRIPTION } } : {}),
+  };
+}
+
+/** Rounded to six decimals: the record is for reading and sorting, not for the last float bit. */
+const r6 = (v: number) => Math.round(v * 1e6) / 1e6;
+
+/** A case's margin, copied field by field. */
+function marginRecord(m: CaseMargin | undefined): CaseMargin {
+  if (!m) return { available: false, reason: 'The run gave no class scores.' };
+  if (!m.available) return { available: false, reason: String(m.reason) };
+  return {
+    available: true,
+    mean: m.mean === null ? null : r6(m.mean),
+    voxels: Number(m.voxels),
+    labels: m.labels.map((l) => ({ value: Number(l.value), name: String(l.name), mean: r6(l.mean), voxels: Number(l.voxels) })),
+    leastSureSlice: m.leastSureSlice === null ? null : Number(m.leastSureSlice),
+    slices: m.slices ? m.slices.map((s) => ({ slice: Number(s.slice), mean: r6(s.mean), voxels: Number(s.voxels) })) : null,
   };
 }
 

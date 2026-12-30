@@ -20,6 +20,7 @@ import { studentTQuantile } from '../stats/paired-t';
 import { mulberry32 } from '../stats/paired-tests';
 import { normalCdf, normalQuantile } from '../stats/normal';
 import { pushTo } from '../collections/group';
+import { maxOf, minOf } from '../stats/extent';
 
 /** One case's reader-to-reader Dice, one value per pair of readers. */
 export interface ReaderCaseAgreement {
@@ -101,8 +102,8 @@ export function readerBand(cases: readonly ReaderCaseAgreement[], onlyCaseIds?: 
     pairs: pairMeans.length,
     pairMeans,
     mean: mean(means),
-    min: Math.min(...means),
-    max: Math.max(...means),
+    min: minOf(means),
+    max: maxOf(means),
     caseIds: use.map((c) => c.caseId),
   };
 }

@@ -2,7 +2,7 @@
  * Stop-rule log: every drift or performance alarm (Bernoulli CUSUM,
  * Page–Hinkley, PSI, chi-square, KS, a new category, or the agreement
  * z-test; warnings do not count) opens a stop-rule event that needs a
- * person's decision: continue, pause the model, or retrain / escalate, with a
+ * person's decision: continue, pause the model, or inform the vendor / report an incident, with a
  * reason and who decided. Alarms of other detectors (embedding drift, for
  * one) open events too: they need only the fields of {@link StopRuleAlarm},
  * may have no onset exam, and can name the separate model (`encoder`) whose
@@ -10,7 +10,7 @@
  *
  * The events live in the monitoring audit log (`alarm.raised` and
  * `alarm.acknowledged` records), so the list is read back from the hash
- * chain and cannot be edited without breaking it. Pure module.
+ * chain: an edit breaks the chain, so changes to it can be detected. Pure module.
  */
 
 import type { AuditEvent, AuditRecord } from './audit-log';
@@ -25,7 +25,7 @@ export type StopDecision = 'continue' | 'pause' | 'retrain-escalate';
 export const STOP_DECISIONS: readonly { value: StopDecision; label: string }[] = [
   { value: 'continue', label: 'Continue' },
   { value: 'pause', label: 'Pause the model' },
-  { value: 'retrain-escalate', label: 'Retrain or escalate' },
+  { value: 'retrain-escalate', label: 'Inform the vendor / report an incident' },
 ];
 
 export interface ModelVersion {
@@ -355,7 +355,7 @@ export function newAlarmEvents(log: readonly AuditRecord[], triggers: readonly S
 /**
  * A decision reason that looks like it holds a patient identifier (a record
  * number, a date, a name, …; the identifier scan of the benchmark bundle).
- * The audit log cannot be edited later, so the person confirms first.
+ * What goes into the audit log stays there (changes to it can be detected), so the person confirms first.
  * `warnings` carry redacted samples only.
  */
 export class ReasonNeedsConfirmation extends Error {

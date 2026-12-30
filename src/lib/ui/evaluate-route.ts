@@ -93,7 +93,7 @@ const QUERY: Record<string, readonly string[] | RegExp> = {
   /** A Library dataset's id (`ds-<uuid>`): Library › Datasets › "Compare models on it". */
   dataset: /^ds-[a-z0-9-]{1,64}$/,
   kind: ['segmentation', 'classification', 'traces', 'agent-workups', 'foundation', 'readers'],
-  example: ['segmentation'],
+  example: ['segmentation', 'chest-ct'],
 };
 
 export interface SetupRoute {

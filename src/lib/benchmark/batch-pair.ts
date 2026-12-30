@@ -58,10 +58,14 @@ import type { BackendInfo, Bytes, ModelManifest } from '../../types';
 import type { ModelLoad } from '../registry/library-actions';
 import type { ModelRecord } from '../state/store';
 import { logReadFailure, logRun, type RuntimeTimings } from './runtime-log';
+import { noValueWarning } from '../inference/non-finite';
 import { count } from '../ui/format';
 import { watchWorker } from '../diagnostics/crash-log';
 import { useBenchmarkStore } from '../state/benchmarkStore';
 import { modelRunIdentity, modelRunInputs, type RunIdentity } from '../inference/run-inputs';
+import { reusingRuns } from '../inference/worker-runs';
+import { maxOf } from '../stats/extent';
+import { keepCaseMasks } from './case-masks';
 
 /** A Library model loaded for a batch run (here and the catalogue's, lib/catalogue/batch.ts). */
 export interface LoadedModel {
@@ -105,7 +109,7 @@ function onImageGrid(
 ): Uint8Array {
   const n = image.dims[0] * image.dims[1] * image.dims[2];
   if (mask.length !== n || from.dims[0] * from.dims[1] * from.dims[2] !== n) throw new Error(offGrid);
-  const scale = Math.max(...image.affineRas.slice(0, 3).flat().map(Math.abs), 1);
+  const scale = Math.max(maxOf(image.affineRas.slice(0, 3).flat().map(Math.abs)), 1);
   const same = (a: Affine, b: Affine, tol: number) => a.every((row, r) => row.every((v, c) => Math.abs(v - b[r]![c]!) <= tol * scale));
   if (from.dims.every((d, i) => d === image.dims[i]) && same(from.affineRas, image.affineRas, 1e-6)) return mask;
   const back = reorientVolume({ voxels: mask, dims: from.dims, affineRas: from.affineRas }, axisCodes(image.affineRas), (len) => new Uint8Array(len));
@@ -170,7 +174,7 @@ export interface BatchMapping {
 async function runOnImage(
   run: (inputs: Parameters<InferenceApi['run']>[0]) => ReturnType<InferenceApi['run']>,
   image: ScalarVolume,
-  model: Pick<LoadedModel, 'bytes' | 'manifest' | 'members'>,
+  model: Pick<LoadedModel, 'bytes' | 'manifest' | 'members' | 'hash'>,
   mapping: BatchMapping | null
 ): Promise<{ mask: Uint8Array; dims: Vec3; spacing: Vec3; result: Awaited<ReturnType<InferenceApi['run']>> }> {
   const asked = model.manifest.orientation ?? 'native';
@@ -187,11 +191,11 @@ async function runOnImage(
  * goes to the runtime log, except one stopped by `log.signal` (a cancelled run is not a failed one, and is not logged).
  */
 export async function inferOnImage(
-  api: InferenceApi,
+  api: Pick<InferenceApi, 'run'>,
   image: ScalarVolume,
   model: LoadedModel,
   log: { profileId: string; backend: BackendInfo | null; readMs: number; signal?: AbortSignal },
-): Promise<{ mask: Uint8Array; dims: [number, number, number]; spacing: [number, number, number]; elapsedMs: number; provider: string; timings: RuntimeTimings }> {
+): Promise<{ mask: Uint8Array; dims: [number, number, number]; spacing: [number, number, number]; elapsedMs: number; provider: string; timings: RuntimeTimings; noValueVoxels?: number }> {
   const noop = Comlink.proxy((_e: InferenceProgressEvent) => {});
   const at = new Date().toISOString();
   const t0 = performance.now();
@@ -203,7 +207,7 @@ export async function inferOnImage(
     const timings: RuntimeTimings = { readMs: log.readMs, ...res.timings, totalMs: log.readMs + performance.now() - t0 };
     if (log.signal?.aborted) throw new DOMException('Cancelled.', 'AbortError');
     void logRun(log.profileId, log.backend, { at, model: ref, ok: true, provider: res.provider, attempted: res.attempted, timings, voxels: voxelCount });
-    return { mask, dims, spacing, elapsedMs: res.elapsedMs, provider: res.provider, timings };
+    return { mask, dims, spacing, elapsedMs: res.elapsedMs, provider: res.provider, timings, ...(res.noValueVoxels ? { noValueVoxels: res.noValueVoxels } : {}) };
   } catch (e) {
     if (log.signal?.aborted || (e instanceof DOMException && e.name === 'AbortError')) throw e;
     void logRun(log.profileId, log.backend, {
@@ -427,7 +431,8 @@ export async function runModelPair(opts: ModelPairRun): Promise<ModelPairResult>
   const newPreviews: Record<string, DiffSlice> = {};
 
   const worker = watchWorker(new Worker(new URL('../../workers/inference.worker.ts', import.meta.url), { type: 'module' }), 'inference');
-  const api = Comlink.wrap<InferenceApi>(worker);
+  // The two models take turns on every case: each keeps its session for the next case (#162).
+  const api = reusingRuns(Comlink.wrap<InferenceApi>(worker), 2);
   const collected: BenchmarkRecord[] = [];
   // This run, in every record id: two runs of the same pair never share one.
   const runId = newImportId();
@@ -499,6 +504,7 @@ export async function runModelPair(opts: ModelPairRun): Promise<ModelPairResult>
               // Scored under the list, as Score cases stamps it; under a mapping the record says which.
               ...labelListStamp(list),
               ...(model.mappingRecord ? { labelMapping: model.mappingRecord } : {}),
+              ...(res.noValueVoxels ? { noValueVoxels: res.noValueVoxels } : {}),
               env: { provider: res.provider, appVersion: __APP_VERSION__ },
               importId: runId,
               createdAt: new Date().toISOString(),
@@ -509,10 +515,31 @@ export async function runModelPair(opts: ModelPairRun): Promise<ModelPairResult>
         }
       }
       collected.push(...recs);
+      // Kept for this session, so the comparison can open the case in Review with both masks (#155).
+      if (recs.length > 0) {
+        await keepCaseMasks(
+          recs.map((r) => r.id),
+          {
+            caseId: bc.caseId,
+            image: imgFile,
+            dims: rA.dims,
+            affineRas: vol.affineRas,
+            models: ([[rA, mA], [rB, mB]] as const).map(([res, model]) => ({
+              id: `${model.ref.name}@${model.ref.version}`,
+              name: model.name,
+              mask: res.mask,
+              names: model.mapping ? listNames(model.mapping.list) : model.manifest.output.labels,
+            })),
+          }
+        );
+      }
+      // The image is the same for both models: the same count (#218).
+      const noValue = rA.noValueVoxels ?? rB.noValueVoxels;
       return {
         records: recs,
         diff: { both: d.both, aOnly: d.aOnly, bOnly: d.bOnly, agreeFraction: d.agreeFraction },
         scored,
+        ...(noValue ? { warning: noValueWarning(noValue) } : {}),
       };
     };
 

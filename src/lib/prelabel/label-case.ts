@@ -49,10 +49,13 @@ import { schemaSegments, type LabelSchema } from '../labels/schema';
 import type { SegmentLabelRef } from '../labels/dicom';
 import { gridOnSource, labelStats, measuredGrid, type LabelStat } from '../export/stats';
 import { gzipBytes, writeNifti1Uint8 } from '../export/nifti';
-import { count } from '../ui/format';
 import { buildLabelsSidecar, labelDetails, labelsSidecarJson } from '../export/labels-sidecar';
 import type { SegmentOrigin } from '../ohif/seg-provenance';
 import { modelRunInputs } from '../inference/run-inputs';
+import { maxOf } from '../stats/extent';
+import { countImageNonFinite, infiniteImageMessage, MAX_NO_VALUE_FRACTION, mostlyNoValueMessage } from '../inference/non-finite';
+import { caseMargin, leastSure, sliceScoresOn, type RunMargins } from '../inference/margins';
+import type { CaseMargin } from './report';
 
 /** The model of a run: its file and the manifest this profile added it with. */
 export interface PrelabelModel {
@@ -71,22 +74,16 @@ export interface PrelabelMapping {
 }
 
 /** The inference worker's `run`, without progress. */
-export type Infer = (inputs: InferenceInputs) => Promise<{ mask: Uint8Array; dims: Vec3 }>;
+export type Infer = (inputs: InferenceInputs) => Promise<{ mask: Uint8Array; dims: Vec3; noValueVoxels?: number; margins?: RunMargins }>;
 
 /** Highest label value a one-byte mask holds. */
 const MAX_LABEL = 255;
 
-/** Voxels that are NaN or ±Infinity. */
-function nonFiniteVoxels(voxels: ArrayLike<number>): number {
-  let n = 0;
-  for (let i = 0; i < voxels.length; i++) if (!Number.isFinite(voxels[i]!)) n++;
-  return n;
-}
 
 /** The plain reason a model cannot write a one-byte mask, or null. */
 export function modelLabelProblem(manifest: Pick<ModelManifest, 'output'>): string | null {
   const values = Object.keys(manifest.output.labels).map(Number).filter((v) => Number.isFinite(v));
-  const top = values.length ? Math.max(...values) : 0;
+  const top = values.length ? maxOf(values) : 0;
   if (top > MAX_LABEL) return `The model names label ${top}; a mask file holds labels 0 to ${MAX_LABEL} only.`;
   return null;
 }
@@ -102,7 +99,7 @@ function maskOnImageGrid(mask: Uint8Array, input: Pick<ModelInput, 'dims' | 'aff
   if (mask.length !== input.dims[0] * input.dims[1] * input.dims[2] || mask.length !== n) {
     throw new Error('The model’s result does not fit the image grid.');
   }
-  const scale = Math.max(...image.affineRas.slice(0, 3).flat().map(Math.abs), 1);
+  const scale = Math.max(maxOf(image.affineRas.slice(0, 3).flat().map(Math.abs)), 1);
   if (input.dims.every((d, i) => d === image.dims[i]) && same(input.affineRas, image.affineRas, 1e-6 * scale)) return mask;
   const back = reorientVolume({ voxels: mask, dims: input.dims, affineRas: input.affineRas }, axisCodes(image.affineRas), (len) => new Uint8Array(len));
   if (!back.dims.every((d, i) => d === image.dims[i]) || !same(back.affineRas, image.affineRas, 1e-4 * scale)) {
@@ -161,8 +158,31 @@ export interface CaseResult {
   stats: LabelStat[];
   /** Model labels the mapping left out, with their voxels. */
   leftOut: LeftOut[];
+  /** Voxels of the image that had no value (NaN) and were filled as background (#218); absent when none. */
+  noValueVoxels?: number;
+  /** With the margin option (#135): the case's margin between the top two class scores, or why there is none. */
+  margin?: CaseMargin;
   dims: Vec3;
   affineRas: Affine;
+}
+
+/**
+ * The case's margins in the record's terms: per case and label, and per slice numbered from 1
+ * along the viewer's stack (as the labels file numbers slices). Labels are the model's own.
+ */
+function caseMarginOf(r: RunMargins, input: Pick<ModelInput, 'dims' | 'affineRas'>, geometry: VolumeGeometry, modelLabels: Readonly<Record<number, string>>): CaseMargin {
+  if (!r.available) return { available: false, reason: r.reason };
+  const c = caseMargin(r);
+  const scores = sliceScoresOn(r.slices, input, geometry);
+  const least = scores ? leastSure(scores) : null;
+  return {
+    available: true,
+    mean: c.mean,
+    voxels: c.voxels,
+    labels: c.labels.map((l) => ({ value: l.value, name: modelLabels[l.value]?.trim() || `Label ${l.value}`, mean: l.mean, voxels: l.voxels })),
+    leastSureSlice: least ? least.slice.index + 1 : null,
+    slices: scores ? scores.map((s) => ({ slice: s.index + 1, mean: s.mean, voxels: s.voxels })) : null,
+  };
 }
 
 /**
@@ -177,7 +197,9 @@ export async function labelCase(
   infer: Infer,
   appVersion: string,
   /** The active label list's schema, applied by name when there is no mapping (as Review shows a result). */
-  schema: LabelSchema | null = null
+  schema: LabelSchema | null = null,
+  /** Also work out the margin between the top two class scores (#135). */
+  margins = false
 ): Promise<CaseResult> {
   const problem = modelLabelProblem(model.manifest);
   if (problem) throw new Error(problem);
@@ -191,8 +213,14 @@ export async function labelCase(
     throw new Error(`The file could not be read as a NIfTI image: ${why}.`);
   }
   await breathe();
-  const bad = nonFiniteVoxels(image.voxels);
-  if (bad > 0) throw new Error(`The image holds ${count(bad, 'voxel')} that ${bad === 1 ? 'is not a number' : 'are not numbers'}; it was not run.`);
+  // As the inference worker checks it, before the model is loaded: NaN is no value and runs
+  // (filled as background, #218); +-Infinity, or an image almost all NaN, stops the case.
+  const v: unknown = image.voxels;
+  if (v instanceof Float32Array || v instanceof Float64Array) {
+    const { nan, infinite } = countImageNonFinite(v);
+    if (infinite > 0) throw new Error(infiniteImageMessage(infinite));
+    if (nan > MAX_NO_VALUE_FRACTION * v.length) throw new Error(mostlyNoValueMessage(nan));
+  }
 
   const { manifest } = model;
   await breathe();
@@ -203,6 +231,7 @@ export async function labelCase(
     spacing: input.spacing,
     origin: input.origin,
     ...modelRunInputs(model),
+    ...(margins ? { margins: true } : {}),
   });
   await breathe();
   const onImage = maskOnImageGrid(res.mask, input, image);
@@ -234,8 +263,11 @@ export async function labelCase(
     srowX: row(0),
     srowY: row(1),
     srowZ: row(2),
+    // Where it came from; for an image with no orientation also that, with
+    // the mask's header as the image's (#176).
+    descrip: maskDescription(manifest),
+    ...(image.orientationUnknown ? { orientationUnknown: true } : {}),
   });
-  nifti.set(maskDescription(manifest), DESCRIP_OFFSET);
   const maskFile = await gzipBytes(nifti);
   const algorithm = { name: manifest.name, version: manifest.version };
   const origins = new Map<number, SegmentOrigin>(stats.map((st) => [st.index, { type: 'AUTOMATIC', algorithm }]));
@@ -246,14 +278,23 @@ export async function labelCase(
     ...(manifest.output.colors ? { colors: manifest.output.colors } : {}),
   });
   const labelsFile = labelsSidecarJson(buildLabelsSidecar({ appVersion, grid, stats, mask: { dims: image.dims, stats: onMask }, origins, details }));
-  return { maskFile, labelsFile, stats, leftOut: mapped?.leftOut ?? [], dims: image.dims, affineRas: a };
+  const margin = margins ? caseMarginOf(res.margins ?? { available: false, reason: 'The run gave no class scores.' }, input, geometry, manifest.output.labels) : null;
+  return {
+    maskFile,
+    labelsFile,
+    stats,
+    leftOut: mapped?.leftOut ?? [],
+    ...(res.noValueVoxels ? { noValueVoxels: res.noValueVoxels } : {}),
+    ...(margin ? { margin } : {}),
+    dims: image.dims,
+    affineRas: a,
+  };
 }
 
 /** Hand the page back between the long steps of a case (each a pass over every voxel), so it stays responsive. */
 const breathe = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
-/** NIfTI-1 `descrip`: 80 bytes at offset 148. */
-const DESCRIP_OFFSET = 148;
+/** NIfTI-1 `descrip`: 80 bytes, the last a closing zero. */
 const DESCRIP_BYTES = 80;
 
 /**
@@ -261,11 +302,8 @@ const DESCRIP_BYTES = 80;
  * "TAMIAS label mask; model <name> <version>", printable ASCII, cut to fit
  * (79 bytes and a closing zero). The model's name only: nothing of the image.
  */
-function maskDescription(manifest: Pick<ModelManifest, 'name' | 'version'>): Uint8Array {
-  const text = `TAMIAS label mask; model ${manifest.name} ${manifest.version}`.replace(/[^\x20-\x7e]/g, '?').trim().slice(0, DESCRIP_BYTES - 1);
-  const out = new Uint8Array(DESCRIP_BYTES);
-  for (let i = 0; i < text.length; i++) out[i] = text.charCodeAt(i);
-  return out;
+function maskDescription(manifest: Pick<ModelManifest, 'name' | 'version'>): string {
+  return `TAMIAS label mask; model ${manifest.name} ${manifest.version}`.replace(/[^\x20-\x7e]/g, '?').trim().slice(0, DESCRIP_BYTES - 1);
 }
 
 function countValues(labels: ArrayLike<number>): Record<number, number> {

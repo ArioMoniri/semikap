@@ -1,5 +1,8 @@
 import type { EnsembleMember, EnsembleSpec, ModelManifest, PaddingSpec } from '../../types';
 import { isModelOrientation } from './orientation';
+import { isBoxDetectorOutput, parseDetectionOutput } from '../boxes/manifest';
+import { parseInstanceOutput } from '../instances/manifest';
+import { IMAGENET_MEAN, IMAGENET_STD } from '../boxes/preprocess';
 
 /**
  * Things in a radiology manifest that are accepted but do nothing, said as
@@ -33,7 +36,16 @@ export function parseManifest(raw: unknown): ModelManifest {
   const version = expectString(m, 'version');
   const license = expectString(m, 'license');
   const modality = expectEnum(m, 'modality', ['CT', 'MR', 'PT', 'XR', 'US', 'Other'] as const);
-  const spacing = expectTriple(m, 'spacing');
+  const outRaw = m.output;
+  // A box detector runs on each 2D slice as shown, at its own input size: no resampling.
+  const boxes = typeof outRaw === 'object' && outRaw !== null && isBoxDetectorOutput(outRaw as Record<string, unknown>);
+  const instances = typeof outRaw === 'object' && outRaw !== null && (outRaw as Record<string, unknown>).type === 'instance-segmentation';
+  // A 2D image model: a box detector or an instance segmenter.
+  const detector = boxes || instances;
+  if (typeof outRaw === 'object' && outRaw !== null && (outRaw as Record<string, unknown>).type === 'detection' && !detector) {
+    throw new Error('Manifest "output.decoder" is missing: a radiology detector must name its decoder (rf-detr, deformable-detr or detr).');
+  }
+  const spacing: [number, number, number] = detector && m.spacing === undefined ? [1, 1, 1] : expectTriple(m, 'spacing');
   // Voxel order the network expects: "native" (default) or a three-letter
   // axis code such as RAS / LPS (see src/lib/inference/orientation.ts).
   const orientation = m.orientation === undefined ? 'native' : m.orientation;
@@ -109,8 +121,22 @@ export function parseManifest(raw: unknown): ModelManifest {
       overlap: expectNumber(infObj, 'overlap'),
     };
     if (infObj.padding !== undefined) inference.padding = parsePadding(infObj.padding);
+  } else if (infObj.type === 'slice') {
+    if (!detector) {
+      throw new Error('Manifest "inference.type": "slice" is for 2D image models: box detectors ("output.type" "detection" with a "decoder") and "instance-segmentation".');
+    }
+    inference = parseSliceInference(infObj, instances ? 'fit' : 'stretch');
   } else {
-    throw new Error('Manifest "inference.type" must be whole|sliding_window.');
+    throw new Error(`Manifest "inference.type" must be whole|sliding_window${detector ? '|slice' : ''}.`);
+  }
+  if (detector) {
+    const what = instances ? 'An instance segmenter' : 'A box detector';
+    if (inference.type !== 'slice') throw new Error(`${what} needs "inference": {"type": "slice", "inputSize": [width, height], ...}.`);
+    if (normalization.type !== 'window' && normalization.type !== 'minmax') {
+      throw new Error(`${what} needs "normalization" window or minmax: it turns the slice into 0..1 grey before the RGB normalisation.`);
+    }
+    if (orientation !== 'native') throw new Error(`${what} runs on the slices as shown: leave "orientation" out (or "native").`);
+    if (m.tta !== undefined || m.ensemble !== undefined) throw new Error(`${what} takes no "tta" or "ensemble".`);
   }
 
   const out = m.output;
@@ -118,8 +144,8 @@ export function parseManifest(raw: unknown): ModelManifest {
     throw new Error('Manifest field "output" must be an object.');
   }
   const outObj = out as Record<string, unknown>;
-  if (outObj.type !== 'segmentation') {
-    throw new Error('Phase 1 supports only output.type === "segmentation".');
+  if (outObj.type !== 'segmentation' && !detector) {
+    throw new Error('Manifest "output.type" must be "segmentation", "detection" or "instance-segmentation".');
   }
   const labels = outObj.labels;
   if (typeof labels !== 'object' || labels === null) {
@@ -155,11 +181,15 @@ export function parseManifest(raw: unknown): ModelManifest {
     orientation,
     normalization,
     inference,
-    output: {
-      type: 'segmentation',
-      labels: labelMap,
-      ...(colorMap ? { colors: colorMap } : {}),
-    },
+    output: boxes
+      ? parseDetectionOutput(outObj, labelMap, colorMap)
+      : instances
+        ? parseInstanceOutput(outObj, labelMap, colorMap)
+        : {
+          type: 'segmentation',
+          labels: labelMap,
+          ...(colorMap ? { colors: colorMap } : {}),
+        },
   };
   if (typeof m.sha256 === 'string') manifest.sha256 = m.sha256;
   if (typeof m.preferredEP === 'string') {
@@ -193,6 +223,29 @@ export function parseManifest(raw: unknown): ModelManifest {
     manifest.ensemble = parseEnsemble(m.ensemble);
   }
   return manifest;
+}
+
+/** Largest model input side a box detector may ask for. */
+const MAX_INPUT_SIDE = 4096;
+
+function parseSliceInference(o: Record<string, unknown>, defaultResize: 'stretch' | 'fit'): Extract<ModelManifest['inference'], { type: 'slice' }> {
+  const size = o.inputSize;
+  if (!Array.isArray(size) || size.length !== 2 || !size.every((v) => Number.isInteger(v) && v >= 1 && v <= MAX_INPUT_SIDE)) {
+    throw new Error(`Manifest "inference.inputSize" must be [width, height], whole numbers of pixels from 1 to ${MAX_INPUT_SIDE} (RF-DETR Nano: [384, 384]).`);
+  }
+  const resize = o.resize ?? defaultResize;
+  if (resize !== 'stretch' && resize !== 'letterbox' && resize !== 'fit') {
+    throw new Error('Manifest "inference.resize" must be "stretch" (RF-DETR), "letterbox" or "fit" (keep the shape, pad right and below: SOLO).');
+  }
+  const triple = (key: 'mean' | 'std', fallback: readonly number[]): [number, number, number] => {
+    const v = o[key];
+    if (v === undefined) return [...fallback] as [number, number, number];
+    if (!Array.isArray(v) || v.length !== 3 || !v.every((n) => typeof n === 'number' && Number.isFinite(n)) || (key === 'std' && v.some((n) => n <= 0))) {
+      throw new Error(`Manifest "inference.${key}" must be three ${key === 'std' ? 'positive ' : ''}numbers (R, G, B, on the 0..1 scale).`);
+    }
+    return [v[0], v[1], v[2]] as [number, number, number];
+  };
+  return { type: 'slice', inputSize: [size[0] as number, size[1] as number], resize, mean: triple('mean', IMAGENET_MEAN), std: triple('std', IMAGENET_STD) };
 }
 
 /** Member ids and file names are plain names, resolved next to the manifest: no paths. */

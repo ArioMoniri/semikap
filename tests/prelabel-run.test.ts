@@ -26,7 +26,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { InferenceApi, InferenceInputs } from '../src/workers/inference.worker';
 import type { PrelabelRecord } from '../src/lib/prelabel/report';
 import type { PrelabelModel } from '../src/lib/prelabel/label-case';
-import { countOnes, cutSlices, readNodeNifti, thresholdLabels, voxelMm3, type NodeNifti, type ThresholdModel } from '../e2e/fixtures/prelabel';
+import { countOnes, cutSlices, readNodeNifti, thresholdLabels, thresholdMargins, voxelMm3, type NodeNifti, type ThresholdModel } from '../e2e/fixtures/prelabel';
+import { outsideBody } from '../e2e/fixtures/nan-background';
 
 const exposed: { api: InferenceApi | null } = { api: null };
 vi.mock('comlink', () => ({
@@ -287,8 +288,8 @@ describe('Cancel (criterion 5)', () => {
 });
 
 describe('cases that fail with a plain reason while the run goes on', () => {
-  /** A tiny float32 NIfTI-1 (MADE UP, 2 × 2 × 2) with one voxel that is not a number. */
-  function nanImage(): Uint8Array {
+  /** A tiny float32 NIfTI-1 (MADE UP, 2 × 2 × 2) with one voxel that is infinite and one with no value. */
+  function infImage(): Uint8Array {
     const b = new Uint8Array(352 + 8 * 4);
     const v = new DataView(b.buffer);
     v.setInt32(0, 348, true);
@@ -297,16 +298,16 @@ describe('cases that fail with a plain reason while the run goes on', () => {
     v.setInt16(72, 32, true);
     [1, 1, 1, 1].forEach((p, i) => v.setFloat32(76 + 4 * i, p, true));
     v.setFloat32(108, 352, true);
-    [0, 200, 300, NaN, 0, 0, 400, 0].forEach((x, i) => v.setFloat32(352 + 4 * i, x, true));
+    [0, 200, 300, Infinity, NaN, 0, 400, 0].forEach((x, i) => v.setFloat32(352 + 4 * i, x, true));
     return b;
   }
 
-  it('an image with values that are not numbers is not run; the next case is', async () => {
+  it('an image with an infinite value is not run; the next case is', async () => {
     const folder = memoryFolder();
-    const all: Record<string, Uint8Array> = { 'a_nan.nii': nanImage(), 'b.nii.gz': new Uint8Array(files['chest_upper20.nii.gz']!) };
+    const all: Record<string, Uint8Array> = { 'a_inf.nii': infImage(), 'b.nii.gz': new Uint8Array(files['chest_upper20.nii.gz']!) };
     const res = await runPrelabel({ cases: prelabelCases(Object.keys(all)), read: async (c) => all[c.imageName]!, model: thresholdModel(), mapping: null, labelList: null, infer, sink: folder.sink, appVersion: 'test' });
     expect(res.entries.map((e) => [e.status, e.reason])).toEqual([
-      ['failed', 'The image holds 1 voxel that is not a number; it was not run.'],
+      ['failed', 'The image has infinite values in 1 voxel, so the model did not run. Check the image file.'],
       ['done', undefined],
     ]);
   }, 300_000);
@@ -406,6 +407,26 @@ describe('one case, alone', () => {
     // L8: the mask says where it came from (NIfTI descrip, 80 bytes at 148): the model, nothing of the image.
     const descrip = gunzipSync(Buffer.from(r.maskFile)).subarray(148, 228).toString('latin1').replace(/\0+$/, '');
     expect(descrip).toBe('TAMIAS label mask; model Threshold 150 HU (test) 1.0.0');
+  }, 300_000);
+
+  it('a file with no orientation gets a mask with none either, and the note in its description (#176 review)', async () => {
+    const raw = gunzipSync(chestBytes);
+    raw.writeInt16LE(0, 252);
+    raw.writeInt16LE(0, 254);
+    const r = await labelCase(new Uint8Array(gzipSync(raw)), thresholdModel(), null, infer, 'test');
+    const mask = gunzipSync(Buffer.from(r.maskFile));
+    expect([mask.readInt16LE(252), mask.readInt16LE(254)]).toEqual([0, 0]);
+    expect([42, 44, 46].map((o) => mask.readInt16LE(o))).toEqual([42, 44, 46].map((o) => raw.readInt16LE(o)));
+    expect([80, 84, 88].map((o) => mask.readFloatLE(o))).toEqual([80, 84, 88].map((o) => Math.abs(raw.readFloatLE(o))));
+    const descrip = mask.subarray(148, 228).toString('latin1').replace(/\0+$/, '');
+    expect(descrip.startsWith('TAMIAS label mask; model Threshold')).toBe(true);
+    expect(descrip.endsWith('; no orientation, read as FSL/nibabel do')).toBe(true);
+    expect(descrip.length).toBeLessThanOrEqual(79);
+    // Read back, it lies where the image does.
+    const image = await readNifti(new Uint8Array(gzipSync(raw)));
+    const back = await readNifti(new Uint8Array(r.maskFile));
+    expect(back.orientationUnknown).toBe(true);
+    expect(back.affineRas).toEqual(image.affineRas);
   }, 300_000);
 });
 
@@ -716,5 +737,123 @@ describe('the run layer never applies a stale mapping (M7)', () => {
       runPrelabel({ cases: prelabelCases(['a.nii.gz']), read: async (c) => (reads.push(c.imageName), new Uint8Array(files['CT_AVM.nii.gz']!)), model: m, labelList: list, mapping: null, infer, sink: datedFolder().sink, appVersion: 'test' })
     ).rejects.toThrow('Check the label mapping to Brain AVM (CT angiography) first.');
     expect(reads).toEqual([]);
+  });
+});
+
+describe('the real chest CT with no value (NaN) outside the body (#218)', () => {
+  /** The chest CT as a float32 NIfTI-1, its header kept, with `value` for each voxel. */
+  function float32Chest(value: (x: number, i: number) => number): Uint8Array {
+    const head = Buffer.from(gunzipSync(chestBytes).subarray(0, 352));
+    const v = new DataView(head.buffer, head.byteOffset, 352);
+    v.setInt16(70, 16, true);
+    v.setInt16(72, 32, true);
+    v.setFloat32(112, 1, true);
+    v.setFloat32(116, 0, true);
+    const body = new Float32Array(chest.values.length);
+    chest.values.forEach((x, i) => (body[i] = value(x, i)));
+    return gzipSync(Buffer.concat([head, Buffer.from(body.buffer)]));
+  }
+
+  it('runs, writes the mask of the image filled with its lowest value, and says how many voxels on the row and in the record', async () => {
+    const outside = outsideBody(chest.values, chest.dims);
+    const n = outside.reduce((s, x) => s + x, 0);
+    let lowest = Infinity;
+    chest.values.forEach((x, i) => {
+      if (!outside[i] && Math.fround(x) < lowest) lowest = Math.fround(x);
+    });
+    expect(lowest).toBeLessThan(-900);
+    const all: Record<string, Uint8Array> = {
+      'chest_nan.nii.gz': float32Chest((x, i) => (outside[i] ? NaN : x)),
+      'chest_low.nii.gz': float32Chest((x, i) => (outside[i] ? lowest : x)),
+    };
+    const folder = memoryFolder();
+    const res = await runPrelabel({ cases: prelabelCases(Object.keys(all)), read: async (c) => all[c.imageName]!, model: thresholdModel(), mapping: null, labelList: null, infer, sink: folder.sink, appVersion: 'test' });
+    expect(res.entries.map((e) => [e.case.imageName, e.status, e.noValueVoxels])).toEqual([
+      ['chest_low.nii.gz', 'done', undefined],
+      ['chest_nan.nii.gz', 'done', n],
+    ]);
+    const nanMask = readNodeNifti(folder.written.get('chest_nan.seg.nii.gz')!).values;
+    const lowMask = readNodeNifti(folder.written.get('chest_low.seg.nii.gz')!).values;
+    expect(Buffer.from(nanMask.buffer).equals(Buffer.from(lowMask.buffer))).toBe(true);
+    // Worked out independently of the app, on the image with NaN replaced by its lowest value.
+    const low = { ...chest, values: Float64Array.from(chest.values, (x, i) => (outside[i] ? lowest : x)) };
+    expect([...nanMask]).toEqual([...thresholdLabels(low, THRESHOLD)]);
+    const record = JSON.parse(text(folder.written.get(PRELABEL_FILE)!)) as PrelabelRecord;
+    expect(record.cases.map((c) => [c.image, c.noValueVoxels])).toEqual([
+      ['chest_low.nii.gz', undefined],
+      ['chest_nan.nii.gz', n],
+    ]);
+  }, 300_000);
+
+  it('an infinite value, or more than 90 % NaN, stops the case before the model is run', async () => {
+    const outside = outsideBody(chest.values, chest.dims);
+    const per = chest.dims[0] * chest.dims[1];
+    const all: Record<string, Uint8Array> = {
+      'a_inf.nii.gz': float32Chest((x, i) => (i === 20 * per + 100 ? Infinity : outside[i] ? NaN : x)),
+      'b_mostly.nii.gz': float32Chest((x, i) => (i < 4 * per ? x : NaN)),
+    };
+    let calls = 0;
+    const counted = async (inputs: InferenceInputs) => {
+      calls++;
+      return infer(inputs);
+    };
+    const folder = memoryFolder();
+    const res = await runPrelabel({ cases: prelabelCases(Object.keys(all)), read: async (c) => all[c.imageName]!, model: thresholdModel(), mapping: null, labelList: null, infer: counted, sink: folder.sink, appVersion: 'test' });
+    expect(res.entries.map((e) => [e.status, e.reason])).toEqual([
+      ['failed', 'The image has infinite values in 1 voxel, so the model did not run. Check the image file.'],
+      ['failed', `More than 90 % of the image (${(37 * per).toLocaleString('en-US')} voxels) has no value (NaN), so the model did not run. Check the image file.`],
+    ]);
+    expect(calls).toBe(0);
+  }, 300_000);
+});
+
+describe('with the margin option (#135): prelabel.json gains per-case and per-slice scores; the masks are the same bytes', () => {
+  const names = ['chest_ct.nii.gz', 'CT_AVM.nii.gz', 'chest_upper20.nii.gz'];
+  const on = memoryFolder();
+  const off = memoryFolder();
+  let record: PrelabelRecord;
+
+  beforeAll(async () => {
+    const run = (folder: ReturnType<typeof memoryFolder>, margins: boolean) =>
+      runPrelabel({ cases: prelabelCases(names), read: async (c) => new Uint8Array(files[c.imageName]!), model: thresholdModel(), mapping: null, labelList: null, infer, sink: folder.sink, appVersion: 'test', margins });
+    await run(off, false);
+    await run(on, true);
+    record = JSON.parse(text(on.written.get(PRELABEL_FILE)!)) as PrelabelRecord;
+  }, 600_000);
+
+  it('the masks and labels files are the same bytes as without the option; without it the record has no scores', () => {
+    for (const name of [...off.written.keys()].filter((n) => n !== PRELABEL_FILE)) {
+      expect(Buffer.from(on.written.get(name)!).equals(Buffer.from(off.written.get(name)!)), name).toBe(true);
+    }
+    const plain = JSON.parse(text(off.written.get(PRELABEL_FILE)!)) as PrelabelRecord;
+    expect('margins' in plain).toBe(false);
+    expect(plain.cases.some((c) => 'margin' in c)).toBe(false);
+  });
+
+  it.each(names)('%s: the case mean is the threshold graph’s margin 2x - 1 over the voxels it marks, worked out here', (name) => {
+    const want = thresholdMargins(images[name]!, THRESHOLD);
+    const got = record.cases.find((c) => c.image === name)!.margin!;
+    if (!got.available) throw new Error(got.reason);
+    expect(got.voxels).toBe(want.voxels);
+    expect(got.mean!).toBeCloseTo(want.mean, 4);
+    expect(got.labels).toEqual([{ value: 1, name: 'bright_voxels', mean: got.mean, voxels: want.voxels }]);
+    // Per slice: the least sure slice is the one with the lowest mean.
+    const slices = got.slices!;
+    expect(slices.length).toBeGreaterThan(0);
+    const lowest = slices.reduce((a, b) => (b.mean < a.mean ? b : a));
+    expect(got.leastSureSlice).toBe(lowest.slice);
+  });
+
+  it('chest CT: the image’s 41 slices are the model’s, so the per-slice means are those worked out here, slice by slice along the viewer’s stack', () => {
+    const want = thresholdMargins(chest, THRESHOLD);
+    const got = record.cases.find((c) => c.image === 'chest_ct.nii.gz')!.margin!;
+    if (!got.available) throw new Error(got.reason);
+    // The record numbers slices from 1 along the viewer's stack; the model ran in RAS order
+    // (inferior first), the viewer stacks the axial series head first: slice z of the model is
+    // slice 41 - z of the viewer.
+    const byHand = want.slices.map(([sum, n], z) => (n ? { slice: 41 - z, mean: sum / n, voxels: n } : null)).filter((x) => x !== null).reverse();
+    expect(got.slices!.map((s) => [s.slice, s.voxels])).toEqual(byHand.map((s) => [s.slice, s.voxels]));
+    got.slices!.forEach((s, i) => expect(s.mean, `slice ${s.slice}`).toBeCloseTo(byHand[i]!.mean, 4));
+    expect(record.margins!.description).toMatch(/^Mean margin between the top two class scores/);
   });
 });

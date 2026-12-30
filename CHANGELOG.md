@@ -6,6 +6,660 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.22.0] — Product evaluation with a locked plan, scored slide endpoints, a fuller slide viewer
+
+This release adds product evaluation with a locked analysis plan: load a case list, the reference
+and several products' outputs, lock the plan before any result is shown, then read the results with
+their intervals and work through a review queue of the misses and false alarms (#258). Pathology
+plans can now score slides: continuous and ordinal scales with their cut-offs, PPV and NPV at
+prevalences declared in the plan, a check that scored items lie in the locked region, slide-QC flags,
+positive and negative cell classes, and readers against the product (#288).
+
+The slide viewer draws the reference's and products' boxes, points and polygons as overlays, can show
+a slide through its colour profile with brightness, contrast and gamma sliders, turns and mirrors the
+slide, and checks an opened slide against a locked study's slide list. The desktop app shows a banner
+when an update is ready, and the macOS installer window is redrawn. There is a project page with an
+install walk-through, and a launch video in the README. Two rounds of UI testing brought many smaller
+fixes. TAMIAS is a research tool, not a medical device.
+
+### Before you update
+
+- **From 0.21.1, 0.21.0, 0.20.0, 0.19.0, 0.18.0 or 0.17.0:** nothing to do. Your profiles, models,
+  results and comparisons stay; nothing stored is converted. Locked studies are new in this release,
+  so there are none to carry over: they are kept in a new key of each profile's data.
+- **Monitor** shows different numbers for the same records: failed AI outputs now count as misses
+  on positive exams by default, and the Overview leads with sensitivity and specificity against the
+  read (#263). Agreement's "exclude failures" view leaves them out, as before. The records
+  themselves are not changed.
+- **Frozen comparisons** keep the numbers they were frozen with. If a statistics fix in this release
+  (#259) gives a different number from the same results, the comparison says it was computed
+  differently; the frozen numbers stay in its bundle.
+- **Recent files:** slides are now listed by format and size, not by file name. Slides already in
+  the list from 0.21.x keep their file name; to remove them, use Settings › Storage › Files › Recent
+  files › Clear.
+- **From 0.16.x:** follow "Before you update" in the 0.18.0 notes (export your results from 0.16.2
+  first).
+- Installs from `.deb`, `.rpm` or `.msi` do not update themselves: download the new installer.
+
+### Known limits
+
+- A correction to the 0.21.1 notes: they said Segment with SAM overlaps the vessel at 72 % on one
+  slice of the example CT angiogram because the image is shrunk to SAM's size without smoothing
+  (#249). That was wrong. The example's slices are smaller than SAM's input, so they are enlarged,
+  not shrunk, and the smoothing added in this release (#264) does not change that result.
+- Monitor counts failed AI outputs as misses by default (#263). Drift checks and registry reports
+  still leave them out.
+- DICOM whole-slide images are not supported, in Pathology or in Radiology. Pathology refuses them
+  and says how to convert the slide to OME-TIFF (#283).
+- Fluorescence MRXS slides and z-stacks show one channel or focal plane, and say which. A model runs
+  on them only when its manifest names the channel or plane it takes (#284). NDPI slides use only the
+  focal plane at the scan's focus.
+- The settings of scored, detection, slide-QC, cell-class and reader plans cannot be entered in the
+  plan form or imported from a plan file yet.
+- In an exam-level radiology study, each review queue item is an exam: there are no lesion-level
+  items.
+- The message an open queue item gives when the viewer has not shown it within 10 s is tested in
+  unit tests only, not end to end.
+- After "Save everything for a demo" says it is ready, the viewer can, rarely, fail to load one of
+  its files offline. If it does not start, reload the page while online. The cause is not yet known
+  (#255).
+- The macOS app's questions (close a study with unsaved work, delete a profile, forget Monitoring
+  records) are tested in the browser (Chromium), not yet in the app on a Mac (#234).
+- Not checked on a real Mac for this release: the new installer window, a signed in-app update from
+  0.21.1 to 0.22.0, and how much the frosted glass costs in the desktop app.
+
+### Added
+
+- A launch video at the top of the README (about a minute, the real app on its own examples), with a poster and a looping preview; recorded by video/capture.mjs and edited with Remotion in video/, outside the app build.
+- Pathology: "Apply the slide's colour profile" shows a slide through the ICC profile its scanner
+  embedded (converted to sRGB with LittleCMS), and brightness, contrast and gamma sliders work on any
+  slide, with a Reset button. All of it is for display only: models and data exports use the stored
+  pixels. The Current view PNG's caption states the settings, a locked study plan sets the colour
+  profile switch, and a review decision records the settings in use (#286).
+- Evaluate › Product evaluation: site case-mix standardisation (#258, S5). The plan names the site
+  column, the case-mix column (or a cross of two), the standard case mix (all sites pooled, or one named
+  site), sensitivity or specificity, and optionally two sites to compare, shown in words before the
+  lock; changing it is an amendment. The results lead with each site's stratum rows, then each site's
+  crude and directly standardised value side by side, with a patient bootstrap resampled within site
+  and stratum as the primary interval and the Wald interval beside it, and the difference of two sites
+  with the Mantel-Haenszel risk difference (Sato variance) as a labelled cross-check, pinned to R. A
+  stratum a site has none of is named and makes its standardised value not estimable; nothing is
+  dropped silently.
+- Evaluate › Product evaluation: the review queue under a locked study's results (#258, Q1). It holds
+  every miss and false alarm the locked result counts, per product at its operating point under the
+  plan's primary failure rule (and, with detection metrics, every missed reference object and unmatched
+  finding), plus 10 % of the concordant units as controls, chosen by the lock hash; random order fixed by
+  the lock hash, or by exam or slide, never by score. Products are "Product 1, 2…". Blind first look hides
+  an item's kind and marks until a first impression is recorded; J and K move, 1 to 9 record a category
+  (the medical reviews' miss and false-alarm categories). Each decision is a `review.decided` record in
+  the study's audit chain, apart from the locked result, which does not change; an "after review
+  (secondary, not pre-specified)" table counts them.
+- Opening a queue item in the viewer (#258, Q2): in Radiology on the exam's images at the slice of its
+  first box (a box file's `z`, now kept on the image) with the reference and product outlines of V1; in
+  Pathology on the slide shown when its SHA-256 is the item's in the locked slide list, at the item's
+  region (at least 0.5 mm across, the whole slide when the study has none) with the findings as V2's
+  layers. A bar over the viewer has the item, J/K (each opens the next item at once), the categories and
+  "Back to the review queue". An open that does not finish within 10 s says so in the bar; J/K keep working.
+- Review › Segment: propagation you can trust (#130). Each way goes on its own and stops where nothing is found or the outline changes size more than 3 times (a Stop rule option), and the panel says where and why for each way ("Towards slice 41: stopped at slice 25: nothing found."). Slices that already hold the label are left as drawn and prompt the slices after them. The slices written are marked "to check" on the slice map; each leaves the list once it has been shown for a second, and the panel offers Accept all and Remove from this slice on. Cancel keeps what is done and says how many slices were kept. Axial, coronal and sagittal; an oblique view is refused.
+- Evaluate › Product evaluation: scored endpoints in the locked plan and the slide import (#288, E1).
+  A plan can score slides on a continuous scale (percent of positive cells, H-score, TPS, CPS) or an
+  ordinal one (HER2 0 to 3+, Grade Group 1 to 5, lymph-node categories), with its cut-offs, the
+  locked scoring region, the antibody clone, platform, tissue, global or hot-spot scoring, and the
+  guideline with its year from a closed list (HER2: ASCO/CAP 2018 and the 2023 update with HER2-low
+  and ultralow; ER/PR: ASCO/CAP 2020 with ER low positive; Ki-67: IKWG 2021; Gleason: ISUP 2014 or
+  2019, GUPS 2019; lymph nodes: AJCC 8th edition). The plan form shows them in words before the lock;
+  changing one after it is an amendment. The slide import reads the reference and the scores on the
+  plan's scale and refuses a value off it, by row. Yes/no plans are unchanged and hash as before.
+- Evaluate › Product evaluation: results of a scored endpoint on a continuous scale (Ki-67 %, H-score,
+  PD-L1 TPS) (#288, E2). Primary: sensitivity, specificity and overall agreement at the plan's primary
+  cut-off, with a patient (or slide) bootstrap interval first and the Wilson interval beside it; the same
+  at the other cut-offs as secondary. Secondary on the continuous scale: Bland–Altman bias and limits of
+  agreement with their Student-t and Bland & Altman (1999) intervals, absolute or on the log scale as the
+  plan's new `scale.differences` says; Lin's CCC with its Fisher-z interval; and ICC(A,1) (two-way random
+  effects, absolute agreement, single measure, form stated) with its F-based interval. Every number has
+  its n, unit and method on the results page, the primary cut-off first; the only verdict is the plan's
+  primary endpoint at the primary cut-off. Pinned against R (irr, epiR's epi.ccc, BlandAltmanLeh, base R)
+  and the exhaustive bootstrap. H1's count agreement runs on the same engine, its results unchanged.
+  A scored plan that could not give its results cannot be locked: slides combined into cases or
+  patients, vendor pairs, a subgroup, a site case-mix standardisation, or an AUC or false-alarm endpoint
+  are refused in the plan's lock checklist with the reason.
+- Evaluate › Product evaluation: slide-QC flag evaluation (#288, E7). A pathology plan can name QC products, their flag classes, whole-slide or tile flags and the QC reference; the QC reference and flag files are locked data. The results give each QC product's sensitivity, specificity and PPV for any flag and per class, per slide and per tile with tiles resampled by slide (bootstrap first, Wilson beside it, pinned to R and the exhaustive bootstrap), and the primary endpoint with and without the slides the QC reference flags, the plan's primary named. A blur test on blurred copies of the example slide checks it end to end. A plan without it hashes and computes as before.
+- Evaluate › Product evaluation: PPV and NPV at prevalences declared in the plan (#288, E10). Up to five, each with a label, a value and its source, set before the lock (an amendment after it); next to the study's own PPV and NPV, labelled secondary, with a patient bootstrap of sensitivity and specificity first and the Mercaldo, Lau & Zhou (2007) logit interval beside it, pinned to R's bdpv. A plan that declares none hashes and computes as before.
+- Evaluate › Product evaluation: results of a scored endpoint on an ordinal scale (HER2 0 to 3+, Grade
+  Groups, lymph-node categories) (#288, E3). Such a plan can now be locked. Primary: sensitivity,
+  specificity and overall agreement at the plan's primary cut-off (for example HER2 0 against 1+ or
+  higher), then at the other cut-offs. Secondary: the confusion table over every level, exact agreement,
+  and weighted kappa with the plan's new `scale.weights` (linear or quadratic) beside unweighted kappa,
+  each with a patient bootstrap interval first and the asymptotic interval beside it, the method named.
+  Kappa moves from Monitor into `stats/kappa.ts`; Monitor's numbers are unchanged. Pinned against R
+  (irr kappa2, psych cohen.kappa, base R) and the exhaustive bootstrap.
+- Evaluate › Product evaluation: a "Scoring region" check above a scored endpoint's results (#288, E6).
+  With an annotated region locked in the plan, the study takes the region's annotation file and, for the
+  reference and each product, the positions they scored (GeoJSON, each feature naming its slide); per
+  slide it gives the share of items inside, the count outside and the farthest distance outside (in µm
+  from the slide list, else pixels), and names the slides that break the plan's new optional rule
+  `scoring.region.outside` (by default: none outside, reported as a deviation; or leave such slides out of
+  that product's results). A source with no positions is shown as not checked. Plans without the rule
+  hash as before.
+- Evaluate › Product evaluation: readers against the product on a scored endpoint (#288, E4). A scored
+  plan can name readers ("Reader 1") and a pre-specified comparison (CCC or ICC(A,1), or weighted kappa on
+  an ordinal scale); each reader's scores load like a product's. The results give the product minus the
+  readers' mean for sensitivity and specificity at the primary cut-off (the plan's primary metric
+  first) and for the comparison, each with a patient bootstrap that draws the product and every reader
+  together, every reader against the reference, and agreement between the readers (ICC(A,1) or Fleiss'
+  kappa) as context. No p-value. Plans without readers hash as before.
+- Evaluate › Product evaluation: cell classes for immunostain detection (#288, E5). A detection plan can say each cell is positive, negative or excluded, read from a properties key of the cell files with its values, and whether matching is class-blind (the default) or needs the same class; a plan without it hashes and computes as before. The results give, per class, detection sensitivity, PPV and false positives per mm², the class table and class agreement of the matched cells, and the per-slide index (positive of positive and negative cells, excluded cells left out) against the reference on the continuous-agreement engine, each with a patient bootstrap first and Wilson or the analytic interval beside it, in a "By cell class" block on the results page; with slide QC, the primary class result is also given without the flagged slides. Pinned against R and the exhaustive bootstrap.
+- Evaluate › Product evaluation: the one pre-specified subgroup comparison (#258, S4). The plan names a
+  case-list column, its two groups, sensitivity or specificity, a margin and the fewest per group, with
+  the fixed rule shown in words before the lock; changing it is an amendment. The results give each
+  group with its Wilson interval and the difference with the Newcombe interval for independent groups
+  and a patient bootstrap (stratified by group when no patient is in both), and a verdict from the
+  fixed rule order: not enough data, lower by more than the margin, no shortfall larger than the
+  margin, or inconclusive. Only the declared subgroup gets a verdict.
+- README download buttons for the macOS (Apple silicon, Intel), Windows and Linux builds, drawn as
+  SVG in light and dark versions (docs/assets/buttons), centred, one width, with the Apple, Windows and
+  Tux marks from Simple Icons (CC0-1.0), and a line on what TAMIAS is
+  and the platforms it runs on. `scripts/check-downloads.mjs` checks every download link against the names
+  the release workflow uploads.
+- A project page for GitHub Pages (site/), deployed by `.github/workflows/pages.yml` on each
+  release, on changes to site/ or README.md on main, and by hand. It loads nothing from other
+  sites; its two small animations (lottie-web, MIT, served from the page) show a still frame when
+  the system asks for reduced motion.
+- An install page on the project page (site/install.html, linked as "See how installing works" under
+  the download buttons): a practice run of the Mac install step. Drag the TAMIAS icon onto the
+  Applications folder, or click or press Enter, and the folder takes it; the download button for this
+  computer is then ringed once, picked from the platform alone (no graphics-card probe). With reduced
+  motion it shows three still steps. It makes no request outside the site; `scripts/build-site.mjs`
+  now checks every page and its stylesheets for that, and each site button carries a `data-target`.
+- Pathology › Open › Overlays: the reference's and up to three products' boxes, points and polygons from GeoJSON or TAMIAS box files, in level-0 pixels or µm (x and y by their own µm per pixel), drawn as outlines over the slide through the same view transform, so they stay on the tissue when the slide is turned or mirrored. Read off the main thread, only what is on screen is drawn, with dots and density cells when zoomed out. A key names the layers "Reference", "Product 1", … with a check box each to show or hide it. Read-only: never unsaved work (#258, V2).
+- Review › Segment: a test stand-in for SAM (`examples/sam-stub/`, built by `scripts/build_sam_stub_onnx.py`) that draws the prompts, so the live preview, Keep, Discard, the overwrite rule, keys 1 to 9 and Undo/Redo are checked on the real chest CT with no download. Propagate is offered once a mask is kept, instead of as disabled buttons, so the step stays within the control budget; the preview shows a busy mark while it is worked out, and the SAM decoder is made at Start, so the first preview does not wait for it (#127).
+- Evaluate › Product evaluation: the results page of a locked study (#258, S3). Per version, in the
+  order of the primacy rule: a verdict from a fixed vocabulary against the plan's target, a scope line,
+  sensitivity, specificity and false alarms per negative exam and per 100 exams with both intervals, n
+  and unit, intention-to-diagnose first and exclusion as a sensitivity analysis, the AUC when planned,
+  exact McNemar and the paired AUC difference for a vendor pair, and the hashes with copy buttons. After
+  a reload the same files are asked for again and a different file is refused. The plan gains a target
+  for the primary endpoint and the DeLong minimum per class; pathology plans can combine slides into
+  cases or patients.
+- Pathology: turn the slide 90° left or right and mirror it, with buttons and the `[`, `]` and `M` keys on the focused slide. Every layer (model mask, outlines, heatmaps, SAM, brush, ruler, cursor readout) is drawn through one view transform, so it stays on the tissue (#287, PV1).
+- Evaluate › Product evaluation, results engine: detection metrics on pathology slides (#258, H1).
+  False positives per slide and per mm² (or per 2 mm²) of analysed tissue, measured from each slide's
+  µm per pixel along x and y with the tissue source locked in the plan (a mask from another tissue model
+  or threshold is refused); the FROC curve against false positives per slide or per area, read at the
+  plan's rates with the linear or step reader, with a CAMELYON16-style preset; and count agreement per
+  slide (Bland-Altman bias and limits with their intervals, Lin's CCC with its Fisher-z interval). Each
+  comes with its unit, n and a patient-cluster bootstrap interval from the plan's seed; false positives
+  per area also with the Garwood exact Poisson interval as a check. Shown on the results page as a
+  detection block per product; there is no plan form for these settings yet.
+- Box detectors (RF-DETR, Deformable DETR, DETR) from local files, in Review and Pathology: boxes drawn locked in the viewer and saved as box JSON for Evaluate › Detection.
+- Instance segmentation (SOLO, Decoupled SOLO, SOLOv2) from local files, in Review and Pathology: one segment per instance in the viewer, outlines on slides.
+- Evaluate › Product evaluation: load a case list, reference labels and the exam-level outputs of
+  several products (CSV, TSV or .xlsx; optional box files with a declared frame). Each file gets a
+  bytes and a content SHA-256, identifier-like columns are refused, ids are kept as pseudonyms, and a
+  "same exams" check lists missing outputs, duplicate ids and ids not in the case list (#258, D1).
+- Pathology slide lists for locked-plan evaluation (#258, D2): a slide list (slide, part, block,
+  patient, site, scanner, stain, specimen, mpp, slide SHA-256), slide reference and per-product
+  score files, pseudonyms for every id and refusal of accession-, barcode- or name-like ids, a
+  declared patient id scope, a check for one patient at two sites and one slide file under two ids,
+  and the slide-to-case or slide-to-patient rule as a plan field. An opened slide is checked against
+  a locked study's slide list.
+- Evaluate › Product evaluation: the analysis plan (#258, P2). A plan form after the data checks,
+  a pre-lock view with data counts, the data fingerprint and a checklist of what is missing, a lock
+  with confirmation, "Open results" (recorded once as results opened), amendments with a written
+  reason, and the study's audit chain. Results stay hidden until the plan is locked and opened, and
+  an amendment made after results were seen gets a red banner while the version locked when they
+  were opened stays first. The draft and its data checks are kept, so a reload keeps the study.
+- Evaluate › Product evaluation reads box files as COCO (boxes, polygons and run-length masks) and
+  GeoJSON (QuPath points and regions, pathology level-0 pixels) as well as TAMIAS CSV/JSON with a
+  declared frame. Every box goes through one check that names the file, the row and the field and
+  says how to fix it: missing frame, image not found, empty or outside boxes, mixed 2D/3D or scored
+  and unscored boxes, implausible or mismatched slide resolution, invalid polygons, classes outside
+  the plan, duplicates and image-size mismatches. Annotations for SCN, CZI and MRXS slides are
+  refused until their frame is verified (#258, G1).
+- Locked analysis plans, storage layer (#258): a plan schema that holds every parameter a result
+  uses, a data fingerprint of per-file byte and content hashes (computed in a worker), a lock with
+  an append-only version chain, amendments with a written reason, refusal of changes that need a
+  new study, and a per-study audit chain whose changes can be detected.
+- Stats library for locked-plan evaluation (#258, S1): an α-aware Wilson interval (moved to
+  `src/lib/stats/proportions.ts`, same numbers for existing callers), Newcombe intervals for independent
+  and paired differences, an exact Poisson interval for false alarms per exam, slide or mm², and a
+  seeded, row-order-independent patient-cluster bootstrap for ratios with strata and a count of
+  degenerate draws.
+- Results engine for locked-plan studies (#258, S2): per exam or per slide, sensitivity, specificity and
+  false alarms per negative exam and per 100 exams, with Wilson and patient-cluster bootstrap intervals;
+  intention-to-diagnose with exclusion as a labelled sensitivity analysis; exact McNemar on positives and
+  on negatives separately; a guarded paired DeLong test and a patient-cluster interval for the AUC
+  difference. Every parameter comes from the locked plan, and shuffled rows give identical numbers.
+- Finding matcher for locked-plan studies (#258, G2): pairs product boxes, points and regions with the
+  reference by IoU, centre in box, centre distance in mm or µm, or point in a region grown by a
+  distance (75 µm, CAMELYON style); greedy by score or the most pairs; areas marked "ignore", regions
+  not annotated, an operating point and an "exam positive from findings" rule from the plan; per case
+  the matched pairs, misses and false alarms, the same whatever the order of the files. 50 000 by
+  50 000 findings on one slide take well under a second in a worker.
+- A slice map under the viewer: on which slices each label is drawn, its gaps and the slice on screen.
+  Click a slice, or press Enter on it, to go there; "Show as table" lists first, last, count, gaps and
+  origin per label. Closed until you open it, remembered per profile (#129).
+- Read-only overlays of a reference and up to three products in the radiology viewer (#258, V1): boxes,
+  polygon and mask outlines, opened at the image they are on. The reference is a solid yellow line and
+  each product has its own colour and dash, told apart with red-green colour blindness; a key names
+  them "Reference", "Product 1", … and never by product name. Also for a single DX or MG image. Overlays
+  are not measurements, so they are not unsaved work; a box model's boxes in Review are drawn the same
+  way. The review queue opens them.
+- Tests: an exhaustive-bootstrap reference that lists every resample of 5 to 7 clusters with its exact
+  weight, and checks each bootstrap in the app against it (results engine, detection metrics, paired
+  comparison, Readers vs AI, benchmark report), by patient and by single unit, within a stated Monte
+  Carlo tolerance; pinned to R `boot` (#288, E9).
+- Margin between the top two class scores, optional in Review › Run and Label a folder (#135): per
+  slice and label, from the sliding-window step. Review says "Least sure around slices a to b" and marks
+  those slices on the slice map; prelabel.json gets per-case and per-slice scores, and the image list can
+  be sorted least sure first, each row stating its score and least sure slice. The scores are not
+  calibrated, so they rank cases of one model only. Models run on the whole volume or with one class say
+  "not available". Off, the mask is the same bytes as before.
+
+### Changed
+
+- README and the project page describe this release: product evaluation with a locked plan, scored
+  endpoints, the review queue and the new pathology tools, with what is not there yet (no form or plan
+  file for scored plans, no DICOM whole-slide images). Three new README pictures, made by
+  `e2e/readme-screenshots.spec.ts`: a locked study's results, its review queue, and slide overlays with
+  the display settings; the others are made again.
+- Evaluate › Product evaluation: the results page computes a study's results in a background worker, so a
+  study of thousands of exams with bootstraps of B 20 000 and more no longer stops the page. A bar shows each
+  bootstrap's draws ("Bootstrap 12 000 of 20 000") with Cancel; a cancelled run shows no result, and a reload
+  mid-run asks for the files again and starts over. Where no worker can start, the results are computed in
+  the page, with a note. The numbers and the results digest are the same either way (S3 follow-up).
+- The macOS installer window is redrawn and a little larger (720 × 420): flat and light, "Drag TAMIAS to Applications" centred above the icons, a line with an arrowhead from the app to a framed Applications folder, and one slate band under both icons so Finder's labels read in light and dark mode (4.58:1 for black and for white). The art and its renderer are in `src-tauri/dmg/` (`gen.mjs`); `node scripts/build-dmg-background.mjs --preview` renders the window for the README.
+- Updates: a one-line banner above the status bar says "TAMIAS x.y.z is available" with What's new, Install and restart and Later (Later puts off that version only); the web app's says "A new version of the web app is ready" with Reload. Settings › About › Updates shows this version and the new one, the release notes as written, the download's progress, and a plain error with Try again. Updates still come only from the signed GitHub releases.
+- The top bar, the rail, the status bar, menus, popovers, the command palette, dialogs and sheets
+  are frosted glass. Menus, popovers, the palette and dialogs are solid while a viewer is on screen,
+  and every one of them is solid where the system asks for less transparency, more contrast or less
+  motion, or where the browser cannot blur. Nothing over the image or the slide is blurred; the
+  slide's readouts had a blur behind them, now removed.
+- On the slide, the "That click was outside the slide" notice was red text on red; it is red on
+  the viewer's black now.
+- Examples and tests use real images (#143). Library's example dataset is now "Example: chest CT", the
+  real chest CT that ships with the app, instead of the drawn CT. The Foundation toy demo's 24 images
+  and 4-frame clip are now crops of the shipped chest CT and colon H&E slide (labels lung, bone,
+  colon), listed in `examples/foundation/SOURCES.json`; the encoders are still made up and the app
+  says so. The Readers vs AI end-to-end tests cut their reader masks from the real chest CT.
+- Home lists its four tasks in one list instead of four cards with tinted icon tiles, and the
+  privacy note is plain text. Pages start next to their navigation at one width instead of being
+  centred at five different widths; empty states start at the left edge with no box around them.
+- The command palette, SAM panels and the slide export no longer use a sparkle icon; the
+  New comparison preview is one surface, not three tiles; its next-step button always fits its
+  label. Filter chips are square-cornered like the buttons, and the slide SAM progress no longer
+  pulses.
+- Evaluate › Product evaluation, after UI test round 2 (#258, #288):
+  - The review queue of a scored study (Ki-67, HER2, with or without a scoring region) holds the
+    misses and false alarms at the plan's primary cut-off, exactly as the primary 2 × 2 counts them,
+    plus the controls; an item shows the product's score and the cut-off in words. It was empty.
+  - A bootstrap interval of zero width (every resample gives the same value) keeps the plan's place
+    and says that it shows no spread; the interval beside it is unchanged.
+  - One interval order: a scored block shows the cluster bootstrap first everywhere, the continuous
+    scale included, and says so; the slide-QC card without the flagged slides keeps the whole study's
+    primary interval.
+  - The lock checklist names a problem by the form's label and unit ("Prevalence 1 in percent: enter
+    a value above 0 and below 100 %"); a plan file or import is refused with the validator's words as
+    before. It also asks for the sites a site subgroup or the site case mix compares to be in Sites.
+  - The yes/no and cut-off 2 × 2 is a table, reference down and product across, like the ordinal one.
+  - "1 of 1 reference-positive slide", not "slides"; labels break between words, not at hyphens; the
+    QC cards sit side by side from 1280 px; the subgroup interval box fits.
+  - A Copy button says when the browser refuses the clipboard. The lock dialog's confirm is no longer
+    in the danger style and has no empty band; after the lock, "Checked" names the lock's checks, and
+    the lock hash is shown once. A threshold nothing reads is marked optional.
+  - The scored endpoint's fields stay read-only in the plan form, by decision, and the form says so.
+
+### Fixed
+
+- Evaluate › Product evaluation: results text no longer spaces out its hyphens ("reference-positive",
+  "Mid-p"; it used tabular figures, which give a hyphen a digit's width), and a plan's primary endpoint
+  offers only what the plan can compute, in its unit: sensitivity or specificity per slide at the
+  primary cut-off for a scored plan, and the slide, case, patient or exam level for a yes/no plan
+  (#258, #288).
+- UI test round 2: the review queue marks the item in hand with a bar and medium weight, not only a fill a hovered item
+  also had; review-bar Previous and Next, plan and overlay actions are bordered buttons; stand-alone links, checkbox rows
+  and the patient note are 24 px to hit; light-theme green and amber status text reaches 4.5:1 on raised and hovered rows;
+  focus rings are whole on Home's task rows and the Cases links; a refused file's name is marked refused; the desktop
+  status bar says "Update available" until an update is installed; the palette wraps long descriptions; table names keep
+  their hyphens tight; the project site's top links are 28 px and its install demo says TAMIAS throughout.
+- Pathology: the orientation note says what was done, in that order and with the direction: turning right and then mirroring reads "Turned 90° clockwise, then mirrored", not "Turned 270°, mirrored" (UI test round 2, 7).
+- Pathology: a turn fits the slide again when all of it was in view and it no longer fits; zoomed in, the view keeps its centre and zoom (UI test round 2, 8).
+- Pathology › Overlays: a file in pixels no longer gets a garbled warning about the slide's µm per pixel. A file in µm on a slide whose resolution is not known says to enter it in Run › Resolution, and the import warning about an unknown or implausible resolution is worded plainly (UI test round 2, 6).
+- Pathology › Display: the brightness, contrast and gamma sliders say the value shown to screen readers, the group is not named twice, and the sliders, the colour-profile switch and the overlay key rows are at least 24 px tall (UI test round 2, 10 and 11).
+- Readers vs AI: Cancel on "Working out the interval…" stops the interval shown, even when pressed just as the comparison changed, before its new interval had started (it stopped the previous one, and the new one ran on). A new interval, from "Work it out" or another table, never shows that Cancel.
+- Pathology: slide tiles are decoded in background workers, and tiles that leave the view are not
+  decoded, so zooming and panning a large slide no longer holds the page (#285).
+- Review › Segment and Pathology › SAM: "Choose model files" opens one file dialog that takes the manifest, the encoder and the decoder at once, in any order, instead of three dialogs in a row, which a browser may refuse to open without a fresh click. A missing file is named, and "Choose the missing file" asks for it from a click. Propagate no longer has a path that started straight from a preview: the panel offers it only once a mask is kept (#127).
+- Collapsible sections (Review › Details and others): a button pressed while its section was still opening
+  could miss the press, so Measurements › Download (JSON) sometimes downloaded nothing; and the More menu
+  of Measurements no longer scrolls the section up to show itself, it drops over what follows (#274).
+- New comparison: the example opened again from Home while the first one was still being added no longer
+  leaves Run comparison disabled, saying the results are still being read.
+- An address typed or a link opened just as a page tidied its own address (New comparison dropping
+  `?kind=foundation`) is no longer undone: the app kept showing the earlier page.
+- Monitor: a change to a limit or a stop rule made just before a reload or a closed tab is no longer
+  lost, nor is its audit record. Each change is kept at once and, on the next load, logged and saved
+  before anything else, with exactly one `settings.change` record even if the page went away part-way (#309).
+- Home's recent files say "5 min ago", not "yesterday", for something opened a few minutes before midnight. Under an hour, minutes are shown whatever the day.
+- Evaluate › Product evaluation: an edit to the analysis plan draft made just before a reload or a
+  closed tab is no longer lost. Each edit is kept at once and saved to the study store after a reload,
+  the plan shows when the draft is saved, and the lock waits until the plan on screen is saved (#258).
+- Pathology docs: the audit log records a run's slide by its neutral name and SHA-256, not its file name. The ruler e2e check is exact to 0.5 %, the current-view PNG check compares its size and pixels with the view, and the optional real-slide e2e takes slides over 50 MB (#287).
+- Clinical wording and defaults (#263). Monitor Overview leads with sensitivity and specificity
+  against the read (PPA, NPA), each with its 95% CI and n; overall agreement comes second. Failed AI
+  outputs count as negative calls (a miss on a positive exam) by default, with their count and an
+  "exclude failures" view on Agreement. Agreement warns when readers saw the AI result, or when
+  adjudicated truth covers only some exams. The classifier panel shows each rate with its 95% CI,
+  x of n and the prevalence, and marks a threshold picked on the same cases as "chosen on these
+  cases (optimistic)". "95% range" is now "95% CI"; the stop-rule decision "Retrain or escalate" is
+  "Inform the vendor / report an incident"; Home no longer promises which model is better.
+  Pathology: "Analysed area" with glass included, µm/px with its objective equivalent, the heatmap's
+  0.5 marked as a cut-off and not a calibrated probability, and the example model is "Tissue mask
+  (example model)".
+- Pathology: R, F, J and K on a focused slide no longer rotate, mirror or page the slide. They turned
+  only the tissue, so the model mask, cursor readout and ruler sat over the wrong place (#281). The
+  arrow keys, + and - still pan and zoom.
+- Slides with non-square pixels (µm/px across ≠ down) are run at the resolution of each axis, not
+  the across value for both. The slide information shows both values, and the result JSON gives the
+  slide resolution the run used on each axis (`result.slideMpp`) (#282).
+- Readers vs AI: a comparison open on a table of reads no longer starts its interval again when the list of reads is read again (after any save). A cancelled interval stays cancelled, a worked-out one stays shown, and "Work it out" is no longer swapped for Cancel under the pointer (#293).
+- A DICOM whole-slide image chosen in Pathology is recognised as DICOM before TIFF (IDC files carry
+  a TIFF header too) and refused with a plain message, instead of a JPEG 2000 codec error. DICOM
+  whole-slide images are not supported yet in any view, and the docs no longer say the DICOM viewer
+  opens them (#283).
+- Slides with several channels or focal planes say which one is shown ("Channel 1 of 3 (DAPI)
+  shown", "Focal plane 1 of 5 shown"): the filter list of a fluorescence MRXS, CZI channels and
+  focal planes, OME-TIFF channels and `SizeZ`, and NDPI focal planes, of which the one at the scan's
+  focus is shown. A model runs on such a slide only when its manifest names the channel or plane it
+  takes (new optional `inputChannel`, `inputFocalPlane`) (#284).
+- UI test round 1 (#270): Home's "Try the example comparison" and the palette's "Compare the two
+  example models" open the 24-case example, which gives a verdict ("Run two test models on the
+  chest CT" keeps the one-case example). At 1024 px the Radiology top bar keeps the series size and
+  spacing on a second line, and the patient note opens on click, tap or Enter. Pathology's "Choose a
+  slide" opens the file picker. The only, active profile can't be deleted, and says why. Text links
+  such as More tasks, Details and case IDs are 24 px high to hit. Create profile, Run on visible area
+  and Score against reference say why they are off. Comparison tables keep model names whole, and the
+  Evaluate page list is narrower from 1024 to 1279 px. Close and Dismiss icons have tooltips. "More
+  examples" is hidden while the list shows. The tissue slide example stays on Home after the CT is
+  opened. Forget records, Choose model files and List collections are drawn as buttons.
+- UI test round 1, the rest (#270): segmented controls (data source, slide source, theme) are 26 px
+  high with a gap between segments, and the selected segment has a border at 3:1 or more against
+  the track in both themes; both viewers size them the same way. The 2 px focus ring is no
+  longer cut off on the rail, the Open/Run/Segment/Export tabs, "Manage downloads" and other folding
+  headers, or table header buttons such as the Statistics measures. The TAMIAS Home button is 28 px
+  high. The IDC heading stays on one line at 1024 px. Monitor's empty state has "Import exam
+  records" as its main button, "Built in" rules are marked in plain text, and disclosures use the
+  chevron. Unchosen radio buttons are drawn empty. The verdict table has no second border inside its
+  card. Palette shortcuts are key chips. Opening the example comparison you already have no longer
+  asks to replace it, and the question's wording says what would be cleared.
+- Score cases: results now record which reference reader scored them, and the Leaderboard says
+  when a result was scored against a DICOM file before the DICOM-SEG fix (#174), so you know to
+  score it again if it was a DICOM-SEG. A DICOM-SEG reference is now read in a worker, so a large
+  one no longer holds the page while it loads (#188).
+- SAM now smooths an image larger than its input before shrinking it, as SAM 2.1 does (antialiased
+  bilinear), so thin structures in large radiographs and slide regions no longer alias in what the
+  encoder sees (#249).
+- Statistics: patient-level bootstrap intervals are now reproducible. The same data in a different
+  row order, with the same seed, gives the same interval. Below 10 patients the interval carries a
+  warning (#259).
+- Detection: lesion sensitivity with no reference boxes reads "not estimable" instead of 0 (#259).
+- Statistics: McNemar's test is exact for any number of discordant pairs (10 against 25 now gives
+  p = 0.0167, not 0.0180; equal counts give p = 1) (#259).
+- Statistics: the DeLong AUROC comparison needs at least 2 positive and 2 negative cases and keeps its
+  interval within -1 to 1. DeLong and Wilcoxon refuse a missing score instead of freezing the page
+  (#259).
+- Model comparison refuses a scores file with a repeated case ID instead of pairing the wrong scores
+  (#259).
+- Metrics: a case with no score is counted as "no output", not as a negative call (#259).
+- Detection: boxes with equal scores are matched in a fixed order, not file order, and a predictions
+  file where only some boxes have a score is refused (#259).
+- Monitoring: the audit log text now says changes to it can be detected, instead of "cannot be
+  edited" (#259).
+- Pathology: a scan resolution that is only a file default (72 or 96 dpi), has no unit, or lies outside 0.05 to 20 µm/px is no longer used; the Run step says why, always lets you enter the value, shows where the value in use came from, and the model run uses the value entered (#262).
+- Pathology: label, macro and overview images are dropped by their tags (Aperio description and NewSubfileType, NDPI SourceLens, other OME series), and an image that is not a whole-number downsample of the slide is never a zoom level, so it is not shown or exported (#262).
+- Pathology: exports, the result JSON, the audit log and Recent files name a slide `slide-<SHA-256 start>` instead of its file name, which stays on screen while the slide is open. The export statement now says nothing was sent anywhere (#262).
+
+## [0.21.1] — The brush paints into your own segmentation; no pause when a study opens
+
+A small release with two fixes from the 0.21.0 Known limits. With only a tool's preview on the
+image, the brush now paints into a segmentation of your own, which you can save and export. Opening
+a study no longer pauses the page while the viewer checks it drew the image. TAMIAS is a research
+tool, not a medical device.
+
+### Before you update
+
+- **From 0.21.0, 0.20.0, 0.19.0, 0.18.0 or 0.17.0:** nothing to do. Your profiles, models and
+  results stay.
+- **From 0.16.x:** follow "Before you update" in the 0.18.0 notes (export your results from 0.16.2
+  first).
+- Installs from `.deb`, `.rpm` or `.msi` do not update themselves: download the new installer.
+
+### Known limits
+
+- The macOS app's questions (close a study with unsaved work, delete a profile, forget Monitoring
+  records) are tested in the browser (Chromium), not yet in the app on a Mac (#234). The same goes
+  for the new background read when a study opens (#240).
+- Segment with SAM on one slice of the example CT angiogram overlaps the vessel at 72 %. The image is
+  shrunk to SAM's size without smoothing, which loses thin edges (#249).
+- After "Save everything for a demo" says it is ready, the viewer can, rarely, fail to load one of
+  its files offline. If it does not start, reload the page while online (#255).
+
+### Fixed
+
+- Viewer: with only a tool's preview on the image, picking the brush (or eraser, scissors) makes an
+  empty segmentation of your own and paints into it, never into the preview, which is not saved or
+  exported. It stays one segmentation when you switch to MPR, and is not offered for export while it
+  is empty. Measurement and SAM prompt tools are not affected. Undoing a tool's write that re-added a
+  segment you had deleted removes that segment again (#186).
+- Opening a study no longer pauses the page while the viewer's graphics catch up: the check that the
+  image was drawn now reads its small copy in a background worker. Where a worker cannot read it
+  (Safari before 16.4), the page reads it as before (#240).
+
+## [0.21.0] — App dialogs on macOS, a viewer that says when it did not start, closer SAM masks
+
+This release makes the macOS app ask before it closes a study with unsaved work, deletes a profile
+or forgets Monitoring records; those questions answered Cancel without being shown. A viewer part
+whose download stalls no longer leaves "Starting viewer…" on screen for ever. SAM's masks follow
+thin vessels more closely, voxels with no value are drawn as background, and Readers vs AI no
+longer loses a Next press after a large import. TAMIAS is a research tool, not a medical device.
+
+### Before you update
+
+- **From 0.20.0, 0.19.0, 0.18.0 or 0.17.0:** nothing to do. Your profiles, models and results stay.
+- **From 0.16.x:** follow "Before you update" in the 0.18.0 notes (export your results from 0.16.2
+  first).
+- Installs from `.deb`, `.rpm` or `.msi` do not update themselves: download the new installer.
+
+### Known limits
+
+- The macOS app's new questions are tested in the browser (Chromium), not yet in the app on a Mac.
+  If one does not appear there, please open an issue (#234).
+- On a machine with slow graphics (software rendering), opening a study can still pause the page for
+  up to about a fifth of a second while it checks the image was drawn (#240).
+- With only a tool's preview on the image, the brush paints into the preview, which is not saved or
+  exported. Add a segmentation of your own before you paint (#186).
+- Segment with SAM on one slice of the example CT angiogram now overlaps the vessel at 72 % (was 60 %).
+  The image is shrunk to SAM's size without smoothing, which loses thin edges (#249).
+
+### Fixed
+
+- The viewer draws voxels with no value (NaN) as the image's lowest value, as background, instead of white (#233).
+- In the macOS app, closing a study with unsaved work, deleting a profile and Monitoring's Forget
+  records answered Cancel without asking. They now ask in a dialog of the app, as on every other
+  platform; the action button says what it does (Close study, Delete profile, Forget records) (#234).
+- Readers vs AI: after you add a large table of reads, **Next** waits, saying "Adding the reads…", until
+  the reads are saved and read back. A press in that moment was lost, leaving you on step 2.
+- SAM resizes the slice and the mask on pixel centres, as SAM 2.1 itself does. The image the model saw
+  was shifted by part of a pixel against your prompts, so masks spilled past thin vessels (#236).
+- Opening a study pauses the page less while it checks that the viewer drew the image: the browser
+  makes the small copy it reads, not the page (#240).
+- A viewer part whose download stopped no longer keeps "Starting viewer…" on screen with no way
+  forward: after 2 minutes with nothing arriving the viewer reloads once, then says it did not start,
+  with Try again. A slow first download is not cut off, and no start waits more than about 10 minutes
+  for the viewer or that message (#237).
+
+## [0.20.0] — Restore your work, SAM with a live preview, a new logo and installer
+
+This release keeps masks you have not exported yet and offers them back after a reload or a crash,
+shows the SAM outline on the image as you place prompts, opens a comparison's case in Review with
+both models' masks, lets you choose the DICOM-SEG type, reads NIfTI files with no orientation the way
+FSL and nibabel do, and runs a model again without loading it again. It also brings the new Split T
+logo and a proper macOS installer window. TAMIAS is a research tool, not a medical device.
+
+### Before you update
+
+- **From 0.19.0, 0.18.0 or 0.17.0:** nothing to do. Your profiles, models and results stay.
+- **From 0.16.x:** follow "Before you update" in the 0.18.0 notes (export your results from 0.16.2
+  first).
+- **NIfTI files with no orientation** (sform and qform codes both 0) now open the other way round
+  from before. A mask an earlier version saved from such a file is refused as an Evaluate reference,
+  with a message; save it again from this version.
+- Installs from `.deb`, `.rpm` or `.msi` do not update themselves: download the new installer.
+
+### Known limits
+
+- In the macOS app, three questions (close a study with unsaved work, delete a profile, one
+  Monitor action) answer Cancel without being shown (#234). Closing the window with unsaved work is
+  not affected: it asks in a dialog of the app.
+- Segment with SAM is tested with the real model only on request; on one slice of the example CT
+  angiogram its mask covers the vessel but also spills past it (#236).
+- On a busy machine a page opened fresh can stay on "Starting viewer…" without the "did not start"
+  message; reload the page (#237).
+
+### Added
+
+- Export › DICOM-SEG type: classic binary (the default, read by most PACS and tools; segments may
+  overlap) or label map (smaller, newer readers only), with a line on when to use each. After
+  every save the step says "Saved <file name> (<size>)". A label map SEG now carries the frame
+  positions readers such as highdicom need (#156).
+- An example comparison from real images, one click from Home and from step 1 of New comparison:
+  two test models run on the chest CT that comes with the app, both chosen, so the answer is one
+  more click (Run comparison). The reference is made by the app from the CT and says so (#155).
+- Masks not yet exported on an example or a public archive study are kept on this computer as they
+  change. After a reload or a crash the app offers "Restore your work on <study>": Restore opens the
+  study again with its masks (a model's segments still export as the model's), Discard removes the
+  copy. Exported work is not offered. The copy keeps the segment names as typed. While it waits,
+  new masks are not kept (the strip says so); it is never replaced. Settings › Files › Unsaved masks
+  shows the copy and can remove it; deleting a profile removes its copy. In the desktop app, closing
+  the window with work not exported asks first, in a dialog of the app (#152).
+- Segment with SAM shows the proposed outline on the image as you place prompts, in a colour not
+  already in use, and Keep adds it to the chosen label of one segmentation per series (#127).
+
+### Changed
+
+- New TAMIAS logo (Split T): app icons on every platform, favicon, home-screen icons and the mark in the top bar and on Settings > About.
+- macOS installer: the DMG window now opens at 660 x 400 with a Tamias background, one arrow from
+  the app to Applications and a "Research use only" line, sharp on retina screens. Before, the
+  release build skipped this step on CI and the DMG opened as a plain folder.
+
+### Fixed
+
+- Opening a large NIfTI no longer holds the page for one long moment as the study appears: the viewer's draw check, the series geometry, the store update and the render that names the study each run in their own step (#240).
+- Opening a study renders only what shows it at that moment: the side panels, the patient line and Open as follow a moment later, and the top bar, status bar and panels no longer render again when nothing they show changed (#240).
+- A NIfTI file whose header has no orientation (sform and qform codes both 0) now opens the way FSL and nibabel read such files (the old Analyze rule: x stored right to left, centred); ITK-based tools such as Slicer read them differently. The study says "This file has no orientation. It is shown the way FSL and nibabel read it; left/right or front/back may be wrong." in the top bar (a dot on a narrow bar) and the side panels, and the converted DICOM series and the DICOM-SEG saved from it carry that note (#176).
+- NIfTI masks of such a file (Export, Label a folder) are written with no orientation either, with the image's size and voxel size, so every tool reads image and mask the same way round; their description keeps "TAMIAS label mask" and adds the note (#176).
+- Masks that earlier versions saved from such a file use the old orientation (RAS, origin at the first voxel) and may be mirrored against the image as it opens now; Evaluate says so and does not use one as the reference (#176).
+- Files tilted more than 40 degrees from the patient axes are stored in the same slice layout nibabel picks (`io_orientation`); positions were already exact (#176).
+- Opening a NIfTI or NRRD file converts it in the background: the page stays responsive, the top bar shows the slice being converted, and opening another study stops the conversion (#164).
+- Evaluate: "Open in Review" on a case of a comparison run on images opens that case with both
+  models' masks (two colours, named by model) and a "Back to comparison" link. Cases of imported
+  scores, or after a reload, say why they cannot be opened instead of opening an empty Review (#155).
+  Opening the case again never adds its masks twice, and keeping the open study adds nothing to it
+  (the status bar says the case was not opened). "Back to comparison" is the arrow alone in a narrow
+  window, and goes away when another study is opened. The example's result pages and its row in
+  Comparisons say its reference was made by the app, not drawn by a person (#155).
+- Export › DICOM-SEG: a segmentation whose segments overlap, saved as a label map, is written as
+  classic binary uncompressed (it was binary with RLE frames). The type is chosen above the
+  DICOM-SEG button, and the "Saved" line clears when another segmentation is chosen (#156).
+- A narrow window (390 px) fits the top bar: Search, the viewer switch and the profile show their
+  icons only.
+- After a reload the page no longer comes back on an empty Export step: Review opens on Open (#152).
+- Images with no value (NaN) outside the brain or body, as SPM, AFNI and skull-stripping tools write them, run again: each NaN is filled with the image's lowest value (background), so the result is that of the image filled that way, and it says how many voxels had no value (Review, Batch rows, Evaluate's summary, pre-labelling, the run details). An image with infinite values, or more than 90 % NaN, is still refused (#218).
+- A repeat run of the same model no longer loads the model again: Review keeps its model worker, and Batch, the catalogue batch and Pre-label keep the model loaded from case to case. At most two models stay loaded; one is let go when another model runs, after two minutes without a run, when a run fails, before an ensemble runs, and when the model or profile changes. Review's worker, and its memory, ends two minutes after the last run and when you leave Review; if it stops during a run, the run says so instead of waiting. Each result is checked to belong to the run that asked for it (#162).
+- After the viewer reloads (offline recovery, a restart), errors inside it are still recorded and
+  explained, and the slice tools still follow the viewport made active (#220).
+- Segment with SAM: Clear removes the prompts from the viewer, Undo and Ctrl+Z take back a kept
+  mask, each structure is one named segment that can be renamed in place, propagation shows slices
+  done, time left and Cancel, and the panel fits a narrow sidebar without storage paths. Keep and
+  Propagate wait for the preview of the prompts in the viewer, a preview that arrives after Discard
+  or Clear is not shown, Forget stops a propagation at once, and undoing the first Keep leaves no
+  empty segment (#153).
+
+## [0.19.0] — Steadier viewer start, warnings before you lose work, faster first load
+
+This release fixes the problems found by the radiologist usage simulation and the reviews of
+0.18.0: the viewer no longer hangs on "Starting viewer…", the app asks before a reload throws away
+unsaved masks, the public archive adds a SEG to the open CT, Review works at 125-150 % display
+scaling, and Home opens without loading the viewer. TAMIAS is a research tool, not a medical
+device.
+
+### Before you update
+
+- **From 0.18.0 or 0.17.0:** nothing to do. Your profiles, models and results stay.
+- **From 0.16.x:** follow "Before you update" in the 0.18.0 notes (export your results from 0.16.2
+  first).
+- Installs from `.deb`, `.rpm` or `.msi` do not update themselves: download the new installer.
+- **Self-hosting:** the bundled server now sends compressed files. Rebuild with `npm run build`
+  and restart the server; `docs/DEPLOY.md` lists the headers to keep behind a proxy.
+
+### Known limits
+
+- A float image with NaN values (for example NaN outside the brain in a skull-stripped MR) is
+  refused before the run, with a message. Running it with a warning is planned (#218).
+- After a reload, unsaved masks are not restored; the app now asks before you leave (#152).
+- Review keeps the image at least 480 px wide; the 55 % share asked for in #158 is not applied.
+### Added
+
+- Reloading or closing the tab with masks (drawn by hand or by a model), measurements, or a slide's
+  strokes or result not yet exported asks first. Nothing unsaved, everything exported, or only what
+  came with the study (a DICOM-SEG, RTSTRUCT or report): no question (#152).
+- Home › Continue where you left off: a file of your own says it has to be chosen again and opens
+  the picker; a catalogue model no longer on the device says to download it again (#152).
+
+### Fixed
+
+- Home opens without starting the image viewer: each workspace loads when first opened, and the viewer starts once Home has loaded and the browser is idle. The first script is about a quarter of its old size (#160).
+- The app's files are sent compressed by the bundled server (`npm start`, Docker), and the interface font is kept for offline use (#163).
+- A workspace whose code cannot be loaded (an out-of-date tab) says so in its own area, with Reload; the other workspaces and an open study stay. A workspace that takes a moment to load says "Loading …" (#160).
+- With the browser's Data Saver on, Settings › Storage says when the viewer is saved for offline use: with Make available offline, or the first time Review is opened online (#160).
+- The bundled server answers a malformed address with 400 instead of stopping (#163).
+- **Review at 125-150 % display scaling (#158).** With a model result on screen the image no longer
+  shrinks to a strip: Details, and in the narrowest windows the side panel, open over the viewer
+  instead of squeezing it, the viewer's segmentation panel keeps the width it opened at instead of
+  growing after each resize, and the viewer's toolbar no longer runs under its undo and redo buttons
+  in a narrow viewer. When a result closes a panel to keep the image wide, the status bar says so,
+  and the panel opens again by itself once there is room, unless you opened or closed a panel since.
+- **Review small fixes (#157).** Keys 1 to 5 set the CT windows in the order the window menu lists
+  them (5 is Brain), and the menu shows each key; on a series with no window presets (MR) the
+  viewer says so. Length is a button on the toolbar. Back from MPR to one viewport, the mouse tool
+  is the one used before MPR and the crosshairs dot is gone. The Run tab no longer shows the last
+  run of the study before. Model, segmentation and file names cut short are whole in a tooltip.
+  Monitor names its limits in plain words ("mix-shift limit") with the method in brackets.
+- **MPR panes show their orientation letters as soon as they are drawn (#175),** not after the
+  first scroll or zoom.
+- Public archive: a segmentation of the study already open (CT, then its SEG, or a second SEG) is
+  added to it instead of failing with "The viewer did not load the annotation series". Earlier
+  segmentations, the slice and the window stay, and nothing asks to close the study (#151).
+- Public archive panel: rows show the whole patient ID and series description (they wrap instead
+  of being cut), the fields fit the panel, and the search and its results are kept when you switch
+  the data source or the workspace. The top bar shows the patient ID, study and series
+  description of the open study, on screen only ("not in the file" for NIfTI / NRRD) (#154).
+- Evaluate › Analysis no longer crashes with a large result set ("Maximum call stack size exceeded"). Smallest and largest values are found in a loop everywhere, and a scatter with more than 2,000 points draws all of them in a few hundred shapes instead of one element each, so 50,000 records stay quick (#184).
+- A model whose output has values that are not finite numbers (NaN or infinite) no longer gives a mask that is partly background with no message: the run stops and says for how many voxels. An image with such values is refused before the model runs. This applies to every run: Review, Batch, Evaluate and pre-labelling (#172).
+- A whole-volume model with more than 256 classes is refused before any mask is written, as the sliding window already did, instead of having its labels wrapped (#179).
+- Pathology: opening another slide while a whole-slide run is going stops the run, as soon as the
+  new slide starts loading. Its mask, Export and Result JSON no longer appear on the new slide (#178).
+- **"Starting viewer…" no longer lasts for ever (#190).** When the viewer shows no progress for
+  45 s (time spent downloading it does not count) it is reloaded once on its own. If it still does
+  not start, the viewer says so and offers **Try again**; a study asked for meanwhile opens once the
+  viewer starts, and Run says the viewer did not start instead of waiting.
+- **A release that fails to load shows a message instead of a blank page (#185).** The page says
+  TAMIAS did not start and offers **Reload app**, which moves to a fixed version when one is
+  published. A fixed version that is already waiting takes over on its own, once. A slow but
+  working start is never replaced: if the message shows, it goes away once the app has started.
+- Settings › Storage: **Make available offline** keeps the keyboard focus when the demo list next to
+  it finishes loading; Stop gets the focus once the download starts.
+
 ## [0.18.0] — Model catalogue, public datasets and batch runs, native desktop runtime
 
 This release brings back the 0.16.x model catalogue, the public liver CT datasets with batch runs

@@ -24,6 +24,7 @@ import {
   type Table,
 } from './table-import';
 import { count } from '../ui/format';
+import { maxOf } from './extent';
 
 /** A single already-computed segmentation result for one case and one model. */
 export interface SegResultRow {
@@ -121,7 +122,7 @@ const percentToFraction = (v: number) => Number((v / 100).toPrecision(15));
  */
 function looksLikePercent(values: number[]): boolean {
   const nonZero = values.filter((v) => v !== 0);
-  return nonZero.length >= 2 && Math.max(...nonZero) > 1.5 && values.every((v) => v === 0 || (v > 1 && v <= 100));
+  return nonZero.length >= 2 && maxOf(nonZero) > 1.5 && values.every((v) => v === 0 || (v > 1 && v <= 100));
 }
 
 function checkRanges(rows: SegResultRow[], rowNumbers: number[], label: (k: string) => string): void {

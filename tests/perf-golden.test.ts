@@ -249,6 +249,39 @@ function cutElement(html: string, marker: RegExp): string {
   throw new Error(`the element with ${marker} is not closed`);
 }
 
+/**
+ * A large scatter's one-path-per-colour dots (#184), written back as the one circle per point the
+ * scatter drew before: the path holds each dot's centre as an absolute move, in the points' order.
+ * The Analysis page's scatter has one colour, so the order is the points' own.
+ */
+function scatterPathAsCircles(html: string): string {
+  return html.replace(/<path data-testid="scatter-dots" d="([^"]*)" fill-opacity="0.75" style="([^"]*)"><\/path>/g, (_m, d: string, style: string) => {
+    // Every dot is an absolute move to its centre and then exactly the radius-2.5 dot the circles
+    // drew; anything else (another radius, a missing dot) is left over and fails here.
+    const dots = [...d.matchAll(DOT_IN_PATH)];
+    if (dots.map((m) => m[0]).join('') !== d) throw new Error('the scatter path holds something other than radius-2.5 dots');
+    return dots.map(([, cx, cy]) => `<circle cx="${cx}" cy="${cy}" r="2.5" opacity="0.75" style="${style}"></circle>`).join('');
+  });
+}
+/** One dot of the large scatter's path: the centre, then a circle of radius 2.5 drawn as two arcs. */
+const DOT_IN_PATH = /M(-?[\d.e+-]+),(-?[\d.e+-]+)m-2\.5,0a2\.5,2\.5 0 1,0 5,0a2\.5,2\.5 0 1,0 -5,0/g;
+
+it('scatterPathAsCircles gives back the circles the scatter drew one by one', async () => {
+  const { Scatter } = await import('../src/components/plots/Plots');
+  const pts = Array.from({ length: 2000 }, (_, i) => ({ x: i / 7, y: Math.sin(i) }));
+  // 2,000 points draw circles; the same points and a copy of the first draw the path, on the same axes.
+  const circles = renderToStaticMarkup(createElement(Scatter, { points: pts, xLabel: 'x', yLabel: 'y' }));
+  const asPath = renderToStaticMarkup(createElement(Scatter, { points: [...pts, pts[0]!], xLabel: 'x', yLabel: 'y' }));
+  expect(asPath).not.toContain('<circle');
+  const first = /<circle [^>]*><\/circle>/.exec(circles)![0];
+  const end = circles.lastIndexOf('</circle>') + '</circle>'.length;
+  expect(scatterPathAsCircles(asPath)).toBe(circles.slice(0, end) + first + circles.slice(end));
+  // A dot of another size is not taken for the circles.
+  expect(() => scatterPathAsCircles(asPath.replace('m-2.5,0a2.5,2.5 0 1,0 5,0a2.5,2.5 0 1,0 -5,0', 'm-5,0a5,5 0 1,0 10,0a5,5 0 1,0 -10,0'))).toThrow(
+    'something other than radius-2.5 dots'
+  );
+});
+
 /** The root of the "Labels in this set" section (#134), on either mount. */
 const LABEL_INSIGHTS = /data-testid="label-insights-(analysis|comparison)"/;
 
@@ -258,8 +291,11 @@ describe('Evaluate analysis', () => {
     // the markup (exactly once, or cutElement throws) so the rest of the page is held to the same
     // hashes. The section has its own tests: tests/label-insights.test.tsx, tests/label-stats.test.ts
     // and e2e/label-insights.spec.ts.
+    // Above 2,000 points the Bland-Altman scatter draws its dots as paths of 500 (#184) instead of one
+    // circle each; scatterPathAsCircles writes those paths back as the circles, so the page is held to
+    // the same hashes and every dot to the same centre and radius, in the same order.
     const page = (props: Parameters<typeof BenchmarkAnalysisPanel>[0]) =>
-      cutElement(renderToStaticMarkup(createElement(BenchmarkAnalysisPanel, props)), LABEL_INSIGHTS);
+      scatterPathAsCircles(cutElement(renderToStaticMarkup(createElement(BenchmarkAnalysisPanel, props)), LABEL_INSIGHTS));
     for (const [name, recs] of await recordSets()) {
       golden(`analysisPanel/${name}`, page({ records: recs, profileId: null }));
       golden(`analysisPanel/${name}/no-subgroups`, page({ records: recs, profileId: null, subgroups: false }));

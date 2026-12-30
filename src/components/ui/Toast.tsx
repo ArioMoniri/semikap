@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes } from 'react';
+import { memo, forwardRef, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes } from 'react';
 import { Check, CircleAlert, Info, X } from 'lucide-react';
 import { useAppStore, type AppError } from '../../lib/state/store';
 import { cn } from '../../lib/ui/cn';
@@ -34,7 +34,8 @@ function ToastTimer({ item, held }: { item: ToastItem; held: boolean }) {
  * folds the error line when the user goes to another workspace, and lets Esc
  * close the newest one.
  */
-export function Toaster({ view }: { view?: string }) {
+// Memoised: the shell's own renders need not render it (#240).
+export const Toaster = memo(function Toaster({ view }: { view?: string }) {
   const toasts = useNotices((s) => s.toasts);
   const fresh = useNotices((s) => s.fresh);
   const held = useNotices((s) => s.held);
@@ -102,7 +103,7 @@ export function Toaster({ view }: { view?: string }) {
       ))}
     </>
   );
-}
+});
 
 const SEGMENT =
   'flex h-full shrink-0 items-center border-l border-line px-2 font-medium text-fg hover:bg-hover focus-visible:-outline-offset-2 [&_svg]:h-3.5 [&_svg]:w-3.5';
@@ -207,6 +208,7 @@ function ErrorMessage({ error, count }: { error: AppError; count: number }) {
       </SlotButton>
       <SlotButton
         aria-label="Dismiss error"
+        title="Dismiss"
         onClick={() => {
           const fromLine = focusInErrorLine();
           // Every copy of this message goes; other problems stay in the list (and with none left, the earlier ones go too).
@@ -263,7 +265,7 @@ function ToastMessage({ item }: { item: ToastItem }) {
         </SlotButton>
       )}
       {item.action && <SlotButton onClick={run}>{item.action.label}</SlotButton>}
-      <SlotButton aria-label="Dismiss" onClick={dismiss}>
+      <SlotButton aria-label="Dismiss" title="Dismiss" onClick={dismiss}>
         <X aria-hidden="true" />
       </SlotButton>
       {open && (

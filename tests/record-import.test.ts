@@ -214,6 +214,7 @@ describe('fields the page reads are checked on import', () => {
     ['a model hash that is not text', { model: { name: 'A', version: '1', sha256: 5 } }],
     ['label groups that are not text', { labelGroups: 5 }],
     ['an environment that is not an object', { env: 'x' }],
+    ['a count of voxels with no value that is text (#218)', { noValueVoxels: 'x' }],
   ];
   for (const [what, extra] of bad)
     it(`refuses ${what}`, () => {
@@ -230,5 +231,6 @@ describe('fields the page reads are checked on import', () => {
     expect(isUsableRecord({ ...base, segmentation: segOf({ hd95Mm: NaN }) })).toBe(true);
     expect(isUsableRecord({ ...base, labelMapping: { list: 'x', rows: [{ label: 'liver', from: ['1'], value: 1 }], leftOut: [] } })).toBe(true);
     expect(isUsableRecord({ ...base, case: { caseId: 'c1', imageName: 'c1', meta: { sliceThicknessMm: 1, sex: 'F' } } })).toBe(true);
+    expect(isUsableRecord({ ...base, noValueVoxels: 701_064 })).toBe(true);
   });
 });

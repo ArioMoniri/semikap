@@ -3,6 +3,8 @@ import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { EXAMPLE_CT } from './fixtures/example-ct';
 import { OUTSIDE_FILES, outsideImages } from './fixtures/example-images';
 import { ohifFrame, viewportInk } from './fixtures/ohif';
+import { answerQuestions } from './fixtures/ask';
+import { routeCacheGaps, watchViewerRequests } from './fixtures/offline-diagnostics';
 
 /**
  * "Save everything for a demo" (issue #142). One button, in Settings ›
@@ -95,16 +97,39 @@ async function realTotal(page: Page, images: Map<string, Buffer>): Promise<numbe
 }
 
 async function viewerStarted(page: Page): Promise<void> {
-  await expect
-    .poll(
-      () =>
-        page.evaluate(() => {
-          const frame = document.querySelector<HTMLIFrameElement>('iframe[title="OHIF viewer"]');
-          return !!(frame?.contentWindow as unknown as { services?: unknown } | null)?.services;
-        }),
-      { timeout: 90_000 },
-    )
-    .toBe(true);
+  // What the page and the viewer frame were doing, said when the viewer did not start (#252: on CI once, not here).
+  const where = () =>
+    page.evaluate(() => {
+      const frame = document.querySelector<HTMLIFrameElement>('iframe[title="OHIF viewer"]');
+      let viewer: Record<string, unknown> | null = null;
+      try {
+        const doc = frame?.contentDocument;
+        viewer = frame ? { src: frame.getAttribute('src'), path: frame.contentWindow?.location.pathname, readyState: doc?.readyState, title: doc?.title, body: (doc?.body?.innerText ?? '').slice(0, 300) } : null;
+      } catch (e) {
+        viewer = { error: String(e) };
+      }
+      return {
+        pageReadyState: document.readyState,
+        prewarmed: performance.getEntriesByName('tamias:viewer-prewarm').length > 0,
+        radiologyMounted: !!document.querySelector('main[data-view="radiology"]'),
+        viewer,
+        controller: !!navigator.serviceWorker?.controller,
+      };
+    });
+  try {
+    await expect
+      .poll(
+        () =>
+          page.evaluate(() => {
+            const frame = document.querySelector<HTMLIFrameElement>('iframe[title="OHIF viewer"]');
+            return !!(frame?.contentWindow as unknown as { services?: unknown } | null)?.services;
+          }),
+        { timeout: 90_000 },
+      )
+      .toBe(true);
+  } catch (e) {
+    throw new Error(`${(e as Error).message}\nthe viewer did not start; the page then: ${JSON.stringify(await where().catch((x) => String(x)), null, 1)}`);
+  }
 }
 
 async function countClicks(page: Page): Promise<() => Promise<number>> {
@@ -124,6 +149,30 @@ test.describe('Save everything for a demo', () => {
     const asked = await serveExamples(context, images);
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
+    // Said only when the offline part fails (#255): see fixtures/offline-diagnostics.ts.
+    const viewerRequests = await watchViewerRequests(context);
+    const gaps: Record<string, string[] | string> = {};
+    const noteGaps = async (when: string) => {
+      gaps[when] = await routeCacheGaps(page).catch((e) => `could not be read (${(e as Error).message.split('\n')[0]})`);
+    };
+    const explained = async (run: () => Promise<void>) => {
+      try {
+        await run();
+      } catch (e) {
+        const err = e as Error;
+        err.message += `\noffline diagnostics: ${JSON.stringify(
+          {
+            missingFromRouteCache: gaps,
+            viewerRequests: viewerRequests.notes(),
+            assetFailures: viewerRequests.assetFailures(),
+            timeline: viewerRequests.timeline(),
+          },
+          null,
+          1,
+        )}`;
+        throw err;
+      }
+    };
 
     await page.goto('/#/settings/storage');
     await serviceWorkerInControl(page);
@@ -189,71 +238,83 @@ test.describe('Save everything for a demo', () => {
 
     // Offline. Tests 1 to 4 again.
     await context.setOffline(true);
-    try {
-      const clicks = await countClicks(page);
-      await page.goto('/#/home');
-      await page.reload();
-      await expect(checklist(page)).toBeVisible();
-      await viewerStarted(page);
+    await noteGaps('going offline');
+    viewerRequests.start('offline reload');
+    await explained(async () => {
+      try {
+        const clicks = await countClicks(page);
+        await page.goto('/#/home');
+        await page.reload();
+        await expect(checklist(page)).toBeVisible();
+        await viewerStarted(page);
 
-      // 1. One click on Home draws the example CT within 10 s.
-      const t0 = Date.now();
-      await checklist(page).getByTestId('home-example-ct').click();
-      await expect(study(page)).toContainText(EXAMPLE_CT.fileName, { timeout: 10_000 });
-      const frame = await ohifFrame(page);
-      await expect.poll(() => viewportInk(frame), { timeout: Math.max(1, 10_000 - (Date.now() - t0)) }).toBeGreaterThan(2000);
-      expect(await clicks()).toBe(1);
+        // 1. One click on Home draws the example CT within 10 s.
+        viewerRequests.at('1. example CT');
+        const t0 = Date.now();
+        await checklist(page).getByTestId('home-example-ct').click();
+        await expect(study(page)).toContainText(EXAMPLE_CT.fileName, { timeout: 10_000 });
+        const frame = await ohifFrame(page);
+        await expect.poll(() => viewportInk(frame), { timeout: Math.max(1, 10_000 - (Date.now() - t0)) }).toBeGreaterThan(2000);
+        expect(await clicks()).toBe(1);
 
-      // 2. Focus is on "Run the example model", the panel's one primary button.
-      const run = page.getByRole('button', { name: 'Run the example model' });
-      await expect(run).toBeFocused();
-      const panel = page.getByRole('complementary', { name: 'Radiology panel' });
-      await expect(panel.locator('button.bg-accent-fill:visible')).toHaveCount(1);
+        // 2. Focus is on "Run the example model", the panel's one primary button.
+        const run = page.getByRole('button', { name: 'Run the example model' });
+        await expect(run).toBeFocused();
+        const panel = page.getByRole('complementary', { name: 'Radiology panel' });
+        await expect(panel.locator('button.bg-accent-fill:visible')).toHaveCount(1);
 
-      // 3. Within 30 s of the second click, Export is selected with a result row.
-      const t1 = Date.now();
-      await run.click();
-      await expect(page.getByRole('tab', { name: 'Export', selected: true })).toBeVisible({ timeout: 30_000 });
-      const table = page.getByRole('tabpanel', { name: 'Export' }).getByRole('table');
-      await expect(table.locator('tbody tr')).not.toHaveCount(0, { timeout: Math.max(1, 30_000 - (Date.now() - t1)) });
-      await expect(table.getByRole('row', { name: new RegExp(EXAMPLE_CT.model.label) })).toContainText(EXAMPLE_CT.model.voxelsText);
-      expect(await clicks()).toBe(2);
+        viewerRequests.at('3. run the example model');
+        // 3. Within 30 s of the second click, Export is selected with a result row.
+        const t1 = Date.now();
+        await run.click();
+        await expect(page.getByRole('tab', { name: 'Export', selected: true })).toBeVisible({ timeout: 30_000 });
+        const table = page.getByRole('tabpanel', { name: 'Export' }).getByRole('table');
+        await expect(table.locator('tbody tr')).not.toHaveCount(0, { timeout: Math.max(1, 30_000 - (Date.now() - t1)) });
+        await expect(table.getByRole('row', { name: new RegExp(EXAMPLE_CT.model.label) })).toContainText(EXAMPLE_CT.model.voxelsText);
+        expect(await clicks()).toBe(2);
 
-      // A downloaded example opens too, and its model runs.
-      await page.getByRole('button', { name: 'Open another example' }).click();
-      const head = page.locator('[data-testid="example-row"][data-example="avm-threshold"]');
-      // Replacing a study that has a result asks first.
-      page.once('dialog', (d) => void d.accept());
-      await head.getByRole('button', { name: /^Open Head CT angiogram$/ }).click();
-      await expect(study(page)).toContainText('CT_AVM.nii.gz', { timeout: 60_000 });
-      await page.getByRole('button', { name: 'Run the example model' }).click();
-      await expect(page.getByRole('tab', { name: 'Export', selected: true })).toBeVisible({ timeout: 60_000 });
+        // A downloaded example opens too, and its model runs.
+        viewerRequests.at('downloaded example');
+        await page.getByRole('button', { name: 'Open another example' }).click();
+        const head = page.locator('[data-testid="example-row"][data-example="avm-threshold"]');
+        // Replacing a study that has a result asks first.
+        page.once('dialog', (d) => void d.accept());
+        // The app's own question (Close the open study?) is answered yes too (#234).
+        await answerQuestions(page);
+        await head.getByRole('button', { name: /^Open Head CT angiogram$/ }).click();
+        await expect(study(page)).toContainText('CT_AVM.nii.gz', { timeout: 60_000 });
+        await page.getByRole('button', { name: 'Run the example model' }).click();
+        await expect(page.getByRole('tab', { name: 'Export', selected: true })).toBeVisible({ timeout: 60_000 });
 
-      // 4. From a cold Home (what the checklist and recent files keep is cleared, as in examples-flow's
-      // "cold profile"; the saved files stay), one click on "Tissue slide": the slide within 10 s,
-      // focus on "Run on whole slide".
-      await page.goto('/#/home');
-      await page.evaluate(() => {
-        for (const k of Object.keys(localStorage)) if (/recent|gettingStarted/.test(k)) localStorage.removeItem(k);
-      });
-      await page.reload();
-      await expect(checklist(page)).toContainText('0 of 5');
-      const t2 = Date.now();
-      await checklist(page).getByTestId('home-example-slide').click();
-      await expect(page.getByRole('status', { name: 'Slide metadata' })).toBeVisible({ timeout: 10_000 });
-      const slideRun = page.getByRole('complementary', { name: 'Pathology panel' }).getByRole('button', { name: 'Run on whole slide' });
-      await expect(slideRun).toBeFocused({ timeout: Math.max(1, 10_000 - (Date.now() - t2)) });
-      // And its model runs offline.
-      await page.keyboard.press('Enter');
-      await expect(page.getByRole('complementary', { name: 'Pathology panel' }).getByRole('tab', { name: 'Export', selected: true })).toBeVisible({
-        timeout: 60_000,
-      });
+        viewerRequests.at('4. cold Home, tissue slide');
+        // 4. From a cold Home (what the checklist and recent files keep is cleared, as in examples-flow's
+        // "cold profile"; the saved files stay), one click on "Tissue slide": the slide within 10 s,
+        // focus on "Run on whole slide".
+        await page.goto('/#/home');
+        await page.evaluate(() => {
+          for (const k of Object.keys(localStorage)) if (/recent|gettingStarted/.test(k)) localStorage.removeItem(k);
+        });
+        await page.reload();
+        await expect(checklist(page)).toContainText('0 of 5');
+        const t2 = Date.now();
+        await checklist(page).getByTestId('home-example-slide').click();
+        await expect(page.getByRole('status', { name: 'Slide metadata' })).toBeVisible({ timeout: 10_000 });
+        const slideRun = page.getByRole('complementary', { name: 'Pathology panel' }).getByRole('button', { name: 'Run on whole slide' });
+        await expect(slideRun).toBeFocused({ timeout: Math.max(1, 10_000 - (Date.now() - t2)) });
+        // And its model runs offline.
+        await page.keyboard.press('Enter');
+        await expect(page.getByRole('complementary', { name: 'Pathology panel' }).getByRole('tab', { name: 'Export', selected: true })).toBeVisible({
+          timeout: 60_000,
+        });
 
-      await expect(page.getByText('Connect once to download the viewer and model runtime')).toHaveCount(0);
-    } finally {
-      await context.setOffline(false);
-    }
-    expect(errors.filter((e) => !/importScripts.*\/ohif\//.test(e))).toEqual([]);
+        await expect(page.getByText('Connect once to download the viewer and model runtime')).toHaveCount(0);
+      } finally {
+        await noteGaps('end of the offline part');
+        viewerRequests.stop();
+        await context.setOffline(false);
+      }
+      expect(errors.filter((e) => !/importScripts.*\/ohif\//.test(e))).toEqual([]);
+    });
   });
 
   test('Cancel keeps what was saved; failed items say why, and "Try again" saves just that one (no network)', async ({ page, context }) => {

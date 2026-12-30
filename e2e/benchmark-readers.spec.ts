@@ -1,14 +1,19 @@
 import { readFileSync } from 'node:fs';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { expect, test, type Frame, type Page } from '@playwright/test';
-import { addModelInReview, example, ohifFrame, openCtAvm, waitForViewer } from './fixtures/ohif';
+import { addModelInReview, example, ohifFrame, openChestCt, waitForViewer } from './fixtures/ohif';
 
 /**
- * Readers vs AI, step 2 > Reader masks: three readers' masks (synthetic NIfTI files on the
- * CT_AVM grid, written by the test) are compared, fused with STAPLE, used as
- * the reference for a model, and the Leaderboard sets the model against the
- * readers on the same case. File names never show up in the results or in
- * IndexedDB.
+ * Readers vs AI, step 2 > Reader masks. Every mask here is cut from the real
+ * chest CT that ships with the app (examples/real/chest_ct.nii.gz: public,
+ * de-identified, CC BY 4.0; examples/real/README.md), on its own grid: label 1
+ * where the CT's value in HU is over a reader's cut-off, on the slices that
+ * reader drew. The image is real; the masks are derived from it by this file,
+ * with small, stated differences between readers, so every expected number
+ * can be worked out here. The readers' masks are compared, fused with STAPLE,
+ * used as the reference for a model, and the Leaderboard sets the model
+ * against the readers on the same case. File names never show up in the
+ * results or in IndexedDB.
  */
 
 /** Every value in the profile data store, as one string. */
@@ -33,32 +38,61 @@ async function profileDataDump(page: Page): Promise<string> {
   );
 }
 
-/** A uint8 label mask with CT_AVM's header (grid and orientation): a box of label 1. */
-function readerMask(box: { x: [number, number]; y: [number, number]; z: [number, number] }): Buffer {
-  const ct = gunzipSync(readFileSync('examples/CT_AVM.nii.gz'));
-  const header = Buffer.from(ct.subarray(0, 352));
-  const [nx, ny, nz] = [header.readInt16LE(42), header.readInt16LE(44), header.readInt16LE(46)];
-  header.writeInt16LE(2, 70); // uint8
-  header.writeInt16LE(8, 72);
-  header.writeFloatLE(1, 112); // scl_slope
-  header.writeFloatLE(0, 116); // scl_inter
-  const data = Buffer.alloc(nx * ny * nz);
-  for (let z = box.z[0]; z < box.z[1]; z++)
-    for (let y = box.y[0]; y < box.y[1]; y++) for (let x = box.x[0]; x < box.x[1]; x++) data[x + nx * (y + ny * z)] = 1;
-  return gzipSync(Buffer.concat([header, data]));
+/** The chest CT: its header, grid, and voxels in HU (int16, slope 1, intercept 0; checked here). */
+const CT = (() => {
+  const raw = gunzipSync(readFileSync('examples/real/chest_ct.nii.gz'));
+  const header = Buffer.from(raw.subarray(0, 352));
+  const dims = [header.readInt16LE(42), header.readInt16LE(44), header.readInt16LE(46)] as const;
+  if (header.readInt16LE(70) !== 4 || header.readFloatLE(112) !== 1 || header.readFloatLE(116) !== 0) {
+    throw new Error('examples/real/chest_ct.nii.gz is no longer int16 HU; update this spec.');
+  }
+  const offset = header.readFloatLE(108);
+  const n = dims[0] * dims[1] * dims[2];
+  const hu = new Int16Array(n);
+  for (let i = 0; i < n; i++) hu[i] = raw.readInt16LE(offset + 2 * i);
+  return { header, dims, hu };
+})();
+
+/** A reader's mask: label 1 where `cut(z)` gives a cut-off and the CT's value in HU is over it. */
+function thresholdMask(cut: (z: number) => number | null): Uint8Array {
+  const [nx, ny, nz] = CT.dims;
+  const out = new Uint8Array(nx * ny * nz);
+  for (let z = 0; z < nz; z++) {
+    const c = cut(z);
+    if (c === null) continue;
+    for (let i = z * nx * ny; i < (z + 1) * nx * ny; i++) if (CT.hu[i]! > c) out[i] = 1;
+  }
+  return out;
 }
 
+/** A uint8 label NIfTI on the chest CT's grid and orientation. */
+function niftiOf(mask: Uint8Array): Buffer {
+  const header = Buffer.from(CT.header);
+  header.writeInt16LE(2, 70); // uint8
+  header.writeInt16LE(8, 72);
+  header.writeFloatLE(352, 108); // vox_offset
+  header.writeFloatLE(1, 112); // scl_slope
+  header.writeFloatLE(0, 116); // scl_inter
+  return gzipSync(Buffer.concat([header, Buffer.from(mask)]));
+}
+
+/*
+ * Three readers of bone and contrast on file slices z 10 to 29:
+ *   smith: over 150 HU on z 10 to 29;
+ *   jones: over 200 HU on z 10 to 29 (stricter);
+ *   lee:   over 150 HU on z 12 to 29 (starts two slices lower).
+ */
 const FILES = [
-  { name: 'MRN123456_smith.nii.gz', box: { x: [100, 150], y: [100, 150], z: [60, 90] } },
-  { name: 'MRN123456_jones.nii.gz', box: { x: [103, 153], y: [100, 150], z: [60, 90] } },
-  { name: 'MRN123456_lee.nii.gz', box: { x: [100, 148], y: [104, 150], z: [62, 90] } },
+  { name: 'MRN123456_smith.nii.gz', mask: thresholdMask((z) => (z >= 10 && z < 30 ? 150 : null)) },
+  { name: 'MRN123456_jones.nii.gz', mask: thresholdMask((z) => (z >= 10 && z < 30 ? 200 : null)) },
+  { name: 'MRN123456_lee.nii.gz', mask: thresholdMask((z) => (z >= 12 && z < 30 ? 150 : null)) },
 ] as const;
 
 test('readers are compared, fused with STAPLE and set against a model', async ({ page }) => {
   test.setTimeout(300_000);
   await page.goto('/#/radiology');
   await waitForViewer(page);
-  await openCtAvm(page);
+  await openChestCt(page);
 
   // A model result to score against the consensus later.
   await page.getByRole('tab', { name: 'Run' }).click();
@@ -74,7 +108,7 @@ test('readers are compared, fused with STAPLE and set against a model', async ({
   await page.getByRole('button', { name: 'Reader masks on the open study' }).click();
   const readers = page.getByRole('region', { name: 'Readers of this case' });
   await readers.locator('input[type=file]').setInputFiles(
-    FILES.map((f) => ({ name: f.name, mimeType: 'application/gzip', buffer: readerMask(f.box as never) })),
+    FILES.map((f) => ({ name: f.name, mimeType: 'application/gzip', buffer: niftiOf(f.mask) })),
   );
   const chosen = readers.getByRole('list', { name: 'Chosen readers' });
   await expect(chosen.getByRole('listitem')).toHaveCount(3, { timeout: 60_000 });
@@ -122,58 +156,27 @@ test('readers are compared, fused with STAPLE and set against a model', async ({
 });
 
 /*
- * Agreement by slice (#132). Three readers' masks are cut from the real CT's
- * own voxels at different brightness cut-offs (raw value over 120, or over
- * 160, on the CT_AVM grid), so each reader is a plausible, explainable
- * outline of the bright vessels and bone:
- *   Reader 1: over 120 on file slices z 60 to 71;
- *   Reader 2: over 120 on z 61 to 65, over 160 on z 66 to 71 (stricter);
- *   the third reader (named "Senior reader, neuroradiology"): over 120 on z 61 to 71.
- * So z 60 has one reader only, z 61 to 65 full agreement, z 66 to 71 partial
+ * Agreement by slice (#132). Three readers' masks are cut from the chest CT's
+ * own voxels at different cut-offs in HU (over 150, or over 300), so each
+ * reader is a plausible, explainable outline of bone and contrast:
+ *   Reader 1: over 150 HU on file slices z 15 to 26;
+ *   Reader 2: over 150 HU on z 16 to 20, over 300 HU on z 21 to 26 (stricter);
+ *   the third reader (named "Senior reader, neuroradiology"): over 150 HU on z 16 to 26.
+ * So z 15 has one reader only, z 16 to 20 full agreement, z 21 to 26 partial
  * agreement, and every other slice nobody drew. Every number expected below
  * is worked out here from these masks with this file's own Dice, never read
  * from the app.
  *
  * Slice numbers are pinned to the viewer: for every slice number the chart
- * gives, the viewer's overlay at that position "I:<instance> (<n>/154)"
+ * gives, the viewer's overlay at that position "I:<instance> (<n>/41)"
  * names the file slice (instance = z + 1), and the chart's row must be the
  * one worked out for that file slice.
  */
-const CT = (() => {
-  const raw = gunzipSync(readFileSync('examples/CT_AVM.nii.gz'));
-  const header = Buffer.from(raw.subarray(0, 352));
-  const dims = [header.readInt16LE(42), header.readInt16LE(44), header.readInt16LE(46)] as const;
-  const offset = header.readFloatLE(108);
-  return { header, dims, voxels: raw.subarray(offset, offset + dims[0] * dims[1] * dims[2]) };
-})();
-
-/** A reader's mask: label 1 where `cut(z)` gives a cut-off and the CT's raw value is over it. */
-function thresholdMask(cut: (z: number) => number | null): Uint8Array {
-  const [nx, ny, nz] = CT.dims;
-  const out = new Uint8Array(nx * ny * nz);
-  for (let z = 0; z < nz; z++) {
-    const c = cut(z);
-    if (c === null) continue;
-    for (let i = z * nx * ny; i < (z + 1) * nx * ny; i++) if (CT.voxels[i]! > c) out[i] = 1;
-  }
-  return out;
-}
-
-function niftiOf(mask: Uint8Array): Buffer {
-  const header = Buffer.from(CT.header);
-  header.writeInt16LE(2, 70); // uint8
-  header.writeInt16LE(8, 72);
-  header.writeFloatLE(352, 108); // vox_offset
-  header.writeFloatLE(1, 112); // scl_slope
-  header.writeFloatLE(0, 116); // scl_inter
-  return gzipSync(Buffer.concat([header, Buffer.from(mask)]));
-}
-
 const SENIOR = 'Senior reader, neuroradiology';
 const SLICE_READERS = [
-  { name: 'MRN123456_a.nii.gz', label: 'Reader 1', mask: thresholdMask((z) => (z >= 60 && z < 72 ? 120 : null)) },
-  { name: 'MRN123456_b.nii.gz', label: 'Reader 2', mask: thresholdMask((z) => (z >= 61 && z < 66 ? 120 : z >= 66 && z < 72 ? 160 : null)) },
-  { name: 'MRN123456_c.nii.gz', label: SENIOR, mask: thresholdMask((z) => (z >= 61 && z < 72 ? 120 : null)) },
+  { name: 'MRN123456_a.nii.gz', label: 'Reader 1', mask: thresholdMask((z) => (z >= 15 && z < 27 ? 150 : null)) },
+  { name: 'MRN123456_b.nii.gz', label: 'Reader 2', mask: thresholdMask((z) => (z >= 16 && z < 21 ? 150 : z >= 21 && z < 27 ? 300 : null)) },
+  { name: 'MRN123456_c.nii.gz', label: SENIOR, mask: thresholdMask((z) => (z >= 16 && z < 27 ? 150 : null)) },
 ];
 
 /** This file's own Dice: 2|A∩B| / (|A| + |B|) over a range of voxel indexes; null when neither drew. */
@@ -222,7 +225,7 @@ function pairDice(): Array<{ a: string; b: string; value: number }> {
   const out = [];
   for (let i = 0; i < SLICE_READERS.length; i++)
     for (let j = i + 1; j < SLICE_READERS.length; j++)
-      out.push({ a: SLICE_READERS[i]!.label, b: SLICE_READERS[j]!.label, value: dice(SLICE_READERS[i]!.mask, SLICE_READERS[j]!.mask, 0, CT.voxels.length)! });
+      out.push({ a: SLICE_READERS[i]!.label, b: SLICE_READERS[j]!.label, value: dice(SLICE_READERS[i]!.mask, SLICE_READERS[j]!.mask, 0, CT.hu.length)! });
   return out;
 }
 
@@ -256,10 +259,10 @@ test('agreement by slice: which slices the readers differ on, and the reader-pai
   test.setTimeout(300_000);
   const expected = expectedByFileSlice();
   // The masks are what the comment above says they are.
-  expect([...expected.keys()]).toEqual([60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71]);
-  expect([...expected.values()].filter((r) => r.one).map((r) => r.z)).toEqual([60]);
-  expect([...expected.values()].filter((r) => !r.one && r.lowest === 1).map((r) => r.z)).toEqual([61, 62, 63, 64, 65]);
-  expect([...expected.values()].filter((r) => r.lowest > 0 && r.lowest < 1).map((r) => r.z)).toEqual([66, 67, 68, 69, 70, 71]);
+  expect([...expected.keys()]).toEqual([15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26]);
+  expect([...expected.values()].filter((r) => r.one).map((r) => r.z)).toEqual([15]);
+  expect([...expected.values()].filter((r) => !r.one && r.lowest === 1).map((r) => r.z)).toEqual([16, 17, 18, 19, 20]);
+  expect([...expected.values()].filter((r) => r.lowest > 0 && r.lowest < 1).map((r) => r.z)).toEqual([21, 22, 23, 24, 25, 26]);
   const pairs = pairDice();
   const mean = pairs.reduce((s, p) => s + p.value, 0) / pairs.length;
 
@@ -279,7 +282,7 @@ test('agreement by slice: which slices the readers differ on, and the reader-pai
     page.evaluate((b) => ((window as unknown as { __metricsWorker?: string }).__metricsWorker = b ?? undefined), body);
   await page.goto('/#/radiology');
   await waitForViewer(page);
-  const frame = await openCtAvm(page);
+  const frame = await openChestCt(page);
   await page.getByRole('navigation', { name: 'Workspaces' }).getByRole('button', { name: 'Evaluate' }).click();
   await page.evaluate(() => (location.hash = '#/evaluate/new/cases?kind=readers'));
   await page.getByRole('button', { name: 'Reader masks on the open study' }).click();
@@ -346,7 +349,7 @@ test('agreement by slice: which slices the readers differ on, and the reader-pai
   await dot.focus();
   await expect(stripFrame.getByTestId('chart-tip')).toContainText('one reader only (Reader 1)');
   await expect(stripFrame.locator('[data-chart-key] text')).toContainText(['Lowest Dice', 'One reader only']);
-  await expect(stripFrame).toContainText("Slice numbers are the viewer's position (n of 154), axial.");
+  await expect(stripFrame).toContainText("Slice numbers are the viewer's position (n of 41), axial.");
   await expect(stripFrame).toContainText('dashed line: the mean pairwise Dice of the whole volume, as reported above');
 
   // The pair grid prints each pair's whole-volume Dice (pairMacro over the one label) in its cells, and names every reader in full.
@@ -408,7 +411,7 @@ test('agreement by slice: which slices the readers differ on, and the reader-pai
   const fileSliceAt = new Map<number, number>();
   for (const n of new Set([...shownSlices, Number(from), Number(to)])) {
     const overlay = await overlayAt(frame, n - 1);
-    const m = overlay.match(/^I:(\d+) \((\d+)\/154\)$/);
+    const m = overlay.match(/^I:(\d+) \((\d+)\/41\)$/);
     expect(m, overlay).not.toBeNull();
     expect(Number(m![2])).toBe(n);
     fileSliceAt.set(n, Number(m![1]) - 1);
@@ -418,10 +421,10 @@ test('agreement by slice: which slices the readers differ on, and the reader-pai
   expect(got).toEqual(shownSlices.map((n) => rowText(expected.get(fileSliceAt.get(n)!)!, n)));
   expect(shownSlices.map((n) => fileSliceAt.get(n)).sort((a, b) => a! - b!)).toEqual([...expected.keys()]);
   csvRows.forEach((r, i) => expect(Number(r[2])).toBeCloseTo(expected.get(fileSliceAt.get(shownSlices[i]!)!)!.lowest, 12));
-  // The lowest range is the stricter reader's six file slices, z 66 to 71: they are all under the mean, the others are not.
+  // The lowest range is the stricter reader's six file slices, z 21 to 26: they are all under the mean, the others are not.
   const zs = [fileSliceAt.get(Number(from))!, fileSliceAt.get(Number(to))!].sort((a, b) => a - b);
-  expect(zs).toEqual([66, 71]);
+  expect(zs).toEqual([21, 26]);
   expect(Math.abs(Number(to) - Number(from))).toBe(5);
-  for (const z of [66, 67, 68, 69, 70, 71]) expect(expected.get(z)!.lowest).toBeLessThan(mean);
-  for (const z of [61, 62, 63, 64, 65]) expect(expected.get(z)!.lowest).toBeGreaterThan(mean);
+  for (const z of [21, 22, 23, 24, 25, 26]) expect(expected.get(z)!.lowest).toBeLessThan(mean);
+  for (const z of [16, 17, 18, 19, 20]) expect(expected.get(z)!.lowest).toBeGreaterThan(mean);
 });

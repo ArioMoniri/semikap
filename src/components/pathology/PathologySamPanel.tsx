@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import * as Comlink from 'comlink';
 import {
+  Boxes,
   Check,
   Crop,
   Download,
   Hand,
   MousePointerClick,
-  Sparkles,
   Square,
   Trash2,
   Type as TypeIcon,
@@ -19,7 +19,7 @@ import { Progress } from '../ui/Progress';
 import type { SamManifest, SamMaskResult, SamPrompt, SamSliceEmbedding } from '../../lib/sam/types';
 import type { SamApi } from '../../workers/sam.worker';
 import { ExternalLink } from '../ExternalLink';
-import { SamModelChooser } from '../SamModelChooser';
+import { SamModelChooser, type LocalSamModel } from '../SamModelChooser';
 import {
   PRESET_SAM_MODELS,
   buildCustomSamManifest,
@@ -27,7 +27,6 @@ import {
   type SamLoadProgress,
   type SamModelBytes,
 } from '../../lib/sam/loader';
-import { pickFile } from '../../lib/fs/filesystem';
 import { appendAudit } from '../../lib/fs/audit';
 import { labelBufferToRgba } from '../../lib/pathology/overlay';
 import { promptsToEncodedFrame } from '../../lib/pathology/sam-roi';
@@ -194,26 +193,15 @@ export function PathologySamPanel({
     void loadManifest(manifest, name.trim());
   }, [customForm, loadManifest]);
 
-  const handlePickLocal = useCallback(async () => {
-    try {
-      const manifestFile = await pickFile({ 'application/json': ['.json'] });
-      if (!manifestFile) return;
-      const parsed = JSON.parse(
-        new TextDecoder().decode(manifestFile.bytes)
-      ) as Partial<SamManifest>;
-      if (parsed.kind !== 'sam')
-        throw new Error('This is not a SAM manifest (expected "kind": "sam").');
-      const manifest = parsed as SamManifest;
-      const enc = await pickFile({ 'application/octet-stream': ['.onnx'] });
-      if (!enc) return;
-      const dec = await pickFile({ 'application/octet-stream': ['.onnx'] });
-      if (!dec) return;
+  /** A model chosen from disk ("Choose model files"): the manifest, the encoder and the decoder, in one dialog. */
+  const handleLocalModel = useCallback(
+    ({ manifest, encoderBytes, decoderBytes }: LocalSamModel) => {
       setSam({
         modelLoaded: true,
         modelName: manifest.name ?? 'SAM (local)',
         manifest,
-        encoderBytes: enc.bytes,
-        decoderBytes: dec.bytes,
+        encoderBytes,
+        decoderBytes,
         encoderExternalData: null,
         decoderExternalData: null,
         embedding: null,
@@ -222,10 +210,9 @@ export function PathologySamPanel({
         roi: null,
         busy: null,
       });
-    } catch (e) {
-      pushError(`SAM load failed: ${(e as Error).message}`);
-    }
-  }, [setSam, pushError]);
+    },
+    [setSam]
+  );
 
   const handleEncode = useCallback(async () => {
     const v = viewer();
@@ -371,7 +358,7 @@ export function PathologySamPanel({
             intro="Segment Anything for interactive outlining. Download a checkpoint once; it is cached in the browser and runs on this device."
             onDownload={handlePreset}
             onCustomUrl={() => setCustomForm({ name: 'My SAM', encoderUrl: '', decoderUrl: '' })}
-            onChooseFiles={handlePickLocal}
+            onModelFiles={handleLocalModel}
           />
           <p className="text-caption text-muted">
             Compatible exports and the manifest format:{' '}
@@ -395,7 +382,7 @@ export function PathologySamPanel({
         <div className="space-y-2.5">
           <div className="flex items-center justify-between gap-2 rounded border border-line bg-raised px-2 py-1">
             <div className="flex min-w-0 items-center gap-1.5" data-testid="pathology-sam-model">
-              <Sparkles className="h-3 w-3 shrink-0 text-accent" />
+              <Boxes aria-hidden className="h-3 w-3 shrink-0 text-muted" />
               <span className="truncate text-caption">{sam.modelName ?? 'SAM'}</span>
               {sam.embedding ? (
                 <span className="text-caption text-success">
@@ -546,7 +533,7 @@ export function PathologySamPanel({
                       disabled={sam.prompts.length === 0}
                       className="flex-1 gap-1.5"
                     >
-                      <Sparkles className="h-3.5 w-3.5" /> Generate mask
+                      Generate mask
                     </Button>
                     {sam.prompts.length > 0 ? (
                       <Button size="sm" variant="outline" onClick={clearPrompts}>
@@ -684,11 +671,7 @@ function BusyView({
       role="status"
     >
       <div className="text-caption font-medium text-accent">{busy.label}</div>
-      {pct >= 0 ? (
-        <Progress value={pct} />
-      ) : (
-        <div className="h-2 w-full animate-pulse rounded-full bg-accent-fill" />
-      )}
+      <Progress value={pct >= 0 ? pct : undefined} />
       {busy.stage === 'fetching' ? (
         <div className="text-caption tabular-nums text-accent">
           {(busy.bytesLoaded / (1024 * 1024)).toFixed(1)} MB

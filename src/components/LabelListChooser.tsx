@@ -9,7 +9,7 @@
  */
 import { useEffect, useRef } from 'react';
 import { useLabelSchemaStore } from '../lib/labels/store';
-import { REOPEN_EVENT, takeReopen } from '../lib/ui/commands';
+import { takeReopen, watchReopen } from '../lib/ui/commands';
 import { Field, Select } from './ui/Input';
 
 const LIBRARY_LABELS = '#/library/labels';
@@ -31,14 +31,13 @@ export function LabelListChooser() {
   const setAnnotation = useLabelSchemaStore((s) => s.setAnnotation);
   const target = useRef<HTMLElement | null>(null);
 
-  useEffect(() => {
-    const take = () => {
-      if (takeReopen(['radiology-annotate'])) focusSoon(() => target.current);
-    };
-    take();
-    window.addEventListener(REOPEN_EVENT, take);
-    return () => window.removeEventListener(REOPEN_EVENT, take);
-  }, []);
+  useEffect(
+    () =>
+      watchReopen(() => {
+        if (takeReopen(['radiology-annotate'])) focusSoon(() => target.current);
+      }),
+    []
+  );
 
   const asks = !annotationId;
   return (

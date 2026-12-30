@@ -6,6 +6,7 @@
 
 import { rasterizePolygon, type Poly } from './rasterize';
 import { cross, dot, normalize, type Vec3, type VolumeGeometry } from '../ohif/geometry';
+import { maxOf, minOf } from '../stats/extent';
 
 export interface ImportedMask {
   mask: Uint8Array;
@@ -191,7 +192,7 @@ export function segStackGeometry(
     throw new Error(`The image orientation in this DICOM-SEG is not valid, ${NOT_PLACED}`);
   }
   const d = frames.map((f) => dot(f.position!, n));
-  const d0 = Math.min(...d);
+  const d0 = minOf(d);
   const first = frames[d.indexOf(d0)]!.position!;
   // Every frame must lie on the stack through the first one (no in-plane shift).
   const inPlaneTol = 0.01 * Math.min(ps[0]!, ps[1]!) + 1e-3;
@@ -202,7 +203,7 @@ export function segStackGeometry(
     }
   }
   const x = d.map((v) => v - d0);
-  const span = Math.max(...x);
+  const span = maxOf(x);
   // Distinct positions, frames within 1 µm of each other taken as one.
   const sorted = [...x].sort((a, b) => a - b);
   const distinct: number[] = [];

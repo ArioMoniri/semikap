@@ -14,6 +14,7 @@ import { UNSETTLED_RANK_CHIPS, metricInfo, rankChips, type RankChip, type Verdic
 import { COMPARISON_TYPE_LABELS, type Comparison } from './comparisons';
 import { isExampleReadsLabel } from './reads';
 import { count, formatDate } from '../ui/format';
+import { maxOf, minOf } from '../stats/extent';
 
 /** One plain line under the verdict: what its chip means for the reader (at most 120 characters). */
 export const CHIP_MEANING: Record<VerdictChip, string> = {
@@ -150,7 +151,7 @@ export function casesByDisagreement(maps: ReadonlyMap<string, ReadonlyMap<string
   const rows = [...ids].map((caseId, order) => {
     const values = models.map((m) => maps.get(m)?.get(caseId));
     const finite = values.filter((v): v is number => v !== undefined && Number.isFinite(v));
-    const gap = finite.length >= 2 ? Math.max(...finite) - Math.min(...finite) : NaN;
+    const gap = finite.length >= 2 ? maxOf(finite) - minOf(finite) : NaN;
     return { caseId, values, gap, order };
   });
   rows.sort((x, y) => {

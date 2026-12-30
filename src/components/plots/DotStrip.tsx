@@ -96,6 +96,7 @@ import {
   type MarkBox,
 } from './ChartParts';
 import { markProps, useChartWidth, useMarks, useMeasure } from './useMarks';
+import { maxOf } from '../../lib/stats/extent';
 
 export interface DotStripProps extends DotStripTitles {
   /** The chart's accessible name: what it shows, in one sentence. */
@@ -155,12 +156,12 @@ function layOut(p: LayoutInput, room: number, measure: Measure) {
   const many = p.pointPlural ?? `${one}s`;
   // How many points a row has, at its end. Words too long for that narrow column are left to the key; the number stays.
   const worded = rows.map((row) => `${row.points.length} ${row.points.length === 1 ? one : many}`);
-  const wordsFit = Math.max(0, ...worded.map((c) => measure(c, TICK))) <= Math.max(72, Math.min(110, room * 0.25));
+  const wordsFit = Math.max(0, maxOf(worded.map((c) => measure(c, TICK)))) <= Math.max(72, Math.min(110, room * 0.25));
   const counted = wordsFit ? worded : rows.map((row) => String(row.points.length));
 
-  const labelWant = Math.max(40, ...rows.map((r) => measure(r.label, LABEL))) + 16;
+  const labelWant = Math.max(40, maxOf(rows.map((r) => measure(r.label, LABEL)))) + 16;
   const labelW = Math.round(Math.min(150, labelWant, Math.max(64, room * 0.3)));
-  const countW = Math.ceil(Math.max(0, ...counted.map((c) => measure(c, TICK)))) + 10;
+  const countW = Math.ceil(Math.max(0, maxOf(counted.map((c) => measure(c, TICK))))) + 10;
   const x0 = labelW;
   const x1 = Math.max(x0 + 60, room - countW);
   const width = x1 + countW;
@@ -259,7 +260,7 @@ function layOut(p: LayoutInput, room: number, measure: Measure) {
     KEY_GAP
   );
   const key: KeyEntry[] = titled.map((t, i) => ({ ...t, ...places[i]! }));
-  const keyLines = Math.max(...key.map((k) => k.line)) + 1;
+  const keyLines = maxOf(key.map((k) => k.line)) + 1;
 
   const said: string[] = [];
   if (covered) {

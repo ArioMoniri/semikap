@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { EXAMPLE_CT } from './fixtures/example-ct';
+import { answerQuestions } from './fixtures/ask';
 
 /**
  * Home and the labelled rail (docs/design/UX_SIMPLIFICATION.md §3.1, §4,
@@ -212,6 +213,8 @@ test('keyboard: Tab reaches the rail and the cards, Enter opens', async ({ page 
   }
   await expect(compare).toBeFocused();
   await expect(compare).toHaveAccessibleDescription(/same cases.*Opens Evaluate › New comparison/);
+  // Neutral wording (#263): it does not promise a winner.
+  await expect(compare).toHaveAccessibleDescription(/^Score both on the same cases and see whether they differ/);
   await page.keyboard.press('Tab');
   await expect(card(page, 'Check a model over time')).toBeFocused();
   await page.keyboard.press('Shift+Tab');
@@ -300,6 +303,8 @@ test('the checklist reads real state and Start opens the step', async ({ page })
 
 test('a profile created from Home starts its own checklist at 0 of 5', async ({ page }) => {
   page.on('dialog', (d) => void d.accept());
+  // The app's own question (Close the open study?) is answered yes too (#234).
+  await answerQuestions(page);
   // Local compares the two example models: 1 of 5.
   await page.goto('/#/evaluate/leaderboard');
   const board = page.getByRole('region', { name: 'Leaderboard', exact: true });
@@ -411,7 +416,7 @@ test('recent files reopen where they came from, with local relative times', asyn
   // A model no longer in browser storage: say so, and focus its file picker.
   await gotoHome(page);
   await row('unet.onnx').click();
-  await expect(page.getByText('That model is no longer in browser storage. Choose its files again.')).toBeVisible();
+  await expect(page.getByText('The browser no longer has access to unet.onnx. Choose it again to open it.')).toBeVisible();
   await expect(selectedTab(page, 'Radiology steps')).toHaveText('Run');
   await expect(page.locator('[data-reopen="radiology-model"]')).toBeFocused();
 });
@@ -648,4 +653,19 @@ test('Home is short: four tasks, one "More tasks" disclosure, paths on hover or 
   await expect(card(page, 'Annotate').getByTestId('task-path')).toHaveText('Opens Review › Radiology › Segment');
   // Screen readers get the path whether it shows or not.
   await expect(card(page, 'Compare two models')).toHaveAccessibleDescription(/Opens Evaluate › New comparison/);
+});
+
+test('the top bar fits a 414 px phone; the brand mark shows next to TAMIAS from 640 px up', async ({ page }) => {
+  const header = page.locator('header').first();
+  const mark = page.getByRole('button', { name: 'TAMIAS Home' }).locator('svg[aria-hidden="true"]');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await gotoHome(page);
+  await expect(mark).toBeVisible();
+
+  await page.setViewportSize({ width: 414, height: 896 });
+  await expect(mark).toBeHidden();
+  const last = header.getByRole('button').last();
+  await expect(last).toBeVisible();
+  const box = (await last.boundingBox())!;
+  expect(box.x + box.width, 'right edge of the last top-bar control').toBeLessThanOrEqual(414);
 });

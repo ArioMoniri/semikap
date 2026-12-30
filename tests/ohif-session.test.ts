@@ -28,6 +28,15 @@ const fake = vi.hoisted(() => {
     /** Called while showAnnotationSeries swaps the viewport. */
     duringAnnotation: null as null | (() => Promise<void>),
     jumps: 0,
+    /** The viewer shows the open IDC study (series can be added to it). */
+    idcShown: false,
+    added: [] as string[][],
+    layers: [] as string[],
+    imageShown: [] as string[],
+    /** The image series each annotation series labels. */
+    refs: {} as Record<string, string>,
+    /** The next local open reports progress, then waits for this (a conversion running). */
+    localGate: null as null | Promise<void>,
   };
   const geometry = { dims: [2, 2, 2], spacing: [1, 1, 1], origin: [0, 0, 0], direction: [1, 0, 0, 0, 1, 0, 0, 0, 1] };
   const show = () => {
@@ -37,8 +46,17 @@ const fake = vi.hoisted(() => {
   const bridge = {
     waitForReady: async () => undefined,
     isOpening: () => state.opening,
-    async openLocal(files: { name: string }[], opts: { modality?: string } = {}) {
+    async openLocal(files: { name: string }[], opts: { modality?: string; onProgress?: (text: string) => void } = {}) {
       state.opens++;
+      if (state.localGate) {
+        const gate = state.localGate;
+        state.localGate = null;
+        opts.onProgress?.('Converting: slice 3 of 10');
+        state.opening = true;
+        await gate;
+        // A late update from the replaced open (its last slice).
+        opts.onProgress?.('Converting: slice 10 of 10');
+      }
       state.lastFiles = files;
       state.modalities.push(opts.modality);
       if (state.failOpen) throw new Error('blob URL is gone');
@@ -67,6 +85,21 @@ const fake = vi.hoisted(() => {
       if (state.duringAnnotation) await state.duringAnnotation();
       if (state.annotationError) throw new Error(state.annotationError);
     },
+    showsIdcStudy: (study: string) => state.idcShown && state.shown?.StudyInstanceUID === study,
+    async addIdcSeries(_study: string, series: string[]) {
+      state.added.push(series);
+    },
+    async addAnnotationLayer(uid: string) {
+      state.layers.push(uid);
+      // A SEG of another image series replaces the view with that series.
+      const ref = state.refs[uid];
+      if (ref && state.shown && state.shown.SeriesInstanceUID !== ref) state.shown = { ...state.shown, SeriesInstanceUID: ref };
+    },
+    showImageSeries: (uid: string) => {
+      state.imageShown.push(uid);
+      if (state.shown) state.shown = { ...state.shown, SeriesInstanceUID: uid };
+    },
+    referencedSeriesOf: (uid: string) => state.refs[uid] ?? null,
     clearViewer: () => void state.viewerCleared++,
     tryActiveDisplaySet: () => (state.shown ? { ...state.shown, imageIds: ['a', 'b'] } : null),
     findDisplaySetForSeries: (se: string) =>
@@ -94,6 +127,8 @@ const { useAppStore } = await import('../src/lib/state/store');
 const session = await import('../src/lib/ohif/session');
 const { segDatasetToPart10 } = await import('../src/lib/ohif/dicom-seg');
 const { NotDrawnError, markLostStudy } = await import('../src/lib/ohif/bridge');
+const { nextTask } = await import('../src/lib/ohif/next-task');
+const { useAsk } = await import('../src/lib/ui/ask');
 
 const file = { name: 'ct.nii', bytes: new Uint8Array(8) } as never;
 
@@ -139,6 +174,46 @@ describe('OHIF session recovery', () => {
     expect(v.displaySetInstanceUID).toBe('DS2');
     expect(useAppStore.getState().volume?.displaySetInstanceUID).toBe('DS2');
     expect(fake.state.opens).toBe(1);
+  });
+
+  it('sets the store, which names the study, in a task after the one that read the series (#240)', async () => {
+    // A probe task queued while the series is read: it runs before the store
+    // is set only if the update waits for a later task.
+    let probeRan = false;
+    const spacing = fake.bridge.spacingWarningOf;
+    fake.bridge.spacingWarningOf = () => {
+      // Queued on the same channel as the session's own wait for the next task, so it runs first.
+      void nextTask().then(() => (probeRan = true));
+      return null;
+    };
+    let probeWhenSet: boolean | null = null;
+    const stop = useAppStore.subscribe((s, prev) => {
+      if (s.volume && s.volume !== prev.volume) probeWhenSet = probeRan;
+    });
+    let shown: string;
+    try {
+      shown = fake.show().displaySetInstanceUID;
+      await session.syncActiveSeries(true);
+    } finally {
+      stop();
+      fake.bridge.spacingWarningOf = spacing;
+    }
+    expect(useAppStore.getState().volume?.displaySetInstanceUID).toBe(shown);
+    expect(probeWhenSet).toBe(true);
+  });
+
+  it('a newer sync of the active series wins over one still waiting to set the store (#240)', async () => {
+    fake.show();
+    const first = session.syncActiveSeries(true);
+    const latest = fake.show().displaySetInstanceUID;
+    const second = session.syncActiveSeries(true);
+    const seen: string[] = [];
+    const stop = useAppStore.subscribe((s, prev) => {
+      if (s.volume && s.volume !== prev.volume) seen.push(s.volume.displaySetInstanceUID ?? '');
+    });
+    await Promise.all([first, second]);
+    stop();
+    expect(seen).toEqual([latest]);
   });
 
   it('reopens the study from the files in memory when OHIF no longer shows it', async () => {
@@ -249,6 +324,92 @@ describe('OHIF session recovery', () => {
     );
   });
 
+  it('adds a SEG of the IDC study on screen to it: no reopen, no question, the name says what is shown (#151)', async () => {
+    const studySeries = [
+      { SeriesInstanceUID: 'CT1', Modality: 'CT', name: 'CT (133 images)' },
+      { SeriesInstanceUID: 'SEG1', Modality: 'SEG', name: 'Segmentation (1 image)' },
+      { SeriesInstanceUID: 'SEG2', Modality: 'SEG', name: 'nnU-Net (1 image)' },
+    ];
+    fake.state.idcOpens = [];
+    fake.state.annotations = [];
+    fake.state.added = [];
+    fake.state.layers = [];
+    fake.state.imageShown = [];
+    fake.state.series = 'CT1';
+    fake.state.idcShown = false;
+    await session.openIdcSeries('ST', 'CT1', 'CT (133 images)', studySeries);
+    expect(fake.state.idcOpens).toEqual([['CT1']]);
+    fake.state.idcShown = true;
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal('window', { confirm });
+    try {
+      await session.openIdcSeries('ST', 'SEG1', 'Segmentation (1 image)', studySeries);
+      expect(fake.state.idcOpens).toHaveLength(1);
+      expect(fake.state.added).toEqual([['CT1', 'SEG1']]);
+      expect(fake.state.layers).toEqual(['SEG1']);
+      expect(useAppStore.getState().volume?.name).toBe('CT (133 images) + Segmentation (1 image)');
+      await session.openIdcSeries('ST', 'SEG2', 'nnU-Net (1 image)', studySeries);
+      expect(fake.state.layers).toEqual(['SEG1', 'SEG2']);
+      expect(useAppStore.getState().volume?.name).toBe('CT (133 images) + 2 segmentations');
+      // The CT of the same study: shown, the segmentations stay.
+      await session.openIdcSeries('ST', 'CT1', 'CT (133 images)', studySeries);
+      expect(fake.state.imageShown).toEqual(['CT1']);
+      expect(fake.state.idcOpens).toHaveLength(1);
+      expect(useAppStore.getState().volume?.name).toBe('CT (133 images) + 2 segmentations');
+      expect(confirm).not.toHaveBeenCalled();
+      // Reopened after OHIF lost it: the CT and both SEGs come back.
+      fake.state.idcShown = false;
+      fake.state.shown = null;
+      await session.ensureStudyDisplayed();
+      expect(fake.state.idcOpens.at(-1)).toEqual(['CT1', 'SEG1', 'SEG2']);
+      expect(fake.state.annotations.at(-1)).toBe('SEG1');
+      expect(fake.state.layers.at(-1)).toBe('SEG2');
+    } finally {
+      vi.unstubAllGlobals();
+      fake.state.idcShown = false;
+    }
+  });
+
+  it('names only what is shown when the view moves to another image series of the open IDC study (#151 review)', async () => {
+    const studySeries = [
+      { SeriesInstanceUID: 'CT1', Modality: 'CT', name: 'CT 1' },
+      { SeriesInstanceUID: 'CT2', Modality: 'CT', name: 'CT 2' },
+      { SeriesInstanceUID: 'SEG1', Modality: 'SEG', name: 'Seg of CT 1' },
+      { SeriesInstanceUID: 'SEG2', Modality: 'SEG', name: 'Seg of CT 2' },
+    ];
+    fake.state.refs = { SEG1: 'CT1', SEG2: 'CT2' };
+    fake.state.idcOpens = [];
+    fake.state.annotations = [];
+    fake.state.layers = [];
+    fake.state.series = 'CT1';
+    fake.state.idcShown = false;
+    await session.openIdcSeries('ST', 'CT1', 'CT 1', studySeries);
+    fake.state.idcShown = true;
+    try {
+      await session.openIdcSeries('ST', 'SEG1', 'Seg of CT 1', studySeries);
+      expect(useAppStore.getState().volume?.name).toBe('CT 1 + Seg of CT 1');
+      // Another image series: its view does not show SEG1.
+      await session.openIdcSeries('ST', 'CT2', 'CT 2', studySeries);
+      expect(useAppStore.getState().volume?.name).toBe('CT 2');
+      // Back on CT 1 with SEG1, then a SEG of CT 2: the view moves to CT 2.
+      await session.openIdcSeries('ST', 'CT1', 'CT 1', studySeries);
+      await session.openIdcSeries('ST', 'SEG1', 'Seg of CT 1', studySeries);
+      await session.openIdcSeries('ST', 'SEG2', 'Seg of CT 2', studySeries);
+      expect(useAppStore.getState().volume?.name).toBe('CT 2 + Seg of CT 2');
+      // A reopen shows what was on screen.
+      fake.state.idcShown = false;
+      fake.state.shown = null;
+      fake.state.annotations = [];
+      fake.state.layers = [];
+      await session.ensureStudyDisplayed();
+      expect(fake.state.annotations).toEqual(['SEG2']);
+      expect(fake.state.layers).toEqual([]);
+    } finally {
+      fake.state.idcShown = false;
+      fake.state.refs = {};
+    }
+  });
+
   it('passes on why the viewer did not show an IDC study', async () => {
     fake.state.idcError = 'Timed out waiting for OHIF to display the study: the viewer failed while loading the study (EvalError: x).';
     await expect(session.openIdcSeries('ST', 'CT1', 'CT')).rejects.toThrow(
@@ -323,6 +484,24 @@ describe('OHIF session recovery', () => {
     expect(useAppStore.getState().errors.map((e) => e.message)).toEqual(['Inference failed: out of memory']);
   });
 
+  it('clears the progress line of a local open that an IDC open replaces (#164 review)', async () => {
+    let release!: () => void;
+    fake.state.localGate = new Promise<void>((r) => (release = r));
+    const local = session.openLocalFiles([file]);
+    await vi.waitFor(() => expect(useAppStore.getState().studyProgress).toBe('Converting: slice 3 of 10'));
+    let duringIdc: string | null | undefined;
+    fake.state.series = 'IDC-CT';
+    fake.state.duringIdcOpen = async () => {
+      duringIdc = useAppStore.getState().studyProgress;
+      // The local open ends (cancelled) while the IDC open is still running.
+      release();
+      await local.catch(() => undefined);
+    };
+    await session.openIdcSeries('ST', 'IDC-CT', 'CT (133 images)');
+    expect(duringIdc).toBeNull();
+    expect(useAppStore.getState().studyProgress).toBeNull();
+  });
+
   it('never records an IDC series under the name of the local study it replaces', async () => {
     const seen: { origin: string; name: string; series: string }[] = [];
     const off = useAppStore.subscribe((s) => {
@@ -357,5 +536,132 @@ describe('OHIF session recovery', () => {
     await expect(session.openIdcSeries('ST', 'CT1', 'CT')).rejects.toMatchObject({ kind: 'refused' });
     expect(fake.state.idcOpens).toHaveLength(1); // the viewer was not asked to wait for it
     preflight.error = null;
+  });
+});
+
+/**
+ * #234: closing a study with segmentations asks in the app (lib/ui/ask.ts),
+ * not with window.confirm (the macOS desktop app answers that with Cancel
+ * without showing it). Nothing closes, is fetched or opens before the
+ * answer; Cancel changes nothing. The question names what is being opened.
+ */
+describe('closing a study with segmentations asks in the app (#234)', () => {
+  const two = [{ id: 'a' }, { id: 'b' }] as never;
+  /** Wait until the question is on screen. */
+  const asked = async () => {
+    await vi.waitFor(() => expect(useAsk.getState().question).not.toBeNull());
+    return useAsk.getState().question!;
+  };
+
+  beforeEach(async () => {
+    useAsk.setState({ pending: [], question: null, answer: null });
+    fake.state.opens = 0;
+    fake.state.failOpen = false;
+    fake.state.openError = null;
+    fake.state.idcShown = false;
+    fake.state.idcOpens = [];
+    fake.state.idcError = null;
+    preflight.calls = [];
+    preflight.error = null;
+    session.closeStudy();
+    await session.openLocalFiles([file]);
+    useAppStore.getState().setSegmentations(two);
+  });
+
+  it('asks plainly, naming what is opened; the action button says Close study', async () => {
+    const answer = session.confirmCloseStudy('Open chest_ct.nii.gz');
+    const q = await asked();
+    expect(q.id).toBe('close-study');
+    expect(q.title).toBe('Open chest_ct.nii.gz and close the open study?');
+    expect(q.description).toBe('The open study has 2 segmentations. They are closed too; export what you need first.');
+    expect(q.confirmLabel).toBe('Close study');
+    useAsk.getState().answer!(true);
+    await expect(answer).resolves.toBe(true);
+    expect(useAsk.getState().question).toBeNull();
+  });
+
+  it('does not ask when there is nothing to lose', async () => {
+    useAppStore.getState().setSegmentations([]);
+    await expect(session.confirmCloseStudy('Sign out')).resolves.toBe(true);
+    expect(useAsk.getState().question).toBeNull();
+  });
+
+  it('opening another study waits for the answer; Cancel keeps the open study and its segmentations', async () => {
+    const before = useAppStore.getState().volume;
+    const opening = session.openLocalStudy([{ name: 'chest_ct.nii.gz', bytes: new Uint8Array(8) } as never]);
+    expect((await asked()).title).toBe('Open chest_ct.nii.gz and close the open study?');
+    // Nothing is opened, closed or reset while the question is open.
+    expect(fake.state.opens).toBe(1);
+    expect(useAppStore.getState().volume).toBe(before);
+    useAsk.getState().answer!(false);
+    await expect(opening).resolves.toEqual({ opened: false, warnings: [] });
+    expect(fake.state.opens).toBe(1);
+    expect(useAppStore.getState().volume).toBe(before);
+    expect(useAppStore.getState().segmentations).toHaveLength(2);
+  });
+
+  it('several files are named by their count', async () => {
+    const opening = session.openLocalStudy([file, { name: 'b.dcm', bytes: new Uint8Array(8) } as never]);
+    expect((await asked()).title).toBe('Open 2 files and close the open study?');
+    useAsk.getState().answer!(false);
+    await opening;
+  });
+
+  it('Close study opens the new study', async () => {
+    const opening = session.openLocalStudy([file]);
+    await asked();
+    expect(fake.state.opens).toBe(1);
+    useAsk.getState().answer!(true);
+    await expect(opening).resolves.toMatchObject({ opened: true });
+    expect(fake.state.opens).toBe(2);
+  });
+
+  it('converting the study as another modality asks too; Cancel keeps it as it is', async () => {
+    const converting = session.convertLocalStudyAs('MR');
+    expect((await asked()).title).toBe('Open the study as MR and close the open study?');
+    useAsk.getState().answer!(false);
+    await converting;
+    expect(fake.state.opens).toBe(1);
+    const again = session.convertLocalStudyAs('MR');
+    await asked();
+    useAsk.getState().answer!(true);
+    await again;
+    expect(fake.state.opens).toBe(2);
+    expect(fake.state.modalities.at(-1)).toBe('MR');
+  });
+
+  it('an IDC series waits for the answer: Cancel fetches and opens nothing, Close study opens it', async () => {
+    const opening = session.openIdcSeries('ST', 'IDC-CT', 'CT (133 images)');
+    expect((await asked()).title).toBe('Open CT (133 images) and close the open study?');
+    // Nothing is checked with the image proxy or asked of the viewer before the answer.
+    expect(preflight.calls).toEqual([]);
+    expect(fake.state.idcOpens).toEqual([]);
+    useAsk.getState().answer!(false);
+    await opening;
+    expect(preflight.calls).toEqual([]);
+    expect(fake.state.idcOpens).toEqual([]);
+    expect(useAppStore.getState().segmentations).toHaveLength(2);
+    const again = session.openIdcSeries('ST', 'IDC-CT', 'CT (133 images)');
+    await asked();
+    useAsk.getState().answer!(true);
+    await again;
+    expect(preflight.calls).toEqual([['ST', 'IDC-CT']]);
+    expect(fake.state.idcOpens).toEqual([['IDC-CT']]);
+  });
+
+  it('two opens ask in turn: each question is answered by its own dialog (#234 review)', async () => {
+    const first = session.openLocalStudy([{ name: 'first.nii.gz', bytes: new Uint8Array(8) } as never]);
+    expect((await asked()).title).toBe('Open first.nii.gz and close the open study?');
+    // An IDC open asks meanwhile (a download that finished).
+    const second = session.openIdcSeries('ST', 'IDC-CT', 'CT (133 images)');
+    expect(useAsk.getState().question?.title).toBe('Open first.nii.gz and close the open study?');
+    // The IDC question waits behind it; it does not take the first one over.
+    useAsk.getState().answer!(false);
+    await expect(first).resolves.toEqual({ opened: false, warnings: [] });
+    expect((await asked()).title).toBe('Open CT (133 images) and close the open study?');
+    expect(fake.state.idcOpens).toEqual([]);
+    useAsk.getState().answer!(true);
+    await second;
+    expect(fake.state.idcOpens).toEqual([['IDC-CT']]);
   });
 });

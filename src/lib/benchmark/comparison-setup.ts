@@ -28,6 +28,7 @@ import { SETUP_STEPS, type SetupStep } from '../ui/evaluate-route';
 import { profileScope, type KVStore } from '../workspace/profiles';
 import { currentVersion, shortVersion, type DatasetEntry } from '../datasets/store';
 import { readsLabel, readsSourceLabel, type ReadsTable } from './reads';
+import { maxOf } from '../stats/extent';
 
 // ---------------------------------------------------------------- types offered
 
@@ -551,7 +552,7 @@ export function modelOptions(d: SetupDraft, ctx: SetupContext): ModelOption[] {
   const byModel = casesByModel(d, ctx);
   const ids = [...byModel.keys()].sort();
   const nameOf = displayNames(ids);
-  const most = Math.max(0, ...[...byModel.values()].map((s) => s.size));
+  const most = Math.max(0, maxOf([...byModel.values()].map((s) => s.size)));
   return ids.map((id) => {
     const n = byModel.get(id)!.size;
     const checks: ModelCheck[] = [];
@@ -667,6 +668,18 @@ export function reachableStep(requested: SetupStep, d: SetupDraft, ctx: SetupCon
  * and lost: on a slow machine Run did nothing (#106). The button stays
  * disabled and shows this instead.
  */
+/** Why Next waits while a table of reads is being added, or is added but not read back yet. */
+export const ADDING_READS_WAIT = 'Adding the reads…';
+
+/**
+ * Readers vs AI: a table of reads was just added but the setup's list of reads
+ * (read back from storage) does not hold it yet. A Next pressed then would be
+ * judged against a list about to change and say "Import a table of reads".
+ */
+export function readsArrivingWait(added: string | null, list: readonly { id: string }[] | undefined): string | null {
+  return added && !(list ?? []).some((t) => t.id === added) ? ADDING_READS_WAIT : null;
+}
+
 export function nextWait(step: SetupStep, s: { ready: boolean; pendingQuery: boolean; busy: string | null }): string | null {
   if (s.busy) return s.busy;
   if (!s.ready || s.pendingQuery) return `${step === 'review' ? 'Run' : 'Next'} is available once your results are read.`;

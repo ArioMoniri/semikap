@@ -35,6 +35,7 @@ import {
   type HeatGridData,
 } from '../plots/kit';
 import type { ReaderMask } from './segmentation';
+import { maxOf } from '../stats/extent';
 
 export type SliceAxis = 0 | 1 | 2;
 
@@ -474,8 +475,8 @@ export function sliceOrientation(
 ): 'axial' | 'coronal' | 'sagittal' | null {
   if (!direction || direction.length < 9) return null;
   const k = direction.slice(6, 9).map(Math.abs);
-  if (!k.every(Number.isFinite) || Math.max(...k) === 0) return null;
-  const major = k.indexOf(Math.max(...k));
+  if (!k.every(Number.isFinite) || maxOf(k) === 0) return null;
+  const major = k.indexOf(maxOf(k));
   return major === 0 ? 'sagittal' : major === 1 ? 'coronal' : 'axial';
 }
 

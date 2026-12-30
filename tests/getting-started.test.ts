@@ -8,6 +8,7 @@ import {
   parseChecklist,
   pendingAlarmSummaries,
   pendingStopRules,
+  markStepDoneLater,
   readChecklist,
   stepActions,
   stepCommand,
@@ -48,7 +49,8 @@ describe('getting started checklist', () => {
       // One line of help under the next step.
       expect(s.hint.length, s.id).toBeLessThanOrEqual(120);
     }
-    // New comparison, with the two example models filled in, at Review and run.
+    // New comparison, with the two example models filled in, at Review and run: the
+    // 24-case example, so the first comparison a person runs gives a verdict (#270).
     expect(stepCommand('compare').action).toEqual({
       kind: 'go',
       to: { view: 'evaluate', panel: 'new', sub: 'review?example=segmentation' },
@@ -302,3 +304,21 @@ describe('open stop-rule events', () => {
   });
 });
 
+
+describe('a step done as a study opens (#240, #243 review)', () => {
+  it('is written in a later task, for the profile it was done in even if the profile changed since', async () => {
+    const s = memStore();
+    // AppShell reads the profile when the study opens and passes it in.
+    const done = markStepDoneLater('alice', 'open-example', s);
+    expect(readChecklist('alice', s)).toEqual(EMPTY);
+    await done;
+    expect(readChecklist('alice', s)).toEqual({ done: ['open-example'], hidden: false });
+    expect(readChecklist('bob', s)).toEqual(EMPTY);
+  });
+
+  it('writes nothing without a profile', async () => {
+    const s = memStore();
+    await markStepDoneLater(null, 'open-example', s);
+    expect(s.keys()).toEqual([]);
+  });
+});

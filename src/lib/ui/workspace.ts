@@ -56,7 +56,7 @@ export const PANELS = {
   pathology: REVIEW_STEPS,
   // `comparisons` is the list (UX spec §3.3); `new` and `result` are reached by
   // address only (ROUTE_PANELS): the setup and one saved comparison.
-  evaluate: ['comparisons', 'score', 'import', 'leaderboard', 'many-models', 'tasks', 'analysis', 'traces', 'new', 'result'],
+  evaluate: ['comparisons', 'score', 'import', 'study', 'leaderboard', 'many-models', 'tasks', 'analysis', 'traces', 'new', 'result'],
   // One list of every model (UX spec §3.5); `?kind=` filters it (library-route.ts).
   library: ['models', 'datasets', 'labels'],
   monitor: ['overview', 'agreement', 'inputs', 'alerts', 'subgroups'],
@@ -106,6 +106,9 @@ const PANEL_ALIASES: { [W in WorkspaceId]: Record<string, PanelId<W>> } = {
     batch: 'score',
     results: 'import',
     spreadsheet: 'import',
+    'product-evaluation': 'study',
+    products: 'study',
+    'study-import': 'study',
     compare: 'leaderboard',
     comparison: 'leaderboard',
     stats: 'leaderboard',
@@ -592,6 +595,17 @@ export function navFromHash(nav: NavState, hash: string): NavState {
   const next = enter(nav, ws);
   const panel = resolvePanel(ws, parsed.panel);
   return panel ? selectPanel(next, ws, panel) : next;
+}
+
+/**
+ * The page as it comes back after a load: nothing is open yet, so a viewer
+ * that was on Export (the address, or the stored state) opens on Open
+ * instead of an empty Export step (#152). Anything else stays as it was.
+ */
+export function navAfterLoad(nav: NavState): NavState {
+  let next = nav;
+  for (const ws of REVIEW_MODES) if (next.panel[ws] === 'export') next = setPanel(next, ws, 'open');
+  return next;
 }
 
 /**
