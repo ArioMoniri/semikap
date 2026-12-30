@@ -6,7 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- Pathology scale (#287, PV4): a scale bar on the slide and the zoom in µm per screen pixel, with presets from 16 to 0.25 µm. Both stay right when the slide is turned or mirrored. The current view PNG has a scale bar and the key of the layers shown, drawn on the figure's own canvas, above its caption.
+
 ### Changed
+
+- The pathology viewer's "1:1" tool is now called "Slide pixels" (one slide pixel per screen pixel).
 
 - The launch video is recorded again from the real app and edited anew: the window on a soft backdrop, the recorded pointer with click marks, the camera easing in on the work, short captions under the window, and two new parts (the Ki-67 results with the review queue, and the slide's colour profile). 66 s, no sound; a new poster and a smaller looping preview.
 - The README and the project page are rewritten and shorter (292 to 174 lines in the README). The

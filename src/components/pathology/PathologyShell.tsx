@@ -39,6 +39,8 @@ import { PathologySamOverlay } from './PathologySamOverlay';
 import { PathologyViewer, type PathologyViewerHandle } from './PathologyViewer';
 import { PathologyOverlayLegend, PathologyOverlaysPanel } from './PathologyOverlays';
 import { useSlideOverlays } from './useSlideOverlays';
+import { PathologyScaleBar } from './PathologyScaleBar';
+import type { FigureKey } from '../../lib/pathology/figure';
 import {
   formatLength,
   type DistanceMeasurement,
@@ -295,6 +297,11 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
   }, [viewer, slideView, slide]);
   const hasProfile = !!meta?.colourProfile;
   const caption = displayCaption(hasProfile, slideView);
+  // The figure's key (#287 PV4): the layers shown, by name only.
+  const figureKeys: FigureKey[] = [
+    ...overlays.layers.filter((l) => l.visible && l.status === 'shown').map((l) => ({ name: l.name, line: l.style })),
+    ...(result ? [{ name: 'Model result' }] : []),
+  ];
 
   const handleDisplayRange = useCallback(
     (range: DisplayRange) => {
@@ -717,6 +724,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
                 slideHash={slideHash}
                 viewer={viewer}
                 figureCaption={caption}
+                figureKeys={figureKeys}
               />
             </Section>
           </div>
@@ -785,6 +793,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
               ) : null}
             </div>
           )}
+          {meta && <PathologyScaleBar viewer={viewer} slideUm={mpp ? Math.min(mpp.x, mpp.y) : null} slideToken={meta} />}
           {meta && (
             <div
               className="max-w-full rounded-sm border border-line bg-viewer px-2.5 py-1.5 text-caption text-muted"

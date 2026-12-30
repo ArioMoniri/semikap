@@ -13,6 +13,7 @@ import {
   RotateCcwSquare,
   RotateCwSquare,
   FlipHorizontal2,
+  Scan,
 } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { cn } from '../../lib/ui/cn';
@@ -54,7 +55,7 @@ const ICON = 'h-3.5 w-3.5 stroke-[1.5]';
 
 /**
  * The slide's tools as a small floating bar over the viewer (UX spec §7.3):
- * pan, measure, brush and eraser; zoom, fit and 1:1; turn left, turn right
+ * pan, measure, brush and eraser; zoom, fit and slide pixels; turn left, turn right
  * and mirror (with [, ] and M on the focused slide); then reset, last. Settings for
  * the active tool (the brush label and radius, the ruler hint) open in a
  * popover under the bar. One Tab stop (WAI-ARIA toolbar): Left and Right move
@@ -87,9 +88,10 @@ export function PathologyTools({
       { id: 'fit', label: 'Fit', icon: <Maximize2 className={ICON} />, onClick: () => viewer()?.fit() },
       {
         id: 'one-to-one',
-        label: '1:1',
-        title: 'One slide pixel per screen pixel',
-        icon: <span className="text-caption font-medium tabular-nums">1:1</span>,
+        // "1:1" said nothing about what is one to one (#287 PV4).
+        label: 'Slide pixels',
+        title: 'Slide pixels: one slide pixel per screen pixel',
+        icon: <Scan className={ICON} />,
         onClick: () => viewer()?.oneToOne(),
       },
     ],

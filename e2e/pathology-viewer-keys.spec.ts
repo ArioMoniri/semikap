@@ -142,7 +142,7 @@ test('the arrow keys still pan the slide and + zooms it', async ({ page }) => {
   const box = (await viewer(page).boundingBox())!;
   const at: [number, number] = [box.x + box.width / 2, box.y + box.height / 2];
   // Zoom in first so there is room to pan.
-  await page.getByRole('button', { name: '1:1' }).click();
+  await page.getByRole('button', { name: 'Slide pixels' }).click();
   await page.waitForTimeout(1500);
   const before = await readoutAt(page, ...at);
   await slide(page).focus();
