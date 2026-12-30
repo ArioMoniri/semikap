@@ -139,7 +139,7 @@ describe('worker ↔ BroadcastChannel ↔ main window ↔ invoke', () => {
     const seen: NativeOrtStatus[] = [];
     startNativeOrtBridge({ invoke: fakeInvoke(), onStatus: (s) => seen.push(s) });
     await vi.waitFor(() => expect(seen).toHaveLength(1));
-    expect(seen[0]).toEqual({ available: true, threads: 4, error: null });
+    expect(seen[0]).toEqual({ available: true, threads: 4, error: null, providers: [], skipped: [] });
   });
 
   it('a runtime that cannot load: no session (the caller uses WASM), and the reason is reported', async () => {
@@ -149,7 +149,7 @@ describe('worker ↔ BroadcastChannel ↔ main window ↔ invoke', () => {
     const seen: NativeOrtStatus[] = [];
     startNativeOrtBridge({ invoke: fakeInvoke({ available: false }), onStatus: (s) => seen.push(s) });
     expect(await createNativeSession(new Uint8Array([1]))).toBeNull();
-    await vi.waitFor(() => expect(seen[0]).toEqual({ available: false, threads: 0, error: 'libonnxruntime not found' }));
+    await vi.waitFor(() => expect(seen[0]).toEqual({ available: false, threads: 0, error: 'libonnxruntime not found', providers: [], skipped: [] }));
   });
 
   it('no bridge answering (an old page, or a browser tab on the same address): no session after the timeout', async () => {
@@ -297,5 +297,105 @@ describe('review fixes (PR #200)', () => {
   it('the app starts the bridge from main.tsx and reports its status to the store', () => {
     const main = readFileSync('src/main.tsx', 'utf8');
     expect(main).toMatch(/^startNativeOrtBridge\(\{ onStatus: \(s\) => useAppStore\.getState\(\)\.setNativeOrt\(s\) \}\);$/m);
+  });
+});
+
+describe('named tensors: models with several or integer inputs and outputs (issue #40)', () => {
+  it('encodes the layout the Rust side reads, and decodes it back', async () => {
+    const { encodeNamed, decodeNamed } = await import('../src/lib/inference/native-backend');
+    const buf = encodeNamed([{ name: 'ab', type: 'int64', dims: [2], data: BigInt64Array.from([1n, -2n]) }]);
+    // [u32 1][u32 2]"ab"[u8 7][u32 1][u32 2][u64 16][16 bytes]
+    expect(Array.from(buf.slice(0, 19))).toEqual([1, 0, 0, 0, 2, 0, 0, 0, 97, 98, 7, 1, 0, 0, 0, 2, 0, 0, 0]);
+    expect(Array.from(buf.slice(19, 27))).toEqual([16, 0, 0, 0, 0, 0, 0, 0]);
+    expect(buf.byteLength).toBe(27 + 16);
+    const back = decodeNamed(buf.slice().buffer);
+    expect(back[0]!.name).toBe('ab');
+    expect(back[0]!.type).toBe('int64');
+    expect(Array.from(back[0]!.data as BigInt64Array)).toEqual([1n, -2n]);
+    expect(() => decodeNamed(buf.slice(0, buf.byteLength - 1).buffer)).toThrow(/well-formed/);
+  });
+
+  it('a SAM-style decoder (float and int64 inputs, several outputs) goes by name and gets every output', async () => {
+    const { encodeNamed, decodeNamed } = await import('../src/lib/inference/native-backend');
+    const calls: NativeOp[] = [];
+    const transport = {
+      call: vi.fn(async (op: NativeOp) => {
+        calls.push(op);
+        if (op.op === 'available') return { available: true, threads: 4 };
+        if (op.op === 'create')
+          return {
+            id: 3,
+            inputs: ['points', 'labels'],
+            outputs: ['masks', 'scores'],
+            input_types: [1, 7],
+            output_types: [1, 1],
+            single_f32: false,
+            ep: { provider: 'coreml', label: 'CoreML', gpu: true, placement: null, fallbacks: [], skipped: [] },
+          };
+        if (op.op === 'runNamed') {
+          const feeds = decodeNamed(op.body.slice().buffer);
+          expect(feeds.map((f) => [f.name, f.type])).toEqual([
+            ['points', 'float32'],
+            ['labels', 'int64'],
+          ]);
+          return encodeNamed([
+            { name: 'masks', type: 'float32', dims: [1, 2], data: Float32Array.from([0.5, -1]) },
+            { name: 'scores', type: 'float32', dims: [1], data: Float32Array.from([0.9]) },
+          ]).buffer;
+        }
+        if (op.op === 'report') return { provider: 'coreml', label: 'CoreML', gpu: true, placement: null, fallbacks: [], skipped: [] };
+        return null;
+      }),
+    };
+    const s = (await createNativeSession(new Uint8Array([1]), { transport, force: true }))!;
+    expect(s.ep?.label).toBe('CoreML');
+    expect(s.description).toBe('ONNX Runtime (native, CoreML)');
+    const out = await s.run({
+      points: { data: Float32Array.from([1, 2]), dims: [1, 1, 1, 2] },
+      labels: { data: BigInt64Array.from([1n]), dims: [1, 1, 1] },
+    });
+    expect(Object.keys(out)).toEqual(['masks', 'scores']);
+    expect(Array.from(out.masks!.data as Float32Array)).toEqual([0.5, -1]);
+    expect(calls.map((c) => c.op)).toEqual(['available', 'create', 'runNamed', 'report']);
+  });
+
+  it('says so when a GPU session fell back to the CPU on its first run', async () => {
+    const seen: string[] = [];
+    const gpu = { provider: 'webgpu', label: 'WebGPU', gpu: true, placement: null, fallbacks: [], skipped: [] };
+    const cpu = { ...gpu, provider: 'cpu', label: 'CPU', gpu: false, fallbacks: [{ provider: 'webgpu', reason: 'its first run failed: WebGPU could not run this model' }] };
+    const transport = {
+      call: vi.fn(async (op: NativeOp) => {
+        if (op.op === 'available') return { available: true, threads: 4 };
+        if (op.op === 'create') return { id: 1, inputs: ['x'], outputs: ['y'], single_f32: true, ep: gpu };
+        if (op.op === 'run') return { dims: [1], data: Float32Array.from([1]) };
+        if (op.op === 'report') return cpu;
+        return null;
+      }),
+    };
+    const s = (await createNativeSession(new Uint8Array([1]), { transport, force: true, onReport: (e) => seen.push(e.provider) }))!;
+    await s.run({ x: { data: Float32Array.from([1]), dims: [1] } });
+    await s.run({ x: { data: Float32Array.from([1]), dims: [1] } });
+    expect(seen).toEqual(['cpu']);
+    expect(s.ep?.provider).toBe('cpu');
+    expect(transport.call.mock.calls.filter((c) => (c[0] as NativeOp).op === 'report')).toHaveLength(1);
+  });
+
+  it('the bridge passes named runs and reports to the Rust commands', async () => {
+    vi.stubGlobal('window', { __TAURI_INTERNALS__: {} });
+    vi.stubGlobal('location', DESKTOP);
+    const base = fakeInvoke();
+    const invoke = vi.fn(async (cmd: string, args?: unknown, opts?: Headers) => {
+      if (cmd === 'ort_create') return { id: 9, inputs: ['a', 'b'], outputs: ['y'], single_f32: false };
+      if (cmd === 'ort_run_named') {
+        expect(opts).toEqual({ headers: { 'x-ort-session': '9' } });
+        const { encodeNamed } = await import('../src/lib/inference/native-backend');
+        return encodeNamed([{ name: 'y', type: 'float32', dims: [1], data: Float32Array.from([3]) }]).buffer;
+      }
+      return base(cmd, args, opts);
+    });
+    startNativeOrtBridge({ invoke });
+    const s = (await createNativeSession(new Uint8Array([1])))!;
+    const out = await s.run({ a: { data: Float32Array.from([1]), dims: [1] }, b: { data: Float32Array.from([2]), dims: [1] } });
+    expect(Array.from(out.y!.data as Float32Array)).toEqual([3]);
   });
 });

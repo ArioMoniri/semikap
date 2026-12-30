@@ -1,0 +1,10 @@
+DirectML.dll
+
+The Windows installer of TAMIAS includes DirectML.dll, Microsoft's DirectML redistributable
+library, so that ONNX Runtime's DirectML execution provider can run models on the computer's
+graphics card. The file is the one distributed with ONNX Runtime 1.22's Windows build
+(pyke's prebuilt ONNX Runtime, fetched by the ort-sys crate when the app is built), unchanged.
+
+DirectML is Copyright (c) Microsoft Corporation and is distributed under the terms of the
+Microsoft DirectML license that comes with the Microsoft.AI.DirectML NuGet package. Those
+terms, not the Apache-2.0 licence of TAMIAS, apply to DirectML.dll.

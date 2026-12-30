@@ -96,7 +96,6 @@ export async function createOrtModel<M extends OrtEmbeddingManifest | WorldModel
       // encoder and its predictor then run side by side), and fall back on their own.
       const c = await createSession(p.bytes, provider ?? preferred, {
         kind: 'foundation',
-        native: false,
         ...(p.external.length ? { externalData: p.external } : {}),
       });
       sessions[p.role] = c.session;

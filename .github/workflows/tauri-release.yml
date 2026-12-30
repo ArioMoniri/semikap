@@ -124,18 +124,30 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # GPU providers (issue #40, src-tauri/src/accel.rs): CoreML on macOS and DirectML on
+          # Windows are part of ONNX Runtime's build for those targets; Linux adds ort-webgpu,
+          # ONNX Runtime's WebGPU provider (Dawn on Vulkan), whose libwebgpu_dawn.so ships with
+          # the packages (ort_config). Windows ships DirectML.dll next to the executable.
           - platform: macos-latest
             target: aarch64-apple-darwin
             artifact: tamias-macos-arm64
+            ort_features: custom-protocol,ort-static
+            ort_config: ''
           - platform: macos-latest
             target: x86_64-apple-darwin
             artifact: tamias-macos-x64
+            ort_features: custom-protocol,ort-static
+            ort_config: ''
           - platform: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
             artifact: tamias-linux-x64
+            ort_features: custom-protocol,ort-static,ort-webgpu
+            ort_config: --config src-tauri/tauri.linux-ort.conf.json
           - platform: windows-latest
             target: x86_64-pc-windows-msvc
             artifact: tamias-windows-x64
+            ort_features: custom-protocol,ort-static
+            ort_config: --config src-tauri/tauri.windows-ort.conf.json
 
     runs-on: ${{ matrix.platform }}
     timeout-minutes: 60
@@ -194,6 +206,17 @@ jobs:
       - name: Installer window background (macOS)
         if: runner.os == 'macOS'
         run: node scripts/build-dmg-background.mjs --tiff
+
+      # The Windows bundle lists DirectML.dll as a resource, which must exist before tauri build
+      # compiles the app: this build fetches ONNX Runtime and puts the DLL next to the output.
+      - name: Stage ONNX Runtime's DirectML.dll (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        working-directory: src-tauri
+        run: |
+          set -euo pipefail
+          cargo build --release --locked --target ${{ matrix.target }} --no-default-features --features ${{ matrix.ort_features }}
+          test -s target/${{ matrix.target }}/release/DirectML.dll
 
       - name: Tauri build (signed + notarised)
         # v0 = v0.6.2 when pinned. Pinned so a change in its asset naming cannot reach a release unseen.
@@ -299,7 +322,8 @@ jobs:
           # library, fetched by ort-sys at build time; the installed app never
           # downloads it). The default ort-dynamic feature is for dev builds.
           # desktop-build-check.yml builds with the same features.
-          args: --target ${{ matrix.target }} --config src-tauri/tauri.updater.conf.json --features custom-protocol,ort-static -- --no-default-features
+          # ort_features / ort_config: the GPU provider of each platform (see the matrix).
+          args: --target ${{ matrix.target }} --config src-tauri/tauri.updater.conf.json ${{ matrix.ort_config }} --features ${{ matrix.ort_features }} -- --no-default-features
 
   # Republish each platform-specific bundle under a stable, version-less alias
   # so the README download buttons always point at
