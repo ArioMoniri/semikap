@@ -9,6 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Added
 
 - Pathology layer panel (#287, PV2): the reference, each product, the model result, the reviewer's brush and the SAM mask each have show or hide and an opacity slider (the model result still opens at 55 %). The key on the slide also lists the brush and SAM once they hold something. The reference is drawn as a double line. Brush labels go by name: rename a label in the brush settings, and the brush mask's JSON names each value by it.
+- Pathology mark tools on the Reviewer layer (#287, PV3): count cells as Counted, Negative or Excluded (each with its own marker), draw rectangles, ellipses, polygons and freehand outlines, and place fixed-area counting regions (breast mitoses 1.96 mm², meningioma 1.6 mm², NET 2 mm², GIST 5 mm², or another area). Each shape shows its area in µm², its perimeter and the cells inside it, worked out for pixels that are not square and the same on a turned or mirrored slide. Notes are coded reasons. Undo and redo with Ctrl+Z and Ctrl+Shift+Z. Marks save as QuPath-style GeoJSON and are read back through the same GeoJSON reader as the overlays.
 
 ### Changed
 
