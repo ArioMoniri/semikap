@@ -47,30 +47,12 @@ diagnoses.
 | `src/lib/foundation/runtime.ts` | Main thread: local file matching, explicit Hugging Face download, `FoundationRuntime` |
 | `src/lib/foundation/image-source.ts` | `ImageSource`: 2D slices or RGB tiles as typed arrays, independent of the viewer |
 | `src/lib/foundation/eval/*` | Metrics, benchmark orchestration, benchmark records, reasoning-trace export |
-| `src/components/FoundationPanel.tsx` | Load a model, licence badge, run on the current series or a folder |
+| `src/components/library/FoundationRunner.tsx` | Review › Radiology › Run: embed the open series or a folder, JEPA prediction error, VLM questions, Florence-2 tasks |
 | `src/components/FoundationBenchmarkPanel.tsx` | Compare models on a labelled image set, a VQA set or a clip |
-| `#/library/foundation` | Library › Foundation models, with both panels (`ModelsWorkspace.tsx`). The old `#/foundation` link still opens it |
+| `#/library/models?kind=foundation` | Library › Models filtered to foundation models. The old `#/library/foundation` and `#/foundation` links open it |
 | `examples/foundation/` | Toy ONNX models and manifests (made up, built by `scripts/build_foundation_fixtures.py`), and a 24-image labelled set and a 4-frame clip of real image patches cut from the shipped chest CT and H&E slide (built by `scripts/build_foundation_images.py`, sources in `examples/foundation/SOURCES.json`) |
 
-### Mounting in the viewer shell
-
-`AppShell.tsx` is not changed. To add the panels to the sidebar:
-
-```tsx
-import { FoundationPanel } from './FoundationPanel';
-import { FoundationBenchmarkPanel } from './FoundationBenchmarkPanel';
-import { volumeSliceSource } from '../lib/foundation/image-source';
-
-// imageSource: the series in view as 2D slices (null when nothing is loaded)
-const imageSource = volume
-  ? volumeSliceSource({ label: seriesName, voxels: volume.voxels, dims: volume.dims, window: { level, width } })
-  : null;
-
-<FoundationPanel imageSource={imageSource} />
-<FoundationBenchmarkPanel />
-```
-
-Both panels share loaded models through `useFoundationStore` (`src/lib/foundation/store.ts`).
+The runner opens from Review › Radiology › Run (`RadiologyRun.tsx`) and the benchmark panel from Evaluate › New comparison (`NewComparison.tsx`). Both share loaded models through `useFoundationStore` (`src/lib/foundation/store.ts`).
 
 ## Runtimes
 
