@@ -1,6 +1,7 @@
 {
-  "order": ["review", "compare", "pathology", "study", "monitor"],
-  "rate": { "review": 1, "compare": 1.2, "pathology": 1.2, "study": 1.35, "monitor": 1 },
-  "introSeconds": 3,
-  "outroSeconds": 4.5
+  "order": ["review", "compare", "pathology", "lock", "results", "monitor"],
+  "rate": { "review": 1, "compare": 1.6, "pathology": 1.25, "lock": 1.15, "results": 1.15, "monitor": 1 },
+  "introSeconds": 2.4,
+  "outroSeconds": 4,
+  "posterCaption": "TAMIAS in one minute"
 }

@@ -1,9 +1,15 @@
 # Download buttons
 
 The README's download buttons, one light and one dark version each (the README picks one with
-`<picture>` and `prefers-color-scheme`). `scripts/make-buttons.py` draws them from
-`site/downloads.json`. It also writes the button rows in `README.md` and `site/index.html` and the
-site's hover animations (`site/anim/icon-*.json`). Change the buttons there, not by hand.
+`<picture>` and `prefers-color-scheme`). Each is a black 232 × 64 badge with 13 px corners: the
+platform mark, then "Download for", the platform and the build on three lines. On a dark page the
+badge has a grey edge. `scripts/make-buttons.py` draws them from `site/downloads.json`. It also
+writes the button rows in `README.md`, `site/index.html` and `site/install.html`, which use the same
+geometry in HTML. Change the buttons there, not by hand.
+
+GitHub shows README images through its image proxy, which drops scripts, styles and web fonts, so
+the SVGs hold paths and rects only: no `<style>`, no `<text>`, no `<foreignObject>`. Each has a
+`viewBox` and 4 px of clear space on each side, so two rows of buttons do not touch.
 
 ## Platform marks
 

@@ -23,8 +23,10 @@ describe('loadedResources', () => {
   it('finds what a page loads, not where it links', () => {
     const html =
       '<link rel="stylesheet" href="a.css"><link rel="icon" href="f.svg"><script src="m.js"></script>' +
-      '<img src="i.png"><source srcset="d.svg"><a href="https://github.com/x">x</a>';
-    expect(loadedResources(html, 'url("fonts/x.woff2")')).toEqual(['a.css', 'f.svg', 'm.js', 'i.png', 'd.svg', 'fonts/x.woff2']);
+      '<img src="i.png"><source srcset="d.svg"><video poster="p.png"><source src="v.mp4"></video><a href="https://github.com/x">x</a>';
+    expect(loadedResources(html, 'url("fonts/x.woff2")')).toEqual([
+      'a.css', 'f.svg', 'm.js', 'i.png', 'd.svg', 'p.png', 'v.mp4', 'fonts/x.woff2',
+    ]);
   });
 });
 
@@ -50,45 +52,31 @@ describe('built site', () => {
     expect(readFileSync(join(out, 'main.js'), 'utf8')).not.toMatch(/https?:\/\//);
   });
 
-  it('ships the animations the script plays, with their licences', () => {
-    for (const name of ['hero', 'icon-apple', 'icon-windows', 'icon-linux']) {
-      const anim = JSON.parse(readFileSync(join(out, 'anim', `${name}.json`), 'utf8'));
-      expect(anim.layers.length).toBeGreaterThan(0);
-      expect(anim.op).toBeGreaterThan(anim.ip);
-    }
+  it('ships the licences of what it serves, and no Lottie on the home page', () => {
     expect(readFileSync(join(out, 'vendor/lottie-web-LICENSE.md'), 'utf8')).toMatch(/MIT License/);
     expect(readFileSync(join(out, 'fonts/Inter-OFL-1.1.txt'), 'utf8')).toMatch(/Open Font License/);
+    expect(html()).not.toContain('lottie_light');
+    expect(readFileSync(join(out, 'main.js'), 'utf8')).not.toContain('lottie');
   });
 
-  it('gives every download button its platform mark and a lift animation that main.js plays to its end', () => {
+  it('gives every download button its platform mark, inline', () => {
     const icons = [...html().matchAll(/<a class="dl"[^>]*data-icon="([a-z]+)"/g)].map((m) => m[1]);
     expect(icons).toEqual(['apple', 'apple', 'windows', 'linux']);
-    const liftEnd = Number(/LIFT_END = (\d+)/.exec(readFileSync(join(out, 'main.js'), 'utf8'))?.[1]);
-    for (const icon of new Set(icons)) {
-      const anim = JSON.parse(readFileSync(join(out, 'anim', `icon-${icon}.json`), 'utf8'));
-      expect(anim.op).toBe(liftEnd + 1);
-      expect([anim.w, anim.h]).toEqual([22, 22]);
+    expect([...html().matchAll(/<svg class="dl-icon" viewBox="0 0 32 32" aria-hidden="true"><path /g)]).toHaveLength(4);
+  });
+
+  it('makes the site buttons the size of the README badges', () => {
+    const svg = readFileSync(join(out, 'assets/buttons/download-linux-light.svg'), 'utf8');
+    const [w, h] = /<rect [^>]*width="([\d.]+)" height="([\d.]+)"/.exec(svg)!.slice(1).map((v) => Number(v) + 1);
+    expect(css()).toContain(`width: ${w}px;\n  height: ${h}px;`);
+  });
+
+  it('shows the launch video and each README picture in light and dark', () => {
+    const loads = loadedResources(html());
+    expect(loads).toEqual(expect.arrayContaining(['assets/video/tamias-launch-poster.png', 'assets/video/tamias-launch.mp4']));
+    for (const name of ['review-ct', 'pathology-slide', 'compare', 'study-results', 'monitor']) {
+      expect(loads).toEqual(expect.arrayContaining([`assets/screenshots/${name}-light.png`, `assets/screenshots/${name}-dark.png`]));
     }
-  });
-
-  it('draws every pane of the Windows mark in its lift animation, the open last one too', () => {
-    const anim = JSON.parse(readFileSync(join(out, 'anim/icon-windows.json'), 'utf8'));
-    const panes = anim.layers[0].shapes[0].it.filter((x: { ty: string }) => x.ty === 'sh');
-    expect(panes.map((x: { ks: { k: { v: number[][]; c: boolean } } }) => [x.ks.k.v.length, x.ks.k.c])).toEqual([
-      [4, true], [4, true], [4, true], [4, true],
-    ]);
-  });
-
-  it('makes the site buttons as wide as the README buttons', () => {
-    const svgWidth = Number(/width="(\d+)"/.exec(readFileSync(join(out, 'assets/buttons/download-linux-light.svg'), 'utf8'))?.[1]);
-    expect(css()).toContain(`width: ${svgWidth}px;`);
-  });
-
-  it('keeps the still hero frame inside the animation', () => {
-    const anim = JSON.parse(readFileSync(join(out, 'anim/hero.json'), 'utf8'));
-    const still = Number(/HERO_STILL = (\d+)/.exec(readFileSync(join(out, 'main.js'), 'utf8'))?.[1]);
-    expect(still).toBeGreaterThan(anim.ip);
-    expect(still).toBeLessThan(anim.op);
   });
 
   it('uses none of the words the project does not use about itself', () => {
