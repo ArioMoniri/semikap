@@ -13,6 +13,7 @@ import {
   type OsdViewer,
 } from '../../lib/pathology/osd-viewer';
 import { labelBufferToRgba, resolveLabelColors } from '../../lib/pathology/overlay';
+import { heatmapToRgba } from '../../lib/pathology/heatmap';
 import {
   RUO_STATEMENT,
   buildMaskSidecar,
@@ -123,13 +124,11 @@ export function PathologyExportPanel({
     const files = await resultFiles();
     if (!result || !files) return;
     const { output, model } = result;
-    const rgba = labelBufferToRgba(
-      output.buffer,
-      resolveLabelColors(model.manifest.output),
-      output.kind === 'heatmap' ? 'heatmap' : 'labels',
-      200,
-      output.transparentLabel
-    );
+    // A heatmap in the colour map shown (#287 PV5), every score: the display threshold is not applied.
+    const rgba =
+      output.kind === 'heatmap'
+        ? heatmapToRgba(output.buffer)
+        : labelBufferToRgba(output.buffer, resolveLabelColors(model.manifest.output), 'labels', 200, output.transparentLabel);
     const png = await rgbaToPng(rgba, output.resultWidth, output.resultHeight);
     if (png) await saveBytes(png, files.overlay, 'PNG image', '.png');
   }, [result, resultFiles]);

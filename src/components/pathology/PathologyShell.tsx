@@ -46,6 +46,8 @@ import {
   type ProbeReading,
 } from '../../lib/pathology/osd-viewer';
 import { labelBufferToRgba, resolveLabelColors } from '../../lib/pathology/overlay';
+import { heatmapToRgba, scoreAt, scoreText } from '../../lib/pathology/heatmap';
+import { HeatmapColourBar } from './HeatmapColourBar';
 import { roiAround } from '../../lib/pathology/sam-roi';
 import { sha256Streamed } from '../../lib/pathology/sha256';
 import { UPRIGHT, type Orientation } from '../../lib/pathology/view-transform';
@@ -132,6 +134,8 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
   const [probe, setProbe] = useState<ProbeReading | null>(null);
   const [orientation, setOrientation] = useState<Orientation>(UPRIGHT);
   const [result, setResult] = useState<ModelResult | null>(null);
+  /** A heatmap's display threshold (#287 PV5): lower scores are hidden on screen only. */
+  const [heatThreshold, setHeatThreshold] = useState(0);
   const [samMode, setSamMode] = useState<SamMode>('off');
   const [samRoiSize, setSamRoiSize] = useState(2048);
   const [samMask, setSamMask] = useState<SamMaskRecord | null>(null);
@@ -273,6 +277,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
       setMeasurement(null);
       setProbe(null);
       setResult(null);
+      setHeatThreshold(0);
       setSamMask(null);
       setSamMode('off');
       useAppStore
@@ -360,15 +365,11 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
       // "Run a model on it": on the example, the slide step 1 opened.
       if (isBundledSlide(slide)) markStep('run-model');
       resultFocus.current = true;
+      // A heatmap is drawn by the effect below, through its colour map and threshold.
+      if (output.kind === 'heatmap') return;
       const colors = resolveLabelColors(record.manifest.output);
       viewer()?.setOverlay('model', {
-        rgba: labelBufferToRgba(
-          output.buffer,
-          colors,
-          output.kind === 'heatmap' ? 'heatmap' : 'labels',
-          200,
-          output.transparentLabel
-        ),
+        rgba: labelBufferToRgba(output.buffer, colors, 'labels', 200, output.transparentLabel),
         width: output.resultWidth,
         height: output.resultHeight,
         level0: output.roi,
@@ -377,6 +378,24 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
     },
     [viewer, readyStep, slide]
   );
+
+  // A heatmap result in viridis, scores under the threshold clear (#287 PV5). Once a frame at most while the slider moves.
+  const heatOutput = result?.output.kind === 'heatmap' ? result.output : null;
+  useEffect(() => {
+    if (!heatOutput) return;
+    const id = requestAnimationFrame(() =>
+      viewer()?.setOverlay('model', {
+        rgba: heatmapToRgba(heatOutput.buffer, heatThreshold),
+        width: heatOutput.resultWidth,
+        height: heatOutput.resultHeight,
+        level0: heatOutput.roi,
+        opacity: 0.55,
+      })
+    );
+    return () => cancelAnimationFrame(id);
+  }, [heatOutput, heatThreshold, viewer]);
+  const heatLabel = result && result.model.manifest.output.type === 'heatmap' ? result.model.manifest.output.label : null;
+  const scoreHere = heatOutput && probe ? scoreAt(heatOutput, probe.px[0], probe.px[1]) : null;
 
   const handleModelLoaded = useCallback((m: PathologyModelRecord) => {
     setModel(m);
@@ -758,6 +777,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
               That click was outside the slide.
             </div>
           )}
+          {heatOutput && heatLabel !== null ? <HeatmapColourBar label={heatLabel} threshold={heatThreshold} onThreshold={setHeatThreshold} /> : null}
           {measurement && (
             <div
               className="rounded-sm border border-line bg-viewer px-2.5 py-1.5 text-caption text-warning"
@@ -783,6 +803,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
                   µm
                 </span>
               ) : null}
+              {scoreHere !== null ? <span className="tabular-nums text-fg">Score {scoreText(scoreHere)}</span> : null}
             </div>
           )}
           {meta && (

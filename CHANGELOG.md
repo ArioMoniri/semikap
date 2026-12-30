@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- Pathology heatmaps (#287, PV5): heatmap results are drawn in a perceptual colour map (viridis, lighter for a higher score, also under colour-vision deficiency), with a colour bar beside the slide, the score under the cursor in the readout, and a "Show scores from" threshold that hides lower scores on screen only. The overlay PNG uses the same colours; the score map and the JSON are unchanged. A heatmap manifest's `output.color` is no longer used.
+
 ### Changed
 
 - The launch video is recorded again from the real app and edited anew: the window on a soft backdrop, the recorded pointer with click marks, the camera easing in on the work, short captions under the window, and two new parts (the Ki-67 results with the review queue, and the slide's colour profile). 66 s, no sound; a new poster and a smaller looping preview.
