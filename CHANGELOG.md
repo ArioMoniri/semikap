@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Changed
+
+- The README and the project page are rewritten and shorter (292 to 174 lines in the README). The
+  download buttons are larger store-style badges (232 × 64) with the platform's mark, in light and
+  dark. The pictures are cropped to the part of the app they show, each in light and dark, and the
+  project page leads with the launch video. The release history moved out of the README into this
+  file. The project page no longer plays the lung outline or the button lift animations.
+
 ## [0.22.0] — Product evaluation with a locked plan, scored slide endpoints, a fuller slide viewer
 
 This release adds product evaluation with a locked analysis plan: load a case list, the reference
