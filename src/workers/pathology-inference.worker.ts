@@ -62,10 +62,10 @@ async function runOnce(
       );
     }
     onProgress({ stage: 'loading-model', fraction: 0 });
-    const { session, provider, attempted } = await createSession(
-      inputs.modelBytes,
-      manifest.preferredEP ?? 'auto'
-    );
+    const { session, provider, attempted } = await createSession(inputs.modelBytes, manifest.preferredEP ?? 'auto', {
+      kind: 'pathology',
+      native: false,
+    });
     const inputName = session.inputNames[0]!;
     const outputName = session.outputNames[0]!;
     const result = await runTileInference({

@@ -22,7 +22,9 @@ import { toRgb8 } from '../preprocess';
 import { florencePrompt, parseFlorenceOutput, type FlorenceOutput, type FlorenceTask } from '../florence';
 import { buildChatMessages, createLocalFetch, LOCAL_MODEL_PREFIX, localModelId, poolOutputs, type TensorOut } from './tjs-local';
 import type { EmbedResult } from './ort-engine';
-import { browserGpu, deviceChain, type Device } from './device';
+import { browserGpu, devicePlan, type Device } from './device';
+import { publishBackendReport, type BackendFallback } from '../../inference/backend-plan';
+import { inDesktopOrigin } from '../../inference/native-backend';
 import { ORT_WASM_PATHS } from '../../inference/ort-runtime';
 import type * as TjsModule from '@huggingface/transformers';
 
@@ -126,7 +128,10 @@ export async function createTjsModel(
   try {
     const processor = (await t.AutoProcessor.from_pretrained(hubId, { local_files_only: true })) as unknown as ProcessorLike;
     const Auto = manifest.task === 'vlm' ? t.AutoModelForImageTextToText : t.AutoModel;
-    const chain = await deviceChain(manifest.preferredEP === 'wasm' ? 'wasm' : device, browserGpu());
+    const { chain, skipped } = await devicePlan(manifest.preferredEP === 'wasm' ? 'wasm' : device, browserGpu());
+    const fallbacks: BackendFallback[] = [...skipped];
+    // Transformers.js makes its own sessions in the web view; the desktop app's native runtime cannot take them.
+    if (inDesktopOrigin()) fallbacks.unshift({ backend: 'native', reason: 'Transformers.js models run in the web view' });
     const attempted: ('webgpu' | 'wasm')[] = [];
     let lastError: unknown = null;
     for (const dev of chain) {
@@ -135,9 +140,17 @@ export async function createTjsModel(
       if (manifest.dtype) opts.dtype = manifest.dtype as Dtype | Record<string, Dtype>;
       try {
         const model = (await Auto.from_pretrained(hubId, opts)) as unknown as Callable & GenerativeLike;
+        publishBackendReport({
+          kind: manifest.task === 'vlm' ? 'vlm' : 'foundation',
+          provider: dev,
+          gpu: dev === 'webgpu',
+          fallbacks,
+          at: Date.now(),
+        });
         return { id, hubId, kind: manifest.task, device: dev, attempted, loadMs: performance.now() - t0, processor, model, manifest };
       } catch (e) {
         lastError = e; // WebGPU init or an unsupported operator: try the next device
+        if (dev === 'webgpu') fallbacks.push({ backend: 'webgpu', reason: 'WebGPU could not run this model', detail: String((e as Error)?.message ?? e).slice(0, 200) });
       }
     }
     throw lastError instanceof Error ? lastError : new Error(`Could not load the model on ${attempted.join(' or ')}.`);

@@ -3,9 +3,9 @@
  * encoders (`embedding`, runtime "ort") and JEPA encoder + predictor pairs
  * (`world-model`). Runs inside the foundation worker; also runs in Node for tests.
  *
- * Uses the same onnxruntime-web package as the segmentation path, so the WASM binaries
- * are shared. Provider chain: WebGPU, then WASM (WebNN is skipped: its op coverage for
- * ViT encoders is still patchy). Files are checked against the manifest's SHA-256
+ * Sessions come from the app's one backend selector (src/lib/inference/ort.ts createSession):
+ * native ONNX Runtime in the desktop app when the model is self-contained, then WebGPU, then
+ * WASM (WebNN only if a manifest asks). Files are checked against the manifest's SHA-256
  * before a session is created.
  */
 
@@ -14,7 +14,9 @@ import type { ImageItem } from '../image-source';
 import type { ModelFile, OrtEmbeddingManifest, WorldModelManifest } from '../manifest';
 import { batchTensor, clipTensor, repeatedFrameBatch } from '../preprocess';
 import { sha256OfBytes } from '../sha256';
-import { browserGpu, deviceChain, type Device } from './device';
+import type { Device } from './device';
+import { createSession, type Provider } from '../../inference/ort';
+import type { BackendReport } from '../../inference/backend-plan';
 import {
   causalFutureMask,
   gatherTokens,
@@ -31,23 +33,16 @@ export type FileBytes = Uint8Array | Blob;
 export interface OrtModel<M extends OrtEmbeddingManifest | WorldModelManifest = OrtEmbeddingManifest | WorldModelManifest> {
   manifest: M;
   sessions: Record<string, ort.InferenceSession>;
-  /** Provider that served the sessions. */
-  provider: 'webgpu' | 'wasm';
+  /** Provider that served the sessions (the first file's, when they differ). */
+  provider: Provider;
+  /** What the first session runs on and why (Settings › Compute). */
+  report?: BackendReport;
   /** Providers tried, in order. */
   attempted: string[];
   /** SHA-256 of each loaded file, by manifest path. */
   hashes: Record<string, string>;
   loadMs: number;
   release(): Promise<void>;
-}
-
-let configured = false;
-function configure(): void {
-  if (configured) return;
-  configured = true;
-  const g = globalThis as unknown as { crossOriginIsolated?: boolean; navigator?: { hardwareConcurrency?: number } };
-  ort.env.wasm.numThreads = g.crossOriginIsolated ? Math.min(g.navigator?.hardwareConcurrency ?? 1, 4) : 1;
-  ort.env.logLevel = 'error';
 }
 
 async function toBytes(f: FileBytes): Promise<Uint8Array> {
@@ -77,7 +72,6 @@ export async function createOrtModel<M extends OrtEmbeddingManifest | WorldModel
   files: Readonly<Record<string, FileBytes>>,
   device: Device = 'auto',
 ): Promise<OrtModel<M>> {
-  configure();
   const t0 = performance.now();
   const hashes: Record<string, string> = {};
   const prepared: { role: string; bytes: Uint8Array; external: { path: string; data: Uint8Array }[] }[] = [];
@@ -92,35 +86,40 @@ export async function createOrtModel<M extends OrtEmbeddingManifest | WorldModel
     prepared.push({ role: f.role, bytes, external });
   }
   const preferred: Device = device === 'auto' && manifest.preferredEP === 'wasm' ? 'wasm' : device;
+  const sessions: Record<string, ort.InferenceSession> = {};
   const attempted: string[] = [];
-  for (const provider of await deviceChain(preferred, browserGpu())) {
-    attempted.push(provider);
-    const sessions: Record<string, ort.InferenceSession> = {};
-    try {
-      for (const p of prepared) {
-        sessions[p.role] = await ort.InferenceSession.create(p.bytes, {
-          executionProviders: [provider],
-          graphOptimizationLevel: 'all',
-          ...(p.external.length ? { externalData: p.external } : {}),
-        });
-      }
-      return {
-        manifest,
-        sessions,
-        provider,
-        attempted,
-        hashes,
-        loadMs: performance.now() - t0,
-        async release() {
-          for (const s of Object.values(sessions)) await s.release();
-        },
-      };
-    } catch (err) {
-      for (const s of Object.values(sessions)) await s.release().catch(() => undefined);
-      if (provider === 'wasm') throw err;
+  let provider: Provider | null = null;
+  let report: BackendReport | undefined;
+  try {
+    for (const p of prepared) {
+      // The first file picks the backend; the others ask for the same one first (a JEPA
+      // encoder and its predictor then run side by side), and fall back on their own.
+      const c = await createSession(p.bytes, provider ?? preferred, {
+        kind: 'foundation',
+        native: false,
+        ...(p.external.length ? { externalData: p.external } : {}),
+      });
+      sessions[p.role] = c.session;
+      for (const a of c.attempted) if (!attempted.includes(a)) attempted.push(a);
+      provider ??= c.provider;
+      report ??= c.report;
     }
+  } catch (err) {
+    for (const s of Object.values(sessions)) await s.release().catch(() => undefined);
+    throw err;
   }
-  throw new Error(`Could not create a session on any provider (tried ${attempted.join(', ')}).`);
+  return {
+    manifest,
+    sessions,
+    provider: provider ?? 'wasm',
+    ...(report ? { report } : {}),
+    attempted,
+    hashes,
+    loadMs: performance.now() - t0,
+    async release() {
+      for (const s of Object.values(sessions)) await s.release();
+    },
+  };
 }
 
 function l2normalize(data: Float32Array, n: number, d: number): void {

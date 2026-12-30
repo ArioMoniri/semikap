@@ -13,6 +13,7 @@ import { removeLegacyExampleFolders } from './lib/fs/legacy-cleanup';
 import { probeStorage } from './lib/fs/storage-probe';
 import { pruneStaleCachesAtStartup } from './lib/offline/assets';
 import { startNativeOrtBridge } from './lib/inference/native-backend';
+import { subscribeBackendReports } from './lib/inference/backend-plan';
 import { useAppStore } from './lib/state/store';
 import { startUpdateChecks } from './lib/offline/app-updates';
 import '@fontsource-variable/inter/wght.css';
@@ -26,6 +27,9 @@ initTheme();
 // Desktop app only: the inference worker runs segmentation models with native ONNX Runtime
 // through this window; the status bar says whether that runtime loaded.
 startNativeOrtBridge({ onStatus: (s) => useAppStore.getState().setNativeOrt(s) });
+// Which backend each model kind ended up on (GPU, WebGPU or the CPU, and why), from every worker:
+// Settings › Compute and the status bar show it.
+subscribeBackendReports((r) => useAppStore.getState().setBackendReport(r));
 // Loaded models join the profile's registry; the open study and last model are remembered.
 startModelRegistrySync();
 // Recent files and stored foundation models used to be shared: they become the Local profile's (once).

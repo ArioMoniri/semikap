@@ -7,6 +7,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => {
   vi.stubGlobal('self', { crossOriginIsolated: false, navigator: { hardwareConcurrency: 4 } });
+  // A web view that grants a WebGPU adapter: the web chain is WebGPU, then WASM (issue #40).
+  vi.stubGlobal('navigator', { hardwareConcurrency: 4, gpu: { requestAdapter: async () => ({}) } });
   return {
     desktop: true,
     native: 'ok' as 'ok' | 'null' | 'throws',
@@ -68,28 +70,40 @@ describe('createSession: native runtime in the desktop app', () => {
     h.desktop = false;
     const r = await createSession(new Uint8Array(1), 'auto', { native: true });
     expect(r.provider).toBe('wasm');
-    expect(r.attempted).toEqual(['webgpu', 'webnn', 'wasm']);
+    expect(r.attempted).toEqual(['webgpu', 'wasm']);
     expect(h.nativeCalls).toBe(0);
+    expect(r.report.fallbacks.some((f) => f.backend === 'native')).toBe(false);
   });
 
-  it('a runtime that does not load falls back to WASM', async () => {
+  it('a runtime that does not load falls back to the web view, and the report says why', async () => {
     h.native = 'null';
-    const r = await createSession(new Uint8Array(1), 'auto', { native: true });
+    const r = await createSession(new Uint8Array(1), 'auto', { native: true, kind: 'segmentation' });
     expect(r.provider).toBe('wasm');
-    expect(r.attempted).toEqual(['native', 'webgpu', 'webnn', 'wasm']);
+    expect(r.attempted).toEqual(['native', 'webgpu', 'wasm']);
+    expect(r.report.fallbacks[0]).toEqual({ backend: 'native', reason: "the app's native runtime did not load" });
   });
 
   it('a model the native runtime refuses falls back to WASM and says why', async () => {
     h.native = 'throws';
     const r = await createSession(new Uint8Array(1), 'auto', { native: true });
     expect(r.provider).toBe('wasm');
-    expect(r.attempted).toEqual(['native', 'webgpu', 'webnn', 'wasm']);
+    expect(r.attempted).toEqual(['native', 'webgpu', 'wasm']);
     expect(r.nativeError).toMatch(/opset 23/);
+    expect(r.report.fallbacks[0]).toEqual({ backend: 'native', reason: 'it could not load the model: opset 23' });
   });
 
   it('a manifest that asks for a GPU provider keeps it', async () => {
     const r = await createSession(new Uint8Array(1), 'webgpu', { native: true });
     expect(h.nativeCalls).toBe(0);
     expect(r.attempted[0]).toBe('webgpu');
+  });
+
+  it('a model with weights in separate files skips the native runtime, and says why', async () => {
+    const r = await createSession(new Uint8Array(1), 'auto', {
+      native: true,
+      externalData: [{ path: 'w.bin', data: new Uint8Array(1) }],
+    });
+    expect(h.nativeCalls).toBe(0);
+    expect(r.report.fallbacks[0]!.reason).toMatch(/weights are in separate files/);
   });
 });
