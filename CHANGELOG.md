@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- Mac app: opened from outside Applications (the disk image, Downloads or another folder), it asks once in a native dialog whether to move itself to Applications (#312). Yes copies it to /Applications, or to ~/Applications when /Applications is not writable, keeps its signature and quarantine flag, opens the new copy, quits the old one and ejects the disk image it ran from. "Not now" is remembered and it does not ask again. Not on Windows or Linux.
+
 ### Changed
 
 - The launch video is recorded again from the real app and edited anew: the window on a soft backdrop, the recorded pointer with click marks, the camera easing in on the work, short captions under the window, and two new parts (the Ki-67 results with the review queue, and the slide's colour profile). 66 s, no sound; a new poster and a smaller looping preview.
