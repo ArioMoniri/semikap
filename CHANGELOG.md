@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- Pathology opens DICOM whole-slide images (#283): the files or the folder of one series, one file per level, read on the device. The levels are the series' VOLUME images, TILED_FULL or TILED_SPARSE, with the µm/px from the header's pixel spacing and its ICC profile. JPEG baseline frames are decoded by the browser's image decoder and JPEG 2000 frames (also the 4:2:2 YCbCr of converted Aperio scans) by OpenJPEG, both in the tile decode workers; uncompressed frames are read as stored. Other transfer syntaxes are refused by name. Label, overview and thumbnail images are never decoded, and the patient's name, ID and accession number are never kept, shown or logged. Tested on real IDC slides from GTEx and CPTAC-COAD (CC BY 4.0), cut to a few tiles in `tests/fixtures/pathology/dicom-wsi`.
+
 ### Changed
 
 - The launch video is recorded again from the real app and edited anew: the window on a soft backdrop, the recorded pointer with click marks, the camera easing in on the work, short captions under the window, and two new parts (the Ki-67 results with the review queue, and the slide's colour profile). 66 s, no sound; a new poster and a smaller looping preview.
