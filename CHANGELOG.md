@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- Reference versions (#287, PV8): corrections made in the review queue ("Reference wrong", "Reference missed it") can be saved as a new reference version under the after-review table. Each version is a record in the study's audit chain, linked by hash to the one before, and can be downloaded with every unit's corrected reference. The locked versions and every locked number stay as they are.
+
 ### Changed
 
 - The launch video is recorded again from the real app and edited anew: the window on a soft backdrop, the recorded pointer with click marks, the camera easing in on the work, short captions under the window, and two new parts (the Ki-67 results with the review queue, and the slide's colour profile). 66 s, no sound; a new poster and a smaller looping preview.

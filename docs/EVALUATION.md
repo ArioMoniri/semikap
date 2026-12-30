@@ -1271,6 +1271,20 @@ digest is the same after every item is reviewed. The "after review (secondary, n
 table counts the decisions per product and kind, and how many references the reviewer called wrong in
 each direction. It recomputes nothing: a corrected reference is a new dataset, which needs a new study.
 
+**Reference versions** (#287 PV8). Version 1 is the locked reference; it never changes and every
+locked number uses it. "Save as reference version 2" (under the after-review table) saves what the
+review now says is wrong as the next version: a `reference.versioned` record in the study's audit
+chain (`recordReferenceVersion`) with the lock hash, the version's number, the SHA-256 of the version
+before (the lock hash for version 2), every correction against the locked reference, and its own
+SHA-256 over those. A correction turns a unit's reference positive to negative or back, removes a
+reference object a miss pointed at, or adds a product finding a false alarm pointed at. Items that
+disagree about one unit or finding are left out and counted. Each version holds every correction so
+far, so it reads on its own, and saving the same corrections twice is refused. `verifyStudy` checks
+the numbering, the links and each version's hash. "Download" saves a version with every unit's
+corrected reference (`tamias.reference-version.v1`, pseudonymous ids only), as the reference for an
+after-review analysis or a new study. `tests/review-queue.test.ts` checks the locked versions, the units
+and the results digest are unchanged after a version is saved.
+
 **Opening an item** ("Open in Radiology" or "Open in Pathology"; the bar over the viewer has the item,
 its categories, Previous (K), Next (J), each of which opens the item at once, and "Back to the review
 queue"):
