@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- The analysis plan form sets up pathology plans (#258): yes or no at a threshold, or scored (marker, antibody clone, platform, tissue, guideline, scale and its fixed range, cut-offs and the primary one, Bland–Altman differences or kappa weights, scoring region, and readers with Lin's CCC, ICC(A,1) or weighted kappa), plus cell detection by class and a slide-QC product. A pathology study starts from the plan, with its products named there and its slide tables loaded beside it. Save plan file writes the plan as JSON (`tamias.plan.v1`, a draft) and Load a plan file reads one strictly, naming the field of each problem, and shows it in short lines before it is used; a loaded plan is always a draft and is locked in the app.
+
 ### Changed
 
 - The launch video is recorded again from the real app and edited anew: the window on a soft backdrop, the recorded pointer with click marks, the camera easing in on the work, short captions under the window, and two new parts (the Ki-67 results with the review queue, and the slide's colour profile). 66 s, no sound; a new poster and a smaller looping preview.
