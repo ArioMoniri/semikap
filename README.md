@@ -7,14 +7,14 @@
 
 <!-- Launch video: video/capture.mjs records the app, video/render.mjs edits it with Remotion. -->
 <video src="https://github.com/ArioMoniri/semikap/raw/main/docs/assets/video/tamias-launch.mp4" poster="docs/assets/video/tamias-launch-poster.png" controls muted playsinline width="720">
-  <a href="docs/assets/video/tamias-launch.mp4"><img src="docs/assets/video/tamias-launch-preview.gif" width="720" alt="TAMIAS in use: the example chest CT with the example model's mask and its volume, the verdict of two models compared on 24 example cases, and the colon slide with its tissue mask, turned and mirrored. Opens the full video."></a>
+  <a href="docs/assets/video/tamias-launch.mp4"><img src="docs/assets/video/tamias-launch-preview.gif" width="720" alt="TAMIAS in use: the example chest CT with the example model's mask and its volume, the verdict of two models compared on 24 example cases, and the colon slide with reference and product outlines. Opens the full video."></a>
 </video>
 
 [Watch the launch video](docs/assets/video/tamias-launch.mp4) (MP4, 66 s, 8.5 MB, no sound). It shows
 the chest CT with a model's mask and its volume, a paired comparison of two models on 24 cases, the colon
-slide with its tissue mask while the slide is turned and mirrored, a product evaluation plan being locked
-before its results are opened, and a model followed month by month in Monitor. It is the real app,
-recorded on the examples that come with it.
+slide with reference and product outlines, its colour profile switched on, turned and mirrored, a study
+plan locked before any result, the scored results of a locked Ki-67 study and its review queue, and a
+model followed month by month in Monitor. It is the real app, recorded on the examples that come with it.
 
 **Test medical imaging AI on your own images, on your own computer.**
 
