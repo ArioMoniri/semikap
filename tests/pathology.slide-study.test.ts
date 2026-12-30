@@ -25,6 +25,8 @@ import { buildReviewQueue } from '../src/lib/study/review-queue';
 import { memoryKV } from '../src/lib/state/profile-data';
 import { createStudyStore } from '../src/lib/state/study-store';
 import { clusterRatioBootstrap } from '../src/lib/stats/cluster-bootstrap';
+import { wideGamutTestProfile } from '../e2e/fixtures/icc';
+import { realJpegTiledSlide } from '../e2e/fixtures/real-jpeg-slide';
 
 const DIR = 'tests/fixtures/pathology-eval';
 const SALT = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
@@ -467,4 +469,30 @@ describe('the e2e fixture', () => {
     expect(readFileSync(E2E_STUDY, 'utf8')).toBe(json);
     for (const id of new Set(RAW_IDS)) expect(json, id).not.toContain(id);
   });
+
+  it('the study whose plan applies the colour profile, locked on the example section as tiles with a profile (regenerate with UPDATE_E2E_FIXTURE=1)', async () => {
+    // e2e/pathology-locked-slide.spec.ts opens the real example section as a JPEG-tiled TIFF with an embedded
+    // colour profile (e2e/fixtures/real-jpeg-slide.ts, e2e/fixtures/icc.ts), named SL-0009. This study's slide
+    // list has that file's SHA-256 for SL-0009 in place of the JPEG's, and its plan applies the profile (#286).
+    const tiled = createHash('sha256').update(await realJpegTiledSlide({ iccProfile: wideGamutTestProfile() })).digest('hex');
+    const colon = sha('examples/pathology/colon_he_cptac_coad.jpg');
+    expect(text('slides.csv')).toContain(colon);
+    const p: AnalysisPlan = { ...plan(), slideDisplay: { colourProfile: 'applied' } };
+    const s = joinSlideStudy(
+      {
+        manifest: await parseSlideManifest(picked('slides.csv', text('slides.csv').replace(colon, tiled)), E2E_SALT, GLOBAL),
+        reference: await parseSlideReference(picked('reference.csv'), E2E_SALT),
+        outputs: [await parseSlideScores(picked('product-a.csv'), E2E_SALT, 'A'), await parseSlideScores(picked('product-b.tsv'), E2E_SALT, 'B')],
+      },
+      p,
+    );
+    const at = { ...ctx, actor: 'e2e', appVersion: '0.21.1' };
+    const locked = await lockStudy(await createStudy(p, { ...at, id: 'study_e2e_pathology_profile' }), s.fingerprint!, at);
+    expect(await checkOpenedSlide([locked], { name: 'SL-0009.tif', sha256: tiled }, E2E_SALT)).toEqual({ result: 'match', studies: 1, colourProfile: 'applied' });
+    const json = `${JSON.stringify({ salt: E2E_SALT, study: locked }, null, 2)}\n`;
+    const path = 'e2e/fixtures/pathology-locked-study-profile.json';
+    if (process.env.UPDATE_E2E_FIXTURE === '1') writeFileSync(path, json);
+    expect(readFileSync(path, 'utf8')).toBe(json);
+    for (const id of new Set(RAW_IDS)) expect(json, id).not.toContain(id);
+  }, 60_000);
 });

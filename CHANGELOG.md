@@ -15,6 +15,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   project page leads with the launch video. The release history moved out of the README into this
   file. The project page no longer plays the lung outline or the button lift animations.
 
+### Fixed
+
+- A review decision on a pathology study now records how the open slide was shown (its colour profile on or off, brightness, contrast and gamma) in the study's audit chain, as the pathology guide says; before, every `review.decided` record had no display settings (#286). Undoing a propagation, with the panel's Undo or in the viewer, now takes the slices it wrote off the slice map's "to check" list. The download table in `examples/README.md` no longer gives the three niivue-demo-images images a BSD 2-Clause licence: that licence covers the repository, and the images' own licence is not stated (#143). A test comment no longer names a reference-tile script that is not in the repository.
+
 ### Removed
 
 - Repository clean-up: two source modules left without a caller (`inference/model-files.ts`, `datasets/nifti-volume.ts`) and their tests, 51 old review screenshots under `docs/design/screenshots/` that nothing links to, two stale ignore entries, a product comparison note under `docs/research/` and the links to it, and the removed foundation panel from `docs/FOUNDATION_MODELS.md`. No change to the app.
