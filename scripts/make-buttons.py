@@ -7,12 +7,12 @@ Run from the repository root, with fontTools, brotli and svgpathtools:
 
 One source for every button (site/downloads.json). Writes:
 - docs/assets/buttons/<id>-light.svg and <id>-dark.svg, the README buttons.
-  "light" is for a light page, "dark" for a dark page. The text is drawn as
+  "light" is for a light page, "dark" for a dark page. Each is a 232 x 64
+  black badge: the platform mark, then "Download for", the platform and the
+  build on three lines. The text is drawn as
   outlines from Inter (the app's typeface, OFL-1.1, from
   node_modules/@fontsource-variable/inter), so a button looks the same in every
   browser and in GitHub's image proxy, which loads no web fonts.
-- site/anim/icon-<icon>.json, the Lottie the site plays on hover: the mark lifts
-  by 2 px and settles. Written here, from the same paths as the SVGs.
 - The button rows in README.md, site/index.html and site/install.html, between
   the "buttons:start" and "buttons:end" comments. Each site button carries
   data-icon (its mark) and data-target (mac-arm, mac-x64, windows, linux), which
@@ -27,7 +27,6 @@ which platform a download is for.
 
 import html
 import json
-import math
 import pathlib
 import re
 
@@ -35,7 +34,7 @@ from fontTools.pens.svgPathPen import SVGPathPen
 from fontTools.pens.transformPen import TransformPen
 from fontTools.ttLib import TTFont
 from fontTools.varLib.instancer import instantiateVariableFont
-from svgpathtools import Arc, CubicBezier, Line, QuadraticBezier, parse_path
+from svgpathtools import parse_path
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 FONT = ROOT / "node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2"
@@ -51,31 +50,33 @@ SIMPLE_ICONS = {
 }
 
 # Geometry, in CSS pixels. site/style.css .dl uses the same numbers.
-HEIGHT = 44
-RADIUS = 9
-PAD_LEFT = 14
-ICON_BOX = 22  # square the mark sits in
-GAP = 10
-PAD_RIGHT = 16
-# Clear space above and below each README button, inside the SVG: when GitHub
-# wraps the row on a narrow screen, the rows would otherwise touch (the README
-# can't set margins).
-VPAD = 3
-TOP = dict(size=10, weight=500, baseline=18.5)
-BOTTOM = dict(size=17, weight=650, baseline=35)
+WIDTH = 232
+HEIGHT = 64
+RADIUS = 13
+PAD_LEFT = 18
+ICON_BOX = 32  # square the mark sits in
+GAP = 12
+# Clear space around each README button, inside the SVG: GitHub puts the
+# buttons inline with one space between them and the README can't set margins,
+# so without it two rows of buttons would touch.
+HPAD = 4
+VPAD = 5
+# Three lines, like a store badge: what it is, the platform, the build.
+TOP = dict(size=11, weight=500, baseline=18.5)
+NAME = dict(size=21.5, weight=600, baseline=39.5)
+SUB = dict(size=11, weight=500, baseline=54.5)
 # Each mark's height inside the box, set by eye so the three read as one size:
 # the apple's leaf makes it look taller than its box, Tux is widest at the feet,
 # and the Windows panes fill their whole square, so they are drawn smallest.
-MARK_HEIGHT = {"apple": 20, "linux": 21, "windows": 16}
-# Vertical centre of the marks: the middle of the two text lines (cap top of
-# the small line to the baseline of the bold one), so they sit with the text.
-MARK_CENTRE_Y = 22.5
+MARK_HEIGHT = {"apple": 30, "linux": 31, "windows": 25}
+# Vertical centre of the marks: the middle of the button.
+MARK_CENTRE_Y = HEIGHT / 2
 
-# App design tokens (src/index.css). The 1 px inner edge lets the button read
-# on a page close to its own colour.
+# Black, as platform download badges are. On a dark page the badge gets a grey
+# edge so it still has an outline against the page.
 THEMES = {
-    "light": dict(fill="#14161F", edge="rgba(255,255,255,0.14)", top="#C9CCD6", bottom="#FFFFFF", icon="#FFFFFF"),
-    "dark": dict(fill="#000000", edge="rgba(255,255,255,0.22)", top="#A3A1B0", bottom="#E6E7EC", icon="#E6E7EC"),
+    "light": dict(fill="#000000", edge="#000000", top="#C7C7CC", name="#FFFFFF", sub="#A1A1A6", icon="#FFFFFF"),
+    "dark": dict(fill="#000000", edge="#5A616B", top="#C7C7CC", name="#FFFFFF", sub="#A1A1A6", icon="#FFFFFF"),
 }
 
 
@@ -117,84 +118,6 @@ def mark_svg(icon, colour):
     return f'<path {t} fill="{colour}" d="{SIMPLE_ICONS[icon]}"/>'
 
 
-# ---- Lottie ---------------------------------------------------------------
-
-def static(v):
-    return {"a": 0, "k": v}
-
-
-def tr(p=(0, 0), s=100):
-    return {"a": static([0, 0, 0]), "p": static([p[0], p[1], 0]), "s": static([s, s, 100]),
-            "r": static(0), "o": static(100)}
-
-
-def to_cubics(seg):
-    """A path segment as cubic Bezier control points (complex numbers)."""
-    if isinstance(seg, CubicBezier):
-        return [(seg.start, seg.control1, seg.control2, seg.end)]
-    if isinstance(seg, QuadraticBezier):
-        c1 = seg.start + 2 / 3 * (seg.control - seg.start)
-        c2 = seg.end + 2 / 3 * (seg.control - seg.end)
-        return [(seg.start, c1, c2, seg.end)]
-    if isinstance(seg, Line):
-        return [(seg.start, seg.start, seg.end, seg.end)]
-    if isinstance(seg, Arc):
-        n = max(1, math.ceil(abs(seg.delta) / 45))
-        out = []
-        for k in range(n):
-            t0, t1 = k / n, (k + 1) / n
-            p0, p3 = seg.point(t0), seg.point(t1)
-            d0, d3 = seg.derivative(t0) * (t1 - t0), seg.derivative(t1) * (t1 - t0)
-            out.append((p0, p0 + d0 / 3, p3 - d3 / 3, p3))
-        return out
-    raise TypeError(type(seg))
-
-
-def lottie_shapes(d, s, dx, dy):
-    """Closed Lottie shapes, one per subpath, in icon-box coordinates."""
-    xy = lambda z: [round(z.real * s + dx, 3), round(z.imag * s + dy, 3)]
-    rel = lambda z: [round(z.real * s, 3), round(z.imag * s, 3)]
-    shapes = []
-    for sub in parse_path(d).continuous_subpaths():
-        cubics = [c for seg in sub for c in to_cubics(seg)]
-        v, i, o = [], [], []
-        for n, (p0, c1, c2, p3) in enumerate(cubics):
-            v.append(xy(p0))
-            o.append(rel(c1 - p0))
-            prev = cubics[n - 1]
-            i.append(rel(prev[2] - prev[3]))
-        if abs(cubics[-1][3] - cubics[0][0]) > 1e-6:
-            # An open subpath (Simple Icons' last Windows pane has no Z): add its
-            # end point and close back to the start with a straight edge, as SVG
-            # fills it.
-            p0, c1, c2, p3 = cubics[-1]
-            v.append(xy(p3))
-            o.append([0, 0])
-            i.append(rel(c2 - p3))
-            i[0] = [0, 0]
-        shapes.append({"ty": "sh", "ks": static({"c": True, "v": v, "i": i, "o": o})})
-    return shapes
-
-
-def lottie_icon(icon):
-    """The mark lifting 2 px with a small settle: frames 0-14 hover in; play back to 0 on leave."""
-    s, dx, dy = mark_transform(icon)
-    white = static([1, 1, 1, 1])
-    segs = lottie_shapes(SIMPLE_ICONS[icon], s, dx, dy)
-    paint = {"ty": "fl", "c": white, "o": static(100), "r": 1}
-    end = 14
-    pos = {"a": 1, "k": [
-        {"t": 0, "s": [0, 0, 0], "i": {"x": [0.3], "y": [1]}, "o": {"x": [0.4], "y": [0]}},
-        {"t": 8, "s": [0, -2.6, 0], "i": {"x": [0.4], "y": [1]}, "o": {"x": [0.6], "y": [0]}},
-        {"t": end, "s": [0, -2, 0]},
-    ]}
-    layer = {"ddd": 0, "ind": 1, "ty": 4, "nm": icon, "sr": 1, "ao": 0, "ip": 0, "op": end + 1, "st": 0, "bm": 0,
-             "ks": {**tr(), "p": pos},
-             "shapes": [{"ty": "gr", "it": segs + [paint, {"ty": "tr", **tr()}]}]}
-    return {"v": "5.12.2", "fr": 60, "ip": 0, "op": end + 1, "w": ICON_BOX, "h": ICON_BOX,
-            "nm": f"{icon} lift", "ddd": 0, "assets": [], "layers": [layer]}
-
-
 # ---- Output ---------------------------------------------------------------
 
 def replace_block(path, block):
@@ -211,52 +134,53 @@ def replace_block(path, block):
 
 def main():
     downloads = json.loads((ROOT / "site/downloads.json").read_text())["primary"]
-    top_font, bottom_font = instance(TOP["weight"]), instance(BOTTOM["weight"])
+    fonts = {k: instance(v["weight"]) for k, v in (("top", TOP), ("name", NAME), ("sub", SUB))}
     tx = PAD_LEFT + ICON_BOX + GAP
-    lines = []
-    for item in downloads:
-        top = text_path(top_font, item["top"], TOP["size"], tx, TOP["baseline"])
-        bottom = text_path(bottom_font, item["bottom"], BOTTOM["size"], tx, BOTTOM["baseline"])
-        lines.append((item, top, bottom))
-    # Every button in the row has the width of the widest.
-    width = math.ceil(tx + max(max(t[1], b[1]) for _, t, b in lines) + PAD_RIGHT)
     OUT.mkdir(parents=True, exist_ok=True)
     iy = (HEIGHT - ICON_BOX) / 2
-    for item, (top_d, _), (bot_d, _) in lines:
+    w, h = WIDTH + 2 * HPAD, HEIGHT + 2 * VPAD
+    for item in downloads:
+        paths = {}
+        for key, spec in (("top", TOP), ("name", NAME), ("sub", SUB)):
+            d, advance = text_path(fonts[key], item[key], spec["size"], tx, spec["baseline"])
+            if tx + advance > WIDTH - 12:
+                raise SystemExit(f'{item["id"]}: "{item[key]}" does not fit in {WIDTH} px')
+            paths[key] = fmt(d)
         for theme, c in THEMES.items():
             svg = (
-                f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{HEIGHT + 2 * VPAD}" '
-                f'viewBox="0 {-VPAD} {width} {HEIGHT + 2 * VPAD}" role="img" aria-label="{item["label"]}">'
+                f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" '
+                f'viewBox="{-HPAD} {-VPAD} {w} {h}" role="img" aria-label="{item["label"]}">'
                 f'<title>{item["label"]}</title>'
-                f'<rect width="{width}" height="{HEIGHT}" rx="{RADIUS}" fill="{c["fill"]}"/>'
-                f'<rect x=".5" y=".5" width="{width - 1}" height="{HEIGHT - 1}" rx="{RADIUS - 0.5}" '
-                f'fill="none" stroke="{c["edge"]}"/>'
+                f'<rect x=".5" y=".5" width="{WIDTH - 1}" height="{HEIGHT - 1}" rx="{RADIUS - 0.5}" '
+                f'fill="{c["fill"]}" stroke="{c["edge"]}"/>'
                 f'<g transform="translate({PAD_LEFT} {iy})">{mark_svg(item["icon"], c["icon"])}</g>'
-                f'<path fill="{c["top"]}" d="{fmt(top_d)}"/>'
-                f'<path fill="{c["bottom"]}" d="{fmt(bot_d)}"/>'
+                f'<path fill="{c["top"]}" d="{paths["top"]}"/>'
+                f'<path fill="{c["name"]}" d="{paths["name"]}"/>'
+                f'<path fill="{c["sub"]}" d="{paths["sub"]}"/>'
                 "</svg>\n"
             )
             (OUT / f'{item["id"]}-{theme}.svg').write_text(svg)
-    print(f"{len(lines)} buttons, {width} x {HEIGHT}")
+    print(f"{len(downloads)} buttons, {WIDTH} x {HEIGHT}")
 
-    for icon in sorted({i["icon"] for i in downloads}):
-        (ROOT / f"site/anim/icon-{icon}.json").write_text(json.dumps(lottie_icon(icon), separators=(",", ":")) + "\n")
-
-    readme = "\n".join(
+    # Two rows of two (Mac, then Windows and Linux): four in a row are wider than
+    # GitHub's README column, which would wrap them three and one.
+    rows = [
         f'  <a href="{BASE}{i["asset"]}"><picture><source media="(prefers-color-scheme: dark)" '
         f'srcset="docs/assets/buttons/{i["id"]}-dark.svg"><img alt="{i["label"]}" '
-        f'src="docs/assets/buttons/{i["id"]}-light.svg" width="{width}" height="{HEIGHT + 2 * VPAD}"></picture></a>'
+        f'src="docs/assets/buttons/{i["id"]}-light.svg" width="{w}" height="{h}"></picture></a>'
         for i in downloads
-    )
+    ]
+    readme = "\n".join(r + ("<br>" if n % 2 == 1 and n < len(rows) - 1 else "") for n, r in enumerate(rows))
     replace_block(ROOT / "README.md", readme)
+
     def site(indent):
         return "\n".join(
             f'{indent}<a class="dl" href="{BASE}{i["asset"]}" data-icon="{i["icon"]}" data-target="{i["target"]}" '
             f'aria-label="{html.escape(i["label"])}">\n'
-            f'{indent}  <span class="dl-icon" aria-hidden="true"><svg viewBox="0 0 {ICON_BOX} {ICON_BOX}">'
-            f'{mark_svg(i["icon"], "currentColor")}</svg></span>\n'
+            f'{indent}  <svg class="dl-icon" viewBox="0 0 {ICON_BOX} {ICON_BOX}" aria-hidden="true">'
+            f'{mark_svg(i["icon"], "currentColor")}</svg>\n'
             f'{indent}  <span class="dl-text" aria-hidden="true"><small>{html.escape(i["top"])}</small>'
-            f'<strong>{html.escape(i["bottom"])}</strong></span>\n'
+            f'<strong>{html.escape(i["name"])}</strong><span>{html.escape(i["sub"])}</span></span>\n'
             f"{indent}</a>"
             for i in downloads
         )

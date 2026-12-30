@@ -117,14 +117,14 @@ html.is-grabbing, html.is-grabbing * { cursor: grabbing !important; }
 .pulse-note { margin: 10px 0 0; height: 20px; font-size: 13px; line-height: 20px; font-weight: 500; color: var(--accent); opacity: 0; }
 
 /* ---- Download buttons: style.css draws them; this page adds a hover lift, its shadow and a press ---- */
-.dl-row { margin-top: 24px; }
+/* The page is 820 px wide: four buttons would wrap three and one, so two rows of two. */
+.dl-row { margin-top: 24px; max-width: 476px; }
 .dl { isolation: isolate; transition: background-color 140ms ease-out, transform 120ms var(--m-ease-out); }
 /* The hover shadow is a fixed layer; only its opacity changes. */
 .dl::before { content: ''; position: absolute; inset: 0; border-radius: inherit; z-index: -1; box-shadow: var(--btn-shadow); opacity: 0; transition: opacity 140ms ease-out; }
 .dl:hover { transform: translateY(-1px); }
 .dl:hover::before { opacity: 1; }
 .dl:active { transform: scale(var(--m-press-scale)); transition-duration: 0ms, var(--m-press); }
-.dl-text small { font-size: 11px; }
 .back { margin: 0 0 20px; font-size: 14px; }
 
 /* ---- Still version ---- */

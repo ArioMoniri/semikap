@@ -54,10 +54,30 @@ describe('README and site', () => {
     expect(checkDownloads(root)).toEqual([]);
   });
 
-  it('centres the README button row and the line under it', () => {
+  it('centres the README buttons, two rows of two, and the other formats under them', () => {
     const readme = read('README.md');
     expect(readme).toMatch(/<p align="center">\n<!-- buttons:start[^>]*-->\n {2}<a href="[^"]+Tamias_aarch64\.dmg">/);
-    expect(readme).toMatch(/<p align="center"><small>CT · MR/);
+    const block = /<!-- buttons:start[^>]*-->\n([\s\S]*?)\n<!-- buttons:end -->/.exec(readme)?.[1] ?? '';
+    // A break after the two Mac buttons only: four in a row are wider than GitHub's README column.
+    expect(block.split('\n').map((l) => l.endsWith('</a><br>'))).toEqual([false, true, false, false]);
+    expect(readme).toMatch(/<\/p>\n\n<p align="center"><small>Other formats: <a href="[^"]+Tamias_x64_en-US\.msi">/);
+  });
+
+  it('draws buttons GitHub shows as drawn: large, outlined text, nothing its image proxy drops', () => {
+    for (const id of ['download-macos-arm64', 'download-macos-x64', 'download-windows', 'download-linux']) {
+      for (const theme of ['light', 'dark']) {
+        const svg = read(`docs/assets/buttons/${id}-${theme}.svg`);
+        expect(svg, `${id}-${theme}`).toMatch(/^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" width="\d+" height="\d+" viewBox="[-\d. ]+"/);
+        expect(svg).not.toMatch(/<style|<script|<foreignObject|<text|@import|font-family|href=/);
+        // The badge itself (the first rect) is at least 220 x 64.
+        const [w, h] = /<rect [^>]*width="([\d.]+)" height="([\d.]+)"/.exec(svg)!.slice(1).map(Number);
+        expect(w + 1).toBeGreaterThanOrEqual(220);
+        expect(h + 1).toBeGreaterThanOrEqual(64);
+      }
+    }
+    // A grey edge on a dark page; none on a light one.
+    expect(read('docs/assets/buttons/download-linux-dark.svg')).toMatch(/fill="#000000" stroke="#5A616B"/);
+    expect(read('docs/assets/buttons/download-linux-light.svg')).toMatch(/fill="#000000" stroke="#000000"/);
   });
 
   it('draws each platform mark on its button, all buttons one width', () => {

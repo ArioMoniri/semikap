@@ -553,9 +553,8 @@ sets each model's agreement with the reference against the readers' agreement wi
 each other. All of it is under Evaluate → Score cases → *Readers: agreement and
 consensus* (closed by default).
 
-The idea for these workflows came from a product comparison
-([ANNOTATE_HQ_COMPARISON.md](research/ANNOTATE_HQ_COMPARISON.md)). The methods are
-implemented from the publications cited below, not from any other tool's code.
+The methods are implemented from the publications cited below, not from any other
+tool's code.
 
 | Question | Method | Code |
 |---|---|---|
