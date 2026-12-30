@@ -531,3 +531,56 @@ export function outsideWords(r: ScoringRegion): string {
 export function sameScale(a: ScoreScale, b: ScoreScale): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
+
+// ---------------------------------------------------------------------------
+// Choices for the plan form (#258: the scored plan form)
+// ---------------------------------------------------------------------------
+
+/** What can be scored, as the plan form lists it. */
+export const MARKER_CHOICES: readonly { value: ScoreMarker; label: string }[] = (Object.keys(MARKER_WORDS) as ScoreMarker[]).map((value) => ({ value, label: MARKER_WORDS[value] }));
+
+/** True when the marker is scored on an immunostain, so the plan names its antibody clone. */
+export function isImmunostain(marker: ScoreMarker): boolean {
+  return IMMUNOSTAINS.has(marker);
+}
+
+/** True when the marker has ordinal categories only (Gleason grade groups, lymph-node categories). */
+export function isOrdinalOnly(marker: ScoreMarker): boolean {
+  return ORDINAL_ONLY.has(marker);
+}
+
+/** The continuous measures a marker can be scored on, with their fixed ranges. */
+export function measureChoices(marker: ScoreMarker): { value: ContinuousMeasure; label: string; min: number; max: number; unit: '%' | '' }[] {
+  return (Object.keys(MEASURES) as ContinuousMeasure[])
+    .filter((m) => !MEASURES[m].markers || MEASURES[m].markers!.includes(marker))
+    .map((m) => ({ value: m, label: capital(MEASURES[m].words.replace(/^the /, '')), min: MEASURES[m].min, max: MEASURES[m].max, unit: MEASURES[m].unit }));
+}
+
+/** The range of a continuous measure. */
+export function measureRange(measure: ContinuousMeasure): { min: number; max: number; unit: '%' | '' } {
+  return { min: MEASURES[measure].min, max: MEASURES[measure].max, unit: MEASURES[measure].unit };
+}
+
+/** The guidelines (each year its own choice) a plan for this marker can name. */
+export function guidelineChoices(marker: ScoreMarker): { id: GuidelineId; year: number; label: string }[] {
+  return GUIDELINE_IDS.filter((id) => GUIDELINES[id].markers.includes(marker)).flatMap((id) => GUIDELINES[id].years.map((year) => ({ id, year, label: GUIDELINES[id].words(year) })));
+}
+
+/**
+ * The scale a guideline sets, for the form to fill in when the guideline is
+ * chosen: its continuous measure and cut-offs when it has them (ER and PR
+ * by percent), otherwise its first set of levels, with every level above
+ * the lowest as a cut-off. Null when the guideline does not apply.
+ */
+export function guidelineScale(id: GuidelineId, year: number, kind?: ScoreScale['kind']): ScoreScale | null {
+  const spec = GUIDELINES[id];
+  if (!spec.years.includes(year)) return null;
+  const rule = spec.scale(year);
+  if (rule.continuous && kind !== 'ordinal') {
+    const m = MEASURES[rule.continuous.measure];
+    return { kind: 'continuous', measure: rule.continuous.measure, min: m.min, max: m.max, cutoffs: rule.continuous.cutoffs.map((c) => ({ ...c })), differences: { kind: 'absolute', logOffset: null } };
+  }
+  const levels = rule.ordinal?.[0];
+  if (!levels) return null;
+  return { kind: 'ordinal', levels: [...levels], cutoffs: levels.slice(1), weights: 'quadratic' };
+}
