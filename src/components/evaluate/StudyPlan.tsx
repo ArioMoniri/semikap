@@ -42,6 +42,8 @@ import { ScoringSummary } from './ScoringSummary';
 import { SlideQcSummary } from './SlideQcSummary';
 import { StudyResults } from './results/StudyResults';
 import { StudyBlock } from './StudyBlock';
+import { LoadPlanFile, SavePlanFile } from './PlanFile';
+import { SlideFiles, type SlideData } from './SlideFiles';
 
 /** The import the page holds now: file hashes, the same-exams report, and the joined units (kept in memory only). */
 export interface LiveImport {
@@ -249,6 +251,11 @@ function Draft({ study, profileId, live, onStudy }: { study: Study; profileId: s
   const [fingerprint, setFingerprint] = useState<{ fp: DataFingerprint; sha: string } | { error: string } | null>(null);
   const [confirm, setConfirm] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // A pathology draft's slide files, read in this session (#258 D2).
+  const [slideData, setSlideData] = useState<SlideData | null>(null);
+  // A loaded plan file gives the form new values: its boxes are made again.
+  const [formKey, setFormKey] = useState(0);
+  const pathology = plan.domain === 'pathology';
   const pending = useRef<Promise<boolean>>(Promise.resolve(true));
   const timer = useRef<number | null>(null);
   /** Revision of the latest edit or write; "Saved" shows only once that one is in the store. */
@@ -301,9 +308,15 @@ function Draft({ study, profileId, live, onStudy }: { study: Study; profileId: s
   // Each edit is kept at once in a synchronous scratch copy (a reload or a
   // closed tab can come before the store's asynchronous write starts), and
   // saved to the store shortly after typing stops.
+  const domain = useRef(plan.domain);
   const change = useCallback(
     (next: AnalysisPlan) => {
       setPlan(next);
+      // The page shows the radiology import steps for a radiology draft only: tell it the domain changed.
+      if (next.domain !== domain.current) {
+        domain.current = next.domain;
+        onStudy({ ...study, draft: next });
+      }
       const r = nextRev();
       writeDraftScratch(profileId, study.id, next, r);
       unsaved.current = { plan: next, rev: r };
@@ -315,7 +328,7 @@ function Draft({ study, profileId, live, onStudy }: { study: Study; profileId: s
         void persist(next, r);
       }, 300);
     },
-    [persist, profileId, study.id]
+    [persist, profileId, study, onStudy]
   );
 
   // An edit restored from the scratch copy goes to the store now.
@@ -369,6 +382,14 @@ function Draft({ study, profileId, live, onStudy }: { study: Study; profileId: s
   // The data fingerprint the lock would record.
   useEffect(() => {
     let alive = true;
+    if (pathology) {
+      const fp = slideData?.study?.fingerprint ?? null;
+      if (!fp) setFingerprint(null);
+      else void dataSha256(fp).then((sha) => alive && setFingerprint({ fp, sha }));
+      return () => {
+        alive = false;
+      };
+    }
     if (!checks) {
       setFingerprint(null);
       return;
@@ -382,16 +403,19 @@ function Draft({ study, profileId, live, onStudy }: { study: Study; profileId: s
     return () => {
       alive = false;
     };
-  }, [checks?.files, plan.products]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [checks?.files, plan.products, pathology, slideData]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const todo = useMemo(
     () =>
       preLockChecklist({
         plan,
-        dataBlocking: [...(checks?.report.blocking ?? []), ...(fingerprint && 'error' in fingerprint ? [fingerprint.error] : [])],
-        hasData: !!checks,
+        dataBlocking: pathology
+          ? [...(slideData && slideData.missing.length > 0 ? [`Load the ${slideData.missing.map((m) => (/^[A-Z][a-z]/.test(m) ? m.charAt(0).toLowerCase() + m.slice(1) : m)).join(', ')}.`] : []), ...(slideData?.problems ?? [])]
+          : [...(checks?.report.blocking ?? []), ...(fingerprint && 'error' in fingerprint ? [fingerprint.error] : [])],
+        // A pathology draft names each file still to load (above).
+        hasData: pathology ? slideData !== null : !!checks,
       }),
-    [plan, checks, fingerprint]
+    [plan, checks, fingerprint, pathology, slideData]
   );
 
   async function lock() {
@@ -417,10 +441,26 @@ function Draft({ study, profileId, live, onStudy }: { study: Study; profileId: s
       <p className="text-caption text-subtle" role="status" data-testid="draft-status" data-state={saveState}>
         {saveState === 'saved' ? 'Draft saved.' : saveState === 'saving' ? 'Saving the draft…' : 'The draft could not be saved.'}
       </p>
-      <PlanEditor plan={plan} onChange={change} subgroupFields={fields} />
+      <div className="flex flex-wrap items-start gap-2" data-testid="plan-file">
+        <SavePlanFile plan={plan} />
+        <LoadPlanFile
+          replaces
+          onPlan={(p) => {
+            setFormKey((k) => k + 1);
+            change(p);
+          }}
+        />
+      </div>
+      <PlanEditor key={formKey} plan={plan} onChange={change} subgroupFields={fields} canChangeDomain editProducts={pathology} />
+      {pathology && (
+        <div className="space-y-2 border-t border-line pt-3" data-testid="plan-data">
+          <h3 className="text-body font-medium text-fg">Data</h3>
+          <SlideFiles plan={plan} profileId={profileId} onData={setSlideData} />
+        </div>
+      )}
       <div className="space-y-2 border-t border-line pt-3" data-testid="pre-lock">
         <h3 className="text-body font-medium text-fg">Before the lock</h3>
-        {checks && <ChecksSummary report={checks.report} checkedAt={checks.checkedAt} when={live ? 'live' : 'saved'} />}
+        {!pathology && checks && <ChecksSummary report={checks.report} checkedAt={checks.checkedAt} when={live ? 'live' : 'saved'} />}
         {fingerprint && 'sha' in fingerprint && <HashLine label="Data fingerprint" hash={fingerprint.sha} testId="data-sha" />}
         {todo.length > 0 ? (
           <ul className="list-disc space-y-0.5 pl-5 text-body-sm text-muted" data-testid="lock-checklist">
@@ -519,6 +559,7 @@ function Locked({ study, profileId, live, onStudy }: { study: Study; profileId: 
               </Button>
             )}
             <Button onClick={() => setAmending(true)}>Amend the plan</Button>
+            <SavePlanFile plan={head.plan} />
           </div>
         )}
         {amending && (
@@ -561,31 +602,47 @@ export function StudyPlan({
 }) {
   const [error, setError] = useState<string | null>(null);
 
-  async function start() {
-    if (!live) return;
+  async function create(draft: AnalysisPlan) {
     setError(null);
     try {
-      const draft = draftPlan({
-        title: '',
-        domain: 'radiology',
-        intendedUse: '',
-        population: { description: '', sites: [] },
-        products: planProductsFromImport([], live.report.products),
-        productUnderTest: 'A',
-      });
       onStudy(await studyStore().create(profileId, draft, { actor: context(profileId).actor }));
     } catch (e) {
       setError((e as Error).message);
     }
   }
 
+  const blank = (domain: AnalysisPlan['domain']) =>
+    draftPlan({
+      title: '',
+      domain,
+      intendedUse: '',
+      population: { description: '', sites: [] },
+      products: live ? planProductsFromImport([], live.report.products) : [{ id: 'A', name: 'Product A', version: '' }],
+      productUnderTest: 'A',
+    });
+
   if (!study) {
-    if (!live) return null;
     return (
-      <StudyBlock title="Analysis plan" description="Next, write down how the study will be analysed, before any result is computed." testId="study-plan">
-        <Button variant="primary" onClick={() => void start()}>
-          Start the analysis plan
-        </Button>
+      <StudyBlock
+        title="Analysis plan"
+        description={
+          live
+            ? 'Next, write down how the study will be analysed, before any result is computed.'
+            : 'For radiology exams, load the files above first. For pathology slides, start the plan here: the slide tables are loaded with it.'
+        }
+        testId="study-plan"
+      >
+        <div className="flex flex-wrap items-start gap-2">
+          {live && (
+            <Button variant="primary" onClick={() => void create(blank('radiology'))}>
+              Start the analysis plan
+            </Button>
+          )}
+          <Button variant={live ? 'secondary' : 'primary'} onClick={() => void create(blank('pathology'))}>
+            Start a plan for pathology slides
+          </Button>
+          <LoadPlanFile onPlan={(p) => void create(p)} />
+        </div>
         {error && <InlineMessage tone="danger">{error}</InlineMessage>}
       </StudyBlock>
     );

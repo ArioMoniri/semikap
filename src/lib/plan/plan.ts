@@ -736,14 +736,14 @@ export function planFieldPaths(): string[] {
 
 const SHA256 = /^[0-9a-f]{64}$/;
 
-function checkSpec(spec: Spec, v: unknown, path: string, out: string[]): void {
+function checkSpec(spec: Spec, v: unknown, path: string, out: string[], draft = false): void {
   switch (spec.t) {
     case 'nullable':
-      if (v !== null) checkSpec(spec.of, v, path, out);
+      if (v !== null) checkSpec(spec.of, v, path, out, draft);
       return;
     case 'string':
       if (typeof v !== 'string') out.push(`${path} must be text`);
-      else if (spec.nonEmpty && v.trim() === '') out.push(`${path} must not be empty`);
+      else if (spec.nonEmpty && !draft && v.trim() === '') out.push(`${path} must not be empty`);
       return;
     case 'sha256':
       if (typeof v !== 'string' || !SHA256.test(v)) out.push(`${path} must be a SHA-256 hex digest`);
@@ -768,9 +768,9 @@ function checkSpec(spec: Spec, v: unknown, path: string, out: string[]): void {
         out.push(`${path} must be a list`);
         return;
       }
-      if (spec.min !== undefined && v.length < spec.min) out.push(`${path} needs at least ${spec.min} item${spec.min === 1 ? '' : 's'}`);
+      if (spec.min !== undefined && !draft && v.length < spec.min) out.push(`${path} needs at least ${spec.min} item${spec.min === 1 ? '' : 's'}`);
       if (spec.max !== undefined && v.length > spec.max) out.push(`${path} allows at most ${spec.max} items`);
-      v.forEach((x, i) => checkSpec(spec.of, x, `${path}[${i}]`, out));
+      v.forEach((x, i) => checkSpec(spec.of, x, `${path}[${i}]`, out, draft));
       return;
     case 'union': {
       const tag = v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>)[spec.tag] : undefined;
@@ -779,7 +779,7 @@ function checkSpec(spec: Spec, v: unknown, path: string, out: string[]): void {
         out.push(`${path}.${spec.tag} must be one of ${Object.keys(spec.of).join(', ')}`);
         return;
       }
-      checkSpec({ t: 'object', fields }, v, path, out);
+      checkSpec({ t: 'object', fields }, v, path, out, draft);
       return;
     }
     case 'object': {
@@ -796,10 +796,23 @@ function checkSpec(spec: Spec, v: unknown, path: string, out: string[]): void {
         if (fl.optional && (!(k in o) || o[k] === undefined)) continue;
         if (fl.optional && o[k] === null) out.push(`${p}: ${fl.absent ?? 'leave it out'}`);
         else if (!(k in o) || o[k] === undefined) out.push(`${p} is missing (use null when it does not apply)`);
-        else checkSpec(fl.spec, o[k], p, out);
+        else checkSpec(fl.spec, o[k], p, out, draft);
       }
     }
   }
+}
+
+/**
+ * Problems with a plan's shape only: every key the schema has, of the right
+ * type and in range, and no other key. With `draft`, an empty text or an
+ * empty list is allowed, as a draft still being filled in holds them; the
+ * lock still refuses both ({@link validatePlan}). A plan file is read with
+ * this (`plan-file.ts`), so a saved draft loads again as it was.
+ */
+export function planShapeProblems(plan: unknown, opts: { draft?: boolean } = {}): string[] {
+  const out: string[] = [];
+  checkSpec(obj(PLAN_SCHEMA_TABLE as Record<string, Field>), plan, '', out, opts.draft ?? false);
+  return out;
 }
 
 const FINDING_LEVEL: ReadonlySet<EndpointMetric> = new Set(['finding-sensitivity', 'false-findings-per-unit']);

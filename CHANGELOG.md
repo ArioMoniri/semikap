@@ -9,6 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Added
 
 - Pathology opens DICOM whole-slide images (#283): the files or the folder of one series, one file per level, read on the device. The levels are the series' VOLUME images, TILED_FULL or TILED_SPARSE, with the µm/px from the header's pixel spacing and its ICC profile. JPEG baseline frames are decoded by the browser's image decoder and JPEG 2000 frames (also the 4:2:2 YCbCr of converted Aperio scans) by OpenJPEG, both in the tile decode workers; uncompressed frames are read as stored. Other transfer syntaxes are refused by name. Label, overview and thumbnail images are never decoded, and the patient's name, ID and accession number are never kept, shown or logged. Tested on real IDC slides from GTEx and CPTAC-COAD (CC BY 4.0), cut to a few tiles in `tests/fixtures/pathology/dicom-wsi`.
+- The analysis plan form sets up pathology plans (#258): yes or no at a threshold, or scored (marker, antibody clone, platform, tissue, guideline, scale and its fixed range, cut-offs and the primary one, Bland–Altman differences or kappa weights, scoring region, and readers with Lin's CCC, ICC(A,1) or weighted kappa), plus cell detection by class and a slide-QC product. A pathology study starts from the plan, with its products named there and its slide tables loaded beside it. Save plan file writes the plan as JSON (`tamias.plan.v1`, a draft) and Load a plan file reads one strictly, naming the field of each problem, and shows it in short lines before it is used; a loaded plan is always a draft and is locked in the app.
 
 ### Changed
 
@@ -18,6 +19,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   dark. The pictures are cropped to the part of the app they show, each in light and dark, and the
   project page leads with the launch video. The release history moved out of the README into this
   file. The project page no longer plays the lung outline or the button lift animations.
+
+### Fixed
+
+- A review decision on a pathology study now records how the open slide was shown (its colour profile on or off, brightness, contrast and gamma) in the study's audit chain, as the pathology guide says; before, every `review.decided` record had no display settings (#286). Undoing a propagation, with the panel's Undo or in the viewer, now takes the slices it wrote off the slice map's "to check" list. The download table in `examples/README.md` no longer gives the three niivue-demo-images images a BSD 2-Clause licence: that licence covers the repository, and the images' own licence is not stated (#143). A test comment no longer names a reference-tile script that is not in the repository.
 
 ### Removed
 
