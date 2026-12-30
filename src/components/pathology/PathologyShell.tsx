@@ -73,7 +73,7 @@ import type { DisplayRange, PathologyRunOutput, PickedSlide, SlideMetadata } fro
 import { EmptyState } from '../ui/EmptyState';
 import { DisplayWindowControls } from './DisplayWindowControls';
 import { SlideDisplayControls } from './SlideDisplayControls';
-import { DEFAULT_DISPLAY, displayCaption, type SlideDisplaySettings } from '../../lib/pathology/display';
+import { DEFAULT_DISPLAY, displayCaption, displayRecord, type SlideDisplaySettings } from '../../lib/pathology/display';
 import { useNotices } from '../../lib/ui/notice-store';
 
 export interface SlideCalibration {
@@ -314,6 +314,11 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
   }, [viewer, slideView, slide]);
   const hasProfile = !!meta?.colourProfile;
   const caption = displayCaption(hasProfile, slideView);
+  // A review decision records how the open slide is shown (#286).
+  useEffect(() => {
+    useReviewSession.getState().setDisplay(meta ? displayRecord(hasProfile, slideView) : null);
+  }, [meta, hasProfile, slideView]);
+  useEffect(() => () => useReviewSession.getState().setDisplay(null), []);
 
   const handleDisplayRange = useCallback(
     (range: DisplayRange) => {

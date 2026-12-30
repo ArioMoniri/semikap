@@ -750,6 +750,40 @@ describe('propagation you can trust (#130)', () => {
     expect(countOn(w, Z + 1)).toBe(0);
   });
 
+  it('item 7: undoing the propagation in the viewer takes its slices off the list (#322 note)', async () => {
+    const w = await kept();
+    await t.session.propagate(2);
+    expect(marked()).toEqual([Z - 2, Z - 1, Z + 1, Z + 2]);
+    // The viewer's own undo (its button, Ctrl+Z): the run was one step.
+    expect(t.viewer.bridge.undo()).toBe(true);
+    expect(countOn(w, Z + 1)).toBe(0);
+    expect(marked()).toBeNull();
+    expect(t.session.getState().toCheck).toBeNull();
+    // The kept slice is still there and was never on the list.
+    expect(countOn(w, Z)).toBe(21 * 21);
+  });
+
+  it('item 7: the panel\'s Undo does the same', async () => {
+    await kept();
+    await t.session.propagate(1);
+    expect(marked()).toEqual([Z - 1, Z + 1]);
+    t.session.undo();
+    expect(marked()).toBeNull();
+    expect(t.session.getState().toCheck).toBeNull();
+  });
+
+  it('item 7: undoing the second of two runs takes off only the slices the second added', async () => {
+    const w = await kept();
+    await t.session.propagate(1);
+    await t.session.propagate(2);
+    expect(marked()).toEqual([Z - 2, Z - 1, Z + 1, Z + 2]);
+    expect(t.viewer.bridge.undo()).toBe(true);
+    expect(countOn(w, Z + 2)).toBe(0);
+    expect(countOn(w, Z + 1)).toBe(21 * 21);
+    expect(marked()).toEqual([Z - 1, Z + 1]);
+    expect(t.session.getState().toCheck?.slices).toEqual([Z - 1, Z + 1]);
+  });
+
   it('Forget clears the slices to check', async () => {
     await kept();
     await t.session.propagate(1);

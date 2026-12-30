@@ -536,6 +536,23 @@ test.describe('Propagation you can trust, with the stand-in model on the chest C
     expect(errors).toEqual([]);
   });
 
+  test("undoing the propagation in the viewer takes its slices off the slice map's to-check list", async ({ page }) => {
+    test.setTimeout(240_000);
+    const { origin } = await keptDisc(page);
+    const panel = page.locator('#rad-panel-segment');
+    await panel.getByRole('button', { name: '±5 slices' }).click();
+    await expect(panel.getByText(/^10 slices kept in /)).toBeVisible({ timeout: 60_000 });
+    const marks = await hatched(page);
+    await expect(marks).toHaveCount(10, { timeout: 30_000 });
+    // The viewer's own undo (what its Undo button and Ctrl+Z do): the run was one step.
+    expect(await page.evaluate(() => (window as any).__bridge.undo() as boolean)).toBe(true);
+    await expect(marks).toHaveCount(0, { timeout: 10_000 });
+    await expect(panel.getByText(/slices? to check/)).toHaveCount(0);
+    await expect(panel.getByRole('button', { name: '±5 slices' })).toBeVisible();
+    for (const k of [origin - 5, origin - 1, origin + 1, origin + 5]) expect(await onSlice(page, k), `slice ${k}`).toBe(0);
+    expect(await onSlice(page, origin)).toBeGreaterThan(0);
+  });
+
   test('Cancel stops within a slice; the slices written stay, and the panel says how many', async ({ page }) => {
     test.setTimeout(240_000);
     const { origin } = await keptDisc(page);

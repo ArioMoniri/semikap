@@ -180,9 +180,9 @@ Review › Radiology › Open › Examples lists these with their size; nothing 
 
 | Example | Files | Size | Source and licence |
 |---|---|---|---|
-| Abdominal CT | `CT_Abdo.nii.gz`, `liver_vessel_band.onnx`, `liver_vessel_band.json` | 7.4 MB | Image: niivue-demo-images, BSD 2-Clause. Model: made for TAMIAS, CC0. It marks every voxel between 100 and 280 HU, so bone is marked as well as vessels. |
-| Brain MR template | `mni152.nii.gz` | 4.1 MB | niivue-demo-images, BSD 2-Clause. |
-| Head CT angiogram | `CT_AVM.nii.gz`, `threshold_seg.onnx`, `threshold_seg.json` | 464 KB | Image: niivue-demo-images, BSD 2-Clause. Its values are scaled from 0 to 563 and are not Hounsfield units. Model: made for TAMIAS, CC0. It marks the brightest voxels. |
+| Abdominal CT | `CT_Abdo.nii.gz`, `liver_vessel_band.onnx`, `liver_vessel_band.json` | 7.4 MB | Image: via niivue-demo-images (repository BSD 2-Clause); image licence not stated. See [Sources and licences](#sources-and-licences). Model: made for TAMIAS, CC0. It marks every voxel between 100 and 280 HU, so bone is marked as well as vessels. |
+| Brain MR template | `mni152.nii.gz` | 4.1 MB | Image: via niivue-demo-images (repository BSD 2-Clause); image licence not stated there. It is derived from the ICBM 152 2009 atlases, which have their own terms. See [Sources and licences](#sources-and-licences). |
+| Head CT angiogram | `CT_AVM.nii.gz`, `threshold_seg.onnx`, `threshold_seg.json` | 464 KB | Image: via niivue-demo-images (repository BSD 2-Clause); image licence not stated. See [Sources and licences](#sources-and-licences). Its values are scaled from 0 to 563 and are not Hounsfield units. Model: made for TAMIAS, CC0. It marks the brightest voxels. |
 | Head CT angiogram, second model | `CT_AVM.nii.gz` (the same file), `avm_vessel_bandpass.onnx`, `avm_vessel_bandpass.json` | 464 KB, or 1 KB once the image is saved | Image: as above. Model: made for TAMIAS, CC0. |
 | Threshold model, for your own CT | `liver_vessel_band.onnx`, `liver_vessel_band.json` | 1 KB | Model: made for TAMIAS, CC0. |
 

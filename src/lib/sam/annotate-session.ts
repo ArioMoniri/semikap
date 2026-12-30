@@ -626,7 +626,10 @@ export class SamAnnotateSession {
 
   undo(): void {
     if (!this.deps.bridge.undo()) this.set({ note: 'Nothing to undo.' });
-    else this.set({ lastKept: null, note: null });
+    else {
+      this.set({ lastKept: null, note: null });
+      this.pruneToCheck();
+    }
   }
 
   redo(): void {
@@ -801,6 +804,12 @@ export class SamAnnotateSession {
     if (shown && !this.offSlices) {
       // A slice leaves the list once it has been the slice shown for VIEWED_MS.
       this.offSlices = this.deps.bridge.subscribe((e) => {
+        // An undo in the viewer (its button, Ctrl+Z) can take a run back: its slices leave the list.
+        if (e.type === 'segmentations-changed') {
+          const l = this.state.toCheck;
+          if (l && (!e.segmentationId || e.segmentationId === l.segmentationId)) this.pruneToCheck();
+          return;
+        }
         if (e.type !== 'slice-changed') return;
         clearTimeout(this.viewedTimer);
         const l = this.state.toCheck;
@@ -813,6 +822,27 @@ export class SamAnnotateSession {
     } else if (!shown) {
       this.stopWatchingSlices();
     }
+  }
+
+  /**
+   * Keep on the list only the slices that still hold the label: an undo of a
+   * run empties the slices it wrote, so they leave the list, and the slices
+   * of an earlier run stay. The segmentation gone clears the list.
+   */
+  private pruneToCheck(): void {
+    const l = this.state.toCheck;
+    if (!l) return;
+    let still: number[];
+    try {
+      still = l.slices.filter((index) =>
+        this.deps.bridge
+          .readSegmentationPlane({ segmentationId: l.segmentationId, segmentValue: l.segmentIndex, plane: { axis: l.axis, index } })
+          .some((v) => v === 1),
+      );
+    } catch {
+      still = [];
+    }
+    if (still.length !== l.slices.length) this.showToCheck({ ...l, slices: still });
   }
 
   private stopWatchingSlices(): void {
