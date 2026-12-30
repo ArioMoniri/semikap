@@ -9,9 +9,11 @@
 // Frames in:  [u32 LE header length][header JSON][u32 LE body length][body]
 //   {"op":"available"} | {"op":"create"} body = model
 //   {"op":"run","id":1,"input":"x","dims":[1,1,64,64,64]} body = f32 LE tile
-//   {"op":"release","id":1} | {"op":"release_all"} | {"op":"sessions"}
+//   {"op":"run_named","id":1} body = named tensors (native_ort::encode_named)
+//   {"op":"report","id":1} | {"op":"release","id":1} | {"op":"release_all"} | {"op":"sessions"}
 // Frames out: [u8 0 = ok, 1 = error][u32 LE length][payload]
-//   JSON, or the ort_run wire format for "run", or the error text.
+//   JSON, or the ort_run wire format for "run" (named tensors for "run_named"), or the error text.
+// TAMIAS_NATIVE_EP=cpu|webgpu|coreml|directml|cuda|tensorrt picks the provider, as in the app.
 //
 // cargo build --release --example ort_stdio --no-default-features --features custom-protocol,ort-static
 
@@ -19,7 +21,8 @@ use std::io::{self, Read, Write};
 
 use serde_json::{json, Value};
 use tamias_lib::native_ort::{
-    available, create_session, open_sessions, release_all, release_session, run_session,
+    available, create_session, decode_named, encode_named, open_sessions, release_all,
+    release_session, run_named, run_session, session_report,
 };
 
 fn read_u32(r: &mut impl Read) -> io::Result<Option<u32>> {
@@ -52,6 +55,8 @@ fn handle(header: &Value, body: &[u8]) -> Result<Vec<u8>, String> {
                 .collect::<Result<Vec<i64>, _>>()?;
             run_session(id()?, input, dims, body)
         }
+        Some("run_named") => run_named(id()?, &decode_named(body)?).map(|t| encode_named(&t)),
+        Some("report") => session_report(id()?).map(|r| serde_json::to_vec(&r).unwrap()),
         Some("release") => {
             release_session(id()?);
             Ok(b"null".to_vec())

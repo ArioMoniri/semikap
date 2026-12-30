@@ -7,9 +7,11 @@
 
 use std::sync::Mutex;
 
+use tamias_lib::accel::Accel;
 use tamias_lib::native_ort::{
-    available, check_model_size, create_session, open_sessions, parse_dims, release_all,
-    release_session, run_session, scrub_paths, MAX_MODEL_BYTES, MAX_SESSIONS,
+    available, check_model_size, create_session, create_session_with, decode_named, encode_named,
+    open_sessions, parse_dims, release_all, release_session, run_named, run_session, scrub_paths,
+    session_report, NamedTensor, MAX_MODEL_BYTES, MAX_SESSIONS,
 };
 
 /// Tests that open sessions run one at a time: the session cap and release_all are process-wide.
@@ -119,24 +121,121 @@ fn refuses_what_is_not_an_onnx_model_before_onnx_runtime_reads_it() {
     assert!(create_session(&[]).is_err());
 }
 
-/// The native path sends one float32 input and reads one float32 output. Other models are
-/// refused when the session is created, so the page runs them in the web view instead of
-/// failing halfway through a run.
+/// Models with several inputs, integer inputs or integer outputs run through the named path
+/// (SAM decoders, JEPA predictors, detectors); the tile path stays for one float32 tensor.
+#[test]
+fn runs_models_with_several_or_integer_tensors_through_the_named_path() {
+    if !runtime_or_skip() {
+        return;
+    }
+    let _g = serial();
+    let f32s = |v: &[f32]| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
+    let (id, info) = create_session(&fixture("native_two_inputs.onnx")).expect("create");
+    assert!(!info.single_f32);
+    assert_eq!(info.input_types, vec![1, 1]);
+    let out = run_named(id, &[
+        NamedTensor { name: "x".into(), dtype: 1, dims: vec![1, 4], data: f32s(&[1.0, 2.0, 3.0, 4.0]) },
+        NamedTensor { name: "z".into(), dtype: 1, dims: vec![1, 4], data: f32s(&[0.5, 0.5, 0.5, -4.0]) },
+    ])
+    .expect("run");
+    release_session(id);
+    assert_eq!(out.len(), 1);
+    assert_eq!((out[0].name.as_str(), out[0].dtype, out[0].dims.clone()), ("y", 1, vec![1, 4]));
+    assert_eq!(out[0].data, f32s(&[1.5, 2.5, 3.5, 0.0]));
+
+    let (id, info) = create_session(&fixture("native_int64_input.onnx")).expect("create");
+    assert_eq!(info.input_types, vec![7]);
+    let i64s: Vec<u8> = [3i64, -2, 0, 7].iter().flat_map(|x| x.to_le_bytes()).collect();
+    let out = run_named(id, &[NamedTensor { name: "x".into(), dtype: 7, dims: vec![1, 4], data: i64s.clone() }]).expect("run");
+    release_session(id);
+    assert_eq!(out[0].data, f32s(&[3.0, -2.0, 0.0, 7.0]));
+
+    let (id, info) = create_session(&fixture("native_int64_output.onnx")).expect("create");
+    assert_eq!(info.output_types, vec![7]);
+    let out = run_named(id, &[NamedTensor { name: "x".into(), dtype: 1, dims: vec![1, 4], data: f32s(&[3.0, -2.0, 0.0, 7.0]) }]).expect("run");
+    release_session(id);
+    assert_eq!((out[0].dtype, out[0].data.clone()), (7, i64s));
+}
+
+/// A tensor type the wire format does not carry (float16 here) is refused when the session is
+/// created, so the page runs the model in the web view instead of failing halfway through a run.
 #[test]
 fn refuses_models_the_native_path_cannot_feed() {
     if !runtime_or_skip() {
         return;
     }
     let _g = serial();
-    for (name, why) in [
-        ("native_two_inputs.onnx", "one input"),
-        ("native_int64_input.onnx", "float32 input"),
-        ("native_int64_output.onnx", "float32 output"),
-    ] {
-        let before = open_sessions().len();
-        let e = create_session(&fixture(name)).unwrap_err();
-        assert!(e.contains(why), "{name}: {e}");
-        assert_eq!(open_sessions().len(), before, "{name}: a refused model must not stay open");
+    let before = open_sessions().len();
+    let e = create_session(&fixture("seg3d_fp16.onnx")).unwrap_err();
+    assert!(e.contains("float32, int64"), "{e}");
+    assert_eq!(open_sessions().len(), before, "a refused model must not stay open");
+}
+
+#[test]
+fn the_named_wire_format_round_trips_and_refuses_bad_bodies() {
+    let t = vec![
+        NamedTensor { name: "a".into(), dtype: 1, dims: vec![2], data: vec![0, 0, 128, 63, 0, 0, 0, 64] },
+        NamedTensor { name: "mask".into(), dtype: 9, dims: vec![1, 0], data: vec![] },
+    ];
+    let buf = encode_named(&t);
+    assert_eq!(decode_named(&buf).unwrap(), t);
+    assert!(decode_named(&buf[..buf.len() - 1]).is_err());
+    let mut long = buf.clone();
+    long.push(0);
+    assert!(decode_named(&long).is_err());
+    let mut f16 = encode_named(&[NamedTensor { name: "h".into(), dtype: 10, dims: vec![1], data: vec![0, 0] }]);
+    assert!(decode_named(&f16).unwrap_err().contains("unsupported tensor type"));
+    f16.clear();
+    assert!(decode_named(&f16).is_err());
+}
+
+/// Every session says which provider runs it. With the provider order given, a GPU provider that
+/// cannot start here (no driver, or not in this build) is reported as a fallback in plain words
+/// and the CPU takes the model.
+#[test]
+fn reports_the_provider_each_session_runs_on_and_why_it_fell_back() {
+    if !runtime_or_skip() {
+        return;
+    }
+    let _g = serial();
+    let (id, info) = create_session_with(TINY_ADD_ONNX, Some(vec![Accel::Cpu])).expect("create");
+    assert_eq!(info.ep.provider, Accel::Cpu);
+    assert!(!info.ep.gpu);
+    assert!(info.ep.fallbacks.is_empty());
+    let placement = info.ep.placement.clone().expect("node placement from the session log");
+    assert_eq!(placement.nodes, vec![("CPU".to_string(), 1)]);
+    assert_eq!(session_report(id).unwrap(), info.ep);
+    release_session(id);
+
+    // CoreML exists only on Apple systems: elsewhere it must fall back, with a reason.
+    if !cfg!(target_vendor = "apple") {
+        let (id, info) = create_session_with(TINY_ADD_ONNX, Some(vec![Accel::CoreMl, Accel::Cpu])).expect("create");
+        release_session(id);
+        assert_eq!(info.ep.provider, Accel::Cpu);
+        assert_eq!(info.ep.fallbacks.len(), 1, "{:?}", info.ep.fallbacks);
+        assert_eq!(info.ep.fallbacks[0].provider, Accel::CoreMl);
+        assert!(!info.ep.fallbacks[0].reason.is_empty());
+    }
+}
+
+/// The plan's GPU provider, on whatever this machine has: a GPU session must give the CPU's
+/// result (a 2 x 2 Add, exactly), and a machine without one must say why it ran on the CPU.
+#[test]
+fn the_planned_gpu_provider_matches_the_cpu_or_says_why_not() {
+    if !runtime_or_skip() {
+        return;
+    }
+    let _g = serial();
+    let (id, _) = create_session(TINY_ADD_ONNX).expect("create");
+    let t = tile(&[1.0, 2.0, 3.0, -4.0]);
+    let (_, data) = decode(&run_session(id, "x", vec![1, 1, 2, 2], &t).expect("run"));
+    let after = session_report(id).unwrap();
+    release_session(id);
+    assert_eq!(data, vec![2.0, 4.0, 6.0, -8.0]);
+    eprintln!("planned provider here: {:?}", after);
+    if after.provider == Accel::Cpu {
+        let planned_gpu = available().providers.iter().any(|a| a.is_gpu());
+        assert_eq!(planned_gpu, !after.fallbacks.is_empty(), "{after:?}");
     }
 }
 
