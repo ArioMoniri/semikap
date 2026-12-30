@@ -31,8 +31,9 @@
   <a href="docs/assets/video/tamias-launch.mp4"><img src="docs/assets/video/tamias-launch-preview.gif" width="100%" alt="TAMIAS in use on the example images that come with it. Opens the video."></a>
 </video>
 
-<p align="center"><small>The app at work on the example images it comes with, recorded from the real app.
-<a href="docs/assets/video/tamias-launch.mp4">Open the video</a> (MP4).</small></p>
+<p align="center"><small>The real app in about a minute: a CT mask and its volume, two models compared,
+a slide with outlines, a locked plan with its results, and monitoring.
+<a href="docs/assets/video/tamias-launch.mp4">Open the video</a> (MP4, 66 s, 8.5 MB, no sound).</small></p>
 
 ## Overview
 

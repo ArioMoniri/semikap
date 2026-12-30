@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
   AbsoluteFill,
   Composition,
@@ -8,25 +8,23 @@ import {
   continueRender,
   delayRender,
   interpolate,
+  spring,
   staticFile,
   useCurrentFrame,
+  useVideoConfig,
 } from 'remotion';
 import edit from './edit.json';
-import { APP, FPS, SCENES, cameraAt, cameraKeys, cursorAt, type Scene } from './timeline';
+import { BAR, FPS, H, SCENES, W, WIN, cameraAt, cameraKeys, cursorAt, ease, onCanvas, type Cam, type Scene } from './timeline';
 
-const W = 1920;
-const H = 1080;
-/** The app's window on the canvas: 1440 × 900 shown at 1536 × 960. */
-const WIN = { x: 192, y: 26, width: 1536, height: 960 };
-const K = WIN.width / APP.width;
 const INK = '#0B1D3A';
-const MUTED = '#5B6678';
-const BG = '#EEF1F5';
+const MUTED = '#526075';
+const BLUE = '#2F6FD6';
 const FONT = "'Inter Variable', 'Inter', system-ui, sans-serif";
 
 const INTRO = Math.round(edit.introSeconds * FPS);
 const OUTRO = Math.round(edit.outroSeconds * FPS);
-const FADE = 8;
+/** Frames two scenes overlap while one fades into the next. */
+const XFADE = 10;
 
 function useFont(): void {
   const [handle] = useState(() => delayRender('Inter'));
@@ -42,170 +40,270 @@ function useFont(): void {
   }, [handle]);
 }
 
-const fadeInOut = (frame: number, frames: number, edge = FADE) =>
-  interpolate(frame, [0, edge, frames - edge, frames], [0, 1, 1, 0], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
+const clamp01 = { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' } as const;
+
+/** The desk under the window: a soft light gradient with two blurred washes of colour. Still, so it never competes. */
+function Backdrop() {
+  return (
+    <AbsoluteFill style={{ background: 'linear-gradient(140deg, #DCE5F3 0%, #E9ECF4 48%, #F3ECE4 100%)', overflow: 'hidden' }}>
+      <div style={{ position: 'absolute', left: -260, top: -320, width: 1100, height: 900, borderRadius: '50%', background: 'rgba(47, 111, 214, 0.20)', filter: 'blur(140px)' }} />
+      <div style={{ position: 'absolute', right: -300, bottom: -380, width: 1150, height: 900, borderRadius: '50%', background: 'rgba(231, 160, 120, 0.20)', filter: 'blur(150px)' }} />
+    </AbsoluteFill>
+  );
+}
+
+/** A desktop window: rounded, a quiet title bar, a soft two-layer shadow. */
+function Window({ children }: { children?: ReactNode }) {
+  return (
+    <div
+      style={{
+        position: 'absolute',
+        left: WIN.x,
+        top: WIN.y,
+        width: WIN.width,
+        height: WIN.height + BAR,
+        borderRadius: 14,
+        overflow: 'hidden',
+        background: '#fff',
+        boxShadow: '0 0 0 1px rgba(11, 29, 58, 0.10), 0 10px 24px rgba(11, 29, 58, 0.10), 0 36px 90px rgba(11, 29, 58, 0.20)',
+      }}
+    >
+      <div style={{ height: BAR, background: '#F4F5F8', borderBottom: '1px solid #E2E5EB', display: 'flex', alignItems: 'center', position: 'relative' }}>
+        <div style={{ display: 'flex', gap: 8, marginLeft: 14 }}>
+          {['#FF5F57', '#FEBC2E', '#28C840'].map((c) => (
+            <div key={c} style={{ width: 12, height: 12, borderRadius: 6, background: c, boxShadow: 'inset 0 0 0 0.5px rgba(0,0,0,0.12)' }} />
+          ))}
+        </div>
+        <div style={{ position: 'absolute', left: 0, right: 0, textAlign: 'center', fontFamily: FONT, fontSize: 14, fontWeight: 500, color: '#5B6678' }}>TAMIAS</div>
+      </div>
+      <div style={{ position: 'relative', width: WIN.width, height: WIN.height, overflow: 'hidden' }}>{children}</div>
+    </div>
+  );
+}
+
+/** A pointer drawn a little larger than the system one, with a soft shadow. */
+function Cursor({ x, y, press, size }: { x: number; y: number; press: number; size: number }) {
+  const s = 1 - 0.14 * press;
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      style={{
+        position: 'absolute',
+        left: x - size * 0.235,
+        top: y - size * 0.13,
+        transform: `scale(${s})`,
+        transformOrigin: `${size * 0.235}px ${size * 0.13}px`,
+        filter: 'drop-shadow(0 2px 3px rgba(0,0,0,0.28))',
+        overflow: 'visible',
+      }}
+    >
+      <path d="M5.6 3.1 L5.6 19.4 L9.7 15.6 L12.5 21.5 L15.2 20.3 L12.5 14.5 L18.3 14.5 Z" fill="#111827" stroke="#fff" strokeWidth={1.5} strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+/** A ring that grows and fades where a click lands. */
+function Ripple({ x, y, age }: { x: number; y: number; age: number }) {
+  const u = Math.min(1, age / 0.5);
+  const r = 10 + 34 * ease(u);
+  return (
+    <div
+      style={{
+        position: 'absolute',
+        left: x - r,
+        top: y - r,
+        width: r * 2,
+        height: r * 2,
+        borderRadius: '50%',
+        border: `3px solid rgba(47, 111, 214, ${0.75 * (1 - u)})`,
+        background: `rgba(47, 111, 214, ${0.16 * (1 - u)})`,
+      }}
+    />
+  );
+}
+
+/** A caption in the lower third, under the window: a few plain words on a dark pill. */
+function Caption({ text, age, left }: { text: string; age: number; left: number }) {
+  const o = Math.min(interpolate(age, [0, 0.3], [0, 1], clamp01), interpolate(left, [0, 0.25], [0, 1], clamp01));
+  const rise = interpolate(age, [0, 0.35], [10, 0], clamp01);
+  return (
+    <div style={{ position: 'absolute', left: 0, right: 0, top: WIN.y + BAR + WIN.height + 30, display: 'flex', justifyContent: 'center', opacity: o, transform: `translateY(${rise}px)` }}>
+      <div
+        style={{
+          fontFamily: FONT,
+          fontSize: 31,
+          fontWeight: 500,
+          letterSpacing: -0.2,
+          color: '#fff',
+          background: 'rgba(11, 29, 58, 0.88)',
+          padding: '13px 30px 14px',
+          borderRadius: 999,
+          boxShadow: '0 8px 24px rgba(11, 29, 58, 0.18)',
+        }}
+      >
+        {text}
+      </div>
+    </div>
+  );
+}
+
+const view = (cam: Cam) => `translate(${W / 2 - cam.x * cam.s}px, ${H / 2 - cam.y * cam.s}px) scale(${cam.s})`;
+
+/** One flow: its kept clips in the window, the camera on the work, the cursor, the ripples, the caption. */
+function SceneView({ scene, frames, zoom, enter, exit }: { scene: Scene; frames: number; zoom: boolean; enter: 'fade' | 'rise' | 'none'; exit: 'fade' | 'none' }) {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const t = frame / FPS;
+  const keys = zoom ? cameraKeys(scene) : [{ t: 0, s: 1, x: W / 2, y: H / 2 }];
+  const cam = cameraAt(keys, t);
+  const before = cameraAt(keys, Math.max(0, t - 1 / FPS));
+  // A little blur while the camera moves fast, none when it holds.
+  const speed = Math.hypot((cam.x - before.x) * cam.s, (cam.y - before.y) * cam.s) + Math.abs(cam.s - before.s) * 900;
+  const blur = interpolate(speed, [18, 60], [0, 0.6], clamp01);
+
+  const cur = cursorAt(scene, t);
+  const p = onCanvas(cur.x, cur.y);
+  const screen = (q: { x: number; y: number }) => ({ x: W / 2 + (q.x - cam.x) * cam.s, y: H / 2 + (q.y - cam.y) * cam.s });
+  const cp = screen(p);
+
+  // While two scenes overlap, neither shows a caption: the first one's goes out before, the next one's comes in after.
+  const capFrom = enter === 'fade' ? XFADE / FPS : 0;
+  const caption = [...scene.captions].reverse().find((c) => Math.max(c.t, capFrom) <= t + 0.01);
+  const capStart = caption ? Math.max(caption.t, capFrom) : 0;
+  const nextCaption = caption ? scene.captions.find((c) => c.t > caption.t) : undefined;
+  const capEnd = nextCaption ? Math.max(nextCaption.t, capFrom) : (frames - (exit === 'fade' ? 4 : XFADE)) / FPS;
+
+  const fadeIn = enter === 'fade' ? interpolate(frame, [0, XFADE], [0, 1], clamp01) : 1;
+  const fadeOut = exit === 'fade' ? interpolate(frame, [frames - XFADE, frames], [1, 0], clamp01) : 1;
+  const rise = enter === 'rise' ? spring({ frame, fps, config: { damping: 200, mass: 0.9 } }) : 1;
+  const stage = enter === 'rise' ? `translateY(${(1 - rise) * 70}px) scale(${0.94 + 0.06 * rise})` : '';
+
+  return (
+    <AbsoluteFill style={{ opacity: Math.min(fadeIn, fadeOut, enter === 'rise' ? rise * 1.4 : 1) }}>
+      <AbsoluteFill style={{ transform: stage, transformOrigin: '50% 60%' }}>
+        <AbsoluteFill style={{ transformOrigin: '0 0', transform: view(cam), filter: blur > 0.05 ? `blur(${blur.toFixed(2)}px)` : undefined }}>
+          <Window>
+            {scene.clips.map((c, i) => (
+              <Sequence key={i} from={c.start} durationInFrames={c.frames} layout="none">
+                <OffthreadVideo
+                  src={staticFile(`capture/${scene.name}.mp4`)}
+                  muted
+                  trimBefore={Math.round(c.from * FPS)}
+                  playbackRate={c.rate}
+                  style={{ position: 'absolute', left: 0, top: 0, width: WIN.width, height: WIN.height }}
+                />
+              </Sequence>
+            ))}
+          </Window>
+        </AbsoluteFill>
+        {scene.clicks.map((c, i) => {
+          const age = t - c.t;
+          if (age < 0 || age > 0.5) return null;
+          const q = screen(onCanvas(c.x, c.y));
+          return <Ripple key={i} x={q.x} y={q.y} age={age} />;
+        })}
+        <Cursor x={cp.x} y={cp.y} press={cur.press} size={34 * Math.pow(cam.s, 0.35)} />
+      </AbsoluteFill>
+      {caption && <Caption text={caption.text} age={t - capStart} left={capEnd - t} />}
+    </AbsoluteFill>
+  );
+}
 
 function Logo({ width }: { width: number }) {
   return <Img src={staticFile('logo/tamias-lockup-horizontal.svg')} style={{ width }} />;
 }
 
-/** Plain title card: the logo, a line, and "Research use only". */
-function Card({ frames, lines, small }: { frames: number; lines: string[]; small: string }) {
+function TitleCard({ frames }: { frames: number }) {
   const frame = useCurrentFrame();
-  const o = fadeInOut(frame, frames, 14);
-  const rise = interpolate(frame, [0, 18], [8, 0], { extrapolateRight: 'clamp' });
+  const o = interpolate(frame, [0, 12, frames - 12, frames], [0, 1, 1, 0], clamp01);
+  const y = interpolate(frame, [0, 20], [12, 0], { ...clamp01, easing: ease });
   return (
     <AbsoluteFill style={{ alignItems: 'center', justifyContent: 'center', opacity: o, fontFamily: FONT }}>
-      <div style={{ transform: `translateY(${rise}px)`, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 34 }}>
+      <div style={{ transform: `translateY(${y}px)`, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 30 }}>
+        <Logo width={500} />
+        <div style={{ fontSize: 38, color: INK, fontWeight: 450, letterSpacing: -0.3 }}>Test medical imaging AI on your own computer.</div>
+      </div>
+    </AbsoluteFill>
+  );
+}
+
+function EndCard({ frames }: { frames: number }) {
+  const frame = useCurrentFrame();
+  const o = interpolate(frame, [0, 14, frames - 8, frames], [0, 1, 1, 1], clamp01);
+  const y = interpolate(frame, [0, 22], [14, 0], { ...clamp01, easing: ease });
+  const hint = interpolate(frame, [14, 30], [0, 1], clamp01);
+  return (
+    <AbsoluteFill style={{ alignItems: 'center', justifyContent: 'center', opacity: o, fontFamily: FONT }}>
+      <div style={{ transform: `translateY(${y}px)`, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 34 }}>
         <Logo width={520} />
-        {lines.map((l) => (
-          <div key={l} style={{ fontSize: 36, color: INK, fontWeight: 450, letterSpacing: -0.2 }}>
-            {l}
+        <div style={{ fontSize: 46, color: INK, fontWeight: 600, letterSpacing: -0.6 }}>Free, local, open source</div>
+        <div style={{ opacity: hint, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14 }}>
+          <div style={{ fontSize: 27, color: '#fff', background: BLUE, fontWeight: 550, padding: '14px 32px', borderRadius: 12, boxShadow: '0 8px 22px rgba(47, 111, 214, 0.28)' }}>
+            Download for macOS, Windows and Linux
           </div>
-        ))}
+          <div style={{ fontSize: 25, color: MUTED }}>github.com/ArioMoniri/semikap</div>
+        </div>
       </div>
-      <div style={{ position: 'absolute', bottom: 64, fontSize: 24, color: MUTED }}>{small}</div>
+      <div style={{ position: 'absolute', bottom: 56, fontSize: 22, color: MUTED }}>Research use only. Not for clinical use.</div>
     </AbsoluteFill>
   );
 }
 
-function Cursor({ x, y, press }: { x: number; y: number; press: number }) {
-  const s = 1 - 0.18 * press;
-  return (
-    <svg
-      width={34}
-      height={34}
-      viewBox="0 0 24 24"
-      style={{ position: 'absolute', left: x - 6, top: y - 3, transform: `scale(${s})`, transformOrigin: '6px 3px', filter: 'drop-shadow(0 1px 1.5px rgba(0,0,0,0.25))' }}
-    >
-      <path d="M5.5 3.2 L5.5 19.6 L9.6 15.7 L12.4 21.6 L15.1 20.4 L12.4 14.6 L18.2 14.6 Z" fill="#111" stroke="#fff" strokeWidth={1.4} strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-/** One flow: its kept clips, the camera on the clicks, the cursor, its caption. */
-function SceneView({ scene, zoom }: { scene: Scene; zoom: boolean }) {
-  const frame = useCurrentFrame();
-  const t = frame / FPS;
-  const keys = zoom ? cameraKeys(scene.clicks, scene.frames / FPS) : [{ t: 0, s: 1, x: APP.width / 2, y: APP.height / 2 }];
-  const cam = cameraAt(keys, t);
-  const cur = cursorAt(scene.clicks, t);
-  const tx = WIN.width / 2 - cam.x * K * cam.s;
-  const ty = WIN.height / 2 - cam.y * K * cam.s;
-  const caption = [...scene.captions].reverse().find((c) => c.t <= t + 0.01) ?? scene.captions[0];
-  const capStart = caption ? Math.round(caption.t * FPS) : 0;
-  const capO = interpolate(frame - capStart, [0, 9], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
-  const o = fadeInOut(frame, scene.frames);
-  return (
-    <AbsoluteFill style={{ opacity: o }}>
-      <div style={{ position: 'absolute', left: WIN.x, top: WIN.y, width: WIN.width, height: WIN.height, overflow: 'hidden', borderRadius: 12 }}>
-        <div style={{ position: 'absolute', left: 0, top: 0, width: WIN.width, height: WIN.height, transformOrigin: '0 0', transform: `translate(${tx}px, ${ty}px) scale(${cam.s})` }}>
-          {scene.clips.map((c, i) => (
-            <Sequence key={i} from={c.start} durationInFrames={c.frames} layout="none">
-              <OffthreadVideo
-                src={staticFile(`capture/edit/${scene.name}.mp4`)}
-                muted
-                trimBefore={Math.round(c.from * FPS)}
-                playbackRate={c.rate}
-                style={{ position: 'absolute', left: 0, top: 0, width: WIN.width, height: WIN.height }}
-              />
-            </Sequence>
-          ))}
-        </div>
-        <Cursor x={(cur.x - cam.x) * K * cam.s + WIN.width / 2} y={(cur.y - cam.y) * K * cam.s + WIN.height / 2} press={cur.press} />
-      </div>
-      {caption && (
-        <div style={{ position: 'absolute', left: 0, right: 0, top: WIN.y + WIN.height + 22, textAlign: 'center', fontFamily: FONT, fontSize: 30, fontWeight: 500, color: INK, opacity: capO }}>
-          {caption.text}
-        </div>
-      )}
-    </AbsoluteFill>
-  );
-}
-
-/** The window's edge, under the scenes. */
-function Frame({ children }: { children?: ReactNode }) {
-  const style: CSSProperties = {
-    position: 'absolute',
-    left: WIN.x - 1,
-    top: WIN.y - 1,
-    width: WIN.width + 2,
-    height: WIN.height + 2,
-    borderRadius: 13,
-    background: '#fff',
-    border: '1px solid #D5DAE1',
-    boxShadow: '0 18px 44px rgba(11, 29, 58, 0.10)',
-  };
-  return <div style={style}>{children}</div>;
-}
-
-const SCENE_FRAMES = SCENES.reduce((n, s) => n + s.frames, 0);
-const TOTAL = INTRO + SCENE_FRAMES + OUTRO;
-
-function WindowFrame() {
-  const frame = useCurrentFrame();
-  const o = fadeInOut(frame, SCENE_FRAMES, 10);
-  return <AbsoluteFill style={{ opacity: o }}><Frame /></AbsoluteFill>;
-}
-
-/** `zoom: false` keeps the camera still: the README's GIF preview, whose frames then differ only where the app changes. */
-export function Launch({ zoom = true }: { zoom?: boolean }) {
-  useFont();
+/** Where each scene starts on the output timeline: scenes overlap by XFADE frames. */
+function layout() {
+  const starts: number[] = [];
   let at = INTRO;
+  for (const s of SCENES) {
+    starts.push(at);
+    at += s.frames - XFADE;
+  }
+  const end = at + XFADE;
+  return { starts, end, total: end + OUTRO };
+}
+
+const LAYOUT = layout();
+
+export function Launch() {
+  useFont();
   return (
-    <AbsoluteFill style={{ background: BG }}>
-      <Sequence durationInFrames={INTRO}>
-        <Card frames={INTRO} lines={['Test medical imaging AI on your own images, on your own computer.']} small="Research use only" />
+    <AbsoluteFill>
+      <Backdrop />
+      <Sequence durationInFrames={INTRO + 6}>
+        <TitleCard frames={INTRO + 6} />
       </Sequence>
-      <Sequence from={INTRO} durationInFrames={SCENE_FRAMES}>
-        <WindowFrame />
-      </Sequence>
-      {SCENES.map((s) => {
-        const from = at;
-        at += s.frames;
-        return (
-          <Sequence key={s.name} from={from} durationInFrames={s.frames}>
-            <SceneView scene={s} zoom={zoom} />
-          </Sequence>
-        );
-      })}
-      <Sequence from={INTRO + SCENE_FRAMES} durationInFrames={OUTRO}>
-        <Card frames={OUTRO} lines={['Your images never leave the device.', 'Free and open source, Apache-2.0.']} small="Research use only. Not for clinical use." />
+      {SCENES.map((s, i) => (
+        <Sequence key={s.name} from={LAYOUT.starts[i]} durationInFrames={s.frames}>
+          <SceneView scene={s} frames={s.frames} zoom enter={i === 0 ? 'rise' : 'fade'} exit={i === SCENES.length - 1 ? 'fade' : 'none'} />
+        </Sequence>
+      ))}
+      <Sequence from={LAYOUT.end - 4} durationInFrames={OUTRO + 4}>
+        <EndCard frames={OUTRO + 4} />
       </Sequence>
     </AbsoluteFill>
   );
 }
 
-/** The README's GIF preview (render.mjs keeps three flows of it): the video at 1280 × 720 with the camera still. */
-export function Preview() {
-  return (
-    <AbsoluteFill style={{ width: W, height: H, transform: `scale(${1280 / W})`, transformOrigin: '0 0' }}>
-      <Launch zoom={false} />
-    </AbsoluteFill>
-  );
-}
-
-/** The README poster: the chest CT with its mask, the logo and a plain play mark. */
+/** The README poster: the chest CT with its mask in the window, and a plain play mark. */
 export function Poster() {
   useFont();
   const review = SCENES.find((s) => s.name === 'review')!;
   const last = review.clips[review.clips.length - 1]!;
   return (
-    <AbsoluteFill style={{ background: BG }}>
-      <Frame />
-      <div style={{ position: 'absolute', left: WIN.x, top: WIN.y, width: WIN.width, height: WIN.height, overflow: 'hidden', borderRadius: 12 }}>
-        <OffthreadVideo src={staticFile('capture/edit/review.mp4')} muted trimBefore={Math.round((last.to - 0.3) * FPS)} style={{ width: WIN.width, height: WIN.height }} />
-      </div>
+    <AbsoluteFill>
+      <Backdrop />
+      <Window>
+        <OffthreadVideo src={staticFile('capture/review.mp4')} muted trimBefore={Math.round((last.to - 0.3) * FPS)} style={{ width: WIN.width, height: WIN.height }} />
+      </Window>
       <AbsoluteFill style={{ alignItems: 'center', justifyContent: 'center' }}>
-        <div style={{ width: 132, height: 132, borderRadius: 66, background: 'rgba(11, 29, 58, 0.82)', display: 'grid', placeItems: 'center' }}>
-          <svg width={52} height={52} viewBox="0 0 24 24">
-            <path d="M8 5 L19 12 L8 19 Z" fill="#fff" />
+        <div style={{ width: 136, height: 136, borderRadius: 68, background: 'rgba(11, 29, 58, 0.80)', display: 'grid', placeItems: 'center', boxShadow: '0 10px 30px rgba(0,0,0,0.25)' }}>
+          <svg width={54} height={54} viewBox="0 0 24 24">
+            <path d="M8.5 5.5 L19 12 L8.5 18.5 Z" fill="#fff" />
           </svg>
         </div>
       </AbsoluteFill>
-      <div style={{ position: 'absolute', left: 0, right: 0, top: WIN.y + WIN.height + 22, textAlign: 'center', fontFamily: FONT, fontSize: 30, fontWeight: 500, color: INK }}>
-        TAMIAS in about a minute · Research use only
-      </div>
+      <Caption text={edit.posterCaption} age={1} left={1} />
     </AbsoluteFill>
   );
 }
@@ -213,8 +311,7 @@ export function Poster() {
 export function Root() {
   return (
     <>
-      <Composition id="Launch" component={Launch} durationInFrames={TOTAL} fps={FPS} width={W} height={H} />
-      <Composition id="Preview" component={Preview} durationInFrames={TOTAL} fps={FPS} width={1280} height={720} />
+      <Composition id="Launch" component={Launch} durationInFrames={LAYOUT.total} fps={FPS} width={W} height={H} />
       <Composition id="Poster" component={Poster} durationInFrames={1} fps={FPS} width={W} height={H} />
     </>
   );
