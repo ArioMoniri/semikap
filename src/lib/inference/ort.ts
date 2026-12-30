@@ -1,23 +1,34 @@
 import { ort } from './ort-runtime';
 import { createNativeSession, inDesktopOrigin } from './native-backend';
+import {
+  gpuProbe,
+  publishBackendReport,
+  scopeGpu,
+  wasmPlan,
+  webChain,
+  type BackendFallback,
+  type BackendKind,
+  type BackendReport,
+  type GpuState,
+  type NativeEpReport,
+} from './backend-plan';
 
 let configured = false;
+let wasmReason: string | undefined;
 
 /**
- * One-shot ORT environment configuration. Called from the inference worker
- * before any session is created. Uses the multi-threaded SIMD WASM binary
- * when SharedArrayBuffer is available (cross-origin isolated context); falls
- * back to single-threaded SIMD otherwise.
+ * One-shot ORT environment configuration, before any session is created. Uses the
+ * multi-threaded SIMD WASM binary when SharedArrayBuffer is available (cross-origin isolated
+ * context); falls back to single-threaded SIMD otherwise (backend-plan.ts `wasmPlan`).
  */
 export function configureOrt(): void {
   if (configured) return;
   configured = true;
-
-  const isolated = (self as unknown as { crossOriginIsolated?: boolean }).crossOriginIsolated;
-  const cores = (self as unknown as { navigator?: { hardwareConcurrency?: number } }).navigator
-    ?.hardwareConcurrency;
-
-  ort.env.wasm.numThreads = isolated ? Math.min(cores ?? 1, 8) : 1;
+  const isolated = !!(globalThis as unknown as { crossOriginIsolated?: boolean }).crossOriginIsolated;
+  const cores = (globalThis as unknown as { navigator?: { hardwareConcurrency?: number } }).navigator?.hardwareConcurrency;
+  const plan = wasmPlan({ isolated, cores });
+  wasmReason = plan.reason;
+  ort.env.wasm.numThreads = plan.threads;
   ort.env.wasm.simd = true;
   ort.env.logLevel = 'error';
 }
@@ -35,90 +46,132 @@ export interface CreatedSession<P extends Provider = Provider> {
   attempted: P[];
   /** Why the native runtime was tried and not used (a model it could not load). */
   nativeError?: string;
+  /** What the session runs on and why, in the form Settings and the status bar read. */
+  report: BackendReport;
+}
+
+export interface SessionRequest {
+  /** The model kind, for the report (Settings › Compute, the status bar). Unset: not published. */
+  kind?: BackendKind;
+  /** Try the desktop app's native runtime first (only in the desktop app). */
+  native?: boolean;
+  /** Weights in separate files (SAM, large encoders): onnxruntime-web reads them from memory. */
+  externalData?: { path: string; data: Uint8Array }[];
+}
+
+let gpu: Promise<GpuState> | null = null;
+/** Whether WebGPU can be used in this scope, asked once. */
+export function webGpuState(): Promise<GpuState> {
+  return (gpu ??= gpuProbe(scopeGpu()));
+}
+
+/** Tests only. */
+export function resetBackendProbeForTests(): void {
+  gpu = null;
+  configured = false;
+  wasmReason = undefined;
+}
+
+const EXTERNAL_DATA = "the model's weights are in separate files, which the native runtime does not open";
+const NOT_LOADED = "the app's native runtime did not load";
+
+function nativeReason(message: string): string {
+  if (/external data/i.test(message)) return EXTERNAL_DATA;
+  return message.replace(/^ONNX Runtime could not load the model: /, 'it could not load the model: ');
 }
 
 /**
- * Create an InferenceSession from raw ONNX bytes.
+ * Create an InferenceSession from raw ONNX bytes: the app's one backend selector. Every model
+ * kind (segmentation, detection, SAM, pathology, foundation encoders) comes here; the order is
+ * backend-plan.ts's:
  *
- * Default provider chain (best to worst):
- *   1. WebGPU  — broadest GPU coverage (Metal / D3D12 / Vulkan)
- *   2. WebNN   — platform NN accelerator (NPU / ANE / CoreML / DirectML)
- *   3. WASM    — multi-threaded SIMD CPU fallback
+ *   1. native ONNX Runtime, in the desktop app (its own GPU provider, then its CPU provider)
+ *   2. WebGPU, when the browser or web view grants an adapter
+ *   3. WASM, SIMD, multi-threaded when the page is cross-origin isolated
  *
- * If a manifest specifies `preferredEP`, that provider is tried first; the
- * remaining providers from the chain still serve as fallbacks.
- *
- * With `opts.native` (the segmentation worker) and inside the desktop app, the
- * native ONNX Runtime is tried before all of them, unless the manifest asks for
- * a GPU provider. If it does not load, or cannot load this model, the chain
- * above runs as in the browser. The native session implements only the
- * InferenceSession surface the inference loops use (inputNames, outputNames,
- * run → float32 tensors with data and dims, release).
+ * A manifest's `preferredEP` of "wasm" keeps the model on the CPU (WASM only); "webnn" tries
+ * WebNN before WebGPU. The native session implements only the InferenceSession surface the
+ * inference loops use (inputNames, outputNames, run, release).
  */
 export async function createSession(
   bytes: Uint8Array,
-  preferred?: 'auto' | Provider,
-  opts?: { native?: false }
-): Promise<CreatedSession<WebProvider>>;
-export async function createSession(
-  bytes: Uint8Array,
-  preferred: 'auto' | Provider,
-  opts: { native: boolean }
-): Promise<CreatedSession>;
-export async function createSession(
-  bytes: Uint8Array,
   preferred: 'auto' | Provider = 'auto',
-  opts: { native?: boolean } = {}
+  opts: SessionRequest = {}
 ): Promise<CreatedSession> {
   const attempted: Provider[] = [];
+  const fallbacks: BackendFallback[] = [];
   let nativeError: string | undefined;
+  const finish = (s: Omit<CreatedSession, 'report' | 'attempted'>, extra: Partial<BackendReport>): CreatedSession => {
+    const report: BackendReport = {
+      kind: opts.kind ?? 'segmentation',
+      provider: s.provider,
+      gpu: s.provider === 'webgpu' || s.provider === 'webnn',
+      fallbacks,
+      at: Date.now(),
+      ...extra,
+    };
+    if (opts.kind) publishBackendReport(report);
+    return { ...s, attempted, report, ...(nativeError ? { nativeError } : {}) };
+  };
 
-  if (opts.native && preferred !== 'webgpu' && preferred !== 'webnn' && inDesktopOrigin()) {
-    attempted.push('native');
-    try {
-      const native = await createNativeSession(bytes);
-      if (native) {
-        console.info(`[TAMIAS] native backend: ${native.description}`);
-        return { session: native as unknown as ort.InferenceSession, provider: 'native', attempted };
+  // A manifest that asks for a web view provider (WebGPU, WebNN) or for WASM gets it.
+  if (opts.native === true && preferred !== 'wasm' && preferred !== 'webgpu' && preferred !== 'webnn' && inDesktopOrigin()) {
+    if (opts.externalData?.length) {
+      fallbacks.push({ backend: 'native', reason: EXTERNAL_DATA });
+    } else {
+      attempted.push('native');
+      try {
+        const native = await createNativeSession(bytes);
+        if (native) {
+          console.info(`[TAMIAS] native backend: ${native.description}`);
+          const ep = (native as { ep?: NativeEpReport }).ep;
+          return finish(
+            { session: native as unknown as ort.InferenceSession, provider: 'native' },
+            { gpu: !!ep?.gpu, ...(ep ? { native: ep } : {}) }
+          );
+        }
+        fallbacks.push({ backend: 'native', reason: NOT_LOADED });
+      } catch (err) {
+        nativeError = err instanceof Error ? err.message : String(err);
+        fallbacks.push({ backend: 'native', reason: nativeReason(nativeError) });
+        console.warn('[TAMIAS] native ONNX Runtime refused the model; running it in the web view:', err);
       }
-    } catch (err) {
-      nativeError = err instanceof Error ? err.message : String(err);
-      console.warn('[TAMIAS] native ONNX Runtime refused the model; running it in the web view:', err);
     }
   }
 
   configureOrt();
+  const { chain, skipped } = webChain(preferred, await webGpuState());
+  fallbacks.push(...skipped);
 
-  const baseChain: Provider[] = ['webgpu', 'webnn', 'wasm'];
-  const chain: Provider[] =
-    preferred === 'auto' || !baseChain.includes(preferred)
-      ? baseChain
-      : [preferred, ...baseChain.filter((p) => p !== preferred)];
-
-  const tryProvider = async (provider: Provider): Promise<ort.InferenceSession | null> => {
+  for (const provider of chain) {
     attempted.push(provider);
     try {
-      return await ort.InferenceSession.create(bytes, {
+      const session = await ort.InferenceSession.create(bytes, {
         executionProviders: [provider],
         graphOptimizationLevel: 'all',
+        ...(opts.externalData?.length ? { externalData: opts.externalData } : {}),
         // WASM: the CPU memory arena and the memory-pattern planner grow the
         // WebAssembly heap to its high-water mark and never give it back. With
         // 3-D models that took the Linux desktop web view (WebKitGTK) past its
         // memory limit, which kills the page. Plain allocation keeps it bounded.
         ...(provider === 'wasm' ? { enableCpuMemArena: false, enableMemPattern: false } : {}),
       });
+      if (provider === 'wasm') {
+        if (wasmReason && !fallbacks.length) fallbacks.push({ backend: 'wasm', reason: wasmReason });
+        return finish({ session, provider }, { threads: ort.env.wasm.numThreads ?? 1 });
+      }
+      return finish({ session, provider }, {});
     } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      fallbacks.push({
+        backend: provider,
+        reason: provider === 'webgpu' ? 'WebGPU could not run this model' : `${provider} could not run this model`,
+        detail: message.slice(0, 200),
+      });
       console.warn(`[TAMIAS] EP "${provider}" unavailable:`, err);
-      return null;
     }
-  };
-
-  for (const provider of chain) {
-    const session = await tryProvider(provider);
-    if (session) return { session, provider, attempted, ...(nativeError ? { nativeError } : {}) };
   }
 
-  throw new Error(
-    `Failed to create inference session on any provider (tried: ${attempted.join(', ')}).`
-  );
+  const detail = fallbacks.map((f) => `  ${f.backend}: ${(f.detail ?? f.reason).slice(0, 200)}`).join('\n');
+  throw new Error(`Failed to create inference session on any provider (tried: ${attempted.join(', ')}):\n${detail}`);
 }
