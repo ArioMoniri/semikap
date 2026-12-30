@@ -160,6 +160,246 @@ describe('ohif/tamias-boot.js', () => {
     expect(failures.map((f) => f.url)).toEqual(['http://app.test/ohif/app-config.js', 'http://app.test/ohif/app.bundle.css']);
     expect(failures.every((f) => typeof f.at === 'number')).toBe(true);
   });
+  describe('a viewer part or worker whose load failed is asked for again (sections 10 and 11, #255)', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    interface FakeEl {
+      tagName: string;
+      src?: string;
+      href?: string;
+      rel?: string;
+      type?: string;
+      parentNode: FakeParent | null;
+      nextSibling: FakeEl | null;
+      onload: ((e: unknown) => void) | null;
+      onerror: ((e: unknown) => void) | null;
+      [k: string]: unknown;
+    }
+    interface FakeParent {
+      children: FakeEl[];
+      appendChild(el: FakeEl): void;
+      insertBefore(el: FakeEl, ref: FakeEl | null): void;
+      removeChild(el: FakeEl): void;
+    }
+
+    function setup(o: { controlled?: boolean } = {}) {
+      vi.useFakeTimers();
+      const listeners: Array<{ type: string; fn: (e: unknown) => void; capture?: boolean }> = [];
+      const head: FakeParent = {
+        children: [],
+        appendChild(el) {
+          el.parentNode = head;
+          head.children.push(el);
+        },
+        insertBefore(el, ref) {
+          el.parentNode = head;
+          const i = ref ? head.children.indexOf(ref) : -1;
+          head.children.splice(i < 0 ? head.children.length : i, 0, el);
+        },
+        removeChild(el) {
+          el.parentNode = null;
+          head.children = head.children.filter((c) => c !== el);
+        },
+      };
+      const make = (tag: string): FakeEl => ({ tagName: tag.toUpperCase(), parentNode: null, nextSibling: null, onload: null, onerror: null });
+      const fetched: string[] = [];
+      let fetchFails = 0;
+      const made: NativeWorker[] = [];
+      class NativeWorker extends EventTarget {
+        posted: unknown[][] = [];
+        terminated = false;
+        constructor(public url: string) {
+          super();
+          made.push(this);
+        }
+        postMessage(...args: unknown[]) {
+          this.posted.push(args);
+        }
+        terminate() {
+          this.terminated = true;
+        }
+      }
+      const win: Record<string, unknown> = {
+        location: { href: 'http://app.test/ohif/', origin: 'http://app.test' },
+        navigator: { serviceWorker: { controller: o.controlled === false ? null : {} } },
+        fetch: (url: string) => {
+          fetched.push(url);
+          return fetchFails-- > 0 ? Promise.reject(new TypeError('Failed to fetch')) : Promise.resolve(new Response('self.x = 1;'));
+        },
+        addEventListener: (type: string, fn: (e: unknown) => void, capture?: boolean) => listeners.push({ type, fn, capture }),
+        Worker: NativeWorker,
+      };
+      win.parent = {};
+      const document = { head, createElement: make };
+      runInNewContext(SRC, {
+        window: win,
+        document,
+        URL,
+        Response,
+        Promise,
+        Date,
+        XMLHttpRequest: FakeXhr,
+        EventTarget,
+        Event,
+        MessageEvent,
+        setInterval,
+        clearInterval,
+        setTimeout,
+        clearTimeout,
+      });
+      const capture = listeners.find((l) => l.type === 'error' && l.capture)!;
+      /** An error event for `target`, as it travels down: did it stop here? */
+      const fail = (target: FakeEl) => {
+        let stopped = false;
+        capture.fn({ type: 'error', target, stopImmediatePropagation: () => (stopped = true) });
+        return stopped;
+      };
+      /** A chunk as OHIF's loader adds it: its own load and error handlers, in the head. */
+      const chunk = (tag: 'script' | 'link', url: string) => {
+        const el = make(tag);
+        const heard: string[] = [];
+        if (tag === 'script') el.src = url;
+        else {
+          el.rel = 'stylesheet';
+          el.type = 'text/css';
+          el.href = url;
+        }
+        el.onload = (e) => heard.push(`load ${(e as { type: string }).type}`);
+        el.onerror = (e) => heard.push(`error ${(e as { type: string }).type}`);
+        head.appendChild(el);
+        return { el, heard };
+      };
+      const retries = () => head.children.filter((c) => c.__tamiasRetryOf);
+      return { win, head, fail, chunk, retries, fetched, made, failFetches: (n: number) => (fetchFails = n) };
+    }
+
+    it('asks again for a script chunk whose load failed; the loader hears only that it loaded', () => {
+      const t = setup();
+      const url = 'http://app.test/ohif/2169.bundle.86edb6746bb9155a.js';
+      const { el, heard } = t.chunk('script', url);
+      // The error goes no further: the loader (and the shell's watcher) do not hear of it.
+      expect(t.fail(el)).toBe(true);
+      expect(t.retries()).toHaveLength(0);
+      vi.advanceTimersByTime(200);
+      const [again] = t.retries();
+      expect(again).toMatchObject({ tagName: 'SCRIPT', src: url });
+      again!.onload!({ type: 'load', target: again });
+      expect(heard).toEqual(['load load']);
+      expect(t.retries()).toHaveLength(0);
+      expect(t.win.__tamiasAssetFailures).toEqual([]);
+    });
+
+    it('asks four times in all, about 5 s; then the loader hears the last error and the failure is recorded', () => {
+      const t = setup();
+      const url = 'http://app.test/ohif/6489.bundle.95cb243641a61a2f.js';
+      const { el, heard } = t.chunk('script', url);
+      t.fail(el);
+      for (const ms of [200, 600, 1500, 3000]) {
+        vi.advanceTimersByTime(ms - 1);
+        expect(t.retries()).toHaveLength(0);
+        vi.advanceTimersByTime(1);
+        const [again] = t.retries();
+        expect(again).toBeDefined();
+        expect(t.fail(again!)).toBe(true);
+        expect(t.retries()).toHaveLength(0);
+      }
+      vi.advanceTimersByTime(10_000);
+      expect(t.retries()).toHaveLength(0);
+      expect(heard).toEqual(['error error']);
+      expect((t.win.__tamiasAssetFailures as Array<{ url: string }>).map((f) => f.url)).toEqual([url]);
+    });
+
+    it('asks again for a stylesheet chunk; the one that loaded takes the place of the one that failed', () => {
+      const t = setup();
+      const url = 'http://app.test/ohif/6214.css';
+      const { el, heard } = t.chunk('link', url);
+      expect(t.fail(el)).toBe(true);
+      vi.advanceTimersByTime(200);
+      const [again] = t.retries();
+      expect(again).toMatchObject({ tagName: 'LINK', rel: 'stylesheet', type: 'text/css', href: url });
+      again!.onload!({ type: 'load', target: again });
+      expect(heard).toEqual(['load load']);
+      expect(t.head.children).toEqual([again]);
+    });
+
+    it('leaves a part alone that the loader stopped waiting for (its own timeout)', () => {
+      const t = setup();
+      const { el } = t.chunk('script', 'http://app.test/ohif/89.bundle.4f864ebcebaeef9b.js');
+      t.fail(el);
+      el.onload = el.onerror = null;
+      vi.advanceTimersByTime(10_000);
+      expect(t.retries()).toHaveLength(0);
+    });
+
+    it('records at once, and does not ask again for, a file of the page itself (no loader waits for it)', () => {
+      const t = setup();
+      const el = { tagName: 'SCRIPT', src: 'http://app.test/ohif/app-config.js', parentNode: null, nextSibling: null, onload: null, onerror: null };
+      expect(t.fail(el)).toBe(false);
+      vi.advanceTimersByTime(10_000);
+      expect(t.retries()).toHaveLength(0);
+      expect((t.win.__tamiasAssetFailures as Array<{ url: string }>).map((f) => f.url)).toEqual(['http://app.test/ohif/app-config.js']);
+    });
+
+    it('starts a viewer worker once its script is fetched, asked again if that fails; messages wait in order', async () => {
+      const t = setup();
+      t.failFetches(1);
+      const W = t.win.Worker as new (u: unknown, o?: unknown) => Worker;
+      const url = new URL('http://app.test/ohif/histogram-worker.bundle.ec5f0cf05ce3909c.js');
+      const w = new W(url, { name: 'histogram-worker' });
+      expect(w instanceof (t.win.Worker as typeof Worker)).toBe(true);
+      const heard: unknown[] = [];
+      w.onmessage = (e) => heard.push(e.data);
+      w.postMessage('first');
+      w.postMessage('second', []);
+      expect(t.made).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(t.fetched).toEqual([url.href, url.href]);
+      expect(t.made.map((m) => m.url)).toEqual([url.href]);
+      expect(t.made[0]!.posted).toEqual([['first'], ['second', []]]);
+      w.postMessage('third');
+      expect(t.made[0]!.posted).toHaveLength(3);
+      // What the worker says reaches the viewer through the same object.
+      t.made[0]!.dispatchEvent(new MessageEvent('message', { data: 'answer' }));
+      expect(heard).toEqual(['answer']);
+    });
+
+    it('relays the real worker\'s messages and errors, and terminate stops a worker that has not started yet', async () => {
+      const t = setup();
+      const W = t.win.Worker as new (u: unknown, o?: unknown) => Worker;
+      const w = new W('http://app.test/ohif/8547.bundle.b9477cca94f45255.js');
+      const heard: string[] = [];
+      w.addEventListener('message', (e) => heard.push(`message ${(e as MessageEvent).data}`));
+      w.onerror = () => heard.push('error');
+      await vi.advanceTimersByTimeAsync(0);
+      expect(t.made).toHaveLength(1);
+      t.made[0]!.dispatchEvent(new MessageEvent('message', { data: 'done' }));
+      t.made[0]!.dispatchEvent(new Event('error'));
+      expect(heard).toEqual(['message done', 'error']);
+      w.terminate();
+      expect(t.made[0]!.terminated).toBe(true);
+      const second = new W('http://app.test/ohif/1644.bundle.237f0ac59d5e9b04.js');
+      second.postMessage('never');
+      second.terminate();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(t.made).toHaveLength(1);
+    });
+
+    it('makes plain workers outside the viewer, or where no service worker controls the document (the desktop app)', () => {
+      const t = setup();
+      const W = t.win.Worker as new (u: unknown, o?: unknown) => Worker;
+      new W('blob:http://app.test/1234');
+      new W('http://app.test/assets/sam.worker-abc.js');
+      expect(t.made).toHaveLength(2);
+      expect(t.fetched).toEqual([]);
+      const d = setup({ controlled: false });
+      new (d.win.Worker as new (u: unknown) => Worker)('http://app.test/ohif/8547.bundle.b9477cca94f45255.js');
+      expect(d.made).toHaveLength(1);
+      expect(d.fetched).toEqual([]);
+    });
+  });
+
   describe('orientation markers that missed their camera event (section 7)', () => {
     afterEach(() => {
       vi.useRealTimers();
