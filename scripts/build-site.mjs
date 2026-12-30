@@ -3,8 +3,9 @@
  *
  *   node scripts/build-site.mjs [out]
  *
- * Copies site/ and the repository files the pages show (logo, six README
- * screenshots, the favicon, the app icon), then checks, for each page in PAGES,
+ * Copies site/ and the repository files the pages show (logo, the README
+ * screenshots in light and dark, the launch video and its poster, the
+ * favicon, the app icon), then checks, for each page in PAGES,
  * that every file it loads (the url()s in its stylesheets included) is in the
  * folder and that none comes from another host. .github/workflows/pages.yml
  * runs this and deploys the folder.
@@ -18,12 +19,9 @@ const COPIES = [
   ['public/favicon.svg', 'favicon.svg'],
   ['docs/design/logo/kit/tamias-lockup-horizontal.svg', 'assets/logo/tamias-lockup-horizontal.svg'],
   ['docs/design/logo/kit/tamias-lockup-horizontal-dark.svg', 'assets/logo/tamias-lockup-horizontal-dark.svg'],
-  ['docs/assets/screenshots/readme-radiology.png', 'assets/screenshots/readme-radiology.png'],
-  ['docs/assets/screenshots/readme-pathology.png', 'assets/screenshots/readme-pathology.png'],
-  ['docs/assets/screenshots/readme-open-in-review.png', 'assets/screenshots/readme-open-in-review.png'],
-  ['docs/assets/screenshots/readme-comparison.png', 'assets/screenshots/readme-comparison.png'],
-  ['docs/assets/screenshots/readme-pathology-overlays.png', 'assets/screenshots/readme-pathology-overlays.png'],
-  ['docs/assets/screenshots/readme-study-results.png', 'assets/screenshots/readme-study-results.png'],
+  ['docs/assets/screenshots/readme', 'assets/screenshots'],
+  ['docs/assets/video/tamias-launch.mp4', 'assets/video/tamias-launch.mp4'],
+  ['docs/assets/video/tamias-launch-poster.png', 'assets/video/tamias-launch-poster.png'],
   ['docs/assets/buttons', 'assets/buttons'],
   // The install page's icon to drag: the app icon itself.
   ['src-tauri/icons/icon.svg', 'img/tamias-icon.svg'],
@@ -34,19 +32,25 @@ export const PAGES = ['index.html', 'install.html'];
 
 /**
  * Paths a page loads (stylesheets, icons, preloads, scripts, images, picture
- * sources, CSS url()), in order. Plain <a href> links are not loads.
+ * and video sources, video posters, CSS url()), in order. Plain <a href>
+ * links are not loads.
  */
 export function loadedResources(html, css = '') {
   const out = [];
-  for (const m of html.matchAll(/<(link|script|img|source)\b([^>]*)>/g)) {
+  for (const m of html.matchAll(/<(link|script|img|source|video)\b([^>]*)>/g)) {
     const attrs = m[2];
     const pick = (name) => new RegExp(`\\b${name}="([^"]+)"`).exec(attrs)?.[1];
     if (m[1] === 'link') {
       const href = pick('href');
       if (href) out.push(href);
     } else if (m[1] === 'source') {
-      const s = pick('srcset');
+      const s = pick('srcset') ?? pick('src');
       if (s) out.push(...s.split(',').map((x) => x.trim().split(/\s+/)[0]));
+    } else if (m[1] === 'video') {
+      for (const name of ['poster', 'src']) {
+        const s = pick(name);
+        if (s) out.push(s);
+      }
     } else {
       const s = pick('src');
       if (s) out.push(s);
@@ -82,12 +86,8 @@ export function buildSite(root, out) {
     cpSync(join(root, from), join(out, to), { recursive: true });
   }
   const problems = PAGES.flatMap((page) => pageProblems(out, page));
-  // main.js plays anim/hero.json and, for each button, anim/icon-<data-icon>.json;
   // install.js plays anim/check.json.
-  const html = readFileSync(join(out, 'index.html'), 'utf8');
-  const icons = [...new Set([...html.matchAll(/data-icon="([a-z]+)"/g)].map((m) => m[1]))];
-  if (icons.length === 0) problems.push('no download button names its icon (data-icon)');
-  for (const f of ['anim/hero.json', 'anim/check.json', ...icons.map((i) => `anim/icon-${i}.json`)]) {
+  for (const f of ['anim/check.json']) {
     try {
       JSON.parse(readFileSync(join(out, f), 'utf8'));
     } catch (e) {

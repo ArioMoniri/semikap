@@ -13,7 +13,10 @@ import { realJpegTiledSlide } from './fixtures/real-jpeg-slide';
  * (add E2E_SAM=1 for the SAM picture), then make the files smaller with
  *   pngquant --quality 75-95 --speed 1 --strip --force --skip-if-larger --ext .png docs/assets/screenshots/readme-*.png
  * (50-75 for readme-radiology.png, 40-65 for readme-pathology.png and readme-pathology-overlays.png,
- * the photo-like ones).
+ * the photo-like ones). The cropped light and dark pictures README.md and the project page show
+ * (docs/assets/screenshots/readme/, the "README pictures" tests at the end) take
+ *   pngquant --quality 70-92 --speed 1 --strip --force --skip-if-larger --ext .png docs/assets/screenshots/readme/*.png
+ * (50-80 for review-ct-*.png and pathology-slide-*.png).
  * Light theme, 1440 × 900 at 2× pixel density. Every image shown is a real,
  * public, de-identified one from examples/ (the chest CT and the head and neck
  * CT angiogram, the colon slide); tables use the made-up example results that
@@ -526,3 +529,122 @@ test('pathology: reference and product overlays, the colour profile and display 
   await expect(viewer).toHaveAttribute('data-view', 'settled', { timeout: 30_000 });
   await save(page, 'readme-pathology-overlays.png');
 });
+
+/*
+ * The README's pictures: each one cropped to the part of the window that shows
+ * the job, in the light and the dark theme, at 1180 × 760 (2× density), so the
+ * text still reads at README width. Written to docs/assets/screenshots/readme/
+ * as <name>-light.png and <name>-dark.png; README.md and the project page pick
+ * one with <picture>. Same images and made-up tables as above.
+ */
+const CROP_VIEWPORT = { width: 1180, height: 760 };
+const CROP_OUT = join(OUT, 'readme');
+type Theme = 'light' | 'dark';
+
+async function cropPage(browser: Browser, theme: Theme, viewport = CROP_VIEWPORT): Promise<Page> {
+  const page = await newPage(browser);
+  await page.context().addInitScript((t) => localStorage.setItem('tamias-theme', t), theme);
+  await page.emulateMedia({ colorScheme: theme });
+  await page.setViewportSize(viewport);
+  return page;
+}
+
+/**
+ * Save the part of the window `target` covers, inside the window and above the
+ * status bar, ending above `until` when it is given.
+ */
+async function saveCrop(page: Page, name: string, theme: Theme, target: Locator, until?: Locator): Promise<void> {
+  await dismissNotices(page);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(page.locator('.animate-spin:visible')).toHaveCount(0);
+  await page.evaluate(() => document.fonts.ready);
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  const view = page.viewportSize()!;
+  await page.mouse.move(0, view.height - 1);
+  await page.waitForTimeout(600);
+  const box = (await target.boundingBox())!;
+  // The bottom of the page's main area: the status bar is not part of the picture.
+  const mainBox = (await page.locator('main:visible').first().boundingBox())!;
+  let bottom = Math.min(view.height, mainBox.y + mainBox.height, box.y + box.height);
+  if (until) bottom = Math.min(bottom, (await until.boundingBox())!.y - 6);
+  const x = Math.max(0, Math.floor(box.x));
+  const y = Math.max(0, Math.floor(box.y));
+  const width = Math.min(view.width, Math.ceil(box.x + box.width)) - x;
+  writeFileSync(join(CROP_OUT, `${name}-${theme}.png`), await page.screenshot({ type: 'png', clip: { x, y, width, height: Math.floor(bottom) - y } }));
+}
+
+for (const theme of ['light', 'dark'] as const) {
+  test.describe(`README pictures, ${theme}`, () => {
+    test('review: the chest CT with the example model and its label volumes', async ({ browser }) => {
+      test.setTimeout(300_000);
+      const page = await cropPage(browser, theme);
+      await page.goto('/#/review/radiology/open');
+      await waitForViewer(page);
+      await dropFiles(page.getByTestId('image-dropzone'), [{ ...example('real/chest_ct.nii.gz'), name: 'chest_ct.nii.gz' }]);
+      await expect(page.getByRole('status', { name: 'Study' })).toContainText('256 × 196 × 41', { timeout: 120_000 });
+      const frame = await ohifFrame(page);
+      await expect.poll(() => viewportInk(frame), { timeout: 60_000 }).toBeGreaterThan(2000);
+      await page.getByRole('tab', { name: 'Run' }).click();
+      await addModelInReview(page, [example('threshold_seg.onnx'), example('threshold_seg.json')]);
+      const run = page.getByRole('button', { name: 'Run model on this series' });
+      await expect(run).toBeEnabled({ timeout: 30_000 });
+      await run.click();
+      await expect(frame.getByText('bright_voxels').first()).toBeVisible({ timeout: 120_000 });
+      await page.getByRole('tab', { name: 'Export' }).click();
+      await expect(page.getByRole('table', { name: 'Label volumes' }).locator('tbody tr')).toHaveCount(1, { timeout: 60_000 });
+      await expect(page.getByText(/updating/i)).toHaveCount(0, { timeout: 30_000 });
+      await setWindow(frame, -160, 240);
+      await saveCrop(page, 'review-ct', theme, page.getByRole('main', { name: 'Radiology' }));
+    });
+
+    test('pathology: the colon slide with its tissue mask', async ({ browser }) => {
+      test.setTimeout(180_000);
+      // A short window: the slide is wide, and a tall one only adds black above and below it.
+      const page = await cropPage(browser, theme, { width: 1180, height: 560 });
+      await page.goto('/#/review/pathology/open');
+      const viewer = page.getByRole('region', { name: 'Whole-slide viewer' });
+      await viewer.getByRole('button', { name: 'Open the example' }).click();
+      const panel = page.getByRole('complementary', { name: 'Pathology panel' });
+      const row = panel.getByTestId('example-row');
+      await expect(page.getByRole('status', { name: 'Slide metadata' })).toContainText('colon_he_cptac_coad.jpg');
+      await row.getByRole('button', { name: 'Run on whole slide' }).click();
+      await expect(panel.getByRole('tab', { name: 'Export', selected: true })).toBeVisible({ timeout: 60_000 });
+      await panel.getByRole('tab', { name: 'Open' }).click();
+      await expect(row).toContainText('The tissue mask is drawn on the slide in green.');
+      await saveCrop(page, 'pathology-slide', theme, page.getByRole('main').first());
+    });
+
+    test('evaluate: the verdict of two models compared on the same cases', async ({ browser }) => {
+      const page = await cropPage(browser, theme);
+      await page.goto('/#/evaluate/new/review?example=segmentation');
+      await expect(setup(page).getByText('Step 4 of 4')).toBeVisible();
+      await setup(page).getByRole('button', { name: /^Run comparison/ }).click();
+      await expect(page).toHaveURL(/#\/evaluate\/cmp-[a-z0-9]+\/summary$/);
+      const result = page.getByRole('region', { name: 'nnUNet-3d vs UNet-baseline', exact: true });
+      await expect(result.getByTestId('verdict-sentence')).toBeVisible();
+      await saveCrop(page, 'compare', theme, result, result.getByRole('heading', { name: 'Where they disagree most' }));
+    });
+
+    test('evaluate: a locked study, agreement at the primary cut-off', async ({ browser }) => {
+      const page = await cropPage(browser, theme);
+      await openKi67Results(page);
+      const version = page.locator('[data-result="version"][data-version="1"]');
+      await scrollTo(version.locator('[data-result="verdict"]'), 'start');
+      await saveCrop(page, 'study-results', theme, version, version.getByText(/^Sensitivity analysis/).first());
+    });
+
+    test('monitor: agreement with the read over time, with the sample records', async ({ browser }) => {
+      const page = await cropPage(browser, theme, { width: 980, height: 760 });
+      await page.goto('/#/monitor/agreement');
+      const panel = page.getByTestId('monitoring-panel');
+      await panel.getByRole('button', { name: 'Use the sample records' }).click();
+      await expect(panel).toContainText('200 exams');
+      const chart = panel.getByRole('img', { name: /Agreement vs month/ });
+      await expect(chart).toBeVisible();
+      // The card with the chart over time.
+      const card = panel.getByRole('region', { name: 'Over time', exact: true });
+      await scrollTo(card, 'start');
+      await saveCrop(page, 'monitor', theme, card, card.getByTestId('monitoring-periods'));
+    });
+  });
+}

@@ -16,11 +16,12 @@
   --muted: #545b6b;
   --subtle: #5c6373;
   --accent: #1f62d0;
-  --btn: #14161f;
-  --btn-hover: #222634;
-  --btn-edge: rgba(255, 255, 255, 0.14);
-  --btn-top: #c9ccd6;
+  --btn: #000000;
+  --btn-hover: #1c1c1e;
+  --btn-edge: #000000;
+  --btn-top: #c7c7cc;
   --btn-bottom: #ffffff;
+  --btn-sub: #a1a1a6;
   --data-1: #56b4e9;
   --data-2: #e69f00;
   color-scheme: light;
@@ -36,10 +37,11 @@
     --subtle: #8b889a;
     --accent: #4b9bff;
     --btn: #000000;
-    --btn-hover: #10121c;
-    --btn-edge: rgba(255, 255, 255, 0.22);
-    --btn-top: #a3a1b0;
-    --btn-bottom: #e6e7ec;
+    --btn-hover: #141416;
+    --btn-edge: #5a616b;
+    --btn-top: #c7c7cc;
+    --btn-bottom: #ffffff;
+    --btn-sub: #a1a1a6;
     color-scheme: dark;
   }
 }
@@ -67,37 +69,36 @@ code { font: 500 0.9em ui-monospace, 'SF Mono', Menlo, Consolas, monospace; }
 .top-nav a:hover { color: var(--text); }
 
 .hero {
-  display: grid;
-  justify-items: center;
-  gap: 48px;
-  padding-block: 64px 72px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-block: 72px 64px;
   text-align: center;
 }
-.hero-text { display: flex; flex-direction: column; align-items: center; }
 h1 {
-  font-size: clamp(30px, 3.6vw, 42px);
-  line-height: 1.14;
+  font-size: clamp(30px, 3.4vw, 40px);
+  line-height: 1.15;
   font-weight: 650;
-  letter-spacing: -0.022em;
-  margin: 0 0 18px;
-  max-width: 19em;
+  letter-spacing: -0.02em;
+  margin: 0 0 16px;
+  max-width: 18em;
 }
-.lede { font-size: 17px; color: var(--muted); margin: 0 0 30px; max-width: 36em; }
-.fine { font-size: 13px; color: var(--subtle); margin: 16px 0 0; max-width: 46em; }
+.lede { font-size: 17px; color: var(--muted); margin: 0 0 32px; max-width: 34em; }
+.fine { font-size: 13px; color: var(--subtle); margin: 14px 0 0; max-width: 46em; }
 .fine a { color: inherit; }
 
-/* Download buttons: the geometry of docs/assets/buttons/*.svg (scripts/make-buttons.py).
-   Every button is as wide as the widest, so the row reads as one set. */
-.dl-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; max-width: 720px; }
+/* Download buttons: the geometry of docs/assets/buttons/*.svg (scripts/make-buttons.py),
+   a black badge with the platform mark and three lines of text. */
+.dl-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; max-width: 976px; }
 .dl {
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 10px;
-  width: 169px;
-  height: 44px;
-  padding: 0 16px 0 14px;
-  border-radius: 9px;
+  gap: 12px;
+  width: 232px;
+  height: 64px;
+  padding: 0 12px 0 18px;
+  border-radius: 13px;
   background: var(--btn);
   box-shadow: inset 0 0 0 1px var(--btn-edge);
   color: var(--btn-bottom);
@@ -108,55 +109,51 @@ h1 {
 .dl:hover { background: var(--btn-hover); }
 .dl:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* The install page rings the button for this computer once (main.js, TamiasDownloads.pulse). */
-.dl-ring { position: absolute; inset: -4px; border-radius: 12px; box-shadow: 0 0 0 2px var(--accent); opacity: 0; pointer-events: none; }
-.dl-icon { width: 22px; height: 22px; flex: none; position: relative; color: var(--btn-bottom); }
-.dl-icon svg { width: 22px; height: 22px; display: block; overflow: visible; }
-.dl-icon.is-live > svg:first-child { visibility: hidden; }
-.dl-icon [data-anim] { position: absolute; inset: 0; }
+.dl-ring { position: absolute; inset: -4px; border-radius: 16px; box-shadow: 0 0 0 2px var(--accent); opacity: 0; pointer-events: none; }
+.dl-icon { width: 32px; height: 32px; flex: none; display: block; overflow: visible; color: var(--btn-bottom); }
 .dl-text { display: flex; flex-direction: column; line-height: 1; white-space: nowrap; }
-.dl-text small { font-size: 10px; font-weight: 500; color: var(--btn-top); margin-bottom: 4px; }
-.dl-text strong { font-size: 17px; font-weight: 650; letter-spacing: -0.005em; }
+.dl-text small { font-size: 11px; font-weight: 500; color: var(--btn-top); }
+.dl-text strong { font-size: 21.5px; font-weight: 600; letter-spacing: -0.01em; margin: 3px 0 4px; }
+.dl-text span { font-size: 11px; font-weight: 500; color: var(--btn-sub); }
 
-.hero-figure { margin: 0; width: min(560px, 100%); text-align: left; }
-.viewer {
-  position: relative;
-  background: #000;
-  border: 1px solid var(--border);
+.film { margin: 56px 0 0; width: 100%; max-width: 960px; }
+.film video {
+  display: block;
+  width: 100%;
+  height: auto;
   border-radius: 10px;
-  overflow: hidden;
-  aspect-ratio: 512 / 392;
+  border: 1px solid var(--border);
+  background: #000;
 }
-.viewer > img, .viewer-anim { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-.viewer-tag {
-  position: absolute;
-  left: 12px;
-  top: 10px;
-  font: 500 11px/1 ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
-  color: #a3a1b0;
-  letter-spacing: 0.02em;
-}
-.hero-figure figcaption { font-size: 12.5px; color: var(--subtle); margin-top: 10px; line-height: 1.5; }
-.legend { display: block; color: var(--muted); margin-bottom: 4px; }
-.sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin: 0 6px -1px 0; }
-.sw-2 { margin-left: 14px; }
-.sw-1 { background: var(--data-1); }
-.sw-2 { background: var(--data-2); }
+.film figcaption { font-size: 13px; color: var(--subtle); margin-top: 10px; }
 
 .band { border-top: 1px solid var(--border); padding-block: 48px; }
-h2 { font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin: 0 0 20px; }
+h2 { font-size: 20px; font-weight: 620; letter-spacing: -0.01em; margin: 0 0 12px; }
+.band h2 { font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin: 0 0 16px; }
+.band p { color: var(--muted); font-size: 15px; margin: 0 0 12px; max-width: 40em; }
 
-.areas { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 28px; margin: 0; }
-.areas dt { font-weight: 600; font-size: 17px; margin-bottom: 6px; }
-.areas dd { margin: 0; color: var(--muted); font-size: 14.5px; }
-
-.shots { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px 24px; }
-.shots figure { margin: 0; }
-.shots img { width: 100%; height: auto; display: block; border-radius: 8px; border: 1px solid var(--border); background: var(--panel); }
-.shots figcaption { font-size: 13.5px; color: var(--muted); margin-top: 8px; }
+/* What it does: the text beside its picture, the same grid for every row. */
+.features { display: grid; gap: 0; }
+.feature {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.75fr);
+  gap: 48px;
+  align-items: start;
+  padding-block: 48px;
+  border-top: 1px solid var(--border);
+}
+.feature-text p { color: var(--muted); font-size: 15.5px; margin: 0 0 12px; }
+.feature-shot { margin: 0; }
+.feature-shot img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+}
 
 .two { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 56px; }
-.plain { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; color: var(--muted); font-size: 15px; }
-.plain b { color: var(--text); font-weight: 600; }
 .docs { list-style: none; margin: 0; padding: 0; columns: 2; column-gap: 24px; font-size: 15px; }
 .docs li { padding: 3px 0; break-inside: avoid; }
 
@@ -166,23 +163,22 @@ h2 { font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacin
 
 @media (max-width: 900px) {
   .two { grid-template-columns: 1fr; gap: 36px; }
-  .hero { padding-block: 40px 48px; }
-  .areas { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hero { padding-block: 48px 48px; }
+  .feature { grid-template-columns: 1fr; gap: 20px; padding-block: 36px; }
 }
 @media (max-width: 560px) {
   .wrap { width: calc(100% - 32px); }
-  .areas, .shots { grid-template-columns: 1fr; }
   .top-nav { gap: 16px; }
   .top-nav a:last-child { display: none; }
+  .film { margin-top: 40px; }
 }
-@media (max-width: 759px) {
+@media (max-width: 1023px) {
   /* Fewer than four fit: two rows of two rather than three and one. */
-  .dl-row { max-width: 348px; }
+  .dl-row { max-width: 476px; }
 }
-@media (max-width: 379px) {
-  /* Two buttons a row stop fitting: one full-width column. */
-  .dl-row { flex-direction: column; align-items: stretch; width: 100%; max-width: 280px; }
-  .dl { width: auto; }
+@media (max-width: 519px) {
+  /* Two a row stop fitting: one column. */
+  .dl-row { flex-direction: column; align-items: center; }
 }
 @media (prefers-reduced-motion: reduce) {
   .dl { transition: none; }

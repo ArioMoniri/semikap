@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Changed
+
+- The README and the project page are rewritten and shorter (292 to 174 lines in the README). The
+  download buttons are larger store-style badges (232 × 64) with the platform's mark, in light and
+  dark. The pictures are cropped to the part of the app they show, each in light and dark, and the
+  project page leads with the launch video. The release history moved out of the README into this
+  file. The project page no longer plays the lung outline or the button lift animations.
+
 ### Removed
 
 - Repository clean-up: two source modules left without a caller (`inference/model-files.ts`, `datasets/nifti-volume.ts`) and their tests, 51 old review screenshots under `docs/design/screenshots/` that nothing links to, two stale ignore entries, a product comparison note under `docs/research/` and the links to it, and the removed foundation panel from `docs/FOUNDATION_MODELS.md`. No change to the app.
