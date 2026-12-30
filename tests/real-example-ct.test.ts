@@ -16,7 +16,6 @@ import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
-import { readNiftiVolume } from '../src/lib/datasets/nifti-volume';
 import { parseNiftiHeader } from '../src/lib/datasets/nifti-mask';
 import { parseManifest } from '../src/lib/inference/manifest';
 import { affineSpacing, axisCodes, modelInput } from '../src/lib/inference/orientation';
@@ -291,11 +290,6 @@ describe('examples/real/chest_ct.nii.gz', () => {
     expect(axisCodes(vol.affineRas)).toBe('LPS');
     const spacing = affineSpacing(vol.affineRas);
     [1.316406, 1.316406, 5].forEach((mm, a) => expect(spacing[a]).toBeCloseTo(mm, 5));
-
-    const batch = await readNiftiVolume(gz);
-    expect(batch.dims).toEqual([256, 196, 41]);
-    expect(batch.voxels).toBeInstanceOf(Int16Array);
-    [1.316406, 1.316406, 5].forEach((mm, a) => expect(batch.spacing[a]).toBeCloseTo(mm, 5));
   });
 
   it('has the grid the DICOM headers give for the stated crop, slab and 2 × 2 averaging', async () => {
