@@ -116,3 +116,52 @@ test('says the example section is too coarse for nuclei', async ({ page }) => {
   await expect(cells.getByRole('alert')).toHaveText('Nuclei need 1 µm per pixel or finer; this slide has 4.00.');
   expect(errors).toEqual([]);
 });
+
+test('scores the built-in cells with their formula and counts, and saves a score file (#390)', async ({ page }) => {
+  const errors = await openPathology(page);
+  const chooser = page.waitForEvent('filechooser');
+  await panel(page).getByRole('button', { name: 'Open slide' }).first().click();
+  await (await chooser).setFiles({ name: 'ihc.ome.tif', buffer: lynsecTiff(), mimeType: 'application/octet-stream' });
+  await expect(page.getByRole('status', { name: 'Slide metadata' })).toContainText('0.250 µm/px');
+  const cells = await cellsSection(page);
+  await cells.getByRole('button', { name: 'Find cells in view' }).click();
+  await expect(cells.getByTestId('cells-summary')).toBeVisible();
+  const summaryText = (await cells.getByTestId('cells-summary').textContent())!.replace(/\s+/g, ' ');
+  const positive = /1\+ or more\s*(\d+) \(([\d.]+)%\)/.exec(summaryText)!;
+
+  const tools = panel(page).getByTestId('pathology-builtin-tools');
+  await tools.getByRole('button', { name: 'Scores' }).click();
+  const scores = tools.getByTestId('baseline-scores');
+  const box = scores.getByTestId('score-panel');
+  await expect(box).toContainText('Ki-67 index = positive tumour nuclei (1+ or more) ÷ counted tumour nuclei × 100');
+  // The index is the cells panel's share of 1+ or more.
+  await expect(box).toContainText(`${Number(positive[2]).toFixed(1)}% (${positive[1]} of`);
+
+  await scores.getByRole('button', { name: 'Suggest hotspot' }).click();
+  await expect(scores.getByTestId('hotspot')).toContainText('1.96 mm² circle');
+  await expect(box).toContainText('Index in the hotspot');
+
+  await scores.getByRole('combobox', { name: 'Score' }).selectOption('hscore');
+  await expect(box).toContainText('H-score = 1 × %1+ + 2 × %2+ + 3 × %3+');
+  await scores.getByRole('combobox', { name: 'Score' }).selectOption('membrane');
+  await expect(box).toContainText('Category');
+
+  await scores.getByRole('combobox', { name: 'Score' }).selectOption('hscore');
+  await scores.getByRole('textbox', { name: 'Slide id for the score file' }).fill('SL-0001');
+  const download = page.waitForEvent('download');
+  await scores.getByRole('button', { name: 'Save score (CSV)' }).click();
+  const csv = readFileSync((await (await download).path())!, 'utf8');
+  expect(csv).toMatch(/^slide_id,score\nSL-0001,\d+(\.\d+)?\n$/);
+  const hs = Number(csv.trim().split(',').pop());
+  expect(hs).toBeGreaterThanOrEqual(0);
+  expect(hs).toBeLessThanOrEqual(300);
+
+  // Mitoses from a file: three figures, all in the hotspot.
+  await scores.getByRole('combobox', { name: 'Score' }).selectOption('mitoses');
+  const mit = { type: 'FeatureCollection', features: [[20, 20], [100, 100], [150, 40]].map((c) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: c }, properties: { classification: { name: 'Mitosis' } } })) };
+  await scores.getByLabel('Mitoses file (GeoJSON points)').setInputFiles({ name: 'mitoses.geojson', mimeType: 'application/geo+json', buffer: Buffer.from(JSON.stringify(mit)) });
+  await expect(box).toContainText('Mitoses in the file3');
+  await scores.getByRole('button', { name: 'Suggest hotspot' }).click();
+  await expect(box).toContainText('In the 1.96 mm² hotspot3 (1.53 per mm²)');
+  expect(errors).toEqual([]);
+});

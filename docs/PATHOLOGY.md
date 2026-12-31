@@ -474,6 +474,42 @@ off by 7.8 percentage points on average (correlation 0.55). The 2+ and 3+
 thresholds were not tested against graded intensities: no openly licensed
 set with graded cells was found.
 
+### Scores
+
+**Scores** turns cells into biomarker scores and shows, for each, the
+formula and the counts behind it. They are research tools: numbers to
+compare with a reader's or a product's, not a diagnosis. The cells are the
+built-in ones (**Find cells in view**) or **A cells file**: GeoJSON points in
+level-0 pixels, the class in `classification.name` (for example
+`Tumor: Positive`, `Immune cells: Negative`, `Excluded`) and, when known,
+the bin in `bin` (`0` to `3+`); outlines count at the centre of their box.
+
+| Score | Formula |
+|---|---|
+| Ki-67 index | positive tumour nuclei (1+ or more) ÷ counted tumour nuclei × 100 |
+| H-score | 1 × %1+ + 2 × %2+ + 3 × %3+ of counted cells (0 to 300) |
+| Allred | proportion score (0 none, 1 under 1%, 2 1 to 10%, 3 over 10% to a third, 4 to two thirds, 5 more) + intensity score (the mean bin of positive cells, rounded, 1 to 3) |
+| Membrane 0 to 3+ | 3+: complete intense rings in over 10% of tumour cells; 2+: complete weak to moderate rings in over 10%; 1+: incomplete rings in over 10%; else 0, as ultralow (some incomplete rings) or null (none). A ring is complete from 90% stained and incomplete from 10%. 1+ is in the low group, and 2+ is when an in situ test is negative, which the app cannot know |
+| TPS | PD-L1 positive tumour cells ÷ all tumour cells × 100 |
+| CPS | (positive tumour cells + positive lymphocytes + positive macrophages) ÷ all tumour cells × 100, at most 100 |
+| Mitoses per area | mitotic figures (a GeoJSON file of points) in the hotspot ÷ its area |
+
+Built-in cells have no cell kinds, so each counts as a tumour cell and CPS
+equals TPS for them. For the membrane score, find the built-in cells with
+the DAB read in the membrane ring.
+
+**Suggest hotspot** (Ki-67 and mitoses) places the fixed-area circle that
+holds the most positive cells or mitoses, its centre on a grid of a quarter
+radius, draws its ring and goes to it; the Ki-67 index inside it is shown
+beside the whole index. Areas are in mm² (breast mitoses 1.96, meningioma
+1.6, neuroendocrine 2, GIST 5, or a small 0.5 mm² hotspot), never in fields.
+
+**Save score (CSV)** writes `slide_id,score` for the slide id typed: the
+Ki-67 index (in the hotspot when one is placed), the H-score, the Allred
+total, the membrane level or TPS. A scored study reads it as a reader's or a
+product's scores, on the plan's scale; results already locked are not
+changed.
+
 ## SAM
 
 1. In the **Segment** step, click **Download** next to the recommended SAM 2.1 Tiny (about

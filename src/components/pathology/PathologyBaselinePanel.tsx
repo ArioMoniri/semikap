@@ -5,6 +5,7 @@ import type { CellsRun } from '../../lib/pathology/baseline/cells-run';
 import type { PickedSlide, SlideMetadata } from '../../types';
 import { BaselineCellsSection } from './BaselineCellsSection';
 import { BaselineQcSection } from './BaselineQcSection';
+import { BaselineScoresSection } from './BaselineScoresSection';
 
 interface Props {
   viewer(): OsdViewer | null;
@@ -13,7 +14,7 @@ interface Props {
   mpp: { x: number; y: number } | null;
 }
 
-type Owner = 'qc' | 'cells';
+type Owner = 'qc' | 'cells' | 'scores';
 
 /**
  * The built-in tools: classical, transparent methods that run on the device
@@ -22,9 +23,10 @@ type Owner = 'qc' | 'cells';
  */
 export function PathologyBaselinePanel(props: Props) {
   const [owner, setOwner] = useState<Owner | null>(null);
-  const [, setCells] = useState<CellsRun | null>(null);
+  const [cells, setCells] = useState<CellsRun | null>(null);
   const toQc = useCallback(() => setOwner('qc'), []);
   const toCells = useCallback(() => setOwner('cells'), []);
+  const toScores = useCallback(() => setOwner('scores'), []);
   return (
     <div data-testid="pathology-builtin-tools">
       <CollapsibleSection title="Slide quality" keepMounted>
@@ -32,6 +34,9 @@ export function PathologyBaselinePanel(props: Props) {
       </CollapsibleSection>
       <CollapsibleSection title="Cells and IHC" keepMounted>
         <BaselineCellsSection {...props} active={owner === 'cells'} onActivate={toCells} onCells={setCells} />
+      </CollapsibleSection>
+      <CollapsibleSection title="Scores" keepMounted>
+        <BaselineScoresSection {...props} cells={cells} active={owner === 'scores'} onActivate={toScores} />
       </CollapsibleSection>
     </div>
   );
