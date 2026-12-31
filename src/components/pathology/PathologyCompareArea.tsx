@@ -157,10 +157,10 @@ function SwipeHandle({ value, onValue, nameA, nameB }: { value: number; onValue(
   return (
     <div ref={track} className="pointer-events-none absolute inset-0 z-20">
       <div className="absolute inset-y-0 w-0.5 -translate-x-1/2 bg-white/90 shadow-overlay" style={{ left: `${value}%` }} aria-hidden="true" />
-      <div className="absolute top-2 flex -translate-x-full items-center pr-3 text-caption text-fg" style={{ left: `${value}%` }} aria-hidden="true">
+      <div className="absolute top-14 flex -translate-x-full items-center pr-3 text-caption text-fg" style={{ left: `${value}%` }} aria-hidden="true">
         <span className="rounded-sm border border-line bg-viewer px-1.5 py-0.5">{`◀ ${nameA}`}</span>
       </div>
-      <div className="absolute top-2 flex items-center pl-3 text-caption text-fg" style={{ left: `${value}%` }} aria-hidden="true">
+      <div className="absolute top-14 flex items-center pl-3 text-caption text-fg" style={{ left: `${value}%` }} aria-hidden="true">
         <span className="rounded-sm border border-line bg-viewer px-1.5 py-0.5">{`${nameB} ▶`}</span>
       </div>
       <div
@@ -194,7 +194,7 @@ function SwipeHandle({ value, onValue, nameA, nameB }: { value: number; onValue(
 
 const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-/** Flicker: a rate, play and pause, and Switch to show the other slide. */
+/** Flicker: a rate, play and pause, and Switch to show the other slide. Under the slide tools, clear of them. */
 function FlickerControls({ shownB, onShowB, nameB }: { shownB: boolean; onShowB(b: boolean | ((b: boolean) => boolean)): void; nameB: string }) {
   const [rate, setRate] = useState<number>(1);
   const [playing, setPlaying] = useState(false);
@@ -214,7 +214,7 @@ function FlickerControls({ shownB, onShowB, nameB }: { shownB: boolean; onShowB(
     };
   }, [playing, rate, still, onShowB]);
   return (
-    <div className="absolute left-1/2 top-2 z-20 flex -translate-x-1/2 flex-wrap items-center gap-2 rounded-md border border-line bg-panel px-2 py-1 text-caption text-fg shadow-overlay" role="group" aria-label="Flicker">
+    <div className="absolute left-1/2 top-14 z-20 flex -translate-x-1/2 flex-wrap items-center gap-2 rounded-md border border-line bg-panel px-2 py-1 text-caption text-fg shadow-overlay" role="group" aria-label="Flicker">
       <span className="font-medium" data-testid="flicker-showing">{`Showing ${shownB ? nameB.toLowerCase() : 'this slide'}`}</span>
       <Button size="xs" variant="secondary" className="gap-1" onClick={() => onShowB((b) => !b)}>
         <Repeat className="h-3.5 w-3.5" />

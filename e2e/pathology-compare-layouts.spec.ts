@@ -186,7 +186,7 @@ test('the lens shows the slide file\'s own pixels around the pointer, upright an
     expect(await lensAgainstFile(page, 2, 1, turn + 1), `${label}: the lens turned another way does not match`).toBeGreaterThan(2 * err + 4);
   }
   // L on the slide switches it off.
-  await page.getByRole('img', { name: 'Slide' }).focus();
+  await page.getByTestId('first-pane').getByRole('img', { name: 'Slide' }).focus();
   await page.keyboard.press('l');
   await expect(lens).toHaveCount(0);
 });
@@ -218,7 +218,7 @@ test('four panes of this slide move together: each centre reads the same slide p
   const from = await page.evaluate(() => performance.now());
   await page.getByRole('button', { name: 'Zoom in' }).click();
   await page.getByRole('button', { name: 'Zoom in' }).click();
-  await page.getByRole('img', { name: 'Slide' }).focus();
+  await page.getByTestId('first-pane').getByRole('img', { name: 'Slide' }).focus();
   await page.keyboard.press('ArrowRight');
   await page.keyboard.press('ArrowDown');
   await check('after a zoom and a pan in the first pane');
