@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { Columns2, Crosshair } from 'lucide-react';
-import { PathologyComparePane, type CompareLayer, type CompareSource } from './PathologyCompare';
+import { Crosshair } from 'lucide-react';
+import type { CompareLayer } from './PathologyCompare';
+import { CompareArea, CompareSection } from './PathologyCompareArea';
+import { useCompare } from './useCompare';
+import { LensFactorPicker, PathologyLens } from './PathologyLens';
+import type { LensFactor } from '../../lib/pathology/lens';
 import { Button } from '../ui/Button';
 import { CollapsibleSection } from '../ui/Collapsible';
 import { KeyValue, Section } from '../ui/Panel';
@@ -199,6 +203,12 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
 
   const viewerRef = useRef<PathologyViewerHandle | null>(null);
   const viewer = useCallback(() => viewerRef.current?.viewer() ?? null, []);
+  // Compare layouts and the magnifier lens (#287 PV6, #368).
+  const compare = useCompare(useCallback(() => viewerRef.current?.loader() ?? null, []));
+  const closeCompare = compare.closeAll;
+  const [lens, setLens] = useState(false);
+  const [lensFactor, setLensFactor] = useState<LensFactor>(2);
+  const [firstPane, setFirstPane] = useState<HTMLDivElement | null>(null);
   const inferenceRef = useRef<PathologyInferenceHandle | null>(null);
   // Read-only reference and product outlines (#258 V2); never unsaved work.
   const overlays = useSlideOverlays(viewer, slide, meta, mpp);
@@ -275,7 +285,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
       setError(null);
       const handle = viewerRef.current;
       // A second pane on this slide shares its tile loader: close it before the slide goes (#287 PV6).
-      flushSync(() => setCompare(null));
+      flushSync(() => closeCompare());
       if (!handle) return false;
       // While the next slide loads, a run on the open slide goes on; it stops once the next one is open (#178).
       slideOpening(s);
@@ -344,7 +354,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
       useAppStore.getState().addRecentFile(slideRecentFile(s, v.meta, { example: isBundledSlide(s) }));
       return true;
     },
-    [dragMode, brushLabel, brushRadius]
+    [dragMode, brushLabel, brushRadius, closeCompare]
   );
 
   // A slide of a locked study is shown with the plan's colour profile setting (#286).
@@ -686,20 +696,6 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
   const profileId = useBenchmarkStore((st) => st.currentProfileId);
   const onSlidePickError = useCallback((message: string) => setError(slideProblem(null, message)), []);
   const { pick: chooseSlide } = useSlideChooser({ onPicked: onSlidePicked, onError: onSlidePickError });
-  // The compare view (#287 PV6): this slide or another one in a second pane.
-  const [compare, setCompare] = useState<CompareSource | null>(null);
-  const [compareError, setCompareError] = useState<string | null>(null);
-  const { pick: chooseCompare } = useSlideChooser({
-    onPicked: (s) => {
-      setCompareError(null);
-      setCompare({ kind: 'other', slide: s });
-    },
-    onError: setCompareError,
-  });
-  const compareSame = useCallback(() => {
-    const loader = viewerRef.current?.loader();
-    if (loader) setCompare({ kind: 'same', loader });
-  }, []);
   const compareLayers: CompareLayer[] = [
     ...overlays.layers.filter((l) => l.status === 'shown').map((l) => ({ key: l.key, name: l.name, kind: 'vector' as const })),
     ...(result ? [{ key: 'model', name: 'Model result', kind: 'model' as const }] : []),
@@ -843,24 +839,17 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
             ) : null}
             {slide ? (
               <Section title="Compare">
-                <div className="space-y-2 text-body-sm">
-                  <p className="text-muted">Two panes side by side, moving together. Turn that off to move one alone.</p>
-                  <div className="flex flex-wrap gap-2">
-                    <Button size="sm" variant="secondary" className="gap-1.5" onClick={compareSame} aria-pressed={compare?.kind === 'same'}>
-                      <Columns2 className="h-3.5 w-3.5" />
-                      This slide twice
-                    </Button>
-                    <Button size="sm" variant="secondary" onClick={() => void chooseCompare()}>
-                      Another slide…
-                    </Button>
-                    {compare ? (
-                      <Button size="sm" variant="ghost" onClick={() => setCompare(null)}>
-                        Close the second pane
+                <CompareSection
+                  compare={compare}
+                  lens={
+                    <div className="flex flex-wrap items-center gap-2 border-t border-line pt-2">
+                      <Button size="sm" variant="secondary" aria-pressed={lens} onClick={() => setLens((l) => !l)} title="Magnifier lens (Z on the slide)">
+                        {lens ? 'Hide the lens' : 'Magnifier lens'}
                       </Button>
-                    ) : null}
-                  </div>
-                  {compareError ? <p role="alert" className="text-caption text-danger">{compareError}</p> : null}
-                </div>
+                      {lens ? <LensFactorPicker factor={lensFactor} onFactor={setLensFactor} /> : null}
+                    </div>
+                  }
+                />
               </Section>
             ) : null}
             {meta && stackView && viewer()?.stack ? (
@@ -961,7 +950,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
 
       <section className="dark relative flex-1 min-h-0 min-w-0 bg-viewer text-fg" aria-label="Whole-slide viewer">
         {/* The first pane: the left half while a second pane is open (#287 PV6). */}
-        <div className="absolute inset-y-0 left-0" style={{ right: compare ? '50%' : 0 }} data-testid="first-pane">
+        <div ref={setFirstPane} className="absolute" style={compare.firstPane} data-testid="first-pane">
         <PathologyViewer ref={viewerRef} />
         <ReviewBar domain="pathology" className="right-2 top-14" />
 
@@ -1002,6 +991,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
             brushRadius={brushRadius}
             onBrushRadius={handleBrushRadius}
             orientation={orientation}
+            lens={{ on: lens, toggle: () => setLens((l) => !l) }}
           />
         ) : null}
 
@@ -1100,15 +1090,13 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
           </div>
         )}
         </div>
-        {compare && slide ? (
-          <PathologyComparePane
-            primary={viewer}
-            source={compare}
-            mppA={mpp ? { x: mpp.x, y: mpp.y } : null}
-            layers={compareLayers}
-            layersVersion={[overlays.layers, result]}
-            onClose={() => setCompare(null)}
-          />
+        {slide ? (
+          <CompareArea compare={compare} primary={viewer} mppA={mpp ? { x: mpp.x, y: mpp.y } : null} layers={compareLayers} layersVersion={[overlays.layers, result]} />
+        ) : null}
+        {slide && lens ? (
+          <div className="pointer-events-none absolute" style={compare.firstPane}>
+            <PathologyLens viewer={viewer} area={firstPane} factor={lensFactor} />
+          </div>
         ) : null}
       </section>
 
