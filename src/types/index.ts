@@ -275,6 +275,7 @@ export type {
   PathologyActivation,
   PathologyManifest,
   PathologyNormalization,
+  PathologyStainNormalization,
   PathologyROI,
   PathologyRunOutput,
   PickedSlide,

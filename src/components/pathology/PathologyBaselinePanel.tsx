@@ -6,12 +6,17 @@ import type { PickedSlide, SlideMetadata } from '../../types';
 import { BaselineCellsSection } from './BaselineCellsSection';
 import { BaselineQcSection } from './BaselineQcSection';
 import { BaselineScoresSection } from './BaselineScoresSection';
+import { BaselineStainSection } from './BaselineStainSection';
+import type { StainNorm } from '../../lib/pathology/baseline/stain-norm';
 
 interface Props {
   viewer(): OsdViewer | null;
   slide: PickedSlide | null;
   meta: SlideMetadata | null;
   mpp: { x: number; y: number } | null;
+  /** The stain normalisation on screen, and how to change it (a display setting). */
+  stainNorm: StainNorm | null;
+  onStainNorm(norm: StainNorm | null): void;
 }
 
 type Owner = 'qc' | 'cells' | 'scores';
@@ -21,7 +26,7 @@ type Owner = 'qc' | 'cells' | 'scores';
  * without a model file. Research aids; every rule they use is shown. They
  * share one overlay layer: the tool run or shown last owns it.
  */
-export function PathologyBaselinePanel(props: Props) {
+export function PathologyBaselinePanel({ stainNorm, onStainNorm, ...props }: Props) {
   const [owner, setOwner] = useState<Owner | null>(null);
   const [cells, setCells] = useState<CellsRun | null>(null);
   const toQc = useCallback(() => setOwner('qc'), []);
@@ -34,6 +39,9 @@ export function PathologyBaselinePanel(props: Props) {
       </CollapsibleSection>
       <CollapsibleSection title="Cells and IHC" keepMounted>
         <BaselineCellsSection {...props} active={owner === 'cells'} onActivate={toCells} onCells={setCells} />
+      </CollapsibleSection>
+      <CollapsibleSection title="Stain normalisation" keepMounted>
+        <BaselineStainSection viewer={props.viewer} meta={props.meta} current={stainNorm} onChange={onStainNorm} />
       </CollapsibleSection>
       <CollapsibleSection title="Scores" keepMounted>
         <BaselineScoresSection {...props} cells={cells} active={owner === 'scores'} onActivate={toScores} />

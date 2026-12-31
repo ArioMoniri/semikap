@@ -345,6 +345,7 @@ leaves the previous model loaded.
 | `channelOrder` | yes | `rgb` or `bgr` |
 | `normalization` | yes | `none`, `imagenet` (with `mean` and non-zero `std`) or `minmax` |
 | `padColor` | no | `#rrggbb` for the part of an edge patch outside the slide; default `#ffffff` (empty glass) |
+| `stainNormalization` | no | `{ "method": "macenko" }` or `"reinhard"`, with an optional `target`: stain normalisation of every patch before `normalization`, recorded in the Result JSON (see [Stain normalisation](#stain-normalisation)) |
 | `activation` | no | `softmax`, `sigmoid` or `none` (the model outputs probabilities); default `softmax` for classification, `none` for heatmap |
 | `output.type` | yes | `segmentation`, `classification`, `detection` or `heatmap` |
 | `output.labels` | not for heatmap | at least one `"index": "name"` entry |
@@ -473,6 +474,41 @@ at IoU 0.5, mean IoU 0.69; of the matched nuclei, 90.7% of the positive and
 off by 7.8 percentage points on average (correlation 0.55). The 2+ and 3+
 thresholds were not tested against graded intensities: no openly licensed
 set with graded cells was found.
+
+### Stain normalisation
+
+**Normalise the stains on screen** fits the slide's tissue on a low-power
+picture (at most 1024 px) and maps every tile to a target, before
+brightness, contrast and gamma. It is display only; the figure caption and a
+review decision's display record say which method was on.
+
+- **Macenko** (Macenko et al. 2009): the two stain vectors are the robust
+  extremes (1st and 99th percentile of angle) in the plane of the top two
+  eigenvectors of the tissue's optical density, and each stain's 99th
+  percentile amount is mapped to the target's.
+- **Reinhard** (Reinhard et al. 2001): the mean and standard deviation of
+  each lαβ channel over the tissue are moved to the target's.
+
+Pixels with an optical density under 0.15 in any channel count as glass and
+are left out of the fit. The target is the fit of the example section that
+comes with the app. On a GTEx H&E slide from another source and scanner
+(`tests/fixtures/pathology/dicom-wsi/gtex`), normalised to it: the
+refitted Reinhard statistics move from 0.63 to 0.16 from the target's
+(Euclidean distance in lαβ mean and standard deviation), and the refitted
+Macenko haematoxylin vector from a cosine of 0.79 with the target's to 1.00.
+
+A model can ask for stain normalisation of its input in its manifest:
+
+```json
+"stainNormalization": { "method": "macenko" }
+```
+
+with an optional `target` (Macenko: `vectors`, two `[r, g, b]` optical
+density vectors, and `maxC`, two numbers; Reinhard: `mean` and `std`, three
+numbers each). The run fits its region once and normalises every patch
+before the manifest's `normalization`. The Result JSON records the manifest's
+setting under `model.stainNormalization`, and the method, the target and the
+region's own fit under `result.stainNormalization`.
 
 ### Scores
 

@@ -219,6 +219,13 @@ export type PathologyNormalization =
 
 export type PathologyActivation = 'softmax' | 'sigmoid' | 'none';
 
+/** A manifest's stain normalisation: the method, and the target fit when not the default. */
+export interface PathologyStainNormalization {
+  method: 'macenko' | 'reinhard';
+  /** Macenko: two unit OD vectors (haematoxylin, then eosin) and the 99th percentile of each stain's amount. */
+  target?: { vectors: [[number, number, number], [number, number, number]]; maxC: [number, number] } | { mean: [number, number, number]; std: [number, number, number] };
+}
+
 export interface PathologyManifest {
   /** Human-readable name. */
   name: string;
@@ -246,6 +253,10 @@ export interface PathologyManifest {
   /** Colour given to the part of an edge patch that lies outside the
    *  slide, before normalisation. Default '#ffffff' (empty glass). */
   padColor?: string;
+  /** Stain normalisation of every patch before `normalization` (#391):
+   *  fitted once on the run's region and mapped to `target` (default: the
+   *  example section's fit). Recorded in the run's provenance. */
+  stainNormalization?: PathologyStainNormalization;
 
   // Output ----------------------------------------------------------------
   /** How raw outputs become probabilities, for classification and heatmap
@@ -388,6 +399,8 @@ export interface PathologyRunOutput {
   /** Slide calibration the run used (µm/px at level 0), added by the UI
    *  so exports record it even if the calibration changes later. */
   calibration?: { x: number; y: number; source: 'file' | 'sidecar' | 'manual' };
+  /** The stain normalisation the run applied (#391): method, target and the region's own fit. */
+  stainNormalization?: { method: 'macenko' | 'reinhard'; target: unknown; fit: unknown };
   /** ONNX provider that serviced the run. */
   provider: 'webgpu' | 'webnn' | 'wasm';
   attempted: string[];

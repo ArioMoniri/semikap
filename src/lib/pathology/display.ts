@@ -9,6 +9,8 @@
 // For slides with more than 8 bits per sample the display window comes
 // first (one per slide, slide-display window); these settings apply after it.
 
+import type { StainNorm } from './baseline/stain-norm';
+
 export interface SlideDisplaySettings {
   /** Show the slide through its embedded colour profile, converted to sRGB. */
   colourProfile: boolean;
@@ -18,6 +20,11 @@ export interface SlideDisplaySettings {
   contrast: number;
   /** Display gamma: 0.5 to 2; above 1 lightens the mid-tones. */
   gamma: number;
+  /**
+   * Stain normalisation for display (#391): the slide's fit and the target,
+   * applied to each tile before brightness, contrast and gamma. Absent: off.
+   */
+  stainNorm?: StainNorm;
 }
 
 export const DEFAULT_DISPLAY: Readonly<SlideDisplaySettings> = Object.freeze({
@@ -47,6 +54,7 @@ export function normaliseDisplay(s: Partial<SlideDisplaySettings>): SlideDisplay
     brightness: pick('brightness'),
     contrast: pick('contrast'),
     gamma: pick('gamma'),
+    ...(s.stainNorm ? { stainNorm: s.stainNorm } : {}),
   };
 }
 
@@ -110,7 +118,8 @@ function colourProfileText(hasProfile: boolean, s: SlideDisplaySettings): string
 export function displayCaption(hasProfile: boolean, s: SlideDisplaySettings): string {
   return (
     `Display: ${colourProfileText(hasProfile, s)}; brightness ${brightnessText(s.brightness)}, ` +
-    `contrast ${s.contrast.toFixed(2)}, gamma ${s.gamma.toFixed(2)}.`
+    `contrast ${s.contrast.toFixed(2)}, gamma ${s.gamma.toFixed(2)}` +
+    (s.stainNorm ? `; stains normalised (${s.stainNorm.source.method === 'macenko' ? 'Macenko' : 'Reinhard'}) for display.` : '.')
   );
 }
 
@@ -120,6 +129,8 @@ export interface DisplayRecord {
   brightness: number;
   contrast: number;
   gamma: number;
+  /** The stain normalisation shown, when on. */
+  stainNorm?: StainNorm['source']['method'];
 }
 
 export function displayRecord(hasProfile: boolean, s: SlideDisplaySettings): DisplayRecord {
@@ -128,5 +139,6 @@ export function displayRecord(hasProfile: boolean, s: SlideDisplaySettings): Dis
     brightness: s.brightness,
     contrast: s.contrast,
     gamma: s.gamma,
+    ...(s.stainNorm ? { stainNorm: s.stainNorm.source.method } : {}),
   };
 }

@@ -20,6 +20,7 @@ import { osdMaxLevel, osdTileRegion, tileWanted, type SlideView, type TileRegion
 import { createTileQueue, type TileQueue } from './tile-queue';
 import { isAbortError } from './tilesources/tiff-decode-pool';
 import { parseHex } from './overlay';
+import { applyStainNorm } from './baseline/stain-norm';
 import {
   ORIENTATION_KEYS,
   UPRIGHT,
@@ -259,6 +260,7 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
         signal,
         colourProfile: shown.colourProfile,
       });
+      if (shown.stainNorm) applyStainNorm(tile.rgba, shown.stainNorm);
       const lut = adjustmentTable(shown);
       if (lut) applyAdjustmentTable(tile.rgba, lut);
       return tile;
@@ -992,7 +994,8 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
         next.colourProfile === display.colourProfile &&
         next.brightness === display.brightness &&
         next.contrast === display.contrast &&
-        next.gamma === display.gamma
+        next.gamma === display.gamma &&
+        next.stainNorm === display.stainNorm
       ) {
         return;
       }
