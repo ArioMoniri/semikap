@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { FileBox } from 'lucide-react';
 import { Button } from '../ui/Button';
-import { saveBytes } from '../../lib/fs/filesystem';
+// Through the export panel's de-identification check, as every export (#378).
+import { saveBytes } from '../../lib/pathology/deid/save';
 import { asBytes } from '../../types';
 import type { SlideMetadata } from '../../types';
 import { buildSlideAnnotations, buildSlideSeg, buildSlideSr, type SlideDicomContext } from '../../lib/pathology/dicom-export';
