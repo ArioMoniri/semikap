@@ -89,9 +89,20 @@ describe('one entry point', () => {
     expect([...new Set(bundle.match(/ort-wasm[\w.-]*\.wasm/g))]).toEqual(['ort-wasm-simd-threaded.asyncify.wasm']);
   });
 
-  it('call sites keep their execution-provider fallback chains', () => {
-    expect(read('src/lib/inference/ort.ts')).toMatch(/\['webgpu', 'webnn', 'wasm'\]/);
-    expect(read('src/lib/sam/session.ts')).toMatch(/\['webgpu', 'webnn', 'wasm'\]/);
+  it('call sites take their sessions from the one backend selector (issue #40)', () => {
+    // createSession follows backend-plan.ts's webChain; SAM, pathology, detection, segmentation and
+    // the foundation ORT engine all call createSession; Transformers.js uses the same plan.
+    expect(read('src/lib/inference/ort.ts')).toMatch(/webChain\(preferred/);
+    for (const f of [
+      'src/lib/sam/session.ts',
+      'src/lib/foundation/engines/ort-engine.ts',
+      'src/workers/pathology-inference.worker.ts',
+      'src/workers/inference.worker.ts',
+    ]) {
+      expect(read(f)).toMatch(/createSession\(/);
+      expect(read(f)).not.toMatch(/InferenceSession\.create\(/);
+    }
+    expect(read('src/lib/foundation/engines/device.ts')).toMatch(/webChain\(/);
     // The WebGPU entry registers every provider those chains name.
     const bundle = read('node_modules/onnxruntime-web/dist/ort.webgpu.bundle.min.mjs');
     for (const ep of ['webgpu', 'webnn', 'cpu', 'wasm']) expect(bundle).toMatch(new RegExp(`\\w+\\("${ep}",\\w+,\\d+\\)`));
