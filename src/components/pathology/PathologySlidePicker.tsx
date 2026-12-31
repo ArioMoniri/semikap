@@ -53,7 +53,7 @@ export function PathologySlidePicker({ onPicked, onError, current }: Props) {
         </Button>
       </div>
       <p className="text-caption text-subtle" data-testid="pathology-slide-formats">
-        OME-TIFF, TIFF, SVS, NDPI, SCN, MRXS, CZI, JPEG 2000, PNG, JPEG
+        OME-TIFF, TIFF, SVS, NDPI, SCN, MRXS, CZI, DICOM, JPEG 2000, PNG, JPEG
       </p>
       {current ? (
         <div
@@ -83,8 +83,8 @@ export function PathologySlidePicker({ onPicked, onError, current }: Props) {
         </div>
       ) : (
         <div className="text-muted">
-          Pick or drop a slide. For MRXS, drop the .mrxs file with its folder. Slides are read
-          in the browser and never uploaded.
+          Pick or drop a slide. For MRXS, drop the .mrxs file with its folder; for DICOM, every
+          file of the series, or its folder. Slides are read in the browser and never uploaded.
         </div>
       )}
     </div>

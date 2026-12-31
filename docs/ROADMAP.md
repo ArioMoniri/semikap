@@ -52,7 +52,7 @@ Concretely, v1 is done when all of these hold:
 │ Inference worker (ORT Web) · Foundation worker (transformers.js)│
 │ Evaluation library (metrics, stats, monitoring, trace scoring) │
 └───────────────────────────────────────────────────────────────┘
-Pathology: OpenSeadragon (OME-TIFF, SVS, NDPI, SCN, MRXS, CZI, JPEG 2000, PNG). DICOM WSI: not supported yet.
+Pathology: OpenSeadragon (OME-TIFF, SVS, NDPI, SCN, MRXS, CZI, DICOM WSI, JPEG 2000, PNG).
 ```
 
 OHIF is the prebuilt `@ohif/app` distribution, copied into the build by `scripts/vendor-ohif.mjs`
