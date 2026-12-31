@@ -22,6 +22,7 @@ import { PathologyError } from './PathologyError';
 import { slideProblem, type SlideProblem } from './slide-problem';
 import { PathologyTools } from './PathologyTools';
 import { PathologyInferencePanel, type PathologyInferenceHandle } from './PathologyInferencePanel';
+import { PathologyBaselinePanel } from './PathologyBaselinePanel';
 import { slideOpenFailed, slideOpened, slideOpening } from './run-state';
 import { PATHOLOGY_WORK, bufferSignature, registerWorkProbe, type WorkPart } from '../../lib/state/unsaved-work';
 
@@ -689,6 +690,9 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
                 getDisplayRange={() => viewer()?.display?.current() ?? null}
                 onResult={handleResult}
               />
+            </Section>
+            <Section title="Built-in tools">
+              <PathologyBaselinePanel viewer={viewer} slide={slide} meta={meta} mpp={mpp} />
             </Section>
           </div>
 

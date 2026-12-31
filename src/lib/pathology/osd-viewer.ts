@@ -137,8 +137,8 @@ export interface MaskOverlay {
   opacity: number;
 }
 
-/** Overlay layers, drawn in this order (model result below SAM). */
-export type OverlayLayer = 'model' | 'sam';
+/** Overlay layers, drawn in this order (model result, then the built-in tools' masks, then SAM). */
+export type OverlayLayer = 'model' | 'baseline' | 'sam';
 
 /** How a vector layer is drawn: an outline colour, a dash and a point marker (lib/overlays/styles.ts). */
 export interface VectorStyle {
@@ -408,7 +408,7 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
   viewer.canvas.setAttribute('aria-label', 'Slide');
 
   const overlays: Record<OverlayLayer, { overlay: MaskOverlay; canvas: HTMLCanvasElement } | null> =
-    { model: null, sam: null };
+    { model: null, baseline: null, sam: null };
 
   // Brush buffer: capped at 4096 px on the long edge and mapped onto the
   // whole slide, so painting stays memory-bounded on 100k px slides.
@@ -548,7 +548,7 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     }
     // An empty overlay that is already clear is left alone: a canvas touched
     // in a frame is copied to the compositor in that frame (#285).
-    const empty = !overlays.model && !overlays.sam && !measureLine && brushIsEmpty();
+    const empty = !overlays.model && !overlays.baseline && !overlays.sam && !measureLine && brushIsEmpty();
     if (empty && overlayBlank && !resized) return;
     overlayBlank = empty;
     const ctx = overlayCanvas.getContext('2d');
@@ -565,7 +565,7 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     // keep their size and read upright.
     const toDevice = (): void =>
       ctx.setTransform(sx * m.a, sy * m.b, sx * m.c, sy * m.d, sx * m.e, sy * m.f);
-    for (const layer of ['model', 'sam'] as const) {
+    for (const layer of ['model', 'baseline', 'sam'] as const) {
       const entry = overlays[layer];
       if (entry) drawImageOverSlide(ctx, toDevice, entry.canvas, entry.overlay.level0, entry.overlay.opacity);
     }
