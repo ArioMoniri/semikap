@@ -257,21 +257,48 @@ OME-TIFF from ZEN.
 
 ### Channels and focal planes
 
-One image of the file is shown. When the file holds more channels or focal
-planes than that, the slide metadata over the viewer and **Details** say which
-one is shown, for example "Channel 1 of 3 (DAPI) shown" or "Focal plane 1 of 5
-shown". Choosing another channel or plane is not possible yet.
+When the file holds more than one channel or focal plane, the slide metadata
+over the viewer and **Details** say what is shown, for example "Channel 1 of 3
+(DAPI) shown", "3 channels (DAPI, CD8, CD20) shown together in one colour
+image", "Focal plane 2 of 5 shown" or "Extended focus of 5 focal planes
+shown". The slide opens with the channel and plane in the table below.
 
-| Format | Read from the file | Shown |
-|---|---|---|
-| 3DHISTECH MRXS | the filters of the "Slide filter level" (`FILTER_NAME`) | the filters stored in the zoom-level images; a 3DHISTECH fluorescence slide usually stores its three filters in the colour channels of one image, shown together as stored |
-| Zeiss CZI | the C and Z indices of the subblocks; channel names from the XML metadata | the first channel and the first focal plane (lowest C and Z index) |
-| OME-TIFF | the OME-XML `Channel` list (channels stored as planes of their own) and `SizeZ` | the first plane of the file (C 0, Z 0) |
-| Hamamatsu NDPI | the Z offset of each page (`ZOffsetFromSlideCenter`, tag 65424) | the plane at offset 0, the scanner's focus; the first in the file when none is at 0 |
+**Channels and focal planes** in the Open step chooses what is shown:
+
+- **Channels**: each channel can be turned on or off (one stays on). A channel
+  shown alone is drawn as stored, in grey. With two or more on, each channel's
+  intensity scales its colour and the colours add up (an additive composite).
+  The colour starts as the file's (OME `Color`, CZI `DisplaySetting`, MRXS
+  `COLOR_R/G/B`) or blue, green, red, magenta, cyan, yellow, orange, white in
+  turn; any colour can be picked. **Minimum** and **Maximum** set the
+  channel's window in stored values (0 to 255 for 8-bit channels);
+  **Automatic** uses the channel's own window (the 0.5th to 99.5th percentile
+  of its coarsest level for 16-bit channels). **Name** renames the channel on
+  screen; the file's name stays what a model manifest is matched against.
+- **Focal plane**: any plane of the z-stack, or **Extended focus**: each point
+  is taken from the plane where the image is sharpest there, by the energy of
+  the Laplacian of its brightness over a 5 × 5 window. Each tile is read with
+  a margin of 3 pixels so the measure at its edge sees its neighbours.
+
+Each channel and plane is opened when first needed and kept while the slide is
+open. Inference, SAM and exports read what is shown. The view export's caption
+names the channels, their colours and the plane.
+
+| Format | Read from the file | Opens with | Can be chosen |
+|---|---|---|---|
+| 3DHISTECH MRXS | the filters of the "Slide filter level" (`FILTER_NAME`, `STORING_CHANNEL_NUMBER`) | the filters stored in the zoom-level images; a 3DHISTECH fluorescence slide usually stores its three filters in the colour channels of one image, shown together as stored | filters stored together in one image, each as its colour channel (storing channel 0 is blue, 1 green, 2 red); filters in filter levels of their own are listed but not read yet |
+| Zeiss CZI | the C and Z indices of the subblocks; channel names and colours from the XML metadata | the first channel and the first focal plane (lowest C and Z index) | every channel and plane |
+| OME-TIFF | the OME-XML `Channel` list (channels stored as planes of their own), `SizeZ`, `DimensionOrder` and `TiffData` | the first plane of the file (C 0, Z 0) | every channel and plane stored in the file, each with its own SubIFD pyramid |
+| Hamamatsu NDPI | the Z offset of each page (`ZOffsetFromSlideCenter`, tag 65424) | the plane at offset 0, the scanner's focus; the first in the file when none is at 0 | every plane |
+| DICOM WSI | optical paths and focal planes of the frames (TILED_FULL order or Plane Position) | the first optical path and plane | every optical path and plane, also optical paths stored in files of their own |
 
 A model is not run on such a slide unless its manifest names the channel
 (`inputChannel`) or focal plane (`inputFocalPlane`) it takes, and that is the
-one shown. The reason is said under **Run on whole slide**.
+one shown: the channel alone for a named channel, every channel for `"all"`,
+and the plane for a numbered plane. `"any"` takes any one plane or the
+extended focus. A channel shown alone is given to the model as its
+intensities, whatever colour it is drawn in. The reason is said under **Run on
+whole slide**.
 
 ### More than 8 bits per sample
 
@@ -753,6 +780,30 @@ start at `not-applied`, the slides as stored). A slide that matches opens
 with that setting, and the switch under Display is locked to it. Changing it
 after the lock is an amendment. See
 [Colour profile, brightness, contrast and gamma](#colour-profile-brightness-contrast-and-gamma).
+
+### Agreement map
+
+With a review item of a locked study open on its slide, **Open › Agreement
+map** colours the chosen product's findings and the reference's on the
+slide, after the item's first look:
+
+- **Agree** (green, solid line, circle): a product finding matched to a
+  reference finding.
+- **False alarm** (orange, dashed line, triangle): a product finding that
+  matched nothing.
+- **Missed** (sky blue, dotted line, square): a reference finding nothing
+  matched.
+
+The matching is the study's own: the locked match rule at the product's
+operating point, with the plan's failure rule and cell-class rule, chosen
+as the results choose them and run by the same matcher, so the Missed and
+False alarm findings are the ones the result counts for that slide (a test
+checks this on every slide of a cell study). Findings the rule
+does not count (duplicates, below the operating point, with an ignored label
+or outside the region) are not drawn; the key on the slide says how many
+there are. The three colours differ by ΔE ≥ 40 under deuteranopia and
+protanopia, and each has its own line and marker. The reference and product
+outlines are hidden while the map is on and come back when it is off.
 
 ## Limits
 
