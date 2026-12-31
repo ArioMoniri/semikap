@@ -30,6 +30,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - Repository clean-up: two source modules left without a caller (`inference/model-files.ts`, `datasets/nifti-volume.ts`) and their tests, 51 old review screenshots under `docs/design/screenshots/` that nothing links to, two stale ignore entries, a product comparison note under `docs/research/` and the links to it, and the removed foundation panel from `docs/FOUNDATION_MODELS.md`. No change to the app.
 
+### Fixed
+
+- Offline, a viewer saved for offline use could fail to load one of its own parts ("Loading chunk N failed"), and a study could then never draw (#255). The cause was the browser stopping the service worker while it answered the viewer's requests: every request it was answering ends then, though the file is in the cache. The viewer now asks again for a script, stylesheet or worker of its own whose load failed, a few times over about 5 s.
+
 ## [0.22.0] — Product evaluation with a locked plan, scored slide endpoints, a fuller slide viewer
 
 This release adds product evaluation with a locked analysis plan: load a case list, the reference

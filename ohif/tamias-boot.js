@@ -42,12 +42,74 @@
  *    series on screen has no window presets (an MR).
  * 9. Names the toolbar buttons OHIF leaves without one (split-button arrows,
  *    Undo, Redo, the settings menu).
+ * 10. Asks again for a part of the viewer (a script or stylesheet chunk
+ *    that OHIF's loader adds) whose load failed, a few times, before the
+ *    loader hears of it (#255). The browser may stop the service worker at
+ *    any time; every request the worker was answering then ends as
+ *    net::ERR_ABORTED, though the file is in the cache. The loader gave up
+ *    on the first failure ("Loading chunk N failed") and the viewer document
+ *    was left broken. The worker starts again on the next request, so the
+ *    same address is asked again (no query: the worker's routes cache only
+ *    plain addresses). A part that still fails is recorded (6) and reported
+ *    to the loader as before.
  */
 (function () {
   // 6. This script ran; viewer files that fail to load.
   window.__tamiasBoot = true;
   var assetFailures = [];
   window.__tamiasAssetFailures = assetFailures;
+  function recordAssetFailure(url) {
+    assetFailures.push({ url: url, at: Date.now() });
+    if (assetFailures.length > 50) assetFailures.shift();
+  }
+  // 10. Delays before each new request for a part whose load failed.
+  var RETRY_DELAYS_MS = [200, 600, 1500, 3000];
+  function retryLoad(el, url, event) {
+    var onload = el.onload;
+    var onerror = el.onerror;
+    var tries = el.__tamiasTries || 0;
+    if (tries >= RETRY_DELAYS_MS.length || typeof onload !== 'function' || typeof onerror !== 'function') return false;
+    el.__tamiasTries = tries + 1;
+    setTimeout(function () {
+      // The loader gave up meanwhile (its own timeout): nothing waits for this part any more.
+      if (el.onload !== onload) return;
+      var again = document.createElement(el.tagName.toLowerCase());
+      again.__tamiasRetryOf = el;
+      if (el.tagName === 'SCRIPT') {
+        if (el.charset) again.charset = el.charset;
+        if (el.nonce) again.nonce = el.nonce;
+        again.src = url;
+      } else {
+        again.rel = 'stylesheet';
+        if (el.type) again.type = el.type;
+        if (el.nonce) again.nonce = el.nonce;
+        again.href = url;
+      }
+      again.onload = function (e) {
+        again.onload = again.__tamiasFailed = null;
+        if (el.tagName === 'SCRIPT') {
+          if (again.parentNode) again.parentNode.removeChild(again);
+        } else if (el.parentNode) {
+          // The stylesheet that loaded takes the place of the one that failed.
+          el.parentNode.removeChild(el);
+        }
+        onload.call(el, e || { type: 'load', target: el });
+      };
+      // Called by the listener below, which keeps this error from everyone else.
+      again.__tamiasFailed = function (e) {
+        again.onload = again.__tamiasFailed = null;
+        if (again.parentNode) again.parentNode.removeChild(again);
+        if (!retryLoad(el, url, e)) {
+          recordAssetFailure(url);
+          onerror.call(el, e || event);
+        }
+      };
+      var parent = el.parentNode || document.head;
+      if (el.parentNode && el.nextSibling) parent.insertBefore(again, el.nextSibling);
+      else parent.appendChild(again);
+    }, RETRY_DELAYS_MS[tries]);
+    return true;
+  }
   if (typeof window.addEventListener === 'function') {
     // A script or stylesheet's error event does not bubble: listen while it travels down.
     window.addEventListener(
@@ -58,8 +120,18 @@
         if (el.tagName === 'LINK' && !/stylesheet/i.test(String(el.rel || ''))) return;
         var url = String(el.src || el.href || '');
         if (url.indexOf(window.location.origin + '/ohif/') !== 0) return;
-        assetFailures.push({ url: url, at: Date.now() });
-        if (assetFailures.length > 50) assetFailures.shift();
+        // 10. A part asked for again: its own handlers say what came of it, and only its last failure counts.
+        if (el.__tamiasRetryOf) {
+          e.stopImmediatePropagation();
+          if (typeof el.__tamiasFailed === 'function') el.__tamiasFailed(e);
+          return;
+        }
+        // 10. One the loader waits for: asked again before the loader hears of it.
+        if (retryLoad(el, url, e)) {
+          e.stopImmediatePropagation();
+          return;
+        }
+        recordAssetFailure(url);
       },
       true
     );
@@ -78,6 +150,147 @@
   window.browserImportFunction = function (n) {
     return import(n);
   };
+
+  // 11. A worker of the viewer (a script under /ohif/) starts only once its
+  //     script has been fetched, asked again as in 10 if that fails (#255). A
+  //     worker whose script load was cancelled by a stopped service worker
+  //     never starts and never says so: the viewer waited for it forever (a
+  //     study that never drew). Until the real worker exists, messages wait
+  //     here in order. Only in a document a service worker controls: without
+  //     one (the desktop app) nothing cancels these loads.
+  var NativeWorker = typeof window.Worker === 'function' ? window.Worker : null;
+  function isViewerScript(href) {
+    return href.indexOf(window.location.origin + '/ohif/') === 0 && href.indexOf(PREFIX) < 0 && /\.js$/.test(href.split(/[?#]/)[0]);
+  }
+  function controlled() {
+    var sw = window.navigator && window.navigator.serviceWorker;
+    return !!(sw && sw.controller);
+  }
+  function fetchWithRetry(href, tries) {
+    return window.fetch(href, { credentials: 'same-origin' }).then(
+      function (res) {
+        if (res.body && typeof res.body.cancel === 'function') res.body.cancel().catch(function () {});
+        return res.ok;
+      },
+      function () {
+        if (tries >= RETRY_DELAYS_MS.length) return false;
+        return new Promise(function (resolve) {
+          setTimeout(resolve, RETRY_DELAYS_MS[tries]);
+        }).then(function () {
+          return fetchWithRetry(href, tries + 1);
+        });
+      }
+    );
+  }
+  function steadyWorker(href, options) {
+    var facade = new EventTarget();
+    // Still a Worker to `instanceof`; its own methods below take the place of the Worker's.
+    if (NativeWorker.prototype) Object.setPrototypeOf(facade, NativeWorker.prototype);
+    var real = null;
+    var ended = false;
+    var queue = [];
+    var props = {};
+    ['message', 'messageerror', 'error'].forEach(function (type) {
+      Object.defineProperty(facade, 'on' + type, {
+        get: function () {
+          return props[type] || null;
+        },
+        set: function (fn) {
+          if (props[type]) facade.removeEventListener(type, props[type]);
+          props[type] = typeof fn === 'function' ? fn : null;
+          if (props[type]) facade.addEventListener(type, props[type]);
+        },
+      });
+    });
+    // Sent to the real worker before it said anything: sent again to a new one if its script
+    // load was cut off after all (a stop between the fetch above and the worker's own request).
+    // Not when a message moved something (a transfer list): that cannot be sent twice.
+    var sent = [];
+    var replayable = true;
+    var heard = false;
+    var restarts = 0;
+    facade.postMessage = function () {
+      if (ended) return;
+      if (!real) {
+        queue.push(arguments);
+        return;
+      }
+      if (!heard) {
+        if (arguments.length > 1 && arguments[1] && (Array.isArray(arguments[1]) ? arguments[1].length : arguments[1].transfer && arguments[1].transfer.length)) replayable = false;
+        else if (sent.length < 100) sent.push(arguments);
+        else {
+          replayable = false;
+          sent = [];
+        }
+      }
+      real.postMessage.apply(real, arguments);
+    };
+    facade.terminate = function () {
+      ended = true;
+      queue = [];
+      sent = [];
+      if (real) real.terminate();
+    };
+    function relay(e) {
+      var copy;
+      if (e.type === 'error') {
+        var loadFailed = !(typeof ErrorEvent === 'function' && e instanceof ErrorEvent);
+        // A worker whose script did not load says only "error", with nothing in it, and never
+        // starts: start a new one (as 10 asks again for a part) while nothing it was sent is lost.
+        if (loadFailed && !heard && replayable && !ended && restarts < RETRY_DELAYS_MS.length) {
+          if (e.cancelable) e.preventDefault();
+          var delay = RETRY_DELAYS_MS[restarts++];
+          var again = sent;
+          sent = [];
+          real.terminate();
+          real = null;
+          queue = again.concat(queue);
+          setTimeout(start, delay);
+          return;
+        }
+        copy = loadFailed
+          ? new Event('error', { cancelable: true })
+          : new ErrorEvent('error', { message: e.message, filename: e.filename, lineno: e.lineno, colno: e.colno, error: e.error, cancelable: true });
+      } else {
+        if (e.type === 'message' && !heard) {
+          heard = true;
+          sent = [];
+        }
+        copy = new MessageEvent(e.type, { data: e.data, ports: e.ports ? Array.prototype.slice.call(e.ports) : [] });
+      }
+      if (!facade.dispatchEvent(copy) && e.cancelable) e.preventDefault();
+    }
+    fetchWithRetry(href, 0).then(
+      function () {
+        start();
+      },
+      function () {
+        start();
+      }
+    );
+    function start() {
+      if (ended) return;
+      real = new NativeWorker(href, options);
+      real.addEventListener('message', relay);
+      real.addEventListener('messageerror', relay);
+      real.addEventListener('error', relay);
+      var waiting = queue;
+      queue = [];
+      waiting.forEach(function (args) {
+        facade.postMessage.apply(facade, args);
+      });
+    }
+    return facade;
+  }
+  if (NativeWorker && typeof EventTarget === 'function' && typeof MessageEvent === 'function') {
+    var SteadyWorker = function Worker(url, options) {
+      var href = String(url && url.href ? url.href : url);
+      if (!controlled() || !isViewerScript(href)) return new NativeWorker(url, options);
+      return steadyWorker(href, options);
+    };
+    SteadyWorker.prototype = NativeWorker.prototype;
+    window.Worker = SteadyWorker;
+  }
 
   var PREFIX = '/ohif/__tamias__/';
   var LOCAL_ORIGIN = 'http://tamias-local.invalid';
