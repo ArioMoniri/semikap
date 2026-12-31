@@ -56,11 +56,13 @@ import { revealed, useReviewSession } from '../../lib/state/review-session';
 import { itemSlides, onSlide, pathologyRegion, unitFindings, withinTime } from '../../lib/study/review-open';
 import { ReviewBar } from '../shell/ReviewBar';
 import { slideStackNotes } from '../../lib/pathology/slide-stack';
+import { stackLegend } from '../../lib/pathology/stack-view';
+import { SlideStackPanel } from './SlideStackPanel';
 import { buildModelRecord } from '../../lib/pathology/model-record';
 import { BUNDLED_SLIDE, bundledPathologyExample, isBundledSlide } from '../../lib/fs/bundled-examples';
 import { updateChecklist, withStepDone, type StepId } from '../../lib/ui/getting-started';
 import { detectPathologyFormat } from '../../types';
-import type { DisplayRange, PathologyRunOutput, PickedSlide, SlideMetadata } from '../../types';
+import type { DisplayRange, PathologyRunOutput, PickedSlide, SlideMetadata, StackView } from '../../types';
 import { EmptyState } from '../ui/EmptyState';
 import { DisplayWindowControls } from './DisplayWindowControls';
 import { SlideDisplayControls } from './SlideDisplayControls';
@@ -150,6 +152,8 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
   );
   /** How the slide is shown (#286): display only, reset for each slide. */
   const [slideView, setSlideView] = useState<SlideDisplaySettings>({ ...DEFAULT_DISPLAY });
+  /** Channels and focal plane shown (A1); the viewer's meta follows it. */
+  const [stackView, setStackView] = useState<StackView | null>(null);
   const hashAbort = useRef<AbortController | null>(null);
   useEffect(() => () => hashAbort.current?.abort(), []);
 
@@ -237,6 +241,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
       setMeta({ ...v.meta });
       setDisplay(v.display ? { auto: v.display.auto, current: v.display.current() } : null);
       setSlideView({ ...DEFAULT_DISPLAY });
+      setStackView(v.stack ? v.stack.current() : null);
       // Slide checksum for export provenance, hashed in the background.
       hashAbort.current?.abort();
       const ctrl = new AbortController();
@@ -294,7 +299,9 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
     viewer()?.setDisplay(slideView);
   }, [viewer, slideView, slide]);
   const hasProfile = !!meta?.colourProfile;
-  const caption = displayCaption(hasProfile, slideView);
+  const caption = [displayCaption(hasProfile, slideView), meta && stackView ? stackLegend(stackView, meta) : '']
+    .filter(Boolean)
+    .join(' · ');
   // A review decision records how the open slide is shown (#286).
   useEffect(() => {
     useReviewSession.getState().setDisplay(meta ? displayRecord(hasProfile, slideView) : null);
@@ -308,6 +315,17 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
       v.display.set(range);
       v.refreshTiles();
       setDisplay({ auto: v.display.auto, current: v.display.current() });
+    },
+    [viewer]
+  );
+
+  const handleStackView = useCallback(
+    async (next: StackView) => {
+      const v = viewer();
+      if (!v?.stack) return;
+      await v.stack.set(next);
+      v.refreshTiles();
+      setStackView(v.stack.current());
     },
     [viewer]
   );
@@ -657,7 +675,12 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
                 <PathologyOverlaysPanel overlays={overlays} hasSlide={!!slide} />
               </Section>
             ) : null}
-            {display ? (
+            {meta && stackView && viewer()?.stack ? (
+              <Section title="Channels and focal planes">
+                <SlideStackPanel stack={viewer()!.stack!} meta={meta} onApply={handleStackView} />
+              </Section>
+            ) : null}
+            {display && !(meta?.channels && stackView) ? (
               <Section title="Display window">
                 <DisplayWindowControls auto={display.auto} current={display.current} onApply={handleDisplayRange} />
               </Section>
@@ -687,6 +710,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
                 slideHash={slideHash}
                 getVisibleRegion={() => viewer()?.getVisibleRegion() ?? null}
                 getDisplayRange={() => viewer()?.display?.current() ?? null}
+                getStackView={() => viewer()?.stack?.current() ?? null}
                 onResult={handleResult}
               />
             </Section>
@@ -931,7 +955,7 @@ function SlideInfo({
       {slideStackNotes(meta).length > 0 ? (
         <div>
           <dt className="inline text-subtle">Shown: </dt>
-          <dd className="inline text-warning">{slideStackNotes(meta).join('. ')}. Choosing another is not possible yet.</dd>
+          <dd className="inline text-warning">{slideStackNotes(meta).join('. ')}. Choose under Channels and focal planes.</dd>
         </div>
       ) : null}
       <div>

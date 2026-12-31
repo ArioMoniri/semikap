@@ -7,7 +7,7 @@
 // the tiles that leave the view (tile-queue.ts, #285).
 
 import OpenSeadragon from 'openseadragon';
-import type { SlideDisplayWindow, SlideMetadata, TileLoader } from '../../types';
+import type { SlideDisplayWindow, SlideMetadata, SlideStackControl, TileLoader } from '../../types';
 import { drawerForRenderer, webglRendererName } from './osd-drawer';
 import {
   adjustmentTable,
@@ -169,6 +169,9 @@ export interface OsdViewer {
   /** Display window, for slides with more than 8 bits per sample. Call
    *  refreshTiles() after changing it. */
   display?: SlideDisplayWindow;
+  /** Channels and focal plane, for slides with several (A1). Call
+   *  refreshTiles() after changing it. */
+  stack?: SlideStackControl;
   setDragMode(mode: DragMode): void;
   /** Measurement events: a finished line, or null when cleared. */
   onMeasure(listener: (m: DistanceMeasurement | null) => void): () => void;
@@ -904,6 +907,7 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
   const api: OsdViewer = {
     meta,
     ...(loader.display ? { display: loader.display } : {}),
+    ...(loader.stack ? { stack: loader.stack } : {}),
     setDragMode(mode) {
       dragMode = mode;
       // Tool modes own the mouse; OSD keeps drag-to-pan and wheel zoom

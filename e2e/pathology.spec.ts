@@ -566,7 +566,7 @@ test('a z-stack says which focal plane is shown, and a model runs only if it nam
   await expect(meta).toContainText('128 × 96 px · 1 level · 4.002 µm/px');
   await expect(meta).toContainText('Focal plane 1 of 2 shown');
   await page.getByRole('button', { name: 'Show details' }).click();
-  await expect(page.getByText('Focal plane 1 of 2 shown. Choosing another is not possible yet.')).toBeVisible();
+  await expect(page.getByText('Focal plane 1 of 2 shown. Choose under Channels and focal planes.')).toBeVisible();
   await page.getByRole('button', { name: 'Hide details' }).click();
 
   // The example model does not say which plane it takes: not run, and the reason is given.
@@ -588,6 +588,14 @@ test('a z-stack says which focal plane is shown, and a model runs only if it nam
   await expect(page.getByTestId('pathology-model-current')).toContainText('Tissue mask, plane 1');
   await expect(run).toBeEnabled();
   await expect(page.getByText(/This slide has 2 focal planes/)).toHaveCount(0);
+
+  // Another plane shown (A1): the model that takes plane 1 is not run, and says which to choose.
+  await step(page, 'Open');
+  await page.getByLabel('Focal plane', { exact: true }).selectOption({ label: 'Plane 2 of 2' });
+  await expect(meta).toContainText('Focal plane 2 of 2 shown');
+  await step(page, 'Run');
+  await expect(run).toBeDisabled();
+  await expect(page.getByText(/takes focal plane 1, but plane 2 is shown\. Choose plane 1 under Focal plane/)).toBeVisible();
   expect(errors).toEqual([]);
 });
 
