@@ -11,7 +11,7 @@
  *   view: the main thread's cost per frame does not grow with the number
  *   of cells.
  * - Markers look as the 2D layer draws them: an outline of the layer's
- *   marker shape (circle, square, diamond, triangle) in its colour over a
+ *   marker shape (circle, square, diamond, triangle, cross) in its colour over a
  *   dark edge, upright on screen whatever the view's turn or mirror.
  * - Level of detail (cellLod): with more cells in view than one per
  *   DOT_AREA_PX screen pixels they are 2-pixel dots, one vertex each; with
@@ -46,7 +46,7 @@ const MAX_CLASSES = 16;
 /** Opacity of a layer drawn from its counts (as the 2D layer's density cells). */
 const COUNT_ALPHA = 0.55;
 
-const MARKER_CODE: Record<Marker, number> = { circle: 0, square: 1, diamond: 2, triangle: 3 };
+const MARKER_CODE: Record<Marker, number> = { circle: 0, square: 1, diamond: 2, triangle: 3, cross: 4 };
 
 /** Shared by both programs: level-0 → screen through the split view transform, then to clip space. */
 const PLACE = `
@@ -94,6 +94,8 @@ float shape(vec2 p) {
   if (marker == 1) return max(abs(p.x), abs(p.y)) - radius;
   float t = radius * 1.3;
   if (marker == 2) return (abs(p.x) + abs(p.y) - t) * 0.70710678;
+  // Cross (#287 PV3's Excluded marker): the two diagonals of the radius square, as the 2D layer draws it.
+  if (marker == 4) return max(min(abs(p.x - p.y), abs(p.x + p.y)) * 0.70710678, max(abs(p.x), abs(p.y)) - radius);
   // Triangle, point up: (0, -t), (t, 0.75t), (-t, 0.75t).
   vec2 n = vec2(1.75, -1.0) / 2.01556444;
   float right = dot(p - vec2(0.0, -t), n);

@@ -20,6 +20,7 @@ import type { Finding } from '../../lib/geometry/types';
 import type { BoxGridParts } from '../../lib/geometry/grid';
 import { runVectorJob } from '../../lib/pathology/vector-runner';
 import type { MppSource } from '../../lib/pathology/mpp-source';
+import { VECTOR_OPACITY, type LayerLook } from '../../lib/pathology/layers';
 import type { PickedSlide, SlideMetadata } from '../../types';
 
 /** The point marker of each layer, so colour and dash are never the only cue. */
@@ -33,6 +34,8 @@ export interface OverlayLayerView {
   name: string;
   style: VectorStyle;
   visible: boolean;
+  /** 0..1 (#287 PV2). */
+  opacity: number;
   status: 'reading' | 'shown' | 'refused';
   /** Why the file is refused. */
   error?: string;
@@ -52,7 +55,8 @@ interface LayerFile {
 
 const styleFor = (index: number): VectorStyle => {
   const base = index === 0 ? REFERENCE_STYLE : PRODUCT_STYLES[index - 1]!;
-  return { color: base.color, lineDash: base.lineDash, lineWidth: base.lineWidth, marker: MARKERS[index]! };
+  // The reference is a double line (#287 PV2): told from every product by its shape as well as its colour.
+  return { color: base.color, lineDash: base.lineDash, lineWidth: base.lineWidth, marker: MARKERS[index]!, ...(index === 0 ? { double: true } : {}) };
 };
 
 /** The box around a layer's shapes, as its grid (built in the worker) holds it: no pass over a million items here. */
@@ -67,6 +71,8 @@ export interface SlideOverlays {
   open(role: 'reference' | 'product', file: File, units: CoordinateUnits): Promise<void>;
   remove(key: string): void;
   setVisible(key: string, visible: boolean): void;
+  /** Show or hide a layer and set its opacity, 0..1. */
+  setLook(key: string, look: Partial<LayerLook>): void;
   /** Fit the view to every layer that is on. */
   fitAll(): void;
   /**
@@ -161,15 +167,18 @@ export function useSlideOverlays(
         name: index === 0 ? 'Reference' : `Product ${index}`,
         style: styleFor(index),
         visible: true,
+        opacity: VECTOR_OPACITY,
         status: 'reading',
         issues: [],
         notShown: 0,
         bounds: null,
       };
       setLayers((ls) => [...ls.filter((l) => l.key !== key), view].sort((a, b) => order(a.key) - order(b.key)));
+      // A file in place of another starts shown and opaque, as the panel says.
+      viewer()?.setLayerLook(key, { visible: true, opacity: VECTOR_OPACITY });
       await read(key, file);
     },
-    [read],
+    [read, viewer],
   );
 
   // A µm file depends on the slide's resolution: read it again when that changes.
@@ -192,13 +201,14 @@ export function useSlideOverlays(
     [viewer],
   );
 
-  const setVisible = useCallback(
-    (key: string, visible: boolean) => {
-      viewer()?.setShapesVisible(key, visible);
-      patch(key, { visible });
+  const setLook = useCallback(
+    (key: string, look: Partial<LayerLook>) => {
+      viewer()?.setLayerLook(key, look);
+      patch(key, look);
     },
     [patch, viewer],
   );
+  const setVisible = useCallback((key: string, visible: boolean) => setLook(key, { visible }), [setLook]);
 
   const fitAll = useCallback(() => {
     const on = layers.filter((l) => l.visible && l.bounds).map((l) => l.bounds!);
@@ -227,7 +237,7 @@ export function useSlideOverlays(
         ...products.map((f, i) => ({ key: `product-${i + 1}`, index: i + 1, findings: f })),
       ].filter((x) => x.findings.length > 0 && x.index <= MAX_PRODUCTS);
       setLayers(
-        all.map((x) => ({ key: x.key, name: x.index === 0 ? 'Reference' : `Product ${x.index}`, style: styleFor(x.index), visible: true, status: 'reading', issues: [], notShown: 0, bounds: null })),
+        all.map((x) => ({ key: x.key, name: x.index === 0 ? 'Reference' : `Product ${x.index}`, style: styleFor(x.index), visible: true, opacity: VECTOR_OPACITY, status: 'reading', issues: [], notShown: 0, bounds: null })),
       );
       const drawn: Record<string, number> = {};
       for (const x of all) {
@@ -248,7 +258,7 @@ export function useSlideOverlays(
     [patch, viewer],
   );
 
-  return { layers, open, remove, setVisible, fitAll, showFindings };
+  return { layers, open, remove, setVisible, setLook, fitAll, showFindings };
 }
 
 const order = (key: string) => (key === 'reference' ? 0 : Number(key.slice('product-'.length)));

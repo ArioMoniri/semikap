@@ -70,9 +70,15 @@ function layer(findings: readonly Finding[], s: OverlaySlide, issues: VectorLaye
 /** The file named "the file" in messages: its name may carry a product's name. */
 const FILE = 'The file';
 
-/** Read, check, pack and index one layer. Throws an Error with the reason the file cannot be shown. */
-export async function loadVectorLayer(job: VectorJob): Promise<VectorLayerData> {
-  if (job.kind === 'findings') return layer(job.findings, job.slide, []);
+/** A file to read for the open slide. */
+export type FileJob = Extract<VectorJob, { kind: 'file' }>;
+
+/**
+ * Read and check one annotation file on the slide's level-0 frame, through
+ * the shared G1 readers: the findings it gives, and the reader's messages.
+ * Throws an Error with the reason the file cannot be read.
+ */
+export async function readOverlayFile(job: FileJob): Promise<{ findings: Finding[]; issues: VectorLayerData['issues'] }> {
   const { bytes, units, slide } = job;
   const text = new TextDecoder('utf-8').decode(bytes).replace(/^\uFEFF/, '');
   const isJson = /\.(geo)?json$/i.test(job.name) || /^\s*[{[]/.test(text.slice(0, 64));
@@ -114,11 +120,14 @@ export async function loadVectorLayer(job: VectorJob): Promise<VectorLayerData> 
   // it, so the reader's resolution warning is not shown for one.
   const shown = units === 'px' ? read.issues.filter((i) => i.code !== 'mpp-implausible') : read.issues;
   const issues = summarizeIssues(shown).map(({ severity, text }) => ({ severity, text }));
-  return layer(
-    read.findings.map((f) => f.finding),
-    slide,
-    issues,
-  );
+  return { findings: read.findings.map((f) => f.finding), issues };
+}
+
+/** Read, check, pack and index one layer. Throws an Error with the reason the file cannot be shown. */
+export async function loadVectorLayer(job: VectorJob): Promise<VectorLayerData> {
+  if (job.kind === 'findings') return layer(job.findings, job.slide, []);
+  const read = await readOverlayFile(job);
+  return layer(read.findings, job.slide, read.issues);
 }
 
 /** The transferable buffers of a layer, so the worker hands them over without a copy. */

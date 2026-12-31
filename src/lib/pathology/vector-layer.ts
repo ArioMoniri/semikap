@@ -36,7 +36,7 @@ const CELL_PX = 4;
 const MARKER_RADIUS = 4;
 
 /** The point marker of a layer: another shape per layer, so colour is never the only cue. */
-export type Marker = 'circle' | 'square' | 'diamond' | 'triangle';
+export type Marker = 'circle' | 'square' | 'diamond' | 'triangle' | 'cross';
 
 /** µm per pixel along x and y. */
 export interface Mpp {
@@ -492,6 +492,11 @@ function drawMarker(mark: PathSink, marker: Marker, x: number, y: number, r: num
     mark.lineTo(x, y + d);
     mark.lineTo(x - d, y);
     mark.closePath();
+  } else if (marker === 'cross') {
+    mark.moveTo(x - r, y - r);
+    mark.lineTo(x + r, y + r);
+    mark.moveTo(x + r, y - r);
+    mark.lineTo(x - r, y + r);
   } else {
     const t = r * 1.3;
     mark.moveTo(x, y - t);
