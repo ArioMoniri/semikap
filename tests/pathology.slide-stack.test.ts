@@ -61,7 +61,7 @@ describe('3DHISTECH MRXS fluorescence', () => {
 
   it('lists the filters of a fluorescence slide, all three stored in one colour image', async () => {
     const loader = await open(files({ filters, slideType: 'SLIDE_TYPE_FLUORESCENCE' }));
-    expect(loader.meta.channels).toEqual({ names: ['DAPI 02', 'FITC 38', 'TRITC 43'], shown: [0, 1, 2] });
+    expect(loader.meta.channels).toEqual({ names: ['DAPI 02', 'FITC 38', 'TRITC 43'], shown: [0, 1, 2], colours: filters.map((f) => f.color) });
     expect(slideStackNotes(loader.meta)).toEqual([
       '3 channels (DAPI 02, FITC 38, TRITC 43) shown together in one colour image',
     ]);
@@ -70,7 +70,7 @@ describe('3DHISTECH MRXS fluorescence', () => {
   it('says which filter is shown when the others are stored in filter levels of their own', async () => {
     const own = filters.map((f, i) => ({ ...f, storingChannel: 0, dataLevel: `FilterLevel_${i}` }));
     const loader = await open(files({ filters: own, slideType: 'SLIDE_TYPE_FLUORESCENCE' }));
-    expect(loader.meta.channels).toEqual({ names: ['DAPI 02', 'FITC 38', 'TRITC 43'], shown: [0] });
+    expect(loader.meta.channels).toEqual({ names: ['DAPI 02', 'FITC 38', 'TRITC 43'], shown: [0], colours: filters.map((f) => f.color) });
     expect(slideStackNotes(loader.meta)).toEqual(['Channel 1 of 3 (DAPI 02) shown']);
   });
 
@@ -217,11 +217,11 @@ describe('a model on a slide with several channels or planes', () => {
   });
 
   it('is refused when the manifest names another channel or plane', () => {
-    expect(slideStackRefusal(dapi, { inputChannel: 'FITC' })).toMatch(/takes channel "FITC", but only channel 1 \(DAPI 02\) is shown/);
+    expect(slideStackRefusal(dapi, { inputChannel: 'FITC' })).toMatch(/takes channel "FITC", but only channel 1 \(DAPI 02\) is shown\. Show that channel alone under Channels/);
     expect(slideStackRefusal(dapi, { inputChannel: 'DA' })).not.toBeNull();
     expect(slideStackRefusal(packed, { inputChannel: 'DAPI' })).toMatch(/shown together/);
     expect(slideStackRefusal(dapi, { inputChannel: 'all' })).toMatch(/all channels together, but only channel 1/);
-    expect(slideStackRefusal(stack, { inputFocalPlane: 3 })).toMatch(/takes focal plane 3, but plane 1 is shown/);
+    expect(slideStackRefusal(stack, { inputFocalPlane: 3 })).toMatch(/takes focal plane 3, but plane 1 is shown\. Choose plane 3 under Focal plane/);
   });
 
   it('reads the two manifest fields and refuses bad values', () => {
