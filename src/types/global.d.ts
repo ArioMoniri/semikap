@@ -9,6 +9,8 @@ export {};
 declare global {
   /** App version, injected at build time from package.json. */
   const __APP_VERSION__: string;
+  /** DICOMweb servers of a self-hosted build (scripts/dicomweb-servers.mjs); absent in tests. */
+  const __TAMIAS_DICOMWEB_SERVERS__: Array<{ name: string; url: string }> | undefined;
 
   interface ShowOpenFilePickerOptions {
     multiple?: boolean;

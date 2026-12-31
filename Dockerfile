@@ -8,7 +8,9 @@ RUN npm ci --no-audit --no-fund
 
 # Now bring in the source and build the static bundle.
 COPY . .
-RUN npm run build
+# DICOMweb servers this deployment offers for slide streaming (docs/DEPLOY.md); empty: the IDC only.
+ARG TAMIAS_DICOMWEB_SERVERS=""
+RUN TAMIAS_DICOMWEB_SERVERS="$TAMIAS_DICOMWEB_SERVERS" npm run build
 
 # --- runtime stage ------------------------------------------------------------
 FROM node:22-alpine AS runtime

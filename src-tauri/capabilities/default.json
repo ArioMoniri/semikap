@@ -12,6 +12,7 @@
     "process:allow-restart",
     "allow-take-native-crashes",
     "allow-native-ort",
+    "allow-dicomweb",
     {
       "identifier": "shell:allow-open",
       "allow": [

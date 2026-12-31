@@ -19,6 +19,8 @@ export interface PathologyRunInputs {
   /** Display window for slides with more than 8 bits per sample, so the
    *  model sees what the viewer shows. */
   displayRange?: DisplayRange | null;
+  /** DICOMweb servers the page may contact (A3), for a streamed slide. */
+  dicomwebServers?: string[];
 }
 
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);

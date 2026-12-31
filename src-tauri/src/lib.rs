@@ -18,6 +18,7 @@
 // build. `tauri dev` keeps the Vite dev server (devUrl). See docs/DEPLOY.md,
 // "Desktop app origin".
 
+mod dicomweb;
 mod localhost;
 pub mod native_ort;
 mod onnx_scan;
@@ -147,6 +148,8 @@ pub fn run() {
             if let Ok(dir) = app.path().app_log_dir() {
                 let _ = CRASH_DIR.set(dir.join("crashes"));
             }
+            // DICOMweb servers the user allowed, before the first page is served (A3).
+            dicomweb::init(app.handle());
             create_main_window(app)?;
             Ok(())
         })
@@ -157,7 +160,13 @@ pub fn run() {
             native_ort::ort_run,
             native_ort::ort_release,
             native_ort::ort_release_all,
+            dicomweb::dicomweb_servers,
+            dicomweb::dicomweb_add_server,
+            dicomweb::dicomweb_remove_server,
         ])
+        // The dialog that asks before a DICOMweb server is allowed (dicomweb.rs);
+        // the page has no access to it.
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_shell::init())

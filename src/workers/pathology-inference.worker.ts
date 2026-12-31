@@ -9,6 +9,7 @@ import { ort } from '../lib/inference/ort-runtime';
 import type { PathologyRunOutput } from '../types';
 import { createSession, type Provider } from '../lib/inference/ort';
 import { openSlide } from '../lib/pathology/tilesources/index';
+import { setAllowedDicomwebServers } from '../lib/pathology/dicomweb/servers';
 import { runTileInference } from '../lib/pathology/tile-inference';
 import { runSlideMpp, validatePathologyRunInputs, type PathologyRunInputs } from '../lib/pathology/run-inputs';
 import { slideStackRefusal } from '../lib/pathology/slide-stack';
@@ -45,6 +46,8 @@ async function runOnce(
   const manifest = validatePathologyRunInputs(inputs);
   const t0 = performance.now();
   onProgress({ stage: 'opening-slide', fraction: 0 });
+  // A streamed slide (A3): the servers the page may contact.
+  if (inputs.dicomwebServers) setAllowedDicomwebServers(inputs.dicomwebServers.filter((u) => typeof u === 'string'));
   const loader = await openSlide({
     bytes: inputs.slideBytes,
     filename: inputs.slideName,

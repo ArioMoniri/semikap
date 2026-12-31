@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import type { Connect, Plugin } from 'vite';
 import { ohifRuntimeCaching } from './scripts/ohif-sw-routes.mjs';
 import { buildOfflinePack, packBudgetProblems } from './scripts/offline-pack.mjs';
+import { configuredDicomwebServers, withDicomwebConnectSources } from './scripts/dicomweb-servers.mjs';
 
 const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf-8')) as {
   version: string;
@@ -80,11 +81,24 @@ function offlinePack(): Plugin {
   };
 }
 
+// DICOMweb servers of a self-hosted deployment (A3, docs/DEPLOY.md); none in the public build.
+const dicomwebServers = configuredDicomwebServers(process.env, (f) => readFileSync(f, 'utf-8'));
+
+/** Adds the configured servers' origins to connect-src of index.html's CSP. */
+function dicomwebCsp(): Plugin {
+  return {
+    name: 'tamias-dicomweb-csp',
+    transformIndexHtml: { order: 'pre', handler: (html) => withDicomwebConnectSources(html, dicomwebServers) },
+  };
+}
+
 export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
+    __TAMIAS_DICOMWEB_SERVERS__: JSON.stringify(dicomwebServers),
   },
   plugins: [
+    dicomwebCsp(),
     ohifSpaFallback(),
     react(),
     offlinePack(),

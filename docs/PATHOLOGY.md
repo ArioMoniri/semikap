@@ -242,6 +242,35 @@ A model is not run on such a slide unless its manifest names the channel
 (`inputChannel`) or focal plane (`inputFocalPlane`) it takes, and that is the
 one shown. The reason is said under **Run on whole slide**.
 
+### Slides on a DICOMweb server
+
+**DICOMweb** in the Open step streams a DICOM whole-slide image from a server
+instead of opening its files. Choose the server, then **List slides** (QIDO-RS
+series of modality SM, optionally of one study) or enter a study and series
+UID and **Open series**. The series' instance metadata (WADO-RS, DICOM JSON)
+gives the levels, as a file header would; each frame is fetched as stored
+(`transfer-syntax=*`) only when the slide view, a model or SAM reads the part
+of the slide it covers, and decoded by the same decoders as a local DICOM
+slide. The list keeps only the study and series UIDs, the description, the
+date and the image count, nothing that names the patient. Requests carry no
+cookies or credentials; errors name the server's host and the HTTP status.
+
+Servers:
+
+- the IDC public proxy, in every build;
+- in a copy you host yourself, the servers listed when it was built
+  (`TAMIAS_DICOMWEB_SERVERS`, see [DEPLOY.md](DEPLOY.md)); the public build
+  lists none;
+- in the desktop app, servers added with **Add a server**: the app asks in a
+  dialog of the operating system, which the page cannot answer, and keeps
+  them per profile. They can be contacted from the next page load (the app
+  adds their origins to the page's `connect-src`).
+
+A model run and SAM read a streamed slide like any other; the inference
+worker streams it again from the same server. Not yet: servers that need a
+sign-in, the colour profile of a streamed slide (servers send it as bulk
+data), and label or overview images of a streamed series.
+
 ### More than 8 bits per sample
 
 Fluorescence and other 16-bit or floating-point slides are mapped to the

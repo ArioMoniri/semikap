@@ -134,7 +134,7 @@ export interface WsiInstance {
   /** ICC Profile (0028,2000) of the first optical path, or of the image. */
   icc: Uint8Array | null;
   /** Frame `k` (0-based), a view into the file where it is one fragment. */
-  frame(k: number): Uint8Array;
+  frame(k: number): Uint8Array | Promise<Uint8Array>;
 }
 
 // ── element walk ────────────────────────────────────────────────────────
@@ -297,7 +297,7 @@ function isDicomWsiFile(b: Uint8Array): boolean {
 
 // ── header ──────────────────────────────────────────────────────────────
 
-type Ds = Record<string, unknown>;
+export type Ds = Record<string, unknown>;
 
 function first(v: unknown): unknown {
   return Array.isArray(v) ? v[0] : v;
@@ -357,7 +357,25 @@ export function parseDicomWsiInstance(bytes: Uint8Array): WsiInstance {
     });
     return dcmjs.data.DicomMetaDictionary.naturalizeDataset(parsed.dict);
   });
+  const inst = wsiInstanceFromDataset(ds, transferSyntax);
+  const frames = inst.frames;
+  if (at && codec) {
+    let index: ((k: number) => Uint8Array) | null = null;
+    inst.frame = (k) => {
+      index ??=
+        codec === 'native'
+          ? nativeFrames(bytes, at, inst)
+          : encapsulatedFrames(bytes, at, ds, frames);
+      return index(k);
+    };
+  }
+  return inst;
+}
 
+/** The whole-slide image a naturalized header describes (from a file, or from
+ *  DICOMweb metadata), without its frames: `frame` throws until the caller
+ *  sets it. */
+export function wsiInstanceFromDataset(ds: Ds, transferSyntax: string): WsiInstance {
   const imageType = Array.isArray(ds.ImageType)
     ? (ds.ImageType as unknown[]).map((v) => String(v).trim().toUpperCase())
     : [];
@@ -409,16 +427,6 @@ export function parseDicomWsiInstance(bytes: Uint8Array): WsiInstance {
     },
   };
   if (!inst.opticalPaths.length) inst.opticalPaths = ['Optical path 1'];
-  if (at && codec) {
-    let index: ((k: number) => Uint8Array) | null = null;
-    inst.frame = (k) => {
-      index ??=
-        codec === 'native'
-          ? nativeFrames(bytes, at, inst)
-          : encapsulatedFrames(bytes, at, ds, frames);
-      return index(k);
-    };
-  }
   return inst;
 }
 
@@ -653,6 +661,16 @@ export async function createDicomWsiTileLoader(
     if (isPart10(f.bytes) && isDicomWsiFile(f.bytes))
       instances.push(parse(f.bytes, f.path.slice(f.path.lastIndexOf('/') + 1)));
   }
+  return wsiLoaderFromInstances(instances, filename, pool);
+}
+
+/** The tile loader of one slide's instances, read from files or streamed
+ *  (dicomweb-wsi.ts). `filename` names the slide in messages. */
+export function wsiLoaderFromInstances(
+  instances: WsiInstance[],
+  filename: string,
+  pool: TiffDecodePool | null
+): TileLoader {
   const pyramid = wsiPyramid(instances);
   for (const l of pyramid.levels) {
     if (!TRANSFER_SYNTAXES[l.transferSyntax]?.codec)
@@ -766,14 +784,14 @@ function frameDecoder(
   pool: TiffDecodePool | null
 ): (k: number) => Promise<RgbaImage> {
   const codec = TRANSFER_SYNTAXES[lvl.transferSyntax]!.codec!;
-  if (codec === 'native') return async (k) => nativeToRgba(lvl.frame(k), lvl);
+  if (codec === 'native') return async (k) => nativeToRgba(await lvl.frame(k), lvl);
   const what = (e: unknown) =>
     new Error(
       `A ${TRANSFER_SYNTAXES[lvl.transferSyntax]!.name} frame of the DICOM whole-slide image could not be decoded: ${(e as Error).message}`
     );
   let options: FrameDecodeOptions | null = null;
   return async (k) => {
-    const frame = lvl.frame(k);
+    const frame = await lvl.frame(k);
     try {
       options ??= codec === 'j2k' ? j2kOptions(frame, lvl.photometric) : {};
       return pool

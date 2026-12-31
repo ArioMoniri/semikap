@@ -29,6 +29,8 @@ const config: KnipConfig = {
     // Type declarations for scripts/build-site.mjs and scripts/check-downloads.mjs (imported by tests).
     'scripts/build-site.d.mts',
     'scripts/check-downloads.d.mts',
+    // Type declarations for scripts/dicomweb-servers.mjs (imported by vite.config.ts and a test).
+    'scripts/dicomweb-servers.d.mts',
     // Copied into public/ohif/ by scripts/vendor-ohif.mjs and loaded by the
     // OHIF page, never imported.
     'ohif/app-config.js',

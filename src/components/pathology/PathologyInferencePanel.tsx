@@ -13,6 +13,7 @@ import type {
 import { isPlausibleMpp, PLAUSIBLE_MPP } from '../../types';
 import { mppIgnoredText, mppSourceText } from '../../lib/pathology/mpp-source';
 import { cn } from '../../lib/ui/cn';
+import { allowedDicomwebServers } from '../../lib/pathology/dicomweb/servers';
 import type { PathologyModelRecord } from '../../lib/pathology/model-record';
 import type { SlideCalibration } from './PathologyShell';
 import { ActionButton, Button } from '../ui/Button';
@@ -112,6 +113,7 @@ export const PathologyInferencePanel = forwardRef<PathologyInferenceHandle, Prop
                 roi,
                 ...(calibration.source !== 'file' ? { mppOverride: { x: calibration.x, y: calibration.y } } : {}),
                 ...(displayRange ? { displayRange } : {}),
+                ...(slide.hint.startsWith('dicomweb:') ? { dicomwebServers: allowedDicomwebServers() } : {}),
               },
               Comlink.transfer(progress.port2, [progress.port2])
             );

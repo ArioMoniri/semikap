@@ -33,6 +33,9 @@ tauri-plugin-shell = "~2.6"
 # v0.8.5 — opener plugin for revealItemInDir (Settings → Files browser
 # "Show in Finder"). Replaces the old shell-API open helpers in Tauri 2.x.
 tauri-plugin-opener = "~2.7"
+# A3: the dialog of the operating system that asks before a DICOMweb server is
+# allowed (src/dicomweb.rs). Rust only: the page cannot open or answer it.
+tauri-plugin-dialog = "~2.9"
 # tauri::generate_context!() expands to code that names serde_json; also used
 # to build the localhost capability and the desktop-info script.
 serde_json = "1"

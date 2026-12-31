@@ -1,0 +1,8 @@
+# DICOMweb servers the user allowed (src/dicomweb.rs, A3). Adding one shows a
+# dialog of the operating system that the page cannot answer; listing and
+# removing change nothing the user did not ask for. They open no connection.
+
+[[permission]]
+identifier = "allow-dicomweb"
+description = "List, add (after the user allows it in a dialog) and remove the DICOMweb servers of a profile."
+commands.allow = ["dicomweb_servers", "dicomweb_add_server", "dicomweb_remove_server"]

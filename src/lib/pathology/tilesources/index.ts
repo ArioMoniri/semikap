@@ -12,6 +12,7 @@
 import { detectPathologyFormat, isPlausibleMpp } from '../../../types';
 import type { SlideFile, TileLoader } from '../../../types';
 import { createCziTileLoader, isCziFile } from './czi';
+import { decodeDicomwebSlide } from './dicomweb-ref';
 import { SlideFormatError } from './errors';
 import { createJp2TileLoader } from './jp2-image';
 import { isJ2kCodestream, isJp2File } from './jp2k';
@@ -84,6 +85,12 @@ async function openAnySlide({
   /** The other files of a multi-file slide (MRXS). */
   files?: SlideFile[];
 }): Promise<TileLoader> {
+  // A slide on a DICOMweb server, opened from its reference (A3).
+  const remote = decodeDicomwebSlide(bytes);
+  if (remote) {
+    const { createDicomwebWsiTileLoader } = await import('./dicomweb-wsi');
+    return createDicomwebWsiTileLoader(remote, filename);
+  }
   const container = sniffSlideContainer(bytes);
   if (container === 'dicom') {
     if (!isDicomWsi(bytes)) throw dicomError(filename);
