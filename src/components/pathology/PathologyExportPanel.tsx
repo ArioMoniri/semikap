@@ -7,11 +7,8 @@ import { asBytes } from '../../types';
 import type { PathologyManifest, PickedSlide, SlideMetadata } from '../../types';
 import { slideBoxRecords } from '../../lib/boxes/coords';
 import type { SamPrompt } from '../../lib/sam/types';
-import {
-  BRUSH_PALETTE,
-  type DistanceMeasurement,
-  type OsdViewer,
-} from '../../lib/pathology/osd-viewer';
+import { BRUSH_PALETTE, brushValueNames } from '../../lib/pathology/layers';
+import type { DistanceMeasurement, OsdViewer } from '../../lib/pathology/osd-viewer';
 import { labelBufferToRgba, resolveLabelColors } from '../../lib/pathology/overlay';
 import { heatmapToRgba } from '../../lib/pathology/heatmap';
 import {
@@ -50,6 +47,8 @@ interface Props {
   viewer(): OsdViewer | null;
   /** The display settings in words, for the caption of the view figure (#286). */
   figureCaption: string;
+  /** The brush labels' names, label 1 first (#287 PV2). */
+  brushNames?: readonly string[];
 }
 
 /** The manifest's name for a class index. */
@@ -69,6 +68,7 @@ export function PathologyExportPanel({
   slideHash,
   viewer,
   figureCaption,
+  brushNames = [],
 }: Props) {
   const [note, setNote] = useState<string | null>(null);
 
@@ -185,8 +185,7 @@ export function PathologyExportPanel({
       const png = await encodeGrayPng(brush.buffer, brush.width, brush.height);
       maskSaved = await saveBytes(asBytes(png), files.mask, 'PNG image', '.png');
     }
-    const values: Record<number, string> = { 0: 'unlabelled' };
-    for (const c of BRUSH_PALETTE) values[c.label] = `label ${c.label} (${c.name} ${c.hex})`;
+    const values = brushValueNames(BRUSH_PALETTE, brushNames);
     const sidecar = buildMaskSidecar({
       appVersion: __APP_VERSION__,
       kind: 'annotation',
@@ -202,7 +201,7 @@ export function PathologyExportPanel({
     // The strokes are in the mask file, the measurement in the JSON file.
     if (maskSaved && jsonSaved) markWorkSaved(PATHOLOGY_WORK.brush, PATHOLOGY_WORK.measurement);
     else if (jsonSaved) markWorkSaved(PATHOLOGY_WORK.measurement);
-  }, [viewer, slideInfo, slide, measurement, stemOf]);
+  }, [viewer, slideInfo, slide, measurement, stemOf, brushNames]);
 
   const saveSam = useCallback(async () => {
     const s = await slideInfo();
