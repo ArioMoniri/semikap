@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Crosshair } from 'lucide-react';
+import { flushSync } from 'react-dom';
+import { Columns2, Crosshair } from 'lucide-react';
+import { PathologyComparePane, type CompareLayer, type CompareSource } from './PathologyCompare';
 import { Button } from '../ui/Button';
 import { CollapsibleSection } from '../ui/Collapsible';
 import { KeyValue, Section } from '../ui/Panel';
@@ -249,6 +251,8 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
     async (s: PickedSlide): Promise<boolean> => {
       setError(null);
       const handle = viewerRef.current;
+      // A second pane on this slide shares its tile loader: close it before the slide goes (#287 PV6).
+      flushSync(() => setCompare(null));
       if (!handle) return false;
       // While the next slide loads, a run on the open slide goes on; it stops once the next one is open (#178).
       slideOpening(s);
@@ -635,6 +639,24 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
   const onSlidePicked = useCallback((s: PickedSlide) => void handleSlide(s), [handleSlide]);
   const onSlidePickError = useCallback((message: string) => setError(slideProblem(null, message)), []);
   const { pick: chooseSlide } = useSlideChooser({ onPicked: onSlidePicked, onError: onSlidePickError });
+  // The compare view (#287 PV6): this slide or another one in a second pane.
+  const [compare, setCompare] = useState<CompareSource | null>(null);
+  const [compareError, setCompareError] = useState<string | null>(null);
+  const { pick: chooseCompare } = useSlideChooser({
+    onPicked: (s) => {
+      setCompareError(null);
+      setCompare({ kind: 'other', slide: s });
+    },
+    onError: setCompareError,
+  });
+  const compareSame = useCallback(() => {
+    const loader = viewerRef.current?.loader();
+    if (loader) setCompare({ kind: 'same', loader });
+  }, []);
+  const compareLayers: CompareLayer[] = [
+    ...overlays.layers.filter((l) => l.status === 'shown').map((l) => ({ key: l.key, name: l.name, kind: 'vector' as const })),
+    ...(result ? [{ key: 'model', name: 'Model result', kind: 'model' as const }] : []),
+  ];
   const requestExample = useCallback(() => {
     const name = unsavedWorkOn();
     if (name === null) void openExample();
@@ -750,6 +772,28 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
                 <PathologyOverlaysPanel overlays={overlays} hasSlide={!!slide} rasters={rasters} onRasterLook={handleRasterLook} />
               </Section>
             ) : null}
+            {slide ? (
+              <Section title="Compare">
+                <div className="space-y-2 text-body-sm">
+                  <p className="text-muted">Two panes side by side, moving together. Turn that off to move one alone.</p>
+                  <div className="flex flex-wrap gap-2">
+                    <Button size="sm" variant="secondary" className="gap-1.5" onClick={compareSame} aria-pressed={compare?.kind === 'same'}>
+                      <Columns2 className="h-3.5 w-3.5" />
+                      This slide twice
+                    </Button>
+                    <Button size="sm" variant="secondary" onClick={() => void chooseCompare()}>
+                      Another slide…
+                    </Button>
+                    {compare ? (
+                      <Button size="sm" variant="ghost" onClick={() => setCompare(null)}>
+                        Close the second pane
+                      </Button>
+                    ) : null}
+                  </div>
+                  {compareError ? <p role="alert" className="text-caption text-danger">{compareError}</p> : null}
+                </div>
+              </Section>
+            ) : null}
             {display ? (
               <Section title="Display window">
                 <DisplayWindowControls auto={display.auto} current={display.current} onApply={handleDisplayRange} />
@@ -828,6 +872,8 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
       </LeftPanel>
 
       <section className="dark relative flex-1 min-h-0 min-w-0 bg-viewer text-fg" aria-label="Whole-slide viewer">
+        {/* The first pane: the left half while a second pane is open (#287 PV6). */}
+        <div className="absolute inset-y-0 left-0" style={{ right: compare ? '50%' : 0 }} data-testid="first-pane">
         <PathologyViewer ref={viewerRef} />
         <ReviewBar domain="pathology" className="right-2 top-14" />
 
@@ -963,6 +1009,17 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
             </EmptyState>
           </div>
         )}
+        </div>
+        {compare && slide ? (
+          <PathologyComparePane
+            primary={viewer}
+            source={compare}
+            mppA={mpp ? { x: mpp.x, y: mpp.y } : null}
+            layers={compareLayers}
+            layersVersion={[overlays.layers, result]}
+            onClose={() => setCompare(null)}
+          />
+        ) : null}
       </section>
 
       {replaceAsk !== null && (
