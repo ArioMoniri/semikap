@@ -14,6 +14,14 @@
  * words before the lock. Only the stratum values are listed, never counts.
  * So is the site case-mix standardisation (#258 S5), with the plan in words,
  * and any prevalences at which PPV and NPV are also given (#288 E10).
+ *
+ * A pathology plan also chooses its endpoint here: yes or no at a threshold,
+ * or scored at cut-offs (ScoringInput), with readers; a yes/no one can add
+ * cell detection with classes, and either one a slide-QC product
+ * (PathologyPlanSections). A pathology study has no product import before
+ * the plan, so its products are named here (`editProducts`). A draft can
+ * still switch between radiology exams and pathology slides
+ * (`canChangeDomain`).
  */
 import { useState } from 'react';
 import type { SubgroupField } from '../../lib/plan/from-import';
@@ -23,9 +31,12 @@ import { caseMixPlanText } from '../../lib/results/format-casemix';
 import { subgroupRuleText } from '../../lib/results/format-subgroup';
 import { Button } from '../ui/Button';
 import { Checkbox, Field, Input, Select } from '../ui/Input';
-import { ScoringSummary } from './ScoringSummary';
-import { SlideQcSummary } from './SlideQcSummary';
 import { PrevalenceInput } from './PrevalenceInput';
+import { NumberInput } from './plan-inputs';
+import { ScoringInput } from './ScoringInput';
+import { CellDetectionInput, SlideQcInput } from './PathologyPlanSections';
+import { scoringFor, withDomain, withProductAdded, withProductRemoved, withScoring } from '../../lib/plan/plan-kinds';
+import type { ScoringPlan } from '../../lib/plan/scoring';
 
 
 /** The plan with `productUnderTest` changed, and the endpoints that measured the old one moved with it. */
@@ -84,24 +95,6 @@ function ThresholdInput({ plan, product, onChange }: { plan: AnalysisPlan; produ
             ? [...others, { productId: product.id, threshold: v, positiveWhen: rule?.positiveWhen ?? ('score>=threshold' as const) }]
             : others;
           onChange({ ...plan, thresholds: next.sort((a, b) => a.productId.localeCompare(b.productId)) });
-        }}
-      />
-    </Field>
-  );
-}
-
-/** A number typed in a text box: the box keeps what was typed, the plan gets the number (NaN while it is not one). */
-function NumberInput({ label, value, scale = 1, help, onValue }: { label: string; value: number; scale?: number; help?: string; onValue(v: number): void }) {
-  const [text, setText] = useState(Number.isFinite(value) ? String(Math.round(value * scale * 1e6) / 1e6) : '');
-  return (
-    <Field label={label} help={help}>
-      <Input
-        inputMode="decimal"
-        value={text}
-        onChange={(e) => {
-          setText(e.target.value);
-          const v = e.target.value.trim() === '' ? NaN : Number(e.target.value.replace(',', '.'));
-          onValue(v / scale);
         }}
       />
     </Field>
@@ -352,18 +345,34 @@ export function PlanEditor({
   onChange,
   idPrefix = 'plan',
   subgroupFields = null,
+  canChangeDomain = false,
+  editProducts = false,
 }: {
   plan: AnalysisPlan;
   onChange(p: AnalysisPlan): void;
   idPrefix?: string;
   /** The case list's stratum fields and values, when the import is loaded. */
   subgroupFields?: SubgroupField[] | null;
+  /** A draft: it can still switch between radiology exams and pathology slides. */
+  canChangeDomain?: boolean;
+  /** The products are named here (a pathology study), not by the import. */
+  editProducts?: boolean;
 }) {
   const [more, setMore] = useState(false);
   const set = (patch: Partial<AnalysisPlan>) => onChange({ ...plan, ...patch });
+  const unit = countedUnitWord(plan);
+  const pathology = plan.domain === 'pathology';
   return (
     <div className="space-y-3" data-testid={`${idPrefix}-editor`}>
       <div className="grid gap-3 md:grid-cols-2">
+        {canChangeDomain && (
+          <Field label="Evaluates" className="md:col-span-2 md:w-80">
+            <Select value={plan.domain} onChange={(e) => onChange(withDomain(plan, e.target.value as AnalysisPlan['domain']))}>
+              <option value="radiology">Radiology exams</option>
+              <option value="pathology">Pathology slides</option>
+            </Select>
+          </Field>
+        )}
         <Field label="Title">
           <Input value={plan.title} maxLength={120} onChange={(e) => set({ title: e.target.value })} />
         </Field>
@@ -396,14 +405,20 @@ export function PlanEditor({
         </Field>
       </div>
       <div className="space-y-2">
-        {plan.products.map((p) => (
+        {plan.products.map((p, i) => (
           <div key={p.id} className="flex flex-wrap items-end gap-3" data-testid="plan-product">
-            <div className="w-48 min-w-0 pb-1.5">
-              <span className="block truncate text-body text-fg" title={p.name}>
-                {p.name}
-              </span>
-              <span className="block text-caption text-subtle">Plan id {p.id}</span>
-            </div>
+            {editProducts ? (
+              <Field label={`Product ${i + 1}: name`} help={`Plan id ${p.id}`} className="w-48">
+                <Input value={p.name} maxLength={80} onChange={(e) => set({ products: plan.products.map((q) => (q.id === p.id ? { ...q, name: e.target.value } : q)) })} />
+              </Field>
+            ) : (
+              <div className="w-48 min-w-0 pb-1.5">
+                <span className="block truncate text-body text-fg" title={p.name}>
+                  {p.name}
+                </span>
+                <span className="block text-caption text-subtle">Plan id {p.id}</span>
+              </div>
+            )}
             <Field label={`Version of ${p.name}`} className="w-40">
               <Input
                 value={p.version}
@@ -412,25 +427,38 @@ export function PlanEditor({
               />
             </Field>
             {!plan.scoring && <ThresholdInput plan={plan} product={p} onChange={onChange} />}
+            {editProducts && plan.products.length > 1 && (
+              <Button variant="secondary" size="xs" className="mb-0.5" onClick={() => onChange(withProductRemoved(plan, p.id))}>
+                Remove {p.name || `product ${i + 1}`}
+              </Button>
+            )}
           </div>
         ))}
+        {editProducts && plan.products.length < 10 && (
+          <Button variant="secondary" size="xs" onClick={() => onChange(withProductAdded(plan))}>
+            Add a product
+          </Button>
+        )}
         {plan.scoring ? (
           <p className="text-body-sm text-muted">The reference and every product are read on the scale below, and its cut-offs are the operating points: no threshold is set.</p>
         ) : (
-          <p className="text-body-sm text-muted">An exam is positive when its score is at or above the threshold.</p>
+          <p className="text-body-sm text-muted">{`A${unit === 'exam' ? 'n' : ''} ${unit} is positive when its score is at or above the threshold.`}</p>
         )}
       </div>
-      {plan.scoring && (
-        <>
-          <ScoringSummary scoring={plan.scoring} testId={`${idPrefix}-scoring`} />
-          {/* UI test 2, finding 26: read-only by decision in this version (docs/EVALUATION.md §11). */}
-          <p className="text-caption text-subtle" data-testid={`${idPrefix}-scoring-note`}>
-            The scored endpoint (scale, cut-offs, weights, region and readers) is shown here to be checked before the lock. This version has no form to change it: it comes with
-            the plan as it was made.
-          </p>
-        </>
+      {pathology && (
+        <Field label="Endpoint" help="Scored: the reference and the products give a score or a grade, read at cut-offs." className="md:w-96">
+          <Select
+            value={plan.scoring ? 'scored' : 'yes-no'}
+            onChange={(e) => onChange(withScoring(plan, e.target.value === 'scored' ? scoringFor('ki67') : null))}
+          >
+            <option value="yes-no">Yes or no, at a threshold on the product’s score</option>
+            <option value="scored">Scored, at cut-offs (Ki-67, HER2, grade)</option>
+          </Select>
+        </Field>
       )}
-      {plan.slideQc && <SlideQcSummary qc={plan.slideQc} testId={`${idPrefix}-slide-qc`} />}
+      {plan.scoring && <ScoringInput plan={plan as AnalysisPlan & { scoring: ScoringPlan }} idPrefix={idPrefix} onChange={onChange} />}
+      {pathology && !plan.scoring && <CellDetectionInput plan={plan} idPrefix={idPrefix} onChange={onChange} />}
+      {pathology && <SlideQcInput plan={plan} idPrefix={idPrefix} onChange={onChange} />}
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         {plan.products.length > 1 && (
           <Field label="Product under test">
@@ -458,7 +486,7 @@ export function PlanEditor({
           </Select>
         </Field>
         <TargetInput key={plan.endpoints.primary.metric} plan={plan} onChange={onChange} />
-        <Field label="Exams with no output">
+        <Field label={`${unit.charAt(0).toUpperCase()}${unit.slice(1)}s with no output`}>
           <Select
             value={plan.failureHandling.primary}
             onChange={(e) => set({ failureHandling: { ...plan.failureHandling, primary: e.target.value as AnalysisPlan['failureHandling']['primary'] } })}

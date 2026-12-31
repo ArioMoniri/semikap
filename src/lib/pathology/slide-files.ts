@@ -3,7 +3,9 @@
 // folder of the same name holding Slidedat.ini, Index.dat and Data*.dat.
 // When a Slidedat.ini is among the files, that folder is the slide, whether
 // the user dropped the .mrxs file with its folder, the folder alone, or the
-// folder that holds both.
+// folder that holds both. A DICOM whole-slide image is one file per pyramid
+// level: when DICOM files are among the files, they are the slide, with the
+// largest first (the full-resolution level); other files are left out.
 
 import { detectPathologyFormat, type Bytes, type PickedSlide } from '../../types';
 
@@ -15,6 +17,8 @@ export interface SlideInputFile {
   relativePath?: string;
 }
 
+/** "DICM" after the 128-byte preamble of a DICOM Part 10 file. */
+const isPart10 = (b: Bytes) => b.length >= 132 && b[128] === 0x44 && b[129] === 0x49 && b[130] === 0x43 && b[131] === 0x4d;
 const pathOf = (f: SlideInputFile) => (f.relativePath || f.name).replace(/^\/+/, '');
 const dirOf = (path: string) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');
 const baseOf = (path: string) => path.slice(path.lastIndexOf('/') + 1);
@@ -44,6 +48,17 @@ export function slideFromFiles(files: SlideInputFile[]): PickedSlide | null {
       files: files
         .filter((f) => f !== slidedat && dirOf(pathOf(f)) === dir)
         .map((f) => ({ path: pathOf(f), bytes: f.bytes })),
+    };
+  }
+  const dicom = files.filter((f) => isPart10(f.bytes));
+  if (dicom.length > 0) {
+    const [main, ...rest] = [...dicom].sort((a, b) => b.bytes.byteLength - a.bytes.byteLength);
+    return {
+      name: main!.name,
+      bytes: main!.bytes,
+      hint: main!.hint,
+      format: 'dicom',
+      ...(rest.length ? { files: rest.map((f) => ({ path: pathOf(f), bytes: f.bytes })) } : {}),
     };
   }
   const first = files.find((f) => detectPathologyFormat(f.name) !== 'unknown') ?? files[0];
