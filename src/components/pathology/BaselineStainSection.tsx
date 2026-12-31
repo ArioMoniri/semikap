@@ -50,7 +50,7 @@ export function BaselineStainSection({ viewer, meta, current, onChange }: Props)
   const rec = current ? stainNormRecord(current) : null;
   return (
     <div className="space-y-2 text-body-sm" data-testid="baseline-stain">
-      <Field label="Normalise the stains on screen" help="Display only: models and exports use the stored pixels, unless a model’s manifest asks for stain normalisation (then the result records it).">
+      <Field label="Normalise the stains on screen" help="Display only. Models and exports keep the stored pixels, unless a model’s manifest asks for it.">
         <Select value={method} disabled={!meta || busy} aria-label="Stain normalisation" onChange={(e) => void choose(e.target.value as StainMethod | 'off')}>
           <option value="off">Off</option>
           <option value="macenko">Macenko (stain vectors)</option>

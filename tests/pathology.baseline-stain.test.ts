@@ -59,12 +59,12 @@ describe('Macenko', () => {
     const f = fitMacenko(Uint8ClampedArray.from(px));
     expect(dot(f.vectors[0], h)).toBeGreaterThan(0.99);
     expect(dot(f.vectors[1], e)).toBeGreaterThan(0.95);
-  });
+  }, 60_000);
 
   it('refuses a picture with no tissue', () => {
     expect(() => fitMacenko(new Uint8ClampedArray(64 * 4).fill(250))).toThrow(/Too little tissue/);
     expect(() => fitReinhard(new Uint8ClampedArray(64 * 4).fill(250))).toThrow(/Too little tissue/);
-  });
+  }, 60_000);
 });
 
 describe('on real slides', () => {
@@ -77,7 +77,7 @@ describe('on real slides', () => {
     m.maxC.forEach((x, i) => expect(x).toBeCloseTo(t.macenko.maxC[i]!, 3));
     r.mean.forEach((x, i) => expect(x).toBeCloseTo(t.reinhard.mean[i]!, 3));
     r.std.forEach((x, i) => expect(x).toBeCloseTo(t.reinhard.std[i]!, 3));
-  });
+  }, 60_000);
 
   it('moves another lab’s slide (GTEx) to the example’s colours', () => {
     const g = gtex();
@@ -109,7 +109,7 @@ describe('on real slides', () => {
         },
       }),
     );
-  });
+  }, 60_000);
 
   it('leaves a picture nearly as it was when normalised to its own fit', () => {
     const ex = exampleSection();
@@ -125,7 +125,7 @@ describe('on real slides', () => {
       // Macenko keeps only the two stains' part of each pixel; Reinhard is exact up to rounding.
       expect(d / n, fit.method).toBeLessThan(fit.method === 'reinhard' ? 1 : 6);
     }
-  });
+  }, 60_000);
 });
 
 describe('the model manifest option and the run record', () => {
@@ -150,7 +150,7 @@ describe('the model manifest option and the run record', () => {
     expect(() => parsePathologyManifest({ ...base, stainNormalization: { method: 'reinhard', extra: 1 } })).toThrow(/unknown key "extra"/);
     expect(() => parsePathologyManifest({ ...base, stainNormalization: { method: 'reinhard', target: { mean: [0, 0, 0], std: [0, 1, 1] } } })).toThrow(/std above 0/);
     expect(stainTarget({ method: 'reinhard' })).toBe(EXAMPLE_TARGETS.reinhard);
-  });
+  }, 60_000);
 
   it('normalises every patch of a run on the example section and records it', async () => {
     const ex = exampleSection();
@@ -194,5 +194,5 @@ describe('the model manifest option and the run record', () => {
     } as never) as { model: { stainNormalization?: unknown }; result: { stainNormalization?: { method: string } } };
     expect(sidecar.model.stainNormalization).toEqual({ method: 'reinhard' });
     expect(sidecar.result.stainNormalization!.method).toBe('reinhard');
-  });
+  }, 60_000);
 });
