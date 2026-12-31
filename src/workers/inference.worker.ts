@@ -405,7 +405,7 @@ async function runModel(inputs: InferenceInputs, onProgress: (e: InferenceProgre
     if (key) await cache.makeRoom(inputs.modelBytes.byteLength, sessions);
     // In the desktop app the model runs in the app's own process (native ONNX Runtime)
     // when that loads; otherwise, and in a browser, in onnxruntime-web as before.
-    const created = await createSession(inputs.modelBytes, ep, { native: true });
+    const created = await createSession(inputs.modelBytes, ep, { native: true, kind: 'segmentation' });
     return { key: key ?? '', created, bytes: inputs.modelBytes.byteLength };
   };
 
@@ -476,7 +476,7 @@ const api: InferenceApi = {
     return exclusive(async () => {
       const t0 = performance.now();
       onProgress({ stage: 'inference', fraction: 0, message: 'Loading model…' });
-      const created = await createSession(inputs.modelBytes, inputs.manifest.preferredEP ?? 'auto', { native: true });
+      const created = await createSession(inputs.modelBytes, inputs.manifest.preferredEP ?? 'auto', { native: true, kind: 'detection' });
       const tLoad = performance.now();
       try {
         const { ort } = await import('../lib/inference/ort-runtime');
@@ -636,7 +636,7 @@ async function runEnsemble(
   const made: CreatedSession[] = [];
   const released = new Set<CreatedSession>();
   const make = async (b: Bytes, provider: 'auto' | Provider, native: boolean) => {
-    const c = await createSession(b, provider, { native });
+    const c = await createSession(b, provider, { native, kind: 'segmentation' });
     made.push(c);
     return c;
   };
