@@ -1,0 +1,12 @@
+{
+  "bundle": {
+    "resources": {
+      "licenses/ONNXRUNTIME-LICENSE.txt": "licenses/ONNXRUNTIME-LICENSE.txt",
+      "licenses/ONNXRUNTIME-ThirdPartyNotices.txt": "licenses/ONNXRUNTIME-ThirdPartyNotices.txt",
+      "licenses/ORT-RS-LICENSE.txt": "licenses/ORT-RS-LICENSE.txt",
+      "target/x86_64-pc-windows-msvc/release/DirectML.dll": "DirectML.dll",
+      "licenses/DIRECTML-LICENSE.txt": "DirectML-LICENSE.txt",
+      "licenses/DIRECTML-ThirdPartyNotices.txt": "DirectML-ThirdPartyNotices.txt"
+    }
+  }
+}

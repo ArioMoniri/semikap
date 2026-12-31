@@ -5,6 +5,9 @@ import { saveBytes, pickDirectory } from '../lib/fs/filesystem';
 import { describeWritePath, listSamBlobs, deleteSamBlob } from '../lib/sam/cache';
 import { revealPath } from '../lib/fs/reveal';
 import { useAppStore } from '../lib/state/store';
+import { graphicsCard, modelLines, modelSummary } from '../lib/inference/where-models-run';
+import { readGpuPref, writeGpuPref, type GpuPref } from '../lib/inference/compute-pref';
+import { Segmented } from './ui/Tabs';
 import { ActionButton, Button } from './ui/Button';
 import { Input } from './ui/Input';
 import { InlineMessage } from './ui/Panel';
@@ -149,13 +152,59 @@ const RESOURCE_BUFFER = 250;
 /** The model runtime found at start: WebGPU and its adapter, or the CPU. */
 export function GpuStatus() {
   const backend = useAppStore((s) => s.backend);
-  if (!backend) return <p className="text-body-sm text-muted">Checking</p>;
-  const gpu = backend.provider === 'webgpu';
-  const vendor = backend.adapter?.vendor && backend.adapter.vendor !== 'unknown' ? backend.adapter.vendor : null;
+  const native = useAppStore((s) => s.nativeOrt);
+  const reports = useAppStore((s) => s.backendReports);
+  const [pref, setPref] = useState<GpuPref>(readGpuPref);
+  const [shown, setShown] = useState(false);
+  const listId = useId();
+  // The desktop app follows its own runtime (CoreML, DirectML, WebGPU); a browser, its WebGPU (issue #40).
+  const g = backend || native ? graphicsCard(backend, native) : null;
+  // Two short lines, so This computer fits on one screen: the card, then the models and Show,
+  // which opens where each kind of model ran and the choice to keep models off the card.
   return (
-    <div className="flex items-center gap-2 text-body text-fg">
-      <StatusDot status={gpu ? 'success' : 'neutral'} />
-      {gpu ? `WebGPU${vendor ? ` · ${vendor}` : ''}` : 'Not available: models run on the CPU'}
+    <div className="space-y-0.5">
+      {g ? (
+        <div className="flex min-w-0 items-center gap-2 text-body text-fg" data-testid="graphics-card" title={g.detail}>
+          <StatusDot status={g.status} />
+          {g.text}
+        </div>
+      ) : (
+        <p className="text-body-sm text-muted">Checking</p>
+      )}
+      <div className="flex min-h-7 flex-wrap items-center gap-x-2">
+        <span className="text-body-sm text-muted" data-testid="models-summary">
+          {pref === 'off' ? 'Turned off: models run on the CPU. ' : ''}
+          {modelSummary(reports)}
+        </span>
+        <Button size="xs" variant="outline" aria-expanded={shown} aria-controls={listId} onClick={() => setShown((v) => !v)}>
+          {shown ? 'Hide' : 'Show'}
+        </Button>
+      </div>
+      {shown && (
+        <div id={listId} className="space-y-2 pt-1">
+          <ul className="space-y-0.5" aria-label="Where each kind of model ran">
+            {modelLines(reports).map((l) => (
+              <li key={l.kind} className="flex items-center gap-2 text-body-sm text-fg" title={l.detail} data-testid={`model-backend-${l.kind}`}>
+                <StatusDot status={l.status} />
+                {l.text}
+              </li>
+            ))}
+          </ul>
+          <Segmented
+            label="Use the graphics card"
+            items={[
+              { id: 'auto', label: 'When available' },
+              { id: 'off', label: 'Off (CPU only)' },
+            ]}
+            value={pref}
+            onChange={(p) => {
+              setPref(p);
+              writeGpuPref(p);
+            }}
+          />
+          {g?.detail && <p className="text-body-sm text-muted">{g.detail}</p>}
+        </div>
+      )}
     </div>
   );
 }

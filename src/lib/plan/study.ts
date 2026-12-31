@@ -31,6 +31,7 @@ import { dataSha256 as hashData, type DataFingerprint } from './fingerprint';
 import { classifyChange, lockSha256, LOCK_SCHEMA, MIN_REASON_LENGTH, NewStudyRequiredError, planSha256, type LockBody, type VersionClass } from './lock';
 import { validatePlan, type AnalysisPlan } from './plan';
 import type { DisplayRecord } from '../pathology/display';
+import { nextReferenceVersion, referenceVersionSha256, referenceVersions, type ReferenceCorrection } from '../study/reference-versions';
 
 export const STUDY_SCHEMA = 'tamias.study.v1' as const;
 
@@ -304,6 +305,34 @@ export async function recordReviewDecision(
   };
 }
 
+/**
+ * Save review corrections as the next reference version of a locked version
+ * (#287 PV8): a `reference.versioned` record naming the lock, the version
+ * before by hash, every correction and its own SHA-256. The locked versions
+ * are not touched. Refused when the corrections are those of the latest
+ * reference version.
+ */
+export async function recordReferenceVersion(
+  study: Study,
+  item: { version: number; corrections: readonly ReferenceCorrection[] },
+  ctx: { actor: string; now?: string },
+): Promise<Study> {
+  const v = study.versions.find((x) => x.version === item.version);
+  if (!v) throw new StudyStateError(`There is no locked version ${item.version}.`);
+  const next = await nextReferenceVersion(referenceVersions(study, v.lockSha256), item.corrections);
+  if (!next) throw new StudyStateError('There is nothing new to save: the latest reference version already has these corrections.');
+  return {
+    ...study,
+    audit: await withAudit(study, 'reference.versioned', ctx, {
+      lockSha256: v.lockSha256,
+      number: next.number,
+      parentSha256: next.parentSha256,
+      sha256: next.sha256,
+      corrections: plain(next.corrections),
+    }),
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Which version is primary
 // ---------------------------------------------------------------------------
@@ -572,9 +601,31 @@ export async function verifyStudy(study: Study, opts: { anchor?: AuditHead } = {
   });
   const known = new Set((study.versions ?? []).map((v) => v.lockSha256));
   for (const r of study.audit ?? []) {
-    if ((r.kind === 'results.opened' || r.kind === 'review.decided') && !known.has(String(r.data.lockSha256))) {
+    if ((r.kind === 'results.opened' || r.kind === 'review.decided' || r.kind === 'reference.versioned') && !known.has(String(r.data.lockSha256))) {
       add('audit', `Record ${r.seq + 1} refers to a version this study does not have.`);
     }
+  }
+  // Reference versions (#287 PV8): numbered 2, 3, … per lock, each linked to the one before, each hash as recorded.
+  const lastRef = new Map<string, { number: number; sha256: string }>();
+  for (const r of study.audit ?? []) {
+    if (r.kind !== 'reference.versioned') continue;
+    const lock = String(r.data.lockSha256);
+    const prevRef = lastRef.get(lock) ?? { number: 1, sha256: lock };
+    const where = `reference version ${String(r.data.number)}`;
+    if (r.data.number !== prevRef.number + 1) add(where, `It is numbered ${String(r.data.number)} after version ${prevRef.number}: a reference version is missing or out of order.`);
+    if (r.data.parentSha256 !== prevRef.sha256) add(where, 'It does not link to the reference version before it.');
+    try {
+      const sha = await referenceVersionSha256({
+        lockSha256: lock,
+        number: Number(r.data.number),
+        parentSha256: String(r.data.parentSha256),
+        corrections: (r.data.corrections as ReferenceCorrection[]) ?? [],
+      });
+      if (sha !== r.data.sha256) add(where, 'Its corrections do not match its recorded hash.');
+    } catch (e) {
+      add(where, `It could not be read (${(e as Error).message}).`);
+    }
+    lastRef.set(lock, { number: Number(r.data.number), sha256: String(r.data.sha256) });
   }
   const tomb = (study.audit ?? []).some((r) => r.kind === 'study.tombstoned');
   if (tomb !== (study.tombstone !== null)) add('study', 'Whether the study was set aside differs from its audit chain.');
