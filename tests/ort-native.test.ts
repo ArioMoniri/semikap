@@ -14,6 +14,8 @@ const h = vi.hoisted(() => {
     native: 'ok' as 'ok' | 'null' | 'throws',
     nativeCalls: 0,
     webCalls: [] as string[],
+    cpuOnly: [] as boolean[],
+    gpu: 'auto' as 'auto' | 'off',
   };
 });
 
@@ -31,10 +33,13 @@ vi.mock('../src/lib/inference/ort-runtime', () => ({
   },
 }));
 
+vi.mock('../src/lib/inference/compute-pref', () => ({ gpuPref: async () => h.gpu }));
+
 vi.mock('../src/lib/inference/native-backend', () => ({
   inDesktopOrigin: () => h.desktop,
-  createNativeSession: async () => {
+  createNativeSession: async (_b: Uint8Array, o?: { cpuOnly?: boolean }) => {
     h.nativeCalls++;
+    h.cpuOnly.push(!!o?.cpuOnly);
     if (h.native === 'throws') throw new Error('ONNX Runtime could not load the model: opset 23');
     if (h.native === 'null') return null;
     return { inputNames: ['x'], outputNames: ['y'], description: 'ONNX Runtime (native, 4 threads)', run: vi.fn(), release: vi.fn() };
@@ -49,6 +54,8 @@ describe('createSession: native runtime in the desktop app', () => {
     h.native = 'ok';
     h.nativeCalls = 0;
     h.webCalls.length = 0;
+    h.cpuOnly.length = 0;
+    h.gpu = 'auto';
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.spyOn(console, 'info').mockImplementation(() => {});
   });
@@ -60,10 +67,13 @@ describe('createSession: native runtime in the desktop app', () => {
     expect(h.webCalls).toEqual([]);
   });
 
-  it('is not tried unless the caller asks (SAM, pathology and foundation models stay in the web view)', async () => {
-    const r = await createSession(new Uint8Array(1));
-    expect(r.provider).toBe('wasm');
-    expect(h.nativeCalls).toBe(0);
+  it('every model kind tries it in the desktop app (issue #40); a caller can opt out', async () => {
+    const r = await createSession(new Uint8Array(1), 'auto', { kind: 'sam' });
+    expect(r.provider).toBe('native');
+    expect(h.nativeCalls).toBe(1);
+    const w = await createSession(new Uint8Array(1), 'auto', { native: false });
+    expect(w.provider).toBe('wasm');
+    expect(h.nativeCalls).toBe(1);
   });
 
   it('is not tried in a browser', async () => {
@@ -92,10 +102,26 @@ describe('createSession: native runtime in the desktop app', () => {
     expect(r.report.fallbacks[0]).toEqual({ backend: 'native', reason: 'it could not load the model: opset 23' });
   });
 
-  it('a manifest that asks for a GPU provider keeps it', async () => {
+  it('a manifest that asks for a GPU gets the native runtime first, which has its own GPU providers', async () => {
     const r = await createSession(new Uint8Array(1), 'webgpu', { native: true });
+    expect(h.nativeCalls).toBe(1);
+    expect(r.provider).toBe('native');
+  });
+
+  it('a manifest that asks for WASM stays on the CPU in the web view', async () => {
+    const r = await createSession(new Uint8Array(1), 'wasm', { native: true });
     expect(h.nativeCalls).toBe(0);
-    expect(r.attempted[0]).toBe('webgpu');
+    expect(r.attempted).toEqual(['wasm']);
+  });
+
+  it('Settings › Compute › Graphics card: Off asks the native runtime for its CPU provider, and the web view for WASM', async () => {
+    h.gpu = 'off';
+    await createSession(new Uint8Array(1), 'auto', { native: true });
+    expect(h.cpuOnly).toEqual([true]);
+    h.desktop = false;
+    const r = await createSession(new Uint8Array(1), 'auto', { native: true });
+    expect(r.attempted).toEqual(['wasm']);
+    expect(r.report.fallbacks[0]).toEqual({ backend: 'webgpu', reason: 'the graphics card is turned off in Settings' });
   });
 
   it('a model with weights in separate files skips the native runtime, and says why', async () => {

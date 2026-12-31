@@ -1,5 +1,6 @@
 import { ort } from './ort-runtime';
 import { createNativeSession, inDesktopOrigin } from './native-backend';
+import { gpuPref } from './compute-pref';
 import {
   gpuProbe,
   publishBackendReport,
@@ -53,7 +54,7 @@ export interface CreatedSession<P extends Provider = Provider> {
 export interface SessionRequest {
   /** The model kind, for the report (Settings › Compute, the status bar). Unset: not published. */
   kind?: BackendKind;
-  /** Try the desktop app's native runtime first (only in the desktop app). */
+  /** Try the desktop app's native runtime first (default; only in the desktop app). */
   native?: boolean;
   /** Weights in separate files (SAM, large encoders): onnxruntime-web reads them from memory. */
   externalData?: { path: string; data: Uint8Array }[];
@@ -101,6 +102,7 @@ export async function createSession(
   const attempted: Provider[] = [];
   const fallbacks: BackendFallback[] = [];
   let nativeError: string | undefined;
+  let nativeReport: BackendReport = { kind: opts.kind ?? 'segmentation', provider: 'native', gpu: false, fallbacks: [], at: 0 };
   const finish = (s: Omit<CreatedSession, 'report' | 'attempted'>, extra: Partial<BackendReport>): CreatedSession => {
     const report: BackendReport = {
       kind: opts.kind ?? 'segmentation',
@@ -114,21 +116,32 @@ export async function createSession(
     return { ...s, attempted, report, ...(nativeError ? { nativeError } : {}) };
   };
 
-  // A manifest that asks for a web view provider (WebGPU, WebNN) or for WASM gets it.
-  if (opts.native === true && preferred !== 'wasm' && preferred !== 'webgpu' && preferred !== 'webnn' && inDesktopOrigin()) {
+  // The native runtime has its own GPU providers, so it comes first for a manifest that asks for a
+  // GPU too; one that asks for WASM (the CPU) stays in the web view.
+  // Settings › Compute › Graphics card: Off keeps every model on the CPU.
+  const gpuOff = (await gpuPref()) === 'off';
+  if (opts.native !== false && preferred !== 'wasm' && inDesktopOrigin()) {
     if (opts.externalData?.length) {
       fallbacks.push({ backend: 'native', reason: EXTERNAL_DATA });
     } else {
       attempted.push('native');
       try {
-        const native = await createNativeSession(bytes);
+        const native = await createNativeSession(bytes, {
+          cpuOnly: gpuOff,
+          // A GPU session whose first run failed now runs on the CPU: say so.
+          onReport: (ep) => {
+            if (opts.kind) publishBackendReport({ ...nativeReport, gpu: ep.gpu, native: ep, at: Date.now() });
+          },
+        });
         if (native) {
           console.info(`[TAMIAS] native backend: ${native.description}`);
-          const ep = (native as { ep?: NativeEpReport }).ep;
-          return finish(
+          const ep: NativeEpReport | undefined = native.ep;
+          const made = finish(
             { session: native as unknown as ort.InferenceSession, provider: 'native' },
             { gpu: !!ep?.gpu, ...(ep ? { native: ep } : {}) }
           );
+          nativeReport = made.report;
+          return made;
         }
         fallbacks.push({ backend: 'native', reason: NOT_LOADED });
       } catch (err) {
@@ -140,7 +153,7 @@ export async function createSession(
   }
 
   configureOrt();
-  const { chain, skipped } = webChain(preferred, await webGpuState());
+  const { chain, skipped } = webChain(preferred, await webGpuState(), { gpuOff });
   fallbacks.push(...skipped);
 
   for (const provider of chain) {

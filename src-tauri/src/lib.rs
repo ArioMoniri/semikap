@@ -18,6 +18,7 @@
 // build. `tauri dev` keeps the Vite dev server (devUrl). See docs/DEPLOY.md,
 // "Desktop app origin".
 
+pub mod accel;
 mod localhost;
 pub mod native_ort;
 mod onnx_scan;
@@ -147,6 +148,10 @@ pub fn run() {
             if let Ok(dir) = app.path().app_log_dir() {
                 let _ = CRASH_DIR.set(dir.join("crashes"));
             }
+            // Compiled models of the GPU providers (CoreML, TensorRT) are kept here.
+            if let Ok(dir) = app.path().app_cache_dir() {
+                native_ort::set_cache_dir(dir.join("compiled-models"));
+            }
             create_main_window(app)?;
             Ok(())
         })
@@ -155,6 +160,8 @@ pub fn run() {
             native_ort::ort_available,
             native_ort::ort_create,
             native_ort::ort_run,
+            native_ort::ort_run_named,
+            native_ort::ort_report,
             native_ort::ort_release,
             native_ort::ort_release_all,
         ])

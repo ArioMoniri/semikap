@@ -23,7 +23,8 @@ import { florencePrompt, parseFlorenceOutput, type FlorenceOutput, type Florence
 import { buildChatMessages, createLocalFetch, LOCAL_MODEL_PREFIX, localModelId, poolOutputs, type TensorOut } from './tjs-local';
 import type { EmbedResult } from './ort-engine';
 import { browserGpu, devicePlan, type Device } from './device';
-import { publishBackendReport, type BackendFallback } from '../../inference/backend-plan';
+import { GPU_OFF, publishBackendReport, type BackendFallback } from '../../inference/backend-plan';
+import { gpuPref } from '../../inference/compute-pref';
 import { inDesktopOrigin } from '../../inference/native-backend';
 import { ORT_WASM_PATHS } from '../../inference/ort-runtime';
 import type * as TjsModule from '@huggingface/transformers';
@@ -128,7 +129,10 @@ export async function createTjsModel(
   try {
     const processor = (await t.AutoProcessor.from_pretrained(hubId, { local_files_only: true })) as unknown as ProcessorLike;
     const Auto = manifest.task === 'vlm' ? t.AutoModelForImageTextToText : t.AutoModel;
-    const { chain, skipped } = await devicePlan(manifest.preferredEP === 'wasm' ? 'wasm' : device, browserGpu());
+    const gpuOff = (await gpuPref()) === 'off';
+    const { chain, skipped } = gpuOff
+      ? { chain: ['wasm' as const], skipped: [{ backend: 'webgpu' as const, reason: GPU_OFF }] }
+      : await devicePlan(manifest.preferredEP === 'wasm' ? 'wasm' : device, browserGpu());
     const fallbacks: BackendFallback[] = [...skipped];
     // Transformers.js makes its own sessions in the web view; the desktop app's native runtime cannot take them.
     if (inDesktopOrigin()) fallbacks.unshift({ backend: 'native', reason: 'Transformers.js models run in the web view' });

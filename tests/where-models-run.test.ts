@@ -1,9 +1,28 @@
 /**
- * The status bar says where segmentation models run (issue #192, S4): in the desktop app's
- * own process with native ONNX Runtime, or in the web view, and why when native is off.
+ * Where models run, in plain words (issue #40; was the segmentation-only item of #192 S4):
+ * Settings › Compute's "Graphics card" line follows the desktop app's native runtime, not only
+ * the web view's WebGPU; the status bar has an item per model kind that ran.
  */
 import { describe, expect, it } from 'vitest';
-import { providerLabel, segmentationRuntime } from '../src/lib/inference/where-models-run';
+import { graphicsCard, modelLines, modelRuntimeItems, modelSummary, providerLabel } from '../src/lib/inference/where-models-run';
+import type { BackendReport } from '../src/lib/inference/backend-plan';
+import type { NativeOrtStatus } from '../src/lib/inference/native-backend';
+import type { BackendInfo } from '../src/types';
+
+const cpuWeb: BackendInfo = { provider: 'wasm', crossOriginIsolated: true, wasmThreads: 8 };
+const gpuWeb: BackendInfo = {
+  provider: 'webgpu',
+  crossOriginIsolated: true,
+  adapter: { vendor: 'apple', architecture: 'metal-3', device: '', description: '' },
+};
+const coreml: NativeOrtStatus = { available: true, threads: 8, error: null, providers: ['coreml', 'cpu'], skipped: [] };
+const cpuOnly: NativeOrtStatus = {
+  available: true,
+  threads: 8,
+  error: null,
+  providers: ['cpu'],
+  skipped: [{ provider: 'webgpu', reason: 'this build has no GPU provider for Linux' }],
+};
 
 describe('providerLabel', () => {
   it('names each provider as people read it', () => {
@@ -15,45 +34,96 @@ describe('providerLabel', () => {
   });
 });
 
-describe('segmentationRuntime (status bar)', () => {
-  it('shows nothing in a browser: the web view item already says WebGPU or WASM', () => {
-    expect(segmentationRuntime(null, null)).toBeNull();
+describe('graphicsCard (Settings › Compute)', () => {
+  it('a browser: WebGPU and the vendor, or the CPU', () => {
+    expect(graphicsCard(gpuWeb, null).text).toBe('WebGPU · apple');
+    expect(graphicsCard(cpuWeb, null)).toMatchObject({ text: 'Not available: models run on the CPU', status: 'neutral' });
   });
 
-  it('the desktop app with the runtime loaded: native, with its threads', () => {
-    const s = segmentationRuntime({ available: true, threads: 8, error: null }, null)!;
-    expect(s.label).toBe('Segmentation: native · 8 threads');
-    expect(s.status).toBe('success');
-    expect(s.title).toMatch(/app's own process/);
-    expect(s.title).toMatch(/SAM, pathology and foundation models run in the web view/);
-    expect(s.title).toMatch(/Nothing leaves this computer/);
+  it('the desktop app follows its native runtime, whatever the web view offers', () => {
+    const g = graphicsCard(cpuWeb, coreml);
+    expect(g.text).toBe("GPU through CoreML, in the app's own runtime");
+    expect(g.status).toBe('success');
+    expect(g.detail).toMatch(/web view: no WebGPU/i);
+    expect(graphicsCard(cpuWeb, { ...coreml, providers: ['directml', 'webgpu', 'cpu'] }).text).toBe(
+      "GPU through DirectML, in the app's own runtime"
+    );
   });
 
-  it('the runtime did not load: the web view, and the reason', () => {
-    const s = segmentationRuntime({ available: false, threads: 0, error: 'libonnxruntime.so not found' }, null)!;
-    expect(s.label).toBe('Segmentation: web view');
-    expect(s.status).toBe('neutral');
-    expect(s.title).toMatch(/libonnxruntime\.so not found/);
+  it('a native runtime with no GPU provider says why', () => {
+    expect(graphicsCard(cpuWeb, cpuOnly).text).toBe(
+      'Not available: models run on the CPU, because this build has no GPU provider for Linux'
+    );
   });
 
-  it('the last model ran natively', () => {
-    const s = segmentationRuntime({ available: true, threads: 8, error: null }, { provider: 'native', attempted: ['native'] })!;
-    expect(s.label).toBe('Segmentation: native · 8 threads');
+  it('a native runtime that did not load: the web view decides', () => {
+    const off: NativeOrtStatus = { available: false, threads: 0, error: 'libonnxruntime not found', providers: [], skipped: [] };
+    expect(graphicsCard(gpuWeb, off).text).toBe('WebGPU · apple, in the web view');
+    expect(graphicsCard(cpuWeb, off).text).toBe('Not available: models run on the CPU');
+  });
+});
+
+const report = (r: Partial<BackendReport>): BackendReport => ({ kind: 'segmentation', provider: 'wasm', gpu: false, fallbacks: [], at: 1, ...r });
+
+describe('modelRuntimeItems (status bar)', () => {
+  it('a browser before any run: nothing (the first item already says WebGPU or the CPU)', () => {
+    expect(modelRuntimeItems(null, {})).toEqual([]);
   });
 
-  it('the last model was refused by the native runtime: it ran in the web view, and says why', () => {
-    const s = segmentationRuntime(
-      { available: true, threads: 8, error: null },
-      { provider: 'wasm', attempted: ['native', 'webgpu', 'webnn', 'wasm'], nativeError: 'opset 23 is not supported' }
-    )!;
-    expect(s.label).toBe('Segmentation: web view (WASM)');
-    expect(s.status).toBe('warning');
-    expect(s.title).toMatch(/opset 23 is not supported/);
+  it('the desktop app before any run: where models will run', () => {
+    const [i] = modelRuntimeItems(coreml, {});
+    expect(i!.label).toBe('Models: GPU (CoreML)');
+    expect(i!.status).toBe('success');
+    expect(i!.title).toMatch(/Nothing leaves this computer/);
+    expect(modelRuntimeItems(cpuOnly, {})[0]!.label).toBe('Models: CPU, because this build has no GPU provider for Linux');
   });
 
-  it('a manifest that asked for WebGPU ran there: no warning, the label says so', () => {
-    const s = segmentationRuntime({ available: true, threads: 8, error: null }, { provider: 'webgpu', attempted: ['webgpu'] })!;
-    expect(s.label).toBe('Segmentation: web view (WebGPU)');
-    expect(s.status).toBe('neutral');
+  it('one item per model kind that ran, newest first, at most three', () => {
+    const items = modelRuntimeItems(coreml, {
+      segmentation: report({ provider: 'native', gpu: true, native: { provider: 'coreml', label: 'CoreML', gpu: true, fallbacks: [], skipped: [] }, at: 1 }),
+      sam: report({ kind: 'sam', provider: 'webgpu', gpu: true, at: 3 }),
+      pathology: report({ kind: 'pathology', fallbacks: [{ backend: 'webgpu', reason: 'the graphics card was not available' }], at: 2 }),
+      foundation: report({ kind: 'foundation', at: 0 }),
+    });
+    expect(items.map((i) => i.label)).toEqual([
+      'SAM: WebGPU',
+      'Pathology: CPU, because the graphics card was not available',
+      'Segmentation: GPU (CoreML)',
+    ]);
+  });
+});
+
+describe('modelLines (Settings › Compute › Models)', () => {
+  it('every model kind, with where it last ran or that it has not run', () => {
+    const lines = modelLines({ sam: report({ kind: 'sam', provider: 'webgpu', gpu: true }) });
+    expect(lines.find((l) => l.kind === 'sam')!.text).toBe('SAM: WebGPU');
+    expect(lines.find((l) => l.kind === 'segmentation')!.text).toBe('Segmentation: not run yet');
+    expect(lines).toHaveLength(6);
+  });
+});
+
+describe('nativeGpuLabel and the first status-bar item', () => {
+  it('names the native GPU provider, or null', async () => {
+    const { nativeGpuLabel } = await import('../src/lib/inference/where-models-run');
+    const { backendItem } = await import('../src/lib/ui/notices');
+    expect(nativeGpuLabel(null)).toBeNull();
+    expect(nativeGpuLabel(cpuOnly)).toBeNull();
+    expect(nativeGpuLabel(coreml)).toBe('CoreML');
+    expect(backendItem(cpuWeb, 8, 'CoreML')).toMatchObject({ label: "Runs on this computer's graphics card", status: 'success' });
+    expect(backendItem(cpuWeb, 8, null).label).toBe("Runs on this computer's CPU");
+  });
+});
+
+describe('modelSummary (the one line under Graphics card)', () => {
+  it('counts the kinds that ran on the GPU and on the CPU', () => {
+    expect(modelSummary({})).toBe('Models: none run yet in this window');
+    expect(modelSummary({ sam: report({ kind: 'sam', provider: 'webgpu', gpu: true }) })).toBe('Models: 1 on the GPU');
+    expect(
+      modelSummary({
+        sam: report({ kind: 'sam', provider: 'webgpu', gpu: true }),
+        segmentation: report({}),
+        pathology: report({ kind: 'pathology' }),
+      })
+    ).toBe('Models: 1 on the GPU, 2 on the CPU');
   });
 });

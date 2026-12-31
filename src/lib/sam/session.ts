@@ -45,7 +45,6 @@ async function createWithFallback(
   try {
     const c = await createSession(bytes, preferred, {
       kind: 'sam',
-      native: false,
       ...(externalData ? { externalData: [{ path: externalData.filename, data: externalData.data }] } : {}),
     });
     return { session: c.session, provider: c.provider };
