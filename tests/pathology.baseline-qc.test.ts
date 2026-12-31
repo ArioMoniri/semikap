@@ -188,7 +188,7 @@ describe('blur on the slide-QC blur test, through the slide-QC evaluation', () =
     }
     // Clear separation: every blurred tile below the threshold, the least sharp other tile far above it.
     expect(Math.max(...sharpOn)).toBeLessThan(QC_DEFAULTS.blurBelow);
-    expect(Math.min(...sharpOff)).toBeGreaterThan(QC_DEFAULTS.blurBelow * 50);
+    expect(Math.min(...sharpOff)).toBeGreaterThan(QC_DEFAULTS.blurBelow * 5);
 
     const p = plan();
     expect(validatePlan(p)).toEqual([]);
@@ -237,4 +237,49 @@ describe('blur on the slide-QC blur test, through the slide-QC evaluation', () =
     expect(r.reasons[0]).toMatch(/^Too little tissue/);
     expect(tileSharpness({ rgba: glass, width: 64, height: 64 })).toBeNull();
   });
+});
+
+/**
+ * Real defocus (FOCUS_DIR, from scripts/fetch_tcga_focus_sample.py): centre
+ * crops of TCGA@Focus patches (CC BY 4.0) labelled in focus or out of focus.
+ * TCGA@Focus does not give each patch's µm per pixel; the scans are at 20× or
+ * 40×, so each crop is halved (box average) as the slide QC would read a
+ * 0.25 µm per pixel slide at 0.5. Reported, with loose bounds: a classical
+ * sharpness measure separates these only in part.
+ */
+const FOCUS = process.env.FOCUS_DIR;
+describe.skipIf(!FOCUS)('real defocus: a TCGA@Focus sample (FOCUS_DIR)', () => {
+  it('flags out-of-focus patches more often than in-focus ones', async () => {
+    const { readdirSync } = await import('node:fs');
+    const { gunzipSync } = await import('node:zlib');
+    const files = readdirSync(FOCUS!).filter((f) => /^c?(in|out)_.*\.rgb\.gz$/.test(f));
+    const ins: number[] = [];
+    const outs: number[] = [];
+    for (const f of files) {
+      const rgb = new Uint8Array(gunzipSync(readFileSync(`${FOCUS}/${f}`)));
+      const s = Math.round(Math.sqrt(rgb.length / 3));
+      const n = Math.floor(s / 2);
+      const rgba = new Uint8ClampedArray(n * n * 4);
+      for (let y = 0; y < n; y++)
+        for (let x = 0; x < n; x++) {
+          for (let c = 0; c < 3; c++) {
+            let a = 0;
+            for (let j = 0; j < 2; j++) for (let i = 0; i < 2; i++) a += rgb[((2 * y + j) * s + 2 * x + i) * 3 + c]!;
+            rgba[(y * n + x) * 4 + c] = Math.round(a / 4);
+          }
+          rgba[(y * n + x) * 4 + 3] = 255;
+        }
+      const v = tileSharpness({ rgba, width: n, height: n });
+      if (v === null) continue;
+      (/^c?out_/.test(f) ? outs : ins).push(v);
+    }
+    let auc = 0;
+    for (const a of ins) for (const b of outs) auc += a > b ? 1 : a === b ? 0.5 : 0;
+    auc /= ins.length * outs.length;
+    const sensitivity = outs.filter((v) => v < QC_DEFAULTS.blurBelow).length / outs.length;
+    const specificity = ins.filter((v) => v >= QC_DEFAULTS.blurBelow).length / ins.length;
+    console.log(JSON.stringify({ inFocus: ins.length, outOfFocus: outs.length, auc: Number(auc.toFixed(3)), sensitivity: Number(sensitivity.toFixed(3)), specificity: Number(specificity.toFixed(3)) }));
+    expect(auc).toBeGreaterThan(0.7);
+    expect(specificity).toBeGreaterThan(0.9);
+  }, 300_000);
 });

@@ -33,7 +33,8 @@ it opens.
 | Scan resolution (µm/px) | Read from OME-XML, the Aperio description or the TIFF resolution tags; otherwise from a sidecar or entered by hand |
 | Cursor readout | Level-0 pixel and µm position |
 | Ruler | Drag with **Measure**; the line and its length stay until the next measurement, **Reset** or a new slide |
-| Brush and eraser | Six labels, radius 1 to 256 px, 16-step undo, **Clear all** |
+| Brush and eraser | Six labels, named by you, radius 1 to 256 px, 16-step undo, **Clear all** |
+| Layers | Reference, Product 1 to 3, Model result, Reviewer (the brush) and SAM, each with show or hide and opacity |
 | Tile inference | Segmentation, classification, heatmap and detection models, on the whole slide or on the visible area |
 | SAM | SAM 2.1 Tiny, SAM 2.1 Base+, MedSAM, SAM 3, custom URLs or local files; region, point and box prompts |
 | Export | Overlay PNG, label-mask PNG, result JSON, brush mask, SAM mask, current view PNG |
@@ -412,7 +413,7 @@ output is meant to be checked on the slide.
 
 **Check slide quality** reads a low-power picture of the whole slide (8 µm
 per pixel, at most 2048 px on its longer side) and then the tissue tiles
-nearer full resolution (2 µm per pixel, or the slide's own if coarser). It
+nearer full resolution (0.5 µm per pixel, or the slide's own if coarser). It
 needs the slide's µm per pixel.
 
 - **Tissue**: pixels darker than bare glass (Otsu's threshold of the
@@ -423,12 +424,26 @@ needs the slide's µm per pixel.
 - **Fold**: tissue whose saturation minus value is well above the slide's
   own tissue (folded tissue is darker and more saturated).
 - **Bubble**: a round hole in the tissue with a darker rim. A weak rule.
-- **Blurred tile**: the variance of the Laplacian of the luminance over the
-  variance of the luminance, below 0.05, on the tile's tissue.
+- **Blurred tile**: the mean squared gradient of the luminance (Tenengrad,
+  in 8-bit units squared) on the tile's tissue, below 400. It also falls on
+  faintly stained tissue, so a flag means "look at this tile".
 - **Out of focus**: a quarter or more of the tissue tiles blurred.
 - **Evaluable**: at least 0.5 mm² of tissue, artefacts on at most half of
   it, and not out of focus. When a slide is not evaluable the reasons are
   listed.
+
+How well it does, on real images:
+
+- On the slide-QC blur test (real regions of the example section with tiles
+  blurred by construction, see `tests/fixtures/pathology-qc`) it flags all 9
+  blurred tiles and none of the others, and its flags file goes through the
+  slide-QC evaluation as a QC product.
+- On a sample of TCGA@Focus (CC BY 4.0: 113 in-focus patches from 23 TCGA
+  slides and 53 out-of-focus patches from 12, of at least 5 organs each, the
+  centre 256 px of each, halved), it flags 40% of the out-of-focus patches and
+  3% of the in-focus ones (AUC 0.81). It misses most mild defocus. Folds, pen marks and
+  bubbles were not measured against a reference: no openly licensed set with
+  those outlined was found.
 
 **Show the QC mask on the slide** lays the masks over the slide: tissue
 green, blurred tiles yellow, folds orange, bubbles cyan and pen marks
@@ -578,12 +593,21 @@ See [SAM.md](SAM.md) for the manifest format and compatible exports.
 - **Pan**: drag to move, wheel to zoom.
 - **Measure**: drag to draw a line; the length is shown in µm (or pixels
   without a resolution) in the lower left.
-- **Brush** and **Eraser**: paint labels 1 to 6 on the slide. The brush
+- **Brush** and **Eraser**: paint labels 1 to 6 on the slide. Labels go by
+  name ("Label 1" until you rename it under **Name of this label**); the
+  brush mask's JSON gives each value its name, number and colour. The brush
   layer covers the whole slide at up to 4096 px on its long edge, so on a
   100 000 px slide one brush pixel is about 25 slide pixels.
 - **Zoom in**, **Zoom out**, **Fit**, **1:1** (one slide pixel per screen
   pixel) and **Reset** (fit, turn upright and clear the measurement;
   overlays and painting stay).
+- **Layers** (Open): every layer has **Show** and an opacity slider. The
+  model result opens at 55 %, the brush (Reviewer) at 70 %, the overlays and
+  SAM at 100 %. The reference is drawn as a double line, the products as
+  dashed lines. The key on the slide lists the layers that hold something,
+  each with a box to show or hide it. Show, hide and opacity change only
+  what is drawn on screen and in the current view PNG, never an export's
+  data.
 - **Turn left**, **Turn right** and **Mirror**: turn the slide 90° at a time
   and mirror it left to right. With the slide focused, `[` and `]` turn it
   and `M` mirrors it. The state is shown under the tools (for example
