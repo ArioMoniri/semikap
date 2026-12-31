@@ -11,18 +11,8 @@
  *
  * No DOM and no storage: the page hands in the bytes it read.
  */
-import { parseCellPoints, type ParsedCellPoints } from '../pathology/eval/cell-points';
-import { parseExclusions, parseSlideManifest, type ParsedExclusions, type ParsedSlideManifest, type SlideRecord } from '../pathology/eval/slide-manifest';
-import {
-  parseSlideReference,
-  parseSlideScores,
-  type ParsedSlideReference,
-  type ParsedSlideScoreReference,
-  type ParsedSlideScores,
-} from '../pathology/eval/slide-scores';
-import { parseScoredPositions, parseScoringRegion, type ParsedScoredPositions, type ParsedScoringRegion } from '../pathology/eval/scored-positions';
-import { parseQcFlags, type ParsedQcFlags } from '../pathology/eval/slide-qc';
-import { joinSlideStudy } from '../pathology/eval/slide-study';
+import { joinSlideFiles, parseSlideFile, studyFileKey, studyFileLabel, type ParsedSlideFile } from '../pathology/eval/study-files';
+import type { SlideRecord } from '../pathology/eval/slide-manifest';
 import { sameContent, type DataFingerprint, type FileRole } from '../plan/fingerprint';
 import { importFingerprint } from '../plan/from-import';
 import type { AnalysisPlan } from '../plan/plan';
@@ -54,42 +44,7 @@ export interface ExpectedFile {
   contentSha256: string;
 }
 
-const fileKey = (role: FileRole, productId: string | null) => (productId ? `${role}:${productId}` : role);
-
-function labelOf(role: FileRole, product: string | null, domain: AnalysisPlan['domain']): string {
-  switch (role) {
-    case 'cases':
-      return 'Case list';
-    case 'slide-manifest':
-      return 'Slide list';
-    case 'reference':
-      return 'Reference';
-    case 'output':
-      return `${domain === 'pathology' ? 'Scores' : 'Outputs'} of ${product}`;
-    case 'reference-boxes':
-      return 'Reference boxes';
-    case 'output-boxes':
-      return `Boxes of ${product}`;
-    case 'exclusions':
-      return 'Exclusion list';
-    case 'scoring-region':
-      return 'Scoring region';
-    case 'reference-positions':
-      return 'Reference positions';
-    case 'output-positions':
-      return `Positions of ${product}`;
-    case 'qc-reference':
-      return 'QC reference';
-    case 'qc-output':
-      return `QC flags of ${product}`;
-    case 'reference-cells':
-      return 'Reference cells';
-    case 'output-cells':
-      return `Cells of ${product}`;
-    case 'reader-output':
-      return `Scores of ${product}`;
-  }
-}
+const fileKey = studyFileKey;
 
 const ORDER: FileRole[] = ['cases', 'slide-manifest', 'reference', 'reference-boxes', 'reference-cells', 'output', 'output-boxes', 'output-cells', 'exclusions', 'scoring-region', 'reference-positions', 'output-positions', 'qc-reference', 'qc-output', 'reader-output'];
 
@@ -108,7 +63,7 @@ export function expectedFiles(fp: DataFingerprint, plan: Pick<AnalysisPlan, 'pro
       key: fileKey(f.role, f.productId),
       role: f.role,
       productId: f.productId,
-      label: labelOf(f.role, f.productId ? name(f.role, f.productId) : null, plan.domain),
+      label: studyFileLabel(f.role, f.productId ? name(f.role, f.productId) : null, plan.domain),
       size: f.size,
       bytesSha256: f.bytesSha256,
       contentSha256: f.contentSha256,
@@ -163,31 +118,12 @@ export interface PickedFile {
   bytes: Uint8Array;
 }
 
-type Parsed =
-  | ParsedCases
-  | ParsedReference
-  | ParsedOutput
-  | ParsedBoxes
-  | ParsedSlideManifest
-  | ParsedSlideReference
-  | ParsedSlideScoreReference
-  | ParsedSlideScores
-  | ParsedExclusions
-  | ParsedScoringRegion
-  | ParsedScoredPositions
-  | ParsedQcFlags
-  | ParsedCellPoints;
+type Parsed = ParsedCases | ParsedReference | ParsedOutput | ParsedBoxes | ParsedSlideFile;
 
 /** One file read again: whether it is the locked file, and what it says (kept only in memory). */
 export interface ReadFile {
   check: FileCheck;
   parsed: Parsed | null;
-}
-
-/** The plan's slide-QC section; a QC file of a plan without one is refused. */
-function qcPlanOf(plan: AnalysisPlan): NonNullable<AnalysisPlan['slideQc']> {
-  if (!plan.slideQc) throw new Error('The plan evaluates no slide-QC product.');
-  return plan.slideQc;
 }
 
 /** Read one file the locked study lists, with the profile's salt, and compare it with the locked file. */
@@ -198,27 +134,7 @@ export async function readLockedFile(e: ExpectedFile, file: PickedFile, salt: st
   let hash: { size: number; bytesSha256: string; contentSha256: string };
   try {
     if (plan.domain === 'pathology') {
-      const ids = plan.slideIds;
-      if (!ids) throw new Error('A pathology plan needs its slide id rules.');
-      const picked = { name: file.name, bytes: file.bytes };
-      const cellPlan = plan.detection && 'cellClasses' in plan.detection ? plan.detection.cellClasses! : null;
-      if ((e.role === 'reference-cells' || e.role === 'output-cells') && !cellPlan) throw new Error('The plan has no cell classes, so it takes no cell file.');
-      const p =
-        e.role === 'reference-cells' || e.role === 'output-cells'
-          ? await parseCellPoints(picked, salt, e.role === 'output-cells' ? e.productId! : null, cellPlan!)
-          : e.role === 'slide-manifest'
-          ? await parseSlideManifest(picked, salt, ids)
-          : e.role === 'reference'
-            ? await parseSlideReference(picked, salt, plan.scoring?.scale ?? null)
-            : e.role === 'output' || e.role === 'reader-output'
-              ? await parseSlideScores(picked, salt, e.productId!, plan.scoring?.scale ?? null, e.role)
-              : e.role === 'scoring-region'
-                ? await parseScoringRegion(picked, salt, plan.scoring!.region)
-                : e.role === 'reference-positions' || e.role === 'output-positions'
-                  ? await parseScoredPositions(picked, salt, e.productId)
-                  : e.role === 'qc-reference' || e.role === 'qc-output'
-                    ? await parseQcFlags(picked, salt, qcPlanOf(plan), e.role === 'qc-output' ? e.productId : null)
-                    : await parseExclusions(picked, salt, ids);
+      const p = await parseSlideFile(e.role, e.productId, { name: file.name, bytes: file.bytes }, salt, plan);
       parsed = p;
       hash = p.file;
     } else {
@@ -249,39 +165,8 @@ export function joinLockedFiles(plan: AnalysisPlan, locked: DataFingerprint, fil
   const get = <T extends Parsed>(key: string) => files.get(key) as T | undefined;
   try {
     if (plan.domain === 'pathology') {
-      const manifest = get<ParsedSlideManifest>('slide-manifest');
-      const reference = get<ParsedSlideReference | ParsedSlideScoreReference>('reference');
-      if (!manifest || !reference) return { problem: 'Load the slide list and the reference.' };
-      const outputs = plan.products.flatMap((p) => {
-        const o = get<ParsedSlideScores>(fileKey('output', p.id));
-        return o ? [o] : [];
-      });
-      const positions = [get<ParsedScoredPositions>('reference-positions'), ...plan.products.map((p) => get<ParsedScoredPositions>(fileKey('output-positions', p.id)))].filter(
-        (x): x is ParsedScoredPositions => !!x,
-      );
-      const qcOutputs = (plan.slideQc?.products ?? []).flatMap((p) => {
-        const o = get<ParsedQcFlags>(fileKey('qc-output', p.id));
-        return o ? [o] : [];
-      });
-      const cells = [get<ParsedCellPoints>('reference-cells'), ...plan.products.map((p) => get<ParsedCellPoints>(fileKey('output-cells', p.id)))].filter((c): c is ParsedCellPoints => c !== undefined);
-      const s = joinSlideStudy(
-        {
-          manifest,
-          reference,
-          outputs,
-          exclusions: get<ParsedExclusions>('exclusions') ?? null,
-          scoringRegion: get<ParsedScoringRegion>('scoring-region') ?? null,
-          positions,
-          readerOutputs: (plan.scoring?.readers?.readers ?? []).flatMap((r) => {
-            const o = get<ParsedSlideScores>(fileKey('reader-output', r.id));
-            return o ? [o] : [];
-          }),
-          qcReference: get<ParsedQcFlags>('qc-reference') ?? null,
-          qcOutputs,
-          ...(cells.length > 0 ? { cells } : {}),
-        },
-        plan,
-      );
+      const s = joinSlideFiles(plan, files as ReadonlyMap<string, ParsedSlideFile>);
+      if ('problem' in s) return s;
       if (s.check.problems.length > 0) return { problem: s.check.problems.join(' ') };
       const problem = fingerprintProblem(locked, s.fingerprint);
       return problem ? { problem } : { rows: { units: s.units, slides: s.slides } };

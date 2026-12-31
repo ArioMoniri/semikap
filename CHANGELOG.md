@@ -10,6 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - Pathology layer panel (#287, PV2): the reference, each product, the model result, the reviewer's brush and the SAM mask each have show or hide and an opacity slider (the model result still opens at 55 %). The key on the slide also lists the brush and SAM once they hold something. The reference is drawn as a double line. Brush labels go by name: rename a label in the brush settings, and the brush mask's JSON names each value by it.
 - Pathology mark tools on the Reviewer layer (#287, PV3): count cells as Counted, Negative or Excluded (each with its own marker), draw rectangles, ellipses, polygons and freehand outlines, and place fixed-area counting regions (breast mitoses 1.96 mm², meningioma 1.6 mm², NET 2 mm², GIST 5 mm², or another area). Each shape shows its area in µm², its perimeter and the cells inside it, worked out for pixels that are not square and the same on a turned or mirrored slide. Notes are coded reasons. Undo and redo with Ctrl+Z and Ctrl+Shift+Z. Marks save as QuPath-style GeoJSON and are read back through the same GeoJSON reader as the overlays.
+- The analysis plan form sets up pathology plans (#258): yes or no at a threshold, or scored (marker, antibody clone, platform, tissue, guideline, scale and its fixed range, cut-offs and the primary one, Bland–Altman differences or kappa weights, scoring region, and readers with Lin's CCC, ICC(A,1) or weighted kappa), plus cell detection by class and a slide-QC product. A pathology study starts from the plan, with its products named there and its slide tables loaded beside it. Save plan file writes the plan as JSON (`tamias.plan.v1`, a draft) and Load a plan file reads one strictly, naming the field of each problem, and shows it in short lines before it is used; a loaded plan is always a draft and is locked in the app.
 
 ### Changed
 
@@ -19,6 +20,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   dark. The pictures are cropped to the part of the app they show, each in light and dark, and the
   project page leads with the launch video. The release history moved out of the README into this
   file. The project page no longer plays the lung outline or the button lift animations.
+
+### Fixed
+
+- A review decision on a pathology study now records how the open slide was shown (its colour profile on or off, brightness, contrast and gamma) in the study's audit chain, as the pathology guide says; before, every `review.decided` record had no display settings (#286). Undoing a propagation, with the panel's Undo or in the viewer, now takes the slices it wrote off the slice map's "to check" list. The download table in `examples/README.md` no longer gives the three niivue-demo-images images a BSD 2-Clause licence: that licence covers the repository, and the images' own licence is not stated (#143). A test comment no longer names a reference-tile script that is not in the repository.
 
 ### Removed
 
