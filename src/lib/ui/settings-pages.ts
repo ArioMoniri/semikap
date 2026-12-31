@@ -64,6 +64,7 @@ const ALIASES: Readonly<Record<string, SettingsPlace>> = {
   'cpu-threads': 'compute',
   gpu: 'compute',
   webgpu: 'compute',
+  'model-backends': 'compute',
   files: 'storage',
   offline: 'storage',
   'model-download-folder': 'storage',
