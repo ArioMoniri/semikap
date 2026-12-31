@@ -73,6 +73,7 @@ function Swatch({ style }: { style: VectorStyle }) {
     square: <rect x="26.5" y="2.5" width="7" height="7" />,
     diamond: <path d="M30 1.5 L34.5 6 L30 10.5 L25.5 6 Z" />,
     triangle: <path d="M30 1.5 L34.5 9.5 L25.5 9.5 Z" />,
+    cross: <path d="M26.5 2.5 L33.5 9.5 M33.5 2.5 L26.5 9.5" />,
   }[style.marker];
   return (
     <svg width="38" height="12" viewBox="0 0 38 12" aria-hidden="true" className="shrink-0">
