@@ -14,8 +14,14 @@
 // open as loaders of their own (`planes`, A1).
 //
 // Transfer syntaxes: JPEG baseline and extended (8-bit), decoded by the
-// browser's image decoder; JPEG 2000 and JPEG 2000 lossless, by OpenJPEG; and
-// uncompressed Explicit and Implicit VR Little Endian. Others are refused by name.
+// browser's image decoder; JPEG 2000 and High-Throughput JPEG 2000, by
+// OpenJPEG; JPEG-LS (CharLS), JPEG lossless, JPEG XL (libjxl) and RLE
+// (frame-codecs.ts); uncompressed Explicit and Implicit VR Little Endian, and
+// the deflated and big-endian forms of Explicit VR, which are turned into
+// Explicit VR Little Endian first (dicom-data-set.ts). Others are refused by name.
+//
+// Samples of more than 8 bits go through one display window for the slide
+// (display-window.ts), as for 16-bit TIFF and CZI slides.
 //
 // Privacy: no attribute about the person, the specimen or the study is read
 // into the loader. Errors name the file the user picked and the transfer
@@ -24,14 +30,17 @@
 import * as dcmjsNs from 'dcmjs';
 import type {
   SlideChannels,
+  SlideDisplayWindow,
   SlideFile,
   SlideFocalPlanes,
   SlideMetadata,
   TileLoader,
 } from '../../../types';
+import { asExplicitLittleEndian, DEFLATED_LE, EXPLICIT_BE } from './dicom-data-set';
+import { createDisplayWindow, SampleCollector } from './display-window';
 import { SlideFormatError } from './errors';
-import type { FrameDecodeOptions, FrameFormat } from './frame-image';
-import { decodeFrameImage } from './frame-image';
+import type { FrameDecodeOptions, FrameFormat, FrameSamples } from './frame-image';
+import { decodeFrameImage, decodeFrameSamples, samplesToRgba, ycbcrToRgb } from './frame-image';
 import { readJ2kHeader } from './jp2k';
 import { createMosaic, type MosaicLevel, type MosaicPiece, type RgbaImage } from './mosaic';
 import { slideColourProfile } from './slide-colour';
@@ -76,27 +85,27 @@ const WSI_SOP_CLASS = '1.2.840.10008.5.1.4.1.1.77.1.6';
 
 const IMPLICIT_LE = '1.2.840.10008.1.2';
 
-/** How each transfer syntax is decoded, or its name when it is not. */
-const TRANSFER_SYNTAXES: Record<string, { name: string; codec?: 'native' | FrameFormat }> = {
+/** How each transfer syntax is decoded, and its name. */
+const TRANSFER_SYNTAXES: Record<string, { name: string; codec: 'native' | FrameFormat }> = {
   [IMPLICIT_LE]: { name: 'Implicit VR Little Endian', codec: 'native' },
   '1.2.840.10008.1.2.1': { name: 'Explicit VR Little Endian', codec: 'native' },
+  [DEFLATED_LE]: { name: 'Deflated Explicit VR Little Endian', codec: 'native' },
+  [EXPLICIT_BE]: { name: 'Explicit VR Big Endian', codec: 'native' },
   '1.2.840.10008.1.2.4.50': { name: 'JPEG baseline', codec: 'jpeg' },
   '1.2.840.10008.1.2.4.51': { name: 'JPEG extended', codec: 'jpeg' },
+  '1.2.840.10008.1.2.4.57': { name: 'JPEG Lossless', codec: 'jpeg-lossless' },
+  '1.2.840.10008.1.2.4.70': { name: 'JPEG Lossless, first-order prediction', codec: 'jpeg-lossless' },
+  '1.2.840.10008.1.2.4.80': { name: 'JPEG-LS Lossless', codec: 'jpeg-ls' },
+  '1.2.840.10008.1.2.4.81': { name: 'JPEG-LS Near-Lossless', codec: 'jpeg-ls' },
   '1.2.840.10008.1.2.4.90': { name: 'JPEG 2000 lossless', codec: 'j2k' },
   '1.2.840.10008.1.2.4.91': { name: 'JPEG 2000', codec: 'j2k' },
-  '1.2.840.10008.1.2.1.99': { name: 'Deflated Explicit VR Little Endian' },
-  '1.2.840.10008.1.2.2': { name: 'Explicit VR Big Endian' },
-  '1.2.840.10008.1.2.4.57': { name: 'JPEG Lossless' },
-  '1.2.840.10008.1.2.4.70': { name: 'JPEG Lossless, first-order prediction' },
-  '1.2.840.10008.1.2.4.80': { name: 'JPEG-LS Lossless' },
-  '1.2.840.10008.1.2.4.81': { name: 'JPEG-LS Near-Lossless' },
-  '1.2.840.10008.1.2.4.110': { name: 'JPEG XL Lossless' },
-  '1.2.840.10008.1.2.4.111': { name: 'JPEG XL JPEG Recompression' },
-  '1.2.840.10008.1.2.4.112': { name: 'JPEG XL' },
-  '1.2.840.10008.1.2.4.201': { name: 'High-Throughput JPEG 2000 Lossless' },
-  '1.2.840.10008.1.2.4.202': { name: 'High-Throughput JPEG 2000 Lossless (RPCL)' },
-  '1.2.840.10008.1.2.4.203': { name: 'High-Throughput JPEG 2000' },
-  '1.2.840.10008.1.2.5': { name: 'RLE Lossless' },
+  '1.2.840.10008.1.2.4.110': { name: 'JPEG XL Lossless', codec: 'jpeg-xl' },
+  '1.2.840.10008.1.2.4.111': { name: 'JPEG XL JPEG Recompression', codec: 'jpeg-xl' },
+  '1.2.840.10008.1.2.4.112': { name: 'JPEG XL', codec: 'jpeg-xl' },
+  '1.2.840.10008.1.2.4.201': { name: 'High-Throughput JPEG 2000 Lossless', codec: 'j2k' },
+  '1.2.840.10008.1.2.4.202': { name: 'High-Throughput JPEG 2000 Lossless (RPCL)', codec: 'j2k' },
+  '1.2.840.10008.1.2.4.203': { name: 'High-Throughput JPEG 2000', codec: 'j2k' },
+  '1.2.840.10008.1.2.5': { name: 'RLE Lossless', codec: 'rle' },
 };
 
 /** Where a frame is: tile column and row (0-based), focal plane and optical path. */
@@ -124,6 +133,9 @@ export interface WsiInstance {
   photometric: string;
   planar: number;
   bitsAllocated: number;
+  bitsStored: number;
+  /** 1 for signed samples. */
+  pixelRepresentation: number;
   /** From SharedFunctionalGroupsSequence › PixelMeasuresSequence › PixelSpacing. */
   mpp: { x: number; y: number } | null;
   focalPlanes: number;
@@ -335,20 +347,20 @@ export function parseDicomWsiInstance(bytes: Uint8Array): WsiInstance {
   const { transferSyntax, sopClass } = readFileMeta(bytes);
   if (sopClass !== WSI_SOP_CLASS) throw new Error('it is not a whole-slide image');
   if (!transferSyntax) throw new Error('its file meta group names no transfer syntax');
+  if (transferSyntax === DEFLATED_LE || transferSyntax === EXPLICIT_BE) {
+    // readDicomWsiInstance turns these into Explicit VR Little Endian first.
+    throw new Error('its data set is deflated or big-endian and must be converted first');
+  }
   const explicit = transferSyntax !== IMPLICIT_LE;
   const codec = TRANSFER_SYNTAXES[transferSyntax]?.codec;
-  // A deflated or big-endian data set cannot be walked; its transfer syntax is refused by name.
-  const walkable =
-    transferSyntax !== '1.2.840.10008.1.2.1.99' && transferSyntax !== '1.2.840.10008.1.2.2';
   let at: PixelDataLocation | null = null;
   try {
-    at = walkable ? locatePixelData(bytes, { explicit }) : null;
+    at = locatePixelData(bytes, { explicit });
   } catch (e) {
     if (codec) throw e;
   }
   if (codec && !at) throw new Error('it holds no pixel data');
-  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const headerEnd = at?.headerEnd ?? (walkable ? bytes.length : dataSetStart(bytes, dv));
+  const headerEnd = at?.headerEnd ?? bytes.length;
   // dcmjs reads the header only, from a copy that stops at the pixel data.
   const head = bytes.slice(0, headerEnd).buffer;
   const ds = quietly(() => {
@@ -376,6 +388,7 @@ export function parseDicomWsiInstance(bytes: Uint8Array): WsiInstance {
   const tileRows = num(ds.Rows) ?? 0;
   const samples = num(ds.SamplesPerPixel) ?? 1;
   const bitsAllocated = num(ds.BitsAllocated) ?? 8;
+  const bitsStored = num(ds.BitsStored) ?? bitsAllocated;
 
   const inst: WsiInstance = {
     flavour: imageType[2] ?? 'VOLUME',
@@ -391,6 +404,8 @@ export function parseDicomWsiInstance(bytes: Uint8Array): WsiInstance {
     photometric: str(ds.PhotometricInterpretation) ?? (samples === 1 ? 'MONOCHROME2' : 'RGB'),
     planar: num(ds.PlanarConfiguration) ?? 0,
     bitsAllocated,
+    bitsStored,
+    pixelRepresentation: num(ds.PixelRepresentation) ?? 0,
     mpp:
       spacing && spacing.length === 2 && spacing.every((v) => Number.isFinite(v) && v > 0)
         ? { x: mmToUm(spacing[1]!), y: mmToUm(spacing[0]!) }
@@ -420,6 +435,15 @@ export function parseDicomWsiInstance(bytes: Uint8Array): WsiInstance {
       return index(k);
     };
   }
+  return inst;
+}
+
+/** Read one file, deflated or big-endian ones too (they are turned into
+ *  Explicit VR Little Endian in memory first). Throws a plain Error. */
+export async function readDicomWsiInstance(bytes: Uint8Array): Promise<WsiInstance> {
+  const { transferSyntax } = readFileMeta(bytes);
+  const inst = parseDicomWsiInstance(await asExplicitLittleEndian(bytes, transferSyntax));
+  inst.transferSyntax = transferSyntax;
   return inst;
 }
 
@@ -540,12 +564,13 @@ function encapsulatedFrames(
     groups = [fragments];
   } else {
     // Frames split over several fragments without an offset table: a new
-    // frame starts with a JPEG SOI or a JPEG 2000 SOC marker.
+    // frame starts with a JPEG SOI, a JPEG 2000 SOC or a JPEG XL signature.
     groups = [];
     for (const f of fragments) {
       const b0 = bytes[f.start];
       const b1 = bytes[f.start + 1];
-      const starts = b0 === 0xff && (b1 === 0xd8 || b1 === 0x4f);
+      const jxlBox = b0 === 0 && b1 === 0 && bytes[f.start + 4] === 0x4a && bytes[f.start + 5] === 0x58;
+      const starts = (b0 === 0xff && (b1 === 0xd8 || b1 === 0x4f || b1 === 0x0a)) || jxlBox;
       if (starts || groups.length === 0) groups.push([f]);
       else groups[groups.length - 1]!.push(f);
     }
@@ -625,13 +650,37 @@ export function wsiPyramid(
 const isPart10 = (b: Uint8Array) =>
   b.length >= 132 && b[128] === 0x44 && b[129] === 0x49 && b[130] === 0x43 && b[131] === 0x4d;
 
+const CONVERT =
+  'Convert the slide to OME-TIFF and open that here, for example in QuPath (File > Export > OME-TIFF) or with bioformats2raw and raw2ometiff.';
+
 function unsupportedSyntax(filename: string, uid: string): SlideFormatError {
-  const name = TRANSFER_SYNTAXES[uid]?.name ?? 'a transfer syntax TAMIAS does not know';
   return new SlideFormatError(
-    `${filename} is a DICOM whole-slide image in ${name} (${uid}), which TAMIAS does not decode yet. ` +
-      `TAMIAS reads DICOM whole-slide images in JPEG baseline, JPEG 2000 and uncompressed. ` +
-      `Convert the slide to OME-TIFF and open that here, for example in QuPath (File > Export > OME-TIFF) or with bioformats2raw and raw2ometiff.`
+    `${filename} is a DICOM whole-slide image in a transfer syntax TAMIAS does not know (${uid}). ` +
+      `TAMIAS reads DICOM whole-slide images in JPEG (baseline, extended and lossless), JPEG-LS, ` +
+      `JPEG 2000, High-Throughput JPEG 2000, JPEG XL, RLE and uncompressed (also deflated and big-endian). ${CONVERT}`
   );
+}
+
+/** Why a level cannot be shown, or null. */
+function levelProblem(l: WsiInstance): string | null {
+  const name = TRANSFER_SYNTAXES[l.transferSyntax]!.name;
+  const codec = TRANSFER_SYNTAXES[l.transferSyntax]!.codec;
+  if ((l.samples !== 1 && l.samples !== 3) || (l.bitsAllocated !== 8 && l.bitsAllocated !== 16)) {
+    return `${l.samples === 1 ? "one sample" : `${l.samples} samples`} of ${l.bitsAllocated} bits per pixel. TAMIAS reads greyscale and colour DICOM whole-slide images of 8 to 16 bits per sample`;
+  }
+  if (l.pixelRepresentation === 1 && l.bitsAllocated > 8) {
+    return `signed ${l.bitsStored}-bit samples. TAMIAS reads unsigned samples`;
+  }
+  if (l.bitsStored > 8 && codec === 'jpeg') {
+    return `${l.bitsStored}-bit samples in ${name}, which the browser's JPEG decoder does not read (it reads 8-bit JPEG)`;
+  }
+  if (l.bitsStored > 8 && codec === 'jpeg-xl') {
+    return `${l.bitsStored}-bit samples in JPEG XL. The JPEG XL decoder in TAMIAS returns 8 bits per sample, so these samples would lose their precision`;
+  }
+  if (l.bitsAllocated === 8 && l.bitsStored > 8) {
+    return `${l.bitsStored} bits stored in 8 allocated bits, which is not a valid image`;
+  }
+  return null;
 }
 
 /** Open the DICOM files of one whole-slide image. `bytes` is the file the
@@ -648,9 +697,9 @@ export async function createDicomWsiTileLoader(
 ): Promise<TileLoader> {
   const pick = opts.pick;
   const pool = opts.decodePool === undefined ? sharedTiffDecodePool() : opts.decodePool;
-  const parse = (b: Uint8Array, name: string): WsiInstance => {
+  const parse = async (b: Uint8Array, name: string): Promise<WsiInstance> => {
     try {
-      return parseDicomWsiInstance(b);
+      return await readDicomWsiInstance(b);
     } catch (e) {
       if (e instanceof SlideFormatError) throw e;
       throw new SlideFormatError(
@@ -658,10 +707,10 @@ export async function createDicomWsiTileLoader(
       );
     }
   };
-  const instances = [parse(bytes, filename)];
+  const instances = [await parse(bytes, filename)];
   for (const f of files) {
     if (isPart10(f.bytes) && isDicomWsiFile(f.bytes))
-      instances.push(parse(f.bytes, f.path.slice(f.path.lastIndexOf('/') + 1)));
+      instances.push(await parse(f.bytes, f.path.slice(f.path.lastIndexOf('/') + 1)));
   }
   const all = wsiPyramid(instances);
   const perFilePaths = new Set(instances.map((i) => i.opticalPaths[0])).size > 1;
@@ -670,13 +719,10 @@ export async function createDicomWsiTileLoader(
   // Frames of the optical path within one file, unless each path has files of its own.
   const select = { plane: pick?.plane ?? 0, path: pick && !perFilePaths ? pick.channel : 0 };
   for (const l of pyramid.levels) {
-    if (!TRANSFER_SYNTAXES[l.transferSyntax]?.codec)
-      throw unsupportedSyntax(filename, l.transferSyntax);
-    if (l.bitsAllocated !== 8 || (l.samples !== 1 && l.samples !== 3)) {
-      throw new SlideFormatError(
-        `${filename} is a DICOM whole-slide image with ${l.samples} samples of ${l.bitsAllocated} bits per pixel. ` +
-          `TAMIAS reads 8-bit greyscale and colour DICOM whole-slide images.`
-      );
+    if (!TRANSFER_SYNTAXES[l.transferSyntax]) throw unsupportedSyntax(filename, l.transferSyntax);
+    const problem = levelProblem(l);
+    if (problem) {
+      throw new SlideFormatError(`${filename} is a DICOM whole-slide image with ${problem}. ${CONVERT}`);
     }
     if (l.tileColumns <= 0 || l.tileRows <= 0 || l.totalColumns <= 0 || l.totalRows <= 0) {
       throw new SlideFormatError(
@@ -688,13 +734,21 @@ export async function createDicomWsiTileLoader(
   const mpp = base.mpp ?? scaledMpp(pyramid);
   const colour = base.icc ? slideColourProfile(base.icc) : null;
 
+  // Above 8 bits: one display window for the slide, from the coarsest level.
+  let display: SlideDisplayWindow | undefined;
+  const window = () => display?.current();
   const mosaicLevels: MosaicLevel[] = pyramid.levels.map((lvl, li) => ({
     width: lvl.totalColumns,
     height: lvl.totalRows,
     downsample: pyramid.downsamples[li]!,
-    pieces: piecesOf(lvl, li, pool, select),
+    pieces: piecesOf(lvl, li, pool, window, select),
   }));
   const mosaic = createMosaic(mosaicLevels);
+  if (pyramid.levels.some((l) => l.bitsAllocated > 8)) {
+    const coarsest = pyramid.levels[pyramid.levels.length - 1]!;
+    const auto = await autoWindow(coarsest, mosaicLevels[mosaicLevels.length - 1]!.pieces, pool);
+    display = createDisplayWindow(auto, () => mosaic.clearCache());
+  }
 
   const channels: SlideChannels | undefined =
     pyramid.opticalPaths.length > 1 ? { names: pyramid.opticalPaths, shown: [pick?.channel ?? 0] } : undefined;
@@ -726,6 +780,7 @@ export async function createDicomWsiTileLoader(
           },
         }
       : {}),
+    ...(display ? { display } : {}),
     async readRegion(x0, y0, w, h, targetW, targetH, read) {
       if (read?.signal?.aborted) throw abortError();
       const tile = await mosaic.readRegion(x0, y0, w, h, targetW, targetH);
@@ -759,6 +814,7 @@ function piecesOf(
   lvl: WsiInstance,
   li: number,
   pool: TiffDecodePool | null,
+  window: () => DisplayRangeOrNone,
   select: { plane: number; path: number } = { plane: 0, path: 0 }
 ): MosaicPiece[] {
   const columns = Math.ceil(lvl.totalColumns / lvl.tileColumns);
@@ -770,7 +826,7 @@ function piecesOf(
     opticalPaths: Math.max(1, lvl.opticalPaths.length),
   };
   const pieces: MosaicPiece[] = [];
-  const decode = frameDecoder(lvl, pool);
+  const decode = frameDecoder(lvl, pool, window);
   for (let k = 0; k < lvl.frames; k++) {
     const pos = lvl.positions ? lvl.positions[k]! : tiledFullPosition(k, grid);
     if (pos.plane !== select.plane || pos.path !== select.path) continue;
@@ -790,27 +846,104 @@ function piecesOf(
   return pieces;
 }
 
+type DisplayRangeOrNone = ReturnType<SlideDisplayWindow['current']> | undefined;
+
+/** How a level's frames are decoded: the options every frame of it shares. */
+function frameOptions(lvl: WsiInstance, frame: Uint8Array): FrameDecodeOptions {
+  const codec = TRANSFER_SYNTAXES[lvl.transferSyntax]!.codec;
+  const layout = {
+    columns: lvl.tileColumns,
+    rows: lvl.tileRows,
+    samples: lvl.samples,
+    bitsAllocated: lvl.bitsAllocated,
+  };
+  const opts: FrameDecodeOptions = { layout };
+  if (lvl.photometric === 'MONOCHROME1') opts.invert = true;
+  if (codec === 'j2k') Object.assign(opts, j2kOptions(frame, lvl.photometric));
+  // JPEG-LS, JPEG lossless and RLE keep YCbCr as stored; JPEG XL decodes to RGB.
+  else if (codec !== 'jpeg-xl' && lvl.photometric === 'YBR_FULL') opts.ycbcr = true;
+  return opts;
+}
+
+/** The samples of frame `k`, decoded where it is called (or on `pool`). */
+async function frameSamples(
+  lvl: WsiInstance,
+  k: number,
+  pool: TiffDecodePool | null,
+  options: FrameDecodeOptions | null
+): Promise<FrameSamples> {
+  const codec = TRANSFER_SYNTAXES[lvl.transferSyntax]!.codec;
+  const frame = lvl.frame(k);
+  if (codec === 'native') return nativeSamples(frame, lvl);
+  if (codec === 'jpeg') throw new Error('JPEG baseline frames are decoded to RGBA only');
+  const opts = options ?? frameOptions(lvl, frame);
+  try {
+    return pool
+      ? await pool.decodeSamples(codec, frame, opts)
+      : await decodeFrameSamples(codec, frame, opts);
+  } catch (e) {
+    throw frameError(lvl, e);
+  }
+}
+
+/** Frame `k` of a level as its samples, decoded in the calling thread: what
+ *  the slide view shows before the display window and colour profile. */
+export function decodeWsiFrameSamples(lvl: WsiInstance, k: number): Promise<FrameSamples> {
+  return frameSamples(lvl, k, null, null);
+}
+
+function frameError(lvl: WsiInstance, e: unknown): Error {
+  return new Error(
+    `A ${TRANSFER_SYNTAXES[lvl.transferSyntax]!.name} frame of the DICOM whole-slide image could not be decoded: ${(e as Error).message}`
+  );
+}
+
+/** 0.5th to 99.5th percentile of the colour samples of up to 64 frames of
+ *  the coarsest level, spread over it. */
+async function autoWindow(
+  lvl: WsiInstance,
+  pieces: MosaicPiece[],
+  pool: TiffDecodePool | null
+): Promise<{ low: number; high: number }> {
+  const collector = new SampleCollector();
+  const keys = pieces.map((p) => Number(p.image.key.slice(p.image.key.indexOf(':') + 1)));
+  const step = Math.max(1, Math.ceil(keys.length / 64));
+  for (let i = 0; i < keys.length && !collector.full; i += step) {
+    const s = await frameSamples(lvl, keys[i]!, pool, null);
+    collector.add(s.data, s.components);
+  }
+  return collector.range();
+}
+
 /** How the frames of one level become RGBA. */
 function frameDecoder(
   lvl: WsiInstance,
-  pool: TiffDecodePool | null
+  pool: TiffDecodePool | null,
+  window: () => DisplayRangeOrNone
 ): (k: number) => Promise<RgbaImage> {
-  const codec = TRANSFER_SYNTAXES[lvl.transferSyntax]!.codec!;
-  if (codec === 'native') return async (k) => nativeToRgba(lvl.frame(k), lvl);
-  const what = (e: unknown) =>
-    new Error(
-      `A ${TRANSFER_SYNTAXES[lvl.transferSyntax]!.name} frame of the DICOM whole-slide image could not be decoded: ${(e as Error).message}`
-    );
+  const codec = TRANSFER_SYNTAXES[lvl.transferSyntax]!.codec;
   let options: FrameDecodeOptions | null = null;
+  const withWindow = (o: FrameDecodeOptions): FrameDecodeOptions => {
+    const w = window();
+    return w ? { ...o, window: w } : o;
+  };
+  if (codec === 'native') {
+    return async (k) => {
+      const frame = lvl.frame(k);
+      options ??= frameOptions(lvl, frame);
+      return samplesToRgba(nativeSamples(frame, lvl), withWindow(options));
+    };
+  }
   return async (k) => {
     const frame = lvl.frame(k);
     try {
-      options ??= codec === 'j2k' ? j2kOptions(frame, lvl.photometric) : {};
+      options ??= codec === 'jpeg' ? {} : frameOptions(lvl, frame);
+      const opts = withWindow(options);
       return pool
-        ? await pool.decodeImage(codec, frame, options)
-        : await decodeFrameImage(codec, frame, options);
+        ? await pool.decodeImage(codec, frame, opts)
+        : await decodeFrameImage(codec, frame, opts);
     } catch (e) {
-      throw what(e);
+      throw frameError(lvl, e);
     }
   };
 }
@@ -824,33 +957,36 @@ function j2kOptions(frame: Uint8Array, photometric: string): FrameDecodeOptions 
   return h.mct || h.subsampled || h.components < 3 ? {} : { ycbcr: true };
 }
 
-function nativeToRgba(frame: Uint8Array, lvl: WsiInstance): RgbaImage {
+/** An uncompressed frame as interleaved samples (8 or 16 bits, little-endian). */
+function nativeSamples(frame: Uint8Array, lvl: WsiInstance): FrameSamples {
   const n = lvl.tileColumns * lvl.tileRows;
-  const rgba = new Uint8ClampedArray(n * 4);
   const c = lvl.samples;
-  const planar = c === 3 && lvl.planar === 1;
-  const invert = lvl.photometric === 'MONOCHROME1';
-  const ybr = lvl.photometric === 'YBR_FULL';
-  for (let i = 0; i < n; i++) {
-    const o = i * 4;
-    if (c === 1) {
-      const v = invert ? 255 - frame[i]! : frame[i]!;
-      rgba[o] = rgba[o + 1] = rgba[o + 2] = v;
-    } else {
-      const a = planar ? frame[i]! : frame[i * 3]!;
-      const b = planar ? frame[n + i]! : frame[i * 3 + 1]!;
-      const d = planar ? frame[2 * n + i]! : frame[i * 3 + 2]!;
-      if (ybr) {
-        rgba[o] = a + 1.402 * (d - 128);
-        rgba[o + 1] = a - 0.344136 * (b - 128) - 0.714136 * (d - 128);
-        rgba[o + 2] = a + 1.772 * (b - 128);
-      } else {
-        rgba[o] = a;
-        rgba[o + 1] = b;
-        rgba[o + 2] = d;
-      }
-    }
-    rgba[o + 3] = 255;
+  let data: Uint8Array | Uint16Array;
+  if (lvl.bitsAllocated === 16) {
+    data = new Uint16Array(n * c);
+    const dv = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
+    for (let i = 0; i < n * c; i++) data[i] = dv.getUint16(i * 2, true);
+  } else {
+    data = frame.subarray(0, n * c);
   }
-  return { width: lvl.tileColumns, height: lvl.tileRows, rgba };
+  if (c === 3 && lvl.planar === 1) {
+    const inter = data instanceof Uint16Array ? new Uint16Array(n * 3) : new Uint8Array(n * 3);
+    for (let i = 0; i < n; i++) {
+      inter[i * 3] = data[i]!;
+      inter[i * 3 + 1] = data[n + i]!;
+      inter[i * 3 + 2] = data[2 * n + i]!;
+    }
+    data = inter;
+  }
+  if (c === 3 && lvl.photometric === 'YBR_FULL' && lvl.bitsAllocated === 8) {
+    if (data.buffer === frame.buffer) data = data.slice();
+    ycbcrToRgb(data as Uint8Array);
+  }
+  return {
+    width: lvl.tileColumns,
+    height: lvl.tileRows,
+    components: c,
+    bitDepth: lvl.bitsAllocated === 16 ? Math.max(9, lvl.bitsStored) : 8,
+    data,
+  };
 }
