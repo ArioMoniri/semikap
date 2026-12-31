@@ -8,7 +8,7 @@ import { useOnline } from '../../lib/ui/useOnline';
 import { useNotices } from '../../lib/ui/notice-store';
 import type { BackendInfo } from '../../types';
 import { PRIVACY_NOTE } from '../../lib/ui/privacy';
-import { segmentationRuntime } from '../../lib/inference/where-models-run';
+import { modelRuntimeItems, nativeGpuLabel } from '../../lib/inference/where-models-run';
 import { TimeLeftTracker } from '../../lib/ui/time-left';
 import { StatusDot } from '../ui/Tag';
 import { cn } from '../../lib/ui/cn';
@@ -27,8 +27,8 @@ function Item({ children, title, className }: { children: ReactNode; title?: str
 }
 
 /** Where models run, in plain words; WebGPU, WASM and the thread count are in the tooltip. */
-function Where({ backend, threads }: { backend: BackendInfo; threads: number }) {
-  const where = backendItem(backend, threads);
+function Where({ backend, threads, nativeGpu }: { backend: BackendInfo; threads: number; nativeGpu: string | null }) {
+  const where = backendItem(backend, threads, nativeGpu);
   return (
     <Item title={`${where.label}. ${where.help}`}>
       <StatusDot status={where.status} className="min-w-0">
@@ -109,8 +109,8 @@ function useTimeLeft(): string | null {
 
 
 /**
- * 24px status bar (spec 3.2): where models run (and, in the desktop app, whether
- * segmentation models run with native ONNX Runtime), the running job, then every
+ * 24px status bar (spec 3.2): where models run (and where each kind of model last ran:
+ * GPU, WebGPU or the CPU and why), the running job, then every
  * notice the app has (messages, problems, a waiting update, offline use; see
  * StatusNotices), the research-use notice, network state, active profile and
  * version. It replaces the GPU card, the No-upload badge, the header badges
@@ -120,9 +120,11 @@ function useTimeLeft(): string | null {
 export const StatusBar = memo(function StatusBar() {
   const backend = useAppStore((s) => s.backend);
   const nativeOrt = useAppStore((s) => s.nativeOrt);
-  const runMeta = useAppStore((s) => s.runMeta);
-  // Desktop app: where segmentation models run (native ONNX Runtime, or the web view and why).
-  const segmentation = segmentationRuntime(nativeOrt, runMeta);
+  const reports = useAppStore((s) => s.backendReports);
+  // Where each model kind ran (GPU, WebGPU or the CPU, and why); in the desktop app before any
+  // run, where models will run (issue #40).
+  const runtimes = modelRuntimeItems(nativeOrt, reports);
+  const nativeGpu = nativeGpuLabel(nativeOrt);
   const progress = useAppStore((s) => s.progress);
   const profileId = useBenchmarkStore((s) => s.currentProfileId);
   const online = useOnline();
@@ -146,19 +148,19 @@ export const StatusBar = memo(function StatusBar() {
       {hint ? (
         <RailHint hint={hint} />
       ) : backend ? (
-        <Where backend={backend} threads={threads} />
+        <Where backend={backend} threads={threads} nativeGpu={nativeGpu} />
       ) : (
         <Item>Checking compute backend</Item>
       )}
-      {segmentation && (
-        <Item title={segmentation.title}>
-          <StatusDot status={segmentation.status} className="min-w-0">
-            <span className="truncate" title={segmentation.label}>
-              {segmentation.label}
+      {runtimes.map((r) => (
+        <Item key={r.label} title={r.title}>
+          <StatusDot status={r.status} className="min-w-0">
+            <span className="truncate" data-testid="model-runtime">
+              {r.label}
             </span>
           </StatusDot>
         </Item>
-      )}
+      ))}
       {progress.active && (
         // The percentage first, and never cut: only the stage gives way (N4).
         // With the time left ("27% inference · about 4 min left"): it never shrinks, and the Item is wider

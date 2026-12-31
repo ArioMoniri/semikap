@@ -152,7 +152,7 @@ const RULES: Array<[string, RegExp, RegExp?]> = [
   ['native file input (use ui/FilePicker)', /type="file"/, /ui[\\/]FilePicker\.tsx$/],
   ['native checkbox (use the Checkbox primitive)', /type="checkbox"/, /ui[\\/]Input\.tsx$/],
   // Chart and UI colours come from tokens; annotation colours drawn on the image are exempt.
-  ['hex colour (use a token)', /['"]#[0-9a-fA-F]{3,8}['"]/, /(?:SamPanel|PathologySam(?:Overlay|Panel))\.tsx$/],
+  ['hex colour (use a token)', /['"]#[0-9a-fA-F]{3,8}['"]/, /(?:SamPanel|PathologySam(?:Overlay|Panel)|PathologyMarks)\.tsx$/],
   ['emoji or status glyph', /[\u{1F300}-\u{1FAFF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/u],
   ['raw Tailwind palette colour', /\b(?:bg|text|border|ring|from|to|via|fill|stroke|divide|outline|accent|placeholder)-(?:slate|gray|zinc|neutral|stone|blue|sky|indigo|violet|purple|fuchsia|pink|rose|red|orange|amber|yellow|lime|green|emerald|teal|cyan|white|black|tamias)\b/],
   ['arbitrary font size', /\btext-\[\d+px\]/],
