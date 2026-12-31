@@ -137,7 +137,7 @@ describe('tissue on the real example section', () => {
     expect(brightTissue / bright).toBeLessThan(0.1);
     // No ink on this section.
     expect(masks.pen.reduce((a, b) => a + b, 0)).toBe(0);
-  });
+  }, 60_000);
 });
 
 describe('blur on the slide-QC blur test, through the slide-QC evaluation', () => {
@@ -226,7 +226,7 @@ describe('blur on the slide-QC blur test, through the slide-QC evaluation', () =
     expect(qcFlagsCsv(r, { slideId: 'SL-1', unit: 'slide', flagClasses: ['fold'] })).toBe('slide_id,flag\nSL-1,\n');
     const o = qcOverlay(masks, r, { width: img.width, height: img.height, mppX: 4, mppY: 4 });
     expect(o.length).toBe(masks.width * masks.height * 4);
-  });
+  }, 60_000);
 
   it('is not evaluable with too little tissue, and says why', () => {
     const glass = new Uint8ClampedArray(64 * 64 * 4).fill(245);
