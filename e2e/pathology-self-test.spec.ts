@@ -229,7 +229,7 @@ test('measurement: the ruler reads a calibration grid within 0.5 %, at three zoo
   };
   await page.getByRole('button', { name: 'Fit', exact: true }).click();
   await check('fit');
-  await page.getByRole('button', { name: '1:1', exact: true }).click();
+  await page.getByRole('button', { name: 'Slide pixels', exact: true }).click();
   await check('1:1');
   for (let i = 0; i < 2; i++) await page.getByRole('button', { name: 'Zoom in' }).click();
   await check('1:1 zoomed in two steps');
@@ -244,7 +244,7 @@ test('measurement: the ruler reads a calibration grid within 0.5 %, at three zoo
   await openExample(page);
   await expect(slideMeta(page)).toContainText('2,560 × 1,024 px');
   await expect(slideMeta(page)).toContainText('from the sidecar file');
-  await page.getByRole('button', { name: '1:1', exact: true }).click();
+  await page.getByRole('button', { name: 'Slide pixels', exact: true }).click();
   await settled(page);
   const box = (await viewer(page).boundingBox())!;
   const c: Pt = [Math.round(box.x + box.width / 2), Math.round(box.y + box.height / 2)];
@@ -262,7 +262,7 @@ test('colour: the example at 1:1 is within mean ΔE00 1.0 and p99 3.0 of the sam
   await openPathology(page);
   await openExample(page);
   await expect(slideMeta(page)).toContainText('2,560 × 1,024 px');
-  await page.getByRole('button', { name: '1:1', exact: true }).click();
+  await page.getByRole('button', { name: 'Slide pixels', exact: true }).click();
   await settled(page);
   const box = (await viewer(page).boundingBox())!;
   const c: Pt = [Math.round(box.x + box.width / 2), Math.round(box.y + box.height / 2)];
