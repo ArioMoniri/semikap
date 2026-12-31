@@ -351,7 +351,7 @@ leaves the previous model loaded.
 | `output.labels` | not for heatmap | at least one `"index": "name"` entry |
 | `output.colors` | no | `"index": "#rrggbb"`; uncoloured labels get a fixed palette, the same on screen and in exports |
 | `output.transparentLabel` | no | segmentation and classification: the label left clear on the overlay, or `null` to paint every label. Default `0` for segmentation, none for classification |
-| `output.color`, `output.label` | heatmap only | colour (`#rrggbb`) and name of a score of 1.0 |
+| `output.color`, `output.label` | heatmap only | name of the score (`output.label`, shown on the colour bar). `output.color` is still read but no longer used: heatmaps are drawn in one colour map |
 | `preferredEP` | no | `auto`, `webgpu`, `webnn` or `wasm` |
 | `sha256` | no | if present, the ONNX file must match it |
 | `inputChannel` | no | for slides with several channels: the channel the model takes, by name as the slide gives it (`"DAPI"` matches `DAPI 02`), or `"all"` for channels stored together in one colour image (3DHISTECH fluorescence). See [Channels and focal planes](#channels-and-focal-planes) |
@@ -371,7 +371,13 @@ The model receives `[1, 3, patch_h, patch_w]` float32.
   label 0 with 1 − p. `softmax` over a single output is refused.
 - **heatmap**: `[1, C, H, W]`, or `[1, C]` for one score per patch. The
   score is the last channel (the positive class) after `activation`;
-  overlapping patches are averaged.
+  overlapping patches are averaged. On the slide the score is drawn in
+  viridis, a colour map whose lightness rises with the score, also under
+  deuteranopia and protanopia. A colour bar beside the slide names the
+  score and shows 0 to 1. The cursor readout gives the score under the
+  cursor. **Show scores from** hides lower scores on screen only; the
+  score map PNG, the overlay PNG (every score, in the same colours) and
+  the JSON keep every score. A score of 0 (nothing read there) is left clear.
 - **detection**: rows of `[x, y, score, label?]` in patch pixels; each
   detection is listed in the JSON at level-0 coordinates and drawn as a
   5-pixel marker in its class colour. In the label mask, 255 means no
