@@ -28,6 +28,7 @@
  *   const { analysis } = await store.openResults(profileId, s.id, ctx); // the gate + results.opened
  *   computeResults(analysis, units);                                // S2 takes a LockedAnalysis
  *   await store.recordReview(profileId, s.id, item, ctx);           // review.decided
+ *   await store.saveReferenceVersion(profileId, s.id, item, ctx);   // reference.versioned
  *   await store.startFollowing(profileId, s.id, draft, ctx);        // the linked new study
  *   await store.tombstone(profileId, s.id, reason, ctx);            // set aside, never deleted
  *   await store.verify(profileId, { anchors });                     // changes can be detected
@@ -43,6 +44,7 @@ import {
   headVersion,
   lockStudy,
   openResults,
+  recordReferenceVersion,
   recordReviewDecision,
   startFollowingStudy,
   tombstoneStudy,
@@ -96,6 +98,8 @@ export interface StudyStore {
   amend(profileId: string, studyId: string, change: { plan: AnalysisPlan; data?: DataFingerprint; reason: string }, ctx: StudyContext): Promise<Study>;
   openResults(profileId: string, studyId: string, ctx: StudyContext & { version?: number; acceptBuildChange?: boolean }): Promise<{ study: Study; analysis: LockedAnalysis }>;
   recordReview(profileId: string, studyId: string, item: Parameters<typeof recordReviewDecision>[1], ctx: { actor: string; now?: string }): Promise<Study>;
+  /** Corrections from review as the next reference version (#287 PV8); the locked versions do not change. */
+  saveReferenceVersion(profileId: string, studyId: string, item: Parameters<typeof recordReferenceVersion>[1], ctx: { actor: string; now?: string }): Promise<Study>;
   startFollowing(profileId: string, studyId: string, draft: AnalysisPlan, ctx: { actor: string; now?: string }): Promise<{ prev: Study; next: Study }>;
   tombstone(profileId: string, studyId: string, reason: string, ctx: { actor: string; now?: string }): Promise<Study>;
   verify(profileId: string, opts?: { anchors?: { index?: AuditHead; studies?: Record<string, AuditHead> } }): Promise<ProfileVerification>;
@@ -283,6 +287,12 @@ export function createStudyStore(opts: { kv?: AsyncKV; locks?: LockManagerLike |
     recordReview(profileId, studyId, item, ctx) {
       return change(profileId, ctx.actor, async (st) => {
         const s = await recordReviewDecision(find(st, studyId), item, ctx);
+        return { studies: [s], result: s };
+      });
+    },
+    saveReferenceVersion(profileId, studyId, item, ctx) {
+      return change(profileId, ctx.actor, async (st) => {
+        const s = await recordReferenceVersion(find(st, studyId), item, ctx);
         return { studies: [s], result: s };
       });
     },
