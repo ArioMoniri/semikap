@@ -24,6 +24,7 @@ mod localhost;
 mod move_to_applications;
 pub mod native_ort;
 mod onnx_scan;
+mod secrets;
 
 use std::fs;
 use std::path::PathBuf;
@@ -174,6 +175,9 @@ pub fn run() {
             dicomweb::dicomweb_servers,
             dicomweb::dicomweb_add_server,
             dicomweb::dicomweb_remove_server,
+            secrets::hf_token_get,
+            secrets::hf_token_set,
+            secrets::hf_token_delete,
         ])
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())

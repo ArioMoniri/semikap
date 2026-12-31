@@ -10,7 +10,8 @@
 // show a name or a barcode. Frames are placed by TILED_FULL order (along each
 // row, then down, then focal planes, then optical paths) or, for
 // TILED_SPARSE, by each frame's Plane Position (Slide). The first focal plane
-// and optical path are shown, as for the other formats (#284).
+// and optical path are shown, as for the other formats (#284); the others
+// open as loaders of their own (`planes`, A1).
 //
 // Transfer syntaxes: JPEG baseline and extended (8-bit), decoded by the
 // browser's image decoder; JPEG 2000 and High-Throughput JPEG 2000, by
@@ -143,6 +144,15 @@ export interface WsiInstance {
   /** TILED_SPARSE: each frame's position. TILED_FULL: null (computed). */
   positions: TilePosition[] | null;
   manufacturer: string | null;
+  /** What an export made on the slide refers to (A4): UIDs and the slide's frame, nothing about the patient. */
+  ref: {
+    studyUid: string;
+    seriesUid: string;
+    sopInstanceUid: string;
+    frameOfReferenceUid: string | null;
+    origin?: { x: number; y: number };
+    orientation?: number[];
+  } | null;
   /** ICC Profile (0028,2000) of the first optical path, or of the image. */
   icc: Uint8Array | null;
   /** Frame `k` (0-based), a view into the file where it is one fragment. */
@@ -436,6 +446,7 @@ export function wsiInstanceFromDataset(ds: Ds, transferSyntax: string): WsiInsta
         ? sparsePositions(ds, frames, tileColumns, tileRows, pathIds)
         : null,
     manufacturer: str(ds.Manufacturer),
+    ref: wsiRef(ds),
     icc: bytesOf(item(paths[0])?.ICCProfile) ?? bytesOf(ds.ICCProfile),
     frame: () => {
       throw new Error('it holds no pixel data');
@@ -443,6 +454,26 @@ export function wsiInstanceFromDataset(ds: Ds, transferSyntax: string): WsiInsta
   };
   if (!inst.opticalPaths.length) inst.opticalPaths = ['Optical path 1'];
   return inst;
+}
+
+/** UIDs and the slide frame of an instance, for exports that refer to it (A4). */
+function wsiRef(ds: Ds): WsiInstance['ref'] {
+  const studyUid = str(ds.StudyInstanceUID);
+  const seriesUid = str(ds.SeriesInstanceUID);
+  const sopInstanceUid = str(ds.SOPInstanceUID);
+  if (!studyUid || !seriesUid || !sopInstanceUid) return null;
+  const o = item(ds.TotalPixelMatrixOriginSequence);
+  const ox = num(o?.XOffsetInSlideCoordinateSystem);
+  const oy = num(o?.YOffsetInSlideCoordinateSystem);
+  const orientation = Array.isArray(ds.ImageOrientationSlide) ? (ds.ImageOrientationSlide as unknown[]).map(Number) : null;
+  return {
+    studyUid,
+    seriesUid,
+    sopInstanceUid,
+    frameOfReferenceUid: str(ds.FrameOfReferenceUID),
+    ...(ox !== null && oy !== null ? { origin: { x: ox, y: oy } } : {}),
+    ...(orientation && orientation.length === 6 && orientation.every(Number.isFinite) ? { orientation } : {}),
+  };
 }
 
 /** Read one file, deflated or big-endian ones too (they are turned into
@@ -602,7 +633,11 @@ export interface WsiPyramid {
 }
 
 /** The pyramid of the VOLUME images of one slide. */
-export function wsiPyramid(instances: WsiInstance[]): WsiPyramid {
+export function wsiPyramid(
+  instances: WsiInstance[],
+  /** Optical paths in files of their own: the one whose files form the levels (A1). */
+  pathId?: string
+): WsiPyramid {
   const skipped: Record<string, number> = {};
   const volumes: WsiInstance[] = [];
   for (const inst of instances) {
@@ -631,7 +666,7 @@ export function wsiPyramid(instances: WsiInstance[]): WsiPyramid {
   // Levels keep the base's aspect ratio: the height a level's downsample
   // gives, within a pixel (sizes are rounded) or 1 %.
   const levels = sized
-    .map((g) => g[0]!)
+    .map((g) => (pathId !== undefined ? (g.find((f) => f.opticalPaths[0] === pathId) ?? g[0]!) : g[0]!))
     .filter((l) => {
       const expected = base.totalRows / (base.totalColumns / l.totalColumns);
       return Math.abs(expected - l.totalRows) <= Math.max(1, 0.01 * l.totalRows);
@@ -692,7 +727,11 @@ export async function createDicomWsiTileLoader(
   bytes: Uint8Array,
   filename: string,
   files: SlideFile[] = [],
-  opts: { decodePool?: TiffDecodePool | null } = {}
+  opts: {
+    decodePool?: TiffDecodePool | null;
+    /** The optical path (index in the channel list) and focal plane to show (A1). */
+    pick?: { channel: number; plane: number };
+  } = {}
 ): Promise<TileLoader> {
   const pool = opts.decodePool === undefined ? sharedTiffDecodePool() : opts.decodePool;
   const parse = async (b: Uint8Array, name: string): Promise<WsiInstance> => {
@@ -710,17 +749,24 @@ export async function createDicomWsiTileLoader(
     if (isPart10(f.bytes) && isDicomWsiFile(f.bytes))
       instances.push(await parse(f.bytes, f.path.slice(f.path.lastIndexOf('/') + 1)));
   }
-  return wsiLoaderFromInstances(instances, filename, pool);
+  return wsiLoaderFromInstances(instances, filename, pool, opts.pick);
 }
 
 /** The tile loader of one slide's instances, read from files or streamed
- *  (dicomweb-wsi.ts). `filename` names the slide in messages. */
+ *  (dicomweb-wsi.ts). `filename` names the slide in messages; `pick` the
+ *  optical path and focal plane to show (A1). */
 export async function wsiLoaderFromInstances(
   instances: WsiInstance[],
   filename: string,
-  pool: TiffDecodePool | null
+  pool: TiffDecodePool | null,
+  pick?: { channel: number; plane: number }
 ): Promise<TileLoader> {
-  const pyramid = wsiPyramid(instances);
+  const all = wsiPyramid(instances);
+  const perFilePaths = new Set(instances.map((i) => i.opticalPaths[0])).size > 1;
+  const pathId = pick && perFilePaths ? all.opticalPaths[pick.channel] : undefined;
+  const pyramid = pathId !== undefined ? wsiPyramid(instances, pathId) : all;
+  // Frames of the optical path within one file, unless each path has files of its own.
+  const select = { plane: pick?.plane ?? 0, path: pick && !perFilePaths ? pick.channel : 0 };
   for (const l of pyramid.levels) {
     if (!TRANSFER_SYNTAXES[l.transferSyntax]) throw unsupportedSyntax(filename, l.transferSyntax);
     const problem = levelProblem(l);
@@ -744,7 +790,7 @@ export async function wsiLoaderFromInstances(
     width: lvl.totalColumns,
     height: lvl.totalRows,
     downsample: pyramid.downsamples[li]!,
-    pieces: piecesOf(lvl, li, pool, window),
+    pieces: piecesOf(lvl, li, pool, window, select),
   }));
   const mosaic = createMosaic(mosaicLevels);
   if (pyramid.levels.some((l) => l.bitsAllocated > 8)) {
@@ -754,9 +800,9 @@ export async function wsiLoaderFromInstances(
   }
 
   const channels: SlideChannels | undefined =
-    pyramid.opticalPaths.length > 1 ? { names: pyramid.opticalPaths, shown: [0] } : undefined;
+    pyramid.opticalPaths.length > 1 ? { names: pyramid.opticalPaths, shown: [pick?.channel ?? 0] } : undefined;
   const focalPlanes: SlideFocalPlanes | undefined =
-    base.focalPlanes > 1 ? { count: base.focalPlanes, shown: 0 } : undefined;
+    base.focalPlanes > 1 ? { count: base.focalPlanes, shown: pick?.plane ?? 0 } : undefined;
   const meta: SlideMetadata = {
     width: base.totalColumns,
     height: base.totalRows,
@@ -765,6 +811,7 @@ export async function wsiLoaderFromInstances(
     ...mosaic.levelMeta(),
     sourceName: filename,
     ...(base.manufacturer ? { vendor: base.manufacturer } : {}),
+    ...(base.ref ? { dicomRef: base.ref } : {}),
     ...(colour ? { colourProfile: colour.info } : {}),
     ...(channels ? { channels } : {}),
     ...(focalPlanes ? { focalPlanes } : {}),
@@ -772,6 +819,17 @@ export async function wsiLoaderFromInstances(
 
   return {
     meta,
+    // Each optical path and plane opens as a loader of its own (A1).
+    ...(!pick && (channels || focalPlanes)
+      ? {
+          planes: {
+            readable: (c: number, z: number) =>
+              c >= 0 && c < Math.max(1, pyramid.opticalPaths.length) && z >= 0 && z < Math.max(1, base.focalPlanes),
+            open: (c: number, z: number) =>
+              wsiLoaderFromInstances(instances, filename, pool, { channel: c, plane: z }),
+          },
+        }
+      : {}),
     ...(display ? { display } : {}),
     async readRegion(x0, y0, w, h, targetW, targetH, read) {
       if (read?.signal?.aborted) throw abortError();
@@ -806,7 +864,8 @@ function piecesOf(
   lvl: WsiInstance,
   li: number,
   pool: TiffDecodePool | null,
-  window: () => DisplayRangeOrNone
+  window: () => DisplayRangeOrNone,
+  select: { plane: number; path: number } = { plane: 0, path: 0 }
 ): MosaicPiece[] {
   const columns = Math.ceil(lvl.totalColumns / lvl.tileColumns);
   const rows = Math.ceil(lvl.totalRows / lvl.tileRows);
@@ -820,8 +879,7 @@ function piecesOf(
   const decode = frameDecoder(lvl, pool, window);
   for (let k = 0; k < lvl.frames; k++) {
     const pos = lvl.positions ? lvl.positions[k]! : tiledFullPosition(k, grid);
-    if (pos.plane !== 0 || pos.path !== 0) continue;
-    if (!lvl.positions && k >= columns * rows) break;
+    if (pos.plane !== select.plane || pos.path !== select.path) continue;
     const x = pos.column * lvl.tileColumns;
     const y = pos.row * lvl.tileRows;
     if (x >= lvl.totalColumns || y >= lvl.totalRows) continue;

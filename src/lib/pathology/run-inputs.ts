@@ -2,7 +2,7 @@
 // with a message that names the problem instead of an ONNX or geotiff error
 // deep inside the patch walk.
 
-import type { DisplayRange, MppPair, PathologyManifest, PathologyROI, SlideFile, SlideMetadata } from '../../types';
+import type { DisplayRange, MppPair, PathologyManifest, PathologyROI, SlideFile, SlideMetadata, StackView } from '../../types';
 import { parsePathologyManifest } from './manifest';
 
 export interface PathologyRunInputs {
@@ -21,6 +21,9 @@ export interface PathologyRunInputs {
   displayRange?: DisplayRange | null;
   /** DICOMweb servers the page may contact (A3), for a streamed slide. */
   dicomwebServers?: string[];
+  /** Channels and focal plane shown (A1), so the model is given them. Checked
+   *  against the slide once the worker has opened it. */
+  stackView?: StackView | null;
 }
 
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);

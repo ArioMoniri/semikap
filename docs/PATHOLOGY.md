@@ -71,6 +71,7 @@ slide is several files; use **Open folder** or drop the folder (see
 | Pyramidal TIFF (`.tif`) | as OME-TIFF | `XResolution`/`YResolution` with `ResolutionUnit` cm or inch |
 | Aperio SVS (`.svs`) | TIFF path; the label and macro images are skipped by their tags (description, `NewSubfileType`), and any image that is not a whole-number downsample of the base is never a zoom level; JPEG or JPEG 2000 tiles | `MPP = …` in `ImageDescription` |
 | Hamamatsu NDPI (`.ndpi`) | TIFF path, files under 4 GB; YCbCr converted to RGB; the macro and map pages (`SourceLens` -1, -2) are skipped | resolution tags |
+| Ventana BIF (`.bif`) | TIFF path; levels "level=N mag=M"; the camera tiles of level 0 placed by its stitching XML (see [Ventana BIF](#ventana-bif)), the lower levels by the same joints; the label and probability images are skipped | `ScanRes` of the `iScan` XML |
 | Leica SCN (`.scn`) | TIFF path; the XML description picks the pyramid of the first brightfield image; the macro (overview) image is skipped | `<pixels>` sizes against the image's physical size in the XML |
 | 3DHISTECH MRXS (`.mrxs` and its folder) | `Slidedat.ini`, `Index.dat` and `Data*.dat`; JPEG, PNG and BMP camera images placed by the stored camera positions | `MICROMETER_PER_PIXEL_X/Y` in `Slidedat.ini` |
 | Zeiss CZI (`.czi`) | subblock directory; uncompressed, JPEG and Zstandard subblocks; pyramid subblocks as zoom levels | `Scaling` in the XML metadata |
@@ -238,6 +239,28 @@ format. For an MRXS slide the SHA-256 in exports and the audit log is that
 of `Slidedat.ini`, which carries the slide's unique ID, not of the image
 data.
 
+#### Ventana BIF
+
+A BIF's full-resolution level is a grid of 1024 px camera tiles stored side
+by side, but the camera's fields overlap: its XMP stitching XML
+(`<EncodeInfo>`, `TileJointInfo`) gives the overlap of each pair of
+neighbouring tiles. The tiles are numbered from 1 in a serpentine from the
+bottom left; a horizontal joint (Direction LEFT or RIGHT) moves the right
+tile OverlapX pixels left, a vertical one (UP) moves the upper tile OverlapY
+pixels down. Each tile is drawn up to where the next one starts, and the
+lower levels are the same grid shrunk. Without the stitching XML (a plain
+Ventana TIFF) the file is read as a pyramidal TIFF.
+
+Checked on a real slide (Ventana-1.bif: human liver, trichrome, VENTANA DP
+200; CC0 1.0, credit PathAI, from the OpenSlide test data): every fourth
+column boundary of its 23 x 21 tiles overlaps by 24 px. Across such a
+boundary the unstitched pixels jump by 58 grey levels from one column to the
+next, against 10 inside a tile; stitched, the jump is 12. A crop inside a
+tile matches the tile as tifffile decodes it (under 2.5 levels, the gap
+between two JPEG decoders), and two pixels off it is more than three times
+worse. Not checked: slides with several scanned areas, or with a vertical
+overlap or a cross-axis offset (this slide has neither).
+
 #### Zeiss CZI
 
 The first channel, focal plane and time point are shown, with every scene
@@ -257,21 +280,48 @@ OME-TIFF from ZEN.
 
 ### Channels and focal planes
 
-One image of the file is shown. When the file holds more channels or focal
-planes than that, the slide metadata over the viewer and **Details** say which
-one is shown, for example "Channel 1 of 3 (DAPI) shown" or "Focal plane 1 of 5
-shown". Choosing another channel or plane is not possible yet.
+When the file holds more than one channel or focal plane, the slide metadata
+over the viewer and **Details** say what is shown, for example "Channel 1 of 3
+(DAPI) shown", "3 channels (DAPI, CD8, CD20) shown together in one colour
+image", "Focal plane 2 of 5 shown" or "Extended focus of 5 focal planes
+shown". The slide opens with the channel and plane in the table below.
 
-| Format | Read from the file | Shown |
-|---|---|---|
-| 3DHISTECH MRXS | the filters of the "Slide filter level" (`FILTER_NAME`) | the filters stored in the zoom-level images; a 3DHISTECH fluorescence slide usually stores its three filters in the colour channels of one image, shown together as stored |
-| Zeiss CZI | the C and Z indices of the subblocks; channel names from the XML metadata | the first channel and the first focal plane (lowest C and Z index) |
-| OME-TIFF | the OME-XML `Channel` list (channels stored as planes of their own) and `SizeZ` | the first plane of the file (C 0, Z 0) |
-| Hamamatsu NDPI | the Z offset of each page (`ZOffsetFromSlideCenter`, tag 65424) | the plane at offset 0, the scanner's focus; the first in the file when none is at 0 |
+**Channels and focal planes** in the Open step chooses what is shown:
+
+- **Channels**: each channel can be turned on or off (one stays on). A channel
+  shown alone is drawn as stored, in grey. With two or more on, each channel's
+  intensity scales its colour and the colours add up (an additive composite).
+  The colour starts as the file's (OME `Color`, CZI `DisplaySetting`, MRXS
+  `COLOR_R/G/B`) or blue, green, red, magenta, cyan, yellow, orange, white in
+  turn; any colour can be picked. **Minimum** and **Maximum** set the
+  channel's window in stored values (0 to 255 for 8-bit channels);
+  **Automatic** uses the channel's own window (the 0.5th to 99.5th percentile
+  of its coarsest level for 16-bit channels). **Name** renames the channel on
+  screen; the file's name stays what a model manifest is matched against.
+- **Focal plane**: any plane of the z-stack, or **Extended focus**: each point
+  is taken from the plane where the image is sharpest there, by the energy of
+  the Laplacian of its brightness over a 5 × 5 window. Each tile is read with
+  a margin of 3 pixels so the measure at its edge sees its neighbours.
+
+Each channel and plane is opened when first needed and kept while the slide is
+open. Inference, SAM and exports read what is shown. The view export's caption
+names the channels, their colours and the plane.
+
+| Format | Read from the file | Opens with | Can be chosen |
+|---|---|---|---|
+| 3DHISTECH MRXS | the filters of the "Slide filter level" (`FILTER_NAME`, `STORING_CHANNEL_NUMBER`) | the filters stored in the zoom-level images; a 3DHISTECH fluorescence slide usually stores its three filters in the colour channels of one image, shown together as stored | filters stored together in one image, each as its colour channel (storing channel 0 is blue, 1 green, 2 red); filters in filter levels of their own are listed but not read yet |
+| Zeiss CZI | the C and Z indices of the subblocks; channel names and colours from the XML metadata | the first channel and the first focal plane (lowest C and Z index) | every channel and plane |
+| OME-TIFF | the OME-XML `Channel` list (channels stored as planes of their own), `SizeZ`, `DimensionOrder` and `TiffData` | the first plane of the file (C 0, Z 0) | every channel and plane stored in the file, each with its own SubIFD pyramid |
+| Hamamatsu NDPI | the Z offset of each page (`ZOffsetFromSlideCenter`, tag 65424) | the plane at offset 0, the scanner's focus; the first in the file when none is at 0 | every plane |
+| DICOM WSI | optical paths and focal planes of the frames (TILED_FULL order or Plane Position) | the first optical path and plane | every optical path and plane, also optical paths stored in files of their own |
 
 A model is not run on such a slide unless its manifest names the channel
 (`inputChannel`) or focal plane (`inputFocalPlane`) it takes, and that is the
-one shown. The reason is said under **Run on whole slide**.
+one shown: the channel alone for a named channel, every channel for `"all"`,
+and the plane for a numbered plane. `"any"` takes any one plane or the
+extended focus. A channel shown alone is given to the model as its
+intensities, whatever colour it is drawn in. The reason is said under **Run on
+whole slide**.
 
 ### Slides on a DICOMweb server
 
@@ -422,6 +472,45 @@ leaves the previous model loaded.
 | `inputChannel` | no | for slides with several channels: the channel the model takes, by name as the slide gives it (`"DAPI"` matches `DAPI 02`), or `"all"` for channels stored together in one colour image (3DHISTECH fluorescence). See [Channels and focal planes](#channels-and-focal-planes) |
 | `inputFocalPlane` | no | for z-stacks: the focal plane the model takes (`1` is the first), or `"any"` |
 
+### Getting a model: the catalogue
+
+**Run › Get a model** lists pathology models with their resolution, patch size
+and licence (name, the page it was read on and the day; non-commercial, no
+derivatives and gated are shown as tags). Nothing is downloaded until you ask.
+
+| Model | µm/px, patch | Licence (read 2026-12-31) | How you get it |
+|---|---|---|---|
+| CxTissueSeg tissue detection | 40, 512 × 512 | Apache 2.0, training masks CC0 ([card](https://huggingface.co/conflux-xyz/cx-tissue-seg)) | **Get**: one click |
+| ResNet-18 colorectal tissue classes (TIAToolbox, Kather100K) | 0.5, 224 × 224 | CC BY 4.0 ([card](https://huggingface.co/1aurent/resnet18.tiatoolbox-kather100k)) | export on your computer |
+| ResNet-18 lymph node metastasis (TIAToolbox, PCam) | 1.0, 96 × 96 | CC0 1.0 ([card](https://huggingface.co/1aurent/resnet18.tiatoolbox-pcam)) | export on your computer |
+| H-optimus-0 (encoder, 1536-d) | 0.5, 224 × 224 | Apache 2.0, gated ([card](https://huggingface.co/bioptimus/H-optimus-0)) | export, with your token |
+| UNI (encoder, 1024-d) | 0.5, 224 × 224 | CC BY-NC-ND 4.0, gated ([card](https://huggingface.co/MahmoodLab/UNI)) | accept the licence, then export with your token |
+| UNI2-h (encoder, 1536-d) | 0.5, 224 × 224 | CC BY-NC-ND 4.0, gated ([card](https://huggingface.co/MahmoodLab/UNI2-h)) | accept the licence, then export with your token |
+| Virchow2 (encoder, 2560-d) | 0.5, 224 × 224 | CC BY-NC-ND 4.0, gated ([card](https://huggingface.co/paige-ai/Virchow2)) | accept the licence, then export with your token |
+
+- **Get** downloads the file from huggingface.co at a pinned commit, refuses it
+  unless its size and SHA-256 are the ones the catalogue pins, adds it to
+  Library with its source (repository, commit, file, licence page) and loads it.
+- Models published only as PyTorch weights are exported to ONNX on your own
+  computer with `scripts/export_pathology_onnx.py --preset <id> --out <folder>`
+  (needs `torch`, `timm`, `onnx`, `onnxruntime`). The script checks the export
+  against PyTorch on a real patch of the example slide and writes the manifest
+  next to it: a pathology manifest for a classifier, a `tamias.foundation.v1`
+  manifest (with `mpp`) for an encoder. Add the files with **Add a model…**.
+  The weights and the export stay with you: nothing is redistributed, which
+  licences without derivatives require.
+- A non-commercial or no-derivatives model shows its terms and stays locked until
+  you tick that you will use it only for non-commercial research and not share
+  it. The answer is kept for the profile and the model's version, and also lets
+  the exported encoder load.
+- **Hugging Face access token** (gated or private repositories): typed by you,
+  sent only to huggingface.co as an `Authorization` header, never shown again,
+  logged or written to the page's storage. In a browser it is kept in memory
+  until the tab closes. In the desktop app, **Keep in this computer's keychain**
+  saves it in the system keychain (Keychain on macOS, Credential Manager on
+  Windows, the Secret Service on Linux) for the profile; without a keychain the
+  app keeps it for the session and says so. **Forget token** removes it.
+
 ### Serial sections: registration and carrying marks across
 
 **Run › Serial section** registers another section of the same block (for
@@ -511,6 +600,60 @@ run finishes the result is drawn over the slide and the **Export** step opens.
 Results are limited to 16 384 × 16 384 pixels at the model's resolution
 (about 16 mm at 1 µm/px). Larger requests are refused with a message to zoom
 in and run on the visible area.
+
+## Built-in tools
+
+The **Run** step has **Built-in tools** under the model run: classical
+methods that need no model file and run on the device, in a worker. They are
+research aids. Every rule they use is shown under **Rules used**, and their
+output is meant to be checked on the slide.
+
+### Slide quality
+
+**Check slide quality** reads a low-power picture of the whole slide (8 µm
+per pixel, at most 2048 px on its longer side) and then the tissue tiles
+nearer full resolution (0.5 µm per pixel, or the slide's own if coarser). It
+needs the slide's µm per pixel.
+
+- **Tissue**: pixels darker than bare glass (Otsu's threshold of the
+  luminance, kept between 160 and 235) or clearly coloured, with specks
+  removed and small holes filled. Glass and the slide's edges are not tissue.
+- **Pen mark**: strongly saturated green to blue ink, and near-black ink.
+  Red ink is too close to eosin to tell apart by colour and is not looked for.
+- **Fold**: tissue whose saturation minus value is well above the slide's
+  own tissue (folded tissue is darker and more saturated).
+- **Bubble**: a round hole in the tissue with a darker rim. A weak rule.
+- **Blurred tile**: the mean squared gradient of the luminance (Tenengrad,
+  in 8-bit units squared) on the tile's tissue, below 400. It also falls on
+  faintly stained tissue, so a flag means "look at this tile".
+- **Out of focus**: a quarter or more of the tissue tiles blurred.
+- **Evaluable**: at least 0.5 mm² of tissue, artefacts on at most half of
+  it, and not out of focus. When a slide is not evaluable the reasons are
+  listed.
+
+How well it does, on real images:
+
+- On the slide-QC blur test (real regions of the example section with tiles
+  blurred by construction, see `tests/fixtures/pathology-qc`) it flags all 9
+  blurred tiles and none of the others, and its flags file goes through the
+  slide-QC evaluation as a QC product.
+- On a sample of TCGA@Focus (CC BY 4.0: 113 in-focus patches from 23 TCGA
+  slides and 53 out-of-focus patches from 12, of at least 5 organs each, the
+  centre 256 px of each, halved), it flags 40% of the out-of-focus patches and
+  3% of the in-focus ones (AUC 0.81). It misses most mild defocus. Folds, pen marks and
+  bubbles were not measured against a reference: no openly licensed set with
+  those outlined was found.
+
+**Show the QC mask on the slide** lays the masks over the slide: tissue
+green, blurred tiles yellow, folds orange, bubbles cyan and pen marks
+magenta. **Save QC flags (CSV)** writes the flags in the layout a slide-QC
+study reads for a QC product (see the slide-QC section of
+[EVALUATION.md](EVALUATION.md)): `slide_id`, `x`, `y` and `flag`, one row per
+tile and flag on the chosen tile grid, and a row with an empty flag for a
+tile checked and not flagged. Type the slide's pseudonymous id from the
+study's slide list; it is put in the file only. The plan must list the flag
+classes used (`blur`, `out-of-focus`, `fold`, `pen-mark`, `bubble`,
+`no-tissue`) and the same tile size.
 
 ## SAM
 
@@ -648,6 +791,35 @@ both (for example `0.329 × 0.327 µm/px`). The slide SHA-256 is computed in the
 slide opens, a few megabytes at a time, without a second copy of the file;
 an export made before it finishes waits for it.
 
+### DICOM exports
+
+Under **DICOM** in the Export step, three objects of the standard, written on
+this device with dcmjs (Explicit VR Little Endian), each a `.dcm` file:
+
+| Button | Object | What it holds |
+|---|---|---|
+| DICOM SEG | Segmentation (1.2.840.10008.5.1.4.1.1.66.4) | **Segmentation from** the model result (one BINARY segment per class shown, the background left out; a heatmap is one FRACTIONAL segment, probability 0 to 255), the brush mask (one segment per label painted, MANUAL) or the SAM mask (SEMIAUTOMATIC). The total pixel matrix is the whole slide at the mask's resolution, stored TILED_SPARSE in 256 px tiles: only tiles with pixels of a segment are frames, each with its segment number and its position (Plane Position (Slide)). Pixel spacing is the mask pixel in mm. Each class has a code of its own (scheme `99TAMIAS`); no standard code is claimed for a model's class. |
+| DICOM annotations | Microscopy Bulk Simple Annotations (1.2.840.10008.5.1.4.1.1.91.1) | Detections, a group per class: a RECTANGLE per box with its score; the ruler as a POLYLINE with its length in µm. 2D coordinates on the slide's total pixel matrix. |
+| DICOM SR measurement report | Comprehensive SR (1.2.840.10008.5.1.4.1.1.88.33), TID 1500 Imaging Measurement Report | A measurement group per measurement: the ruler's length in µm with its line as SCOORD, each class's area in µm² from a segmentation result, each class's count from a detection result. Observer: the app as a device. |
+
+Coordinates are level-0 pixels of the slide, the top left corner of the top
+left pixel at (0, 0) (pixel centres at .5), columns first: the frame SCOORD
+and 2D annotations use. When the slide is a DICOM whole-slide image, each
+object refers to it: its study, frame of reference, series and base-level
+instance (and the SEG takes its slide origin and orientation), and the
+SR's regions are SCOORD on that instance. Otherwise the objects refer to no
+image, the SR leaves its regions out, and the SEG and annotation objects
+name the slide by its SHA-256 in their content description. The patient and
+study modules are always left empty: nothing about the patient is copied or
+invented.
+
+Checked by tests that write each object and read it back (geometry, labels
+and values the same; SEG frames equal to the mask pixel for pixel) on the
+example section and on the GTEx DICOM slide in the fixtures. The files of
+those tests were also read with highdicom 0.29.1 (SEG total pixel matrix,
+annotation groups with their measurements, and the SR as a TID 1500 report
+with a planar ROI group for the ruler).
+
 ### De-identification on export
 
 Every file the Export step writes goes through a last check before it is
@@ -771,6 +943,30 @@ start at `not-applied`, the slides as stored). A slide that matches opens
 with that setting, and the switch under Display is locked to it. Changing it
 after the lock is an amendment. See
 [Colour profile, brightness, contrast and gamma](#colour-profile-brightness-contrast-and-gamma).
+
+### Agreement map
+
+With a review item of a locked study open on its slide, **Open › Agreement
+map** colours the chosen product's findings and the reference's on the
+slide, after the item's first look:
+
+- **Agree** (green, solid line, circle): a product finding matched to a
+  reference finding.
+- **False alarm** (orange, dashed line, triangle): a product finding that
+  matched nothing.
+- **Missed** (sky blue, dotted line, square): a reference finding nothing
+  matched.
+
+The matching is the study's own: the locked match rule at the product's
+operating point, with the plan's failure rule and cell-class rule, chosen
+as the results choose them and run by the same matcher, so the Missed and
+False alarm findings are the ones the result counts for that slide (a test
+checks this on every slide of a cell study). Findings the rule
+does not count (duplicates, below the operating point, with an ignored label
+or outside the region) are not drawn; the key on the slide says how many
+there are. The three colours differ by ΔE ≥ 40 under deuteranopia and
+protanopia, and each has its own line and marker. The reference and product
+outlines are hidden while the map is on and come back when it is off.
 
 ## Limits
 

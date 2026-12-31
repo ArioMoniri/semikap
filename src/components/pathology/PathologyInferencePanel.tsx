@@ -9,6 +9,7 @@ import type {
   PickedSlide,
   MppIgnored,
   SlideMetadata,
+  StackView,
 } from '../../types';
 import { isPlausibleMpp, PLAUSIBLE_MPP } from '../../types';
 import { mppIgnoredText, mppSourceText } from '../../lib/pathology/mpp-source';
@@ -40,6 +41,8 @@ interface Props {
   getVisibleRegion(): PathologyROI | null;
   /** Display window on screen, for slides with more than 8 bits per sample. */
   getDisplayRange(): DisplayRange | null;
+  /** Channels and focal plane on screen, for slides with several (A1). */
+  getStackView?(): StackView | null;
   /** Only for a run on the slide open now (run-state.ts drops any other). */
   onResult(out: PathologyRunOutput, model: PathologyModelRecord): void;
 }
@@ -57,7 +60,7 @@ export interface PathologyInferenceHandle {
 }
 
 export const PathologyInferencePanel = forwardRef<PathologyInferenceHandle, Props>(function PathologyInferencePanel(
-  { slide, meta, mpp, model, onManualMpp, slideHash, getVisibleRegion, getDisplayRange, onResult },
+  { slide, meta, mpp, model, onManualMpp, slideHash, getVisibleRegion, getDisplayRange, getStackView, onResult },
   ref
 ) {
   // One run at a time, shared with the example's "Next step" (run-state.ts).
@@ -87,6 +90,7 @@ export const PathologyInferencePanel = forwardRef<PathologyInferenceHandle, Prop
       // Recorded with the result: the calibration may change later.
       const calibration = { ...mpp };
       const displayRange = getDisplayRange();
+      const stackView = getStackView?.() ?? null;
       setSummary(null);
       setPathologyRun({ active: true, progress: null, error: null });
       const worker = watchWorker(new Worker(new URL('../../workers/pathology-inference.worker.ts', import.meta.url), { type: 'module' }), 'pathology-inference');
@@ -114,6 +118,7 @@ export const PathologyInferencePanel = forwardRef<PathologyInferenceHandle, Prop
                 ...(calibration.source !== 'file' ? { mppOverride: { x: calibration.x, y: calibration.y } } : {}),
                 ...(displayRange ? { displayRange } : {}),
                 ...(slide.hint.startsWith('dicomweb:') ? { dicomwebServers: allowedDicomwebServers() } : {}),
+                ...(stackView ? { stackView } : {}),
               },
               Comlink.transfer(progress.port2, [progress.port2])
             );
@@ -157,7 +162,7 @@ export const PathologyInferencePanel = forwardRef<PathologyInferenceHandle, Prop
         worker.terminate();
       }
     },
-    [slide, model, mpp, refusal, onResult, getDisplayRange, slideHash]
+    [slide, model, mpp, refusal, onResult, getDisplayRange, getStackView, slideHash]
   );
 
   const runFull = useCallback(() => {

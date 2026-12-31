@@ -59,8 +59,8 @@ batch. It can download a ready-made nnU-Net liver model and two public liver CT 
 
 ## Pathology slides
 
-TAMIAS opens OME-TIFF, pyramidal TIFF, Aperio SVS, Hamamatsu NDPI, Leica SCN, 3DHISTECH MRXS, Zeiss
-CZI, JPEG 2000, PNG and JPEG slides. Models run on the whole slide or on the area in view. You can
+TAMIAS opens OME-TIFF, pyramidal TIFF, Aperio SVS, Hamamatsu NDPI, Leica SCN, Ventana BIF, 3DHISTECH
+MRXS, Zeiss CZI, JPEG 2000, PNG and JPEG slides. Models run on the whole slide or on the area in view. You can
 turn and mirror the slide, apply the colour profile the scanner embedded, and draw a reference and
 up to three products' findings over it from GeoJSON. Display settings change the view only: models
 and exports read the stored pixels. See [docs/PATHOLOGY.md](docs/PATHOLOGY.md).
