@@ -762,6 +762,35 @@ both (for example `0.329 × 0.327 µm/px`). The slide SHA-256 is computed in the
 slide opens, a few megabytes at a time, without a second copy of the file;
 an export made before it finishes waits for it.
 
+### DICOM exports
+
+Under **DICOM** in the Export step, three objects of the standard, written on
+this device with dcmjs (Explicit VR Little Endian), each a `.dcm` file:
+
+| Button | Object | What it holds |
+|---|---|---|
+| DICOM SEG | Segmentation (1.2.840.10008.5.1.4.1.1.66.4) | **Segmentation from** the model result (one BINARY segment per class shown, the background left out; a heatmap is one FRACTIONAL segment, probability 0 to 255), the brush mask (one segment per label painted, MANUAL) or the SAM mask (SEMIAUTOMATIC). The total pixel matrix is the whole slide at the mask's resolution, stored TILED_SPARSE in 256 px tiles: only tiles with pixels of a segment are frames, each with its segment number and its position (Plane Position (Slide)). Pixel spacing is the mask pixel in mm. Each class has a code of its own (scheme `99TAMIAS`); no standard code is claimed for a model's class. |
+| DICOM annotations | Microscopy Bulk Simple Annotations (1.2.840.10008.5.1.4.1.1.91.1) | Detections, a group per class: a RECTANGLE per box with its score; the ruler as a POLYLINE with its length in µm. 2D coordinates on the slide's total pixel matrix. |
+| DICOM SR measurement report | Comprehensive SR (1.2.840.10008.5.1.4.1.1.88.33), TID 1500 Imaging Measurement Report | A measurement group per measurement: the ruler's length in µm with its line as SCOORD, each class's area in µm² from a segmentation result, each class's count from a detection result. Observer: the app as a device. |
+
+Coordinates are level-0 pixels of the slide, the top left corner of the top
+left pixel at (0, 0) (pixel centres at .5), columns first: the frame SCOORD
+and 2D annotations use. When the slide is a DICOM whole-slide image, each
+object refers to it: its study, frame of reference, series and base-level
+instance (and the SEG takes its slide origin and orientation), and the
+SR's regions are SCOORD on that instance. Otherwise the objects refer to no
+image, the SR leaves its regions out, and the SEG and annotation objects
+name the slide by its SHA-256 in their content description. The patient and
+study modules are always left empty: nothing about the patient is copied or
+invented.
+
+Checked by tests that write each object and read it back (geometry, labels
+and values the same; SEG frames equal to the mask pixel for pixel) on the
+example section and on the GTEx DICOM slide in the fixtures. The files of
+those tests were also read with highdicom 0.29.1 (SEG total pixel matrix,
+annotation groups with their measurements, and the SR as a TID 1500 report
+with a planar ROI group for the ruler).
+
 ### De-identification on export
 
 Every file the Export step writes goes through a last check before it is
