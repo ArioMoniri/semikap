@@ -135,8 +135,8 @@ test('a JPEG baseline DICOM slide of two files: one slide, crisp at 1:1, its µm
   await expect(page.getByText('0.4942 µm/px (≈ 20× objective, from the slide file)')).toBeVisible();
   await page.getByRole('button', { name: 'Hide details' }).click();
 
-  // 1:1, then the full-resolution tile at column 3, row 3 (level-0 720 to 960 on both axes).
-  await page.getByRole('button', { name: '1:1', exact: true }).click();
+  // Slide pixels (1:1, #287 PV4), then the full-resolution tile at column 3, row 3 (level-0 720 to 960 on both axes).
+  await page.getByRole('button', { name: 'Slide pixels', exact: true }).click();
   await settled(page);
   const box = (await viewer(page).boundingBox())!;
   const c: Pt = [Math.round(box.x + box.width / 2), Math.round(box.y + box.height / 2)];
