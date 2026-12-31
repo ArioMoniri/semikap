@@ -112,7 +112,7 @@ monitoring examples use made-up results, and the app labels them so.
 
 ## Install and update
 
-On a Mac, open the .dmg and drag TAMIAS to Applications.
+On a Mac, open the .dmg and drag TAMIAS to Applications. Opened straight from the .dmg or from Downloads, it offers once to move itself there.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/readme-dmg-dark.png"><img src="docs/assets/screenshots/readme-dmg.png" width="100%" alt="The TAMIAS installer window on macOS (rendered preview): the app icon on the left, an arrow to the Applications folder on the right, and the line Drag TAMIAS to Applications"></picture>
 
