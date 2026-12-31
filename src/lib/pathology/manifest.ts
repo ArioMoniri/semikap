@@ -45,6 +45,7 @@ export function parsePathologyManifest(raw: unknown): PathologyManifest {
     throw new Error('Manifest "padColor" must be a #rrggbb colour.');
   }
   const padColor = typeof m.padColor === 'string' ? m.padColor : undefined;
+  const stainNormalization = parseStainNormalization(m.stainNormalization);
 
   const out = m.output;
   if (typeof out !== 'object' || out === null) {
@@ -171,6 +172,7 @@ export function parsePathologyManifest(raw: unknown): PathologyManifest {
     channelOrder,
     normalization,
     ...(padColor ? { padColor } : {}),
+    ...(stainNormalization ? { stainNormalization } : {}),
     ...(activation ? { activation } : {}),
     output,
     preferredEP,
@@ -289,4 +291,34 @@ function parseColors(raw: unknown, key: string): Record<number, string> {
     out[idx] = v;
   }
   return out;
+}
+
+/** The optional "stainNormalization": { method: "macenko" | "reinhard", target?: … }. */
+function parseStainNormalization(v: unknown): PathologyManifest['stainNormalization'] {
+  if (v === undefined) return undefined;
+  const bad = (why: string): never => {
+    throw new Error(`Manifest "stainNormalization" ${why}`);
+  };
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) bad('must be an object with a "method".');
+  const o = v as Record<string, unknown>;
+  for (const k of Object.keys(o)) if (k !== 'method' && k !== 'target') bad(`has an unknown key "${k}".`);
+  if (o.method !== 'macenko' && o.method !== 'reinhard') bad('"method" must be "macenko" or "reinhard".');
+  const method = o.method as 'macenko' | 'reinhard';
+  if (o.target === undefined) return { method };
+  const t = o.target as Record<string, unknown>;
+  const triple = (x: unknown) => Array.isArray(x) && x.length === 3 && x.every((n) => typeof n === 'number' && Number.isFinite(n));
+  const pair = (x: unknown) => Array.isArray(x) && x.length === 2 && x.every((n) => typeof n === 'number' && Number.isFinite(n) && n > 0);
+  if (typeof t !== 'object' || t === null) bad('"target" must be an object.');
+  if (method === 'macenko') {
+    const vs = t.vectors as unknown[];
+    if (!(Array.isArray(vs) && vs.length === 2 && vs.every(triple) && pair(t.maxC))) bad('"target" for Macenko needs "vectors" (two [r, g, b] optical density vectors) and "maxC" (two numbers above 0).');
+    const unit = (x: number[]) => {
+      const n = Math.hypot(x[0]!, x[1]!, x[2]!);
+      if (!(n > 0)) bad('"target.vectors" must not be zero.');
+      return x.map((y) => y / n) as [number, number, number];
+    };
+    return { method, target: { vectors: [unit(vs[0] as number[]), unit(vs[1] as number[])], maxC: [...(t.maxC as [number, number])] } };
+  }
+  if (!(triple(t.mean) && triple(t.std) && (t.std as number[]).every((n) => n > 0))) bad('"target" for Reinhard needs "mean" and "std" (three numbers each, std above 0).');
+  return { method, target: { mean: [...(t.mean as [number, number, number])], std: [...(t.std as [number, number, number])] } };
 }

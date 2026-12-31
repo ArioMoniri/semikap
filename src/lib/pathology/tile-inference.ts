@@ -34,6 +34,7 @@ import { tileBoxes } from '../boxes/coords';
 import { mergeTileBoxes, type TileBoxes } from '../boxes/merge';
 import { maskRle } from '../boxes/coords';
 import { decodeSolo } from '../instances/solo';
+import { runStainNorm } from './baseline/stain-run';
 
 /** Largest result buffer on either axis. */
 const MAX_RESULT_SIDE = 16384;
@@ -68,6 +69,7 @@ export type TileInferenceResult = Required<Pick<PathologyRunOutput, 'slideMpp'>>
   | 'patches'
   | 'transparentLabel'
   | 'instances'
+  | 'stainNormalization'
 >;
 
 /** The manifest's activation, or the default for its output kind:
@@ -126,6 +128,8 @@ export async function runTileInference(args: TileInferenceArgs): Promise<TileInf
     mask: Uint8Array;
   }
   const instanceTiles: TileBoxes<TileInstance>[] = [];
+  // Stain normalisation (#391): fitted once on the region, applied to every patch.
+  const stain = manifest.stainNormalization ? await runStainNorm(loader, roi, manifest.stainNormalization) : null;
 
   let done = 0;
   for (let r = 0; r < rows; r++) {
@@ -137,6 +141,7 @@ export async function runTileInference(args: TileInferenceArgs): Promise<TileInf
       const srcY = roi.y + dstY / scaleY;
       const tile = await loader.readRegion(srcX, srcY, pw / scaleX, ph / scaleY, pw, ph);
       flattenOnto(tile.rgba, pad);
+      stain?.apply(tile.rgba);
       if (segmenter) {
         // An instance segmenter: the patch is the model's input; instances are merged below by their boxes.
         if (!args.runPatchOutputs) throw new Error('This run cannot read an instance segmenter\'s outputs.');
@@ -268,6 +273,7 @@ export async function runTileInference(args: TileInferenceArgs): Promise<TileInf
     transparentLabel: transparentLabelFor(manifest.output),
     ...(patches.length > 0 ? { patches } : {}),
     ...(segmenter ? { instances } : {}),
+    ...(stain ? { stainNormalization: stain.record } : {}),
   };
 }
 

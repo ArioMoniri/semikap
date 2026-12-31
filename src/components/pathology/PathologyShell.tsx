@@ -906,7 +906,14 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
               <PathologyEmbeddingPanel slide={slide} meta={meta} mpp={mpp} getViewer={viewer} onResult={handleResult} />
             </Section>
             <Section title="Built-in tools">
-              <PathologyBaselinePanel viewer={viewer} slide={slide} meta={meta} mpp={mpp} />
+              <PathologyBaselinePanel
+                viewer={viewer}
+                slide={slide}
+                meta={meta}
+                mpp={mpp}
+                stainNorm={slideView.stainNorm ?? null}
+                onStainNorm={(n) => setSlideView(({ stainNorm: _off, ...d }) => (n ? { ...d, stainNorm: n } : d))}
+              />
             </Section>
             <Section title="Serial section">
               <PathologyRegistrationPanel

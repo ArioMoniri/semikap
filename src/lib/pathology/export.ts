@@ -108,6 +108,7 @@ export function buildResultSidecar(i: SidecarInputs) {
       colors: resolveLabelColors(manifest.output),
       activation: activationFor(manifest),
       padColor: manifest.padColor ?? '#ffffff',
+      ...(manifest.stainNormalization ? { stainNormalization: manifest.stainNormalization } : {}),
     },
     result: {
       kind: i.result.kind,
@@ -130,6 +131,8 @@ export function buildResultSidecar(i: SidecarInputs) {
       ...(i.result.patches ? { patches: i.result.patches } : {}),
       // Instance masks: at the result's µm/px, cropped to their box, COCO run lengths.
       ...(i.result.instances ? { instances: i.result.instances } : {}),
+      // The stain normalisation the run applied: method, target and the region's own fit (#391).
+      ...(i.result.stainNormalization ? { stainNormalization: i.result.stainNormalization } : {}),
     },
     files: i.files,
     ...(i.measurement ? { measurement: i.measurement } : {}),
