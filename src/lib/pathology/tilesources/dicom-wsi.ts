@@ -774,8 +774,9 @@ export async function createDicomWsiTileLoader(
             if (!TRANSFER_SYNTAXES[inst.transferSyntax]?.codec || inst.bitsAllocated !== 8) {
               throw new SlideFormatError(`The ${kind} image of ${filename} uses an encoding TAMIAS does not decode.`);
             }
+            // 8 bits only (above): no display window.
             const m = createMosaic([
-              { width: inst.totalColumns, height: inst.totalRows, downsample: 1, pieces: piecesOf(inst, 0, pool) },
+              { width: inst.totalColumns, height: inst.totalRows, downsample: 1, pieces: piecesOf(inst, 0, pool, () => undefined) },
             ]);
             const s = Math.min(1, maxSide / Math.max(inst.totalColumns, inst.totalRows));
             const tw = Math.max(1, Math.round(inst.totalColumns * s));
