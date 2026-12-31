@@ -276,7 +276,7 @@ async function moveAround(page: Page): Promise<{ samples: number; p50: number; p
     await page.waitForTimeout(250);
   }
   // 1:1, then in to the deepest zoom (markers), panned and turned there, then home.
-  await page.getByRole('button', { name: '1:1' }).click();
+  await page.getByRole('button', { name: 'Slide pixels', exact: true }).click();
   for (let i = 0; i < 10; i++) {
     await page.getByRole('button', { name: 'Zoom in' }).click();
     await page.waitForTimeout(250);
