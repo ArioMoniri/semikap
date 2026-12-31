@@ -890,6 +890,13 @@ export function createOsdViewer(opts: {
   viewer.addHandler('viewport-change', viewChanged);
   viewer.addHandler('update-viewport', repaintView);
   viewer.addHandler('open', repaint);
+  // A view asked for before the slide opened (a compare pane, #287 PV6).
+  let pendingView: SlideViewState | null = null;
+  viewer.addHandler('open', () => {
+    const v = pendingView;
+    pendingView = null;
+    if (v) api.setView(v);
+  });
   viewer.addHandler('rotate', repaint);
   viewer.addHandler('flip', repaint);
   const onWindowResize = () => {
@@ -1309,6 +1316,13 @@ export function createOsdViewer(opts: {
     setView(v) {
       const vp = viewer.viewport;
       if (!(v.scale > 0) || !Number.isFinite(v.cx) || !Number.isFinite(v.cy)) return;
+      // Before the slide is open the viewport has no image to place the view
+      // on, and opening goes to the home view: keep it for then.
+      if (viewer.world.getItemCount() === 0) {
+        pendingView = v;
+        return;
+      }
+      pendingView = null;
       vp.zoomTo(vp.imageToViewportZoom(v.scale), undefined, true);
       vp.panTo(vp.imageToViewportCoordinates(new OpenSeadragon.Point(v.cx, v.cy)), true);
     },
