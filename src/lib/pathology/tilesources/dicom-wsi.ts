@@ -6,8 +6,10 @@
 // encapsulated items, and each frame stays a view into the file.
 //
 // Pyramid: the VOLUME images of one series (one PyramidUID), largest first.
-// LABEL, OVERVIEW and THUMBNAIL images are never decoded: a label image can
-// show a name or a barcode. Frames are placed by TILED_FULL order (along each
+// LABEL, OVERVIEW and THUMBNAIL images are never levels, and are decoded only
+// through `associated.read`, which the app calls only while the user has the
+// label and macro switch on (A2): a label image can show a name or a barcode.
+// Frames are placed by TILED_FULL order (along each
 // row, then down, then focal planes, then optical paths) or, for
 // TILED_SPARSE, by each frame's Plane Position (Slide). The first focal plane
 // and optical path are shown, as for the other formats (#284); the others
@@ -29,6 +31,8 @@
 
 import * as dcmjsNs from 'dcmjs';
 import type {
+  AssociatedImageKind,
+  SlideAssociatedImages,
   SlideChannels,
   SlideDisplayWindow,
   SlideFile,
@@ -817,8 +821,41 @@ export async function wsiLoaderFromInstances(
     ...(focalPlanes ? { focalPlanes } : {}),
   };
 
+  // Label, overview and thumbnail images (A2): listed by ImageType, decoded
+  // only when the app asks (the user turned the label and macro switch on).
+  const extraKinds: Record<string, AssociatedImageKind> = { LABEL: 'label', OVERVIEW: 'overview', THUMBNAIL: 'thumbnail' };
+  const extras = new Map<AssociatedImageKind, WsiInstance>();
+  for (const inst of instances) {
+    const kind = extraKinds[inst.flavour];
+    if (kind && !extras.has(kind)) extras.set(kind, inst);
+  }
+  const associated: SlideAssociatedImages | undefined =
+    extras.size > 0
+      ? {
+          kinds: [...extras.keys()],
+          async read(kind, maxSide) {
+            const inst = extras.get(kind);
+            if (!inst) throw new SlideFormatError(`${filename} has no ${kind} image.`);
+            if (!TRANSFER_SYNTAXES[inst.transferSyntax]?.codec || inst.bitsAllocated !== 8) {
+              throw new SlideFormatError(`The ${kind} image of ${filename} uses an encoding TAMIAS does not decode.`);
+            }
+            // 8 bits only (above): no display window.
+            const m = createMosaic([
+              { width: inst.totalColumns, height: inst.totalRows, downsample: 1, pieces: piecesOf(inst, 0, pool, () => undefined) },
+            ]);
+            const s = Math.min(1, maxSide / Math.max(inst.totalColumns, inst.totalRows));
+            const tw = Math.max(1, Math.round(inst.totalColumns * s));
+            const th = Math.max(1, Math.round(inst.totalRows * s));
+            const tile = await m.readRegion(0, 0, inst.totalColumns, inst.totalRows, tw, th);
+            m.clearCache();
+            return tile;
+          },
+        }
+      : undefined;
+
   return {
     meta,
+    ...(associated ? { associated } : {}),
     // Each optical path and plane opens as a loader of its own (A1).
     ...(!pick && (channels || focalPlanes)
       ? {

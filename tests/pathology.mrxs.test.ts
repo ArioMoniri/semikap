@@ -135,9 +135,9 @@ describe('MRXS slides', () => {
 
   it('refuses tile formats it cannot read', async () => {
     const files = buildMrxs({ imagesX: 1, imagesY: 1, imageW: 16, imageH: 16, pixel: fine });
-    const ini = new TextDecoder().decode(files.slidedat).replace('IMAGE_FORMAT = BMP24', 'IMAGE_FORMAT = JPEGXR');
+    const ini = new TextDecoder().decode(files.slidedat).replace('IMAGE_FORMAT = BMP24', 'IMAGE_FORMAT = WEBP');
     const slide = slideFromFiles(dropped({ ...files, slidedat: new TextEncoder().encode(ini) }));
-    await expect(open(slide)).rejects.toThrow(/MRXS .*image format JPEGXR/);
+    await expect(open(slide)).rejects.toThrow(/MRXS .*image format WEBP/);
   });
 });
 

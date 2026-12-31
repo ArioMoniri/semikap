@@ -1,0 +1,42 @@
+{
+  "sha256": "2648400eb462e2f159fc0f5a027946b8da94bba02b437db57c8c2a8753219b29",
+  "bytes": 24576,
+  "frames": {
+    "lz4-shuffle": {
+      "cname": "lz4",
+      "clevel": 5,
+      "shuffle": 1
+    },
+    "zstd-shuffle": {
+      "cname": "zstd",
+      "clevel": 3,
+      "shuffle": 1
+    },
+    "zlib-noshuffle": {
+      "cname": "zlib",
+      "clevel": 5,
+      "shuffle": 0
+    },
+    "lz4-small-blocks": {
+      "cname": "lz4",
+      "clevel": 5,
+      "shuffle": 1,
+      "blocksize": 4096
+    },
+    "memcpy": {
+      "cname": "lz4",
+      "clevel": 0,
+      "shuffle": 0
+    },
+    "blosclz": {
+      "cname": "blosclz",
+      "clevel": 5,
+      "shuffle": 1
+    },
+    "bitshuffle": {
+      "cname": "lz4",
+      "clevel": 5,
+      "shuffle": 2
+    }
+  }
+}

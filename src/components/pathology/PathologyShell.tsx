@@ -18,6 +18,7 @@ import { useAppStore } from '../../lib/state/store';
 import { PathologySlidePicker } from './PathologySlidePicker';
 import { useSlideChooser } from './useSlideChooser';
 import { PathologyModelSection } from '../library/PathologyModelSection';
+import { PathologyEmbeddingPanel } from './PathologyEmbeddingPanel';
 import { PathologyRegistrationPanel } from './PathologyRegistrationPanel';
 import { useLibraryStore } from '../../lib/state/libraryStore';
 import { useBenchmarkStore } from '../../lib/state/benchmarkStore';
@@ -89,6 +90,7 @@ import { itemSlides, onSlide, pathologyRegion, unitFindings, withinTime } from '
 import { ReviewBar } from '../shell/ReviewBar';
 import { slideStackNotes } from '../../lib/pathology/slide-stack';
 import { DicomwebSlidePanel } from './DicomwebSlidePanel';
+import { SlideOverviewPanel } from './SlideOverviewPanel';
 import { stackLegend } from '../../lib/pathology/stack-view';
 import { SlideStackPanel } from './SlideStackPanel';
 import { buildModelRecord } from '../../lib/pathology/model-record';
@@ -192,6 +194,8 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
   );
   /** How the slide is shown (#286): display only, reset for each slide. */
   const [slideView, setSlideView] = useState<SlideDisplaySettings>({ ...DEFAULT_DISPLAY });
+  /** Counts slides opened: the overview panel starts again for each (A2). */
+  const [slideSeq, setSlideSeq] = useState(0);
   /** Channels and focal plane shown (A1); the viewer's meta follows it. */
   const [stackView, setStackView] = useState<StackView | null>(null);
   const hashAbort = useRef<AbortController | null>(null);
@@ -303,6 +307,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
       setMeta({ ...v.meta });
       setDisplay(v.display ? { auto: v.display.auto, current: v.display.current() } : null);
       setSlideView({ ...DEFAULT_DISPLAY });
+      setSlideSeq((n) => n + 1);
       setStackView(v.stack ? v.stack.current() : null);
       // Slide checksum for export provenance, hashed in the background.
       hashAbort.current?.abort();
@@ -473,9 +478,10 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
 
   const handleResult = useCallback(
     // Only a run on the slide open now gets here (run-state.ts).
-    (output: PathologyRunOutput, record: PathologyModelRecord) => {
+    (output: PathologyRunOutput, record: PathologyModelRecord, opts?: { stay?: boolean }) => {
       setResult({ output, model: record });
-      readyStep('export');
+      // A similarity map or probe keeps the Run step open: the user goes on from there (#373).
+      if (!opts?.stay) readyStep('export');
       // "Run a model on it": on the example, the slide step 1 opened.
       if (isBundledSlide(slide)) markStep('run-model');
       resultFocus.current = true;
@@ -817,6 +823,11 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
                 {openedSlideText(lockedCheck)}
               </p>
             ) : null}
+            {slide && meta && viewer() ? (
+              <Section title="Slide overview">
+                <SlideOverviewPanel key={slideSeq} viewer={viewer()!} meta={meta} mpp={mpp} />
+              </Section>
+            ) : null}
             {slide ? (
               <Section title="Slide library">
                 <PathologyLibraryCard slide={slide} meta={meta} mpp={mpp} slideHash={slideHash} result={result} />
@@ -890,6 +901,9 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
                 getStackView={() => viewer()?.stack?.current() ?? null}
                 onResult={handleResult}
               />
+            </Section>
+            <Section title="Similar regions and probe">
+              <PathologyEmbeddingPanel slide={slide} meta={meta} mpp={mpp} getViewer={viewer} onResult={handleResult} />
             </Section>
             <Section title="Built-in tools">
               <PathologyBaselinePanel viewer={viewer} slide={slide} meta={meta} mpp={mpp} />

@@ -14,6 +14,9 @@ interface Props {
   slide: PickedSlide | null;
   meta: SlideMetadata | null;
   mpp: { x: number; y: number } | null;
+  /** This section's mask is the one on the slide (the built-in tools share one layer). */
+  active: boolean;
+  onActivate(): void;
 }
 
 const CLASS_WORDS: Record<(typeof BASELINE_QC_CLASSES)[number], string> = {
@@ -34,7 +37,7 @@ const swatch = (c: readonly number[]) => `rgb(${c[0]}, ${c[1]}, ${c[2]})`;
  * artefact, a mask over the slide, and saves the flags as a QC file for the
  * slide-QC evaluation.
  */
-export function BaselineQcSection({ viewer, slide, meta, mpp }: Props) {
+export function BaselineQcSection({ viewer, slide, meta, mpp, active, onActivate }: Props) {
   const [tileSize, setTileSize] = useState(512);
   const [running, setRunning] = useState<{ done: number; total: number } | null>(null);
   const [run, setRun] = useState<QcRun | null>(null);
@@ -56,14 +59,14 @@ export function BaselineQcSection({ viewer, slide, meta, mpp }: Props) {
 
   useEffect(() => {
     const v = viewer();
-    if (!v || !meta) return;
+    if (!v || !meta || !active) return;
     if (!run || !showMask) {
       v.setOverlay('baseline', null);
       return;
     }
     const rgba = qcOverlay(run.masks, run.report, { width: meta.width, height: meta.height, mppX: 1, mppY: 1 });
     v.setOverlay('baseline', { rgba, width: run.masks.width, height: run.masks.height, level0: { x: 0, y: 0, width: meta.width, height: meta.height }, opacity: 0.8 });
-  }, [run, showMask, viewer, meta]);
+  }, [run, showMask, viewer, meta, active]);
 
   const reason = !slide || !meta ? 'Open a slide first.' : !mpp ? 'The check needs the slide’s µm per pixel.' : running ? 'Checking…' : null;
 
@@ -84,7 +87,10 @@ export function BaselineQcSection({ viewer, slide, meta, mpp }: Props) {
         { masks: (p, s) => w.masks(p, s), sharpness: (p, g, t) => w.sharpness(p, g, t), report: (m, sl, ts, sh, s) => w.report(m, sl, ts, sh, s) },
         { tileSizePx: tileSize, signal: ctrl.signal, onProgress: (done, total) => setRunning({ done, total }) },
       );
-      if (!ctrl.signal.aborted) setRun(r);
+      if (!ctrl.signal.aborted) {
+        setRun(r);
+        onActivate();
+      }
     } catch (e) {
       if ((e as DOMException).name !== 'AbortError') setError((e as Error).message);
     } finally {
@@ -140,8 +146,15 @@ export function BaselineQcSection({ viewer, slide, meta, mpp }: Props) {
       {run ? <QcSummary report={run.report} /> : null}
       {run ? (
         <>
-          <Checkbox label="Show the QC mask on the slide" checked={showMask} onChange={(e) => setShowMask(e.target.checked)} />
-          {showMask ? (
+          <Checkbox
+            label="Show the QC mask on the slide"
+            checked={showMask && active}
+            onChange={(e) => {
+              setShowMask(e.target.checked);
+              if (e.target.checked) onActivate();
+            }}
+          />
+          {showMask && active ? (
             <ul className="flex flex-wrap gap-x-3 gap-y-1 text-caption text-muted" aria-label="QC mask colours">
               {(
                 [

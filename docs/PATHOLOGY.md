@@ -73,8 +73,9 @@ slide is several files; use **Open folder** or drop the folder (see
 | Hamamatsu NDPI (`.ndpi`) | TIFF path, files under 4 GB; YCbCr converted to RGB; the macro and map pages (`SourceLens` -1, -2) are skipped | resolution tags |
 | Ventana BIF (`.bif`) | TIFF path; levels "level=N mag=M"; the camera tiles of level 0 placed by its stitching XML (see [Ventana BIF](#ventana-bif)), the lower levels by the same joints; the label and probability images are skipped | `ScanRes` of the `iScan` XML |
 | Leica SCN (`.scn`) | TIFF path; the XML description picks the pyramid of the first brightfield image; the macro (overview) image is skipped | `<pixels>` sizes against the image's physical size in the XML |
-| 3DHISTECH MRXS (`.mrxs` and its folder) | `Slidedat.ini`, `Index.dat` and `Data*.dat`; JPEG, PNG and BMP camera images placed by the stored camera positions | `MICROMETER_PER_PIXEL_X/Y` in `Slidedat.ini` |
-| Zeiss CZI (`.czi`) | subblock directory; uncompressed, JPEG and Zstandard subblocks; pyramid subblocks as zoom levels | `Scaling` in the XML metadata |
+| 3DHISTECH MRXS (`.mrxs` and its folder) | `Slidedat.ini`, `Index.dat` and `Data*.dat`; JPEG, PNG, BMP and JPEG XR camera images placed by the stored camera positions | `MICROMETER_PER_PIXEL_X/Y` in `Slidedat.ini` |
+| Zeiss CZI (`.czi`) | subblock directory; uncompressed, JPEG, JPEG XR and Zstandard subblocks; pyramid subblocks as zoom levels | `Scaling` in the XML metadata |
+| OME-Zarr (a `.zarr` folder) | OME-NGFF 0.4 (Zarr v2) and 0.5 (Zarr v3) with zarrita; the datasets of the first multiscale as the levels; Blosc (LZ4, Zstandard, zlib), Zstandard, LZ4, gzip and zlib chunks | the dataset's `scale` transformation on the x and y axes, with their unit (micrometer, nanometer, millimeter) |
 | DICOM whole-slide image (`.dcm`, one file per level) | headers with dcmjs; the VOLUME images of one series as the levels; JPEG baseline, JPEG 2000 and uncompressed frames | `PixelSpacing` in the shared functional groups (`PixelMeasuresSequence`), mm converted to µm |
 | JPEG 2000 (`.jp2`, `.j2k`) | OpenJPEG (WebAssembly); the wavelet levels serve as the pyramid; up to 64 megapixels each level is decoded whole, larger images tile by tile (the codestream's own tiles) | `res` box of a `.jp2`, else sidecar or manual entry |
 | PNG, JPEG | decoded once with `createImageBitmap` | sidecar or manual entry |
@@ -120,8 +121,9 @@ these files is committed.
 | JPEG 2000 in TIFF / SVS | Aperio 33003 (YCbCr) and 33005 (RGB), and TIFF compression 34712; 8- to 16-bit, 1, 3 or 4 components | subsampled components, signed samples, more than 16 bits |
 | Stand-alone JPEG 2000 | `.jp2`, `.j2k`, `.j2c`; sYCC converted to RGB; over 64 megapixels, decoded tile by tile from the codestream's tiles, each at the zoom level needed (levels of 16 megapixels or less whole) | images over 64 megapixels stored as a single tile, or in tiles over 64 megapixels, or with all packet headers in the main header (PPM): convert with `vips tiffsave … --tile --pyramid` |
 | Leica SCN | the first brightfield image of the collection, its pyramid and pixel size | fluorescence images, and any further tissue regions of the slide (only one is shown) |
-| 3DHISTECH MRXS | JPEG, PNG and BMP camera images, all zoom levels, camera positions, slides with empty areas | JPEG XR or other image formats, a slide whose `Data*.dat` files are missing; label and macro images are not shown; the filters of a fluorescence slide are not shown one by one ([Channels and focal planes](#channels-and-focal-planes)) |
-| Zeiss CZI | uncompressed, JPEG and Zstandard subblocks; Gray8, Gray16, Bgr24, Bgr48, Bgra32; all scenes and mosaic tiles; pyramid subblocks | JPEG XR (the usual Zeiss scanner setting), LZW, floating-point and complex pixels, CZI split over several files; without a pyramid, slides over 256 megapixels |
+| 3DHISTECH MRXS | JPEG, PNG, BMP and JPEG XR camera images, all zoom levels, camera positions, slides with empty areas | other image formats (the JPEG XR format name, `JPEGXR` or `JXR`, is not confirmed on a real slide), a slide whose `Data*.dat` files are missing; label and macro images are not shown; the filters of a fluorescence slide are not shown one by one ([Channels and focal planes](#channels-and-focal-planes)) |
+| Zeiss CZI | uncompressed, JPEG, JPEG XR (the usual Zeiss scanner setting) and Zstandard subblocks; Gray8, Gray16, Bgr24, Bgr48, Bgra32; all scenes and mosaic tiles; pyramid subblocks | LZW (no reference decoder or sample file to check one against), floating-point and complex pixels, CZI split over several files; without a pyramid, slides over 256 megapixels |
+| OME-Zarr | a local folder: NGFF 0.4 and 0.5, x and y with c, z and t; three 8-bit channels as one colour image, otherwise the first channel through the display window; checked against files written by ome-zarr-py | remote stores (http), BloscLZ, Snappy and bit-shuffled Blosc chunks (the error names them), a z or t other than the first, labels and plates |
 | DICOM whole-slide image | JPEG baseline and extended, JPEG lossless (any predictor), JPEG-LS lossless and near-lossless, JPEG 2000 (also 4:2:2 YCbCr), High-Throughput JPEG 2000 (lossless, lossless RPCL, lossy), JPEG XL (lossless, JPEG recompression, lossy), RLE Lossless, uncompressed (Implicit and Explicit VR Little Endian, Deflated Explicit VR Little Endian, Explicit VR Big Endian); TILED_FULL and TILED_SPARSE; greyscale and colour, 8 to 16 bits per sample through the display window; checked with real IDC slides, not only synthetic files ([DICOM whole-slide images](#dicom-whole-slide-images)) | signed samples above 8 bits, more than 16 bits, 12-bit JPEG extended and JPEG XL above 8 bits; transfer syntaxes no slide uses (video, JPIP references, JPEG 2000 Part 2 multi-component); label and overview images are not shown |
 
 JPEG 2000 and High-Throughput JPEG 2000 are decoded by OpenJPEG compiled to
@@ -267,16 +269,45 @@ The first channel, focal plane and time point are shown, with every scene
 and mosaic tile of it composited on one canvas; with more than one channel or
 focal plane the slide details say so. Files saved by ZEN with an
 image pyramid open fast at any zoom; files without one are shown from full
-resolution, which is slow for large scans. Most Zeiss slide scanners store
-JPEG XR, which no decoder in the app reads. Those files are refused with a
-message; convert them first:
+resolution, which is slow for large scans. JPEG XR subblocks, which most
+Zeiss slide scanners store, are decoded by jxrlib, Microsoft's reference
+codec (BSD 2-Clause), compiled to WebAssembly by the `jpegxr` package
+(BSD-3-Clause, about 240 KB, loaded only for such a slide). It is checked on
+JPEG XR codestreams that jxrlib's own encoder wrote losslessly from real
+pixels: the decode gives back exactly the samples encoded. It is also checked
+on a real slide, SurGen SR1482_40X_HE_T015_01.czi (H&E, ZEISS Axioscan,
+719 JPEG XR subblocks; CC BY 4.0, BioImage Archive S-BIAD1285), against
+ZEISS's own reader (libCZI through pylibCZIrw): the same size (62,094 x
+49,856 px, its bounding box) and the same pixels at the same coordinates
+(mean difference 0.0 and 0.6; one pixel off, 2.8 to 3.3). Opt-in test:
+`tests/pathology.czi-real.test.ts` (`TAMIAS_REAL_SLIDES`,
+`scripts/real-slides/fetch-czi.sh`). LZW subblocks and
+CZI split over several files are refused with a message; convert them first:
 
 ```sh
 bioformats2raw scan.czi out.zarr && raw2ometiff out.zarr out.ome.tif
 ```
 
-or open them in QuPath and use File > Export > OME-TIFF, or export
-OME-TIFF from ZEN.
+or export OME-TIFF from ZEN.
+
+#### OME-Zarr
+
+Choose the `.zarr` folder with **Open folder** (or drop it, or the folder that
+holds it). The image is the first multiscale of the root group; zarrita (MIT)
+reads its arrays. Blosc, LZ4 and Zstandard chunks are decoded by small
+decoders of the app (`zarr-codecs.ts`; Zstandard by `zstddec`), because the
+WebAssembly builds zarrita would load create functions from strings, which
+the page's Content-Security-Policy forbids. Checked on files ome-zarr-py
+wrote from the example section (NGFF 0.4 with Blosc LZ4, 0.5 with Zstandard):
+every level comes back exactly as zarr-python reads it.
+
+#### Formats that need a vendor's own software
+
+Olympus VSI has no open-source reader with a permissive licence (the open
+readers are GPL), so it is refused; convert it to OME-TIFF first. Philips
+iSyntax has one, libisyntax (BSD 2-Clause, C), but no build of it runs in
+the browser yet, so iSyntax is refused too for now; convert it with the
+vendor's software.
 
 ### Channels and focal planes
 
@@ -351,6 +382,26 @@ A model run and SAM read a streamed slide like any other; the inference
 worker streams it again from the same server. Not yet: servers that need a
 sign-in, the colour profile of a streamed slide (servers send it as bulk
 data), and label or overview images of a streamed series.
+
+### Slide overview, label and macro images
+
+**Slide overview** in the Open step shows the whole slide as a thumbnail
+(read once from the coarsest level, 240 px on its longer side) with the part
+on screen drawn on it; a click on the thumbnail moves the view there, at the
+same zoom. Under it are the slide's properties: size, resolution and its
+source, the area in mm, the format, every pyramid level with its size and
+downsample, channels, focal planes, the colour profile, and which label,
+macro, overview or thumbnail images the file holds.
+
+Those images are never levels of the slide and are not read when it opens:
+only their tags (TIFF ImageDescription "label" or "macro", NDPI SourceLens -1)
+or their DICOM ImageType (LABEL, OVERVIEW, THUMBNAIL) are. **Show the label
+and macro images** is off for every slide opened. It says that these images
+can show a patient name, a case number or a barcode. While it is on, they are
+decoded (at most 480 px on the longer side) and shown in the panel only: they
+are never drawn into the slide view, so no view export, overlay, result or
+report holds them. Turning the switch off, or opening another slide, clears
+them.
 
 ### More than 8 bits per sample
 
@@ -511,6 +562,43 @@ derivatives and gated are shown as tags). Nothing is downloaded until you ask.
   Windows, the Secret Service on Linux) for the profile; without a keychain the
   app keeps it for the session and says so. **Forget token** removes it.
 
+### Similar regions and a linear probe
+
+**Run › Similar regions and probe** uses a patch encoder to find regions that
+look alike and to train a small classifier on regions you label. Everything
+runs on this device, in a worker; the encoder, the embeddings and the labels
+are never sent anywhere.
+
+1. **Patch encoder:** one kept in Library, or its manifest (`.json`) and ONNX
+   file, for example from `scripts/export_pathology_onnx.py`. Any
+   `tamias.foundation.v1` image encoder that runs with ONNX Runtime works; its
+   `mpp` says the µm/px it reads at (asked for when the manifest has none). A
+   non-commercial encoder asks for its licence acceptance first. ViT-L class
+   encoders (about 300 M parameters) run in a browser; larger ones belong in the
+   desktop app.
+2. **Embed the region on screen** or **the whole slide:** square patches of the
+   encoder's input size at its µm/px, edge to edge. Patches that are mostly bare
+   glass (less than a quarter of pixels with saturation above 0.07 or brightness
+   below 0.8) are skipped.
+3. **Find regions like the one on screen:** the mean embedding of the patches in
+   view is compared with every embedded patch by cosine similarity. The map
+   shows it scaled to the slide's range (lowest 0, highest 1), and the list
+   gives the ten best patches outside the view; each moves the view to it.
+4. **Linear probe:** name two or more classes, add the region on screen to a
+   class as often as you like, then **Train and show**. A multinomial logistic
+   regression (L2 penalty 0.001, each class weighted the same, trained to
+   convergence from zero, so the same labels always give the same probe)
+   classifies every embedded patch, with its probability.
+
+Both results are shown and exported like a model's result. Their "model"
+records the encoder's name, version and µm/px, and a SHA-256 over the
+encoder's SHA-256 and the probe's numbers.
+
+Checked with a real pathology encoder (opt-in tests): the features of the
+TIAToolbox ResNet-18 Kather100K network (CC BY 4.0) on 180 CRC-VAL-HE-7K patches
+give a precision of 0.89 for the 10 nearest patches (chance 0.11), and a probe
+trained on 5 patches per class classifies the other 135 at 95.6 %.
+
 ### Serial sections: registration and carrying marks across
 
 **Run › Serial section** registers another section of the same block (for
@@ -655,6 +743,40 @@ study's slide list; it is put in the file only. The plan must list the flag
 classes used (`blur`, `out-of-focus`, `fold`, `pen-mark`, `bubble`,
 `no-tissue`) and the same tile size.
 
+### Cells and IHC
+
+**Find cells in view** looks for nuclei in the area on screen, at the
+finest resolution that keeps the picture within 2048 px (never finer than
+0.25 µm per pixel). It needs a slide of 1 µm per pixel or finer.
+
+1. **Colour deconvolution** (Ruifrok and Johnston 2001) with the published
+   haematoxylin, eosin and DAB vectors splits each pixel into its stains.
+2. **Nuclei**: the haematoxylin, smoothed with a Gaussian of 1 µm, above
+   0.7 times Otsu's threshold and 0.02 OD above its surroundings (3 µm),
+   opened, small holes filled, and split by a watershed of the distance map
+   from seeds about two nuclear radii apart.
+3. **Counted and excluded**: nuclei of 10 to 250 µm² are counted; smaller
+   and larger ones are excluded, drawn grey and counted by reason.
+4. **Bins**: the mean DAB of each counted cell, in the nucleus (nuclear
+   markers such as Ki-67, ER and PR), in a ring of 1.5 µm around it
+   (membrane markers), or the higher of the two, against three thresholds
+   for 1+, 2+ and 3+ (0.23, 0.45 and 0.7 OD by default; they can be
+   changed). Cells are drawn 0 blue, 1+ yellow, 2+ orange and 3+ red.
+
+**Save cells (GeoJSON)** writes one point per cell in level-0 pixels, with
+`classification.name` Positive (1+ or more), Negative or Excluded, the bin
+and the measurements. With a slide id each point carries it as
+`slide_id`, the layout of a study's cell files.
+
+On the held-out half of LyNSeC 1 (189 lymphoma IHC images at 40×, CD3,
+Ki-67 and ERG, CC BY 4.0; the settings were chosen on the other half, and
+the halves may share cases): nuclei precision 0.64 and recall 0.62 (F1 0.63)
+at IoU 0.5, mean IoU 0.69; of the matched nuclei, 90.7% of the positive and
+92.6% of the negative ones are called so; the positive share per image is
+off by 7.8 percentage points on average (correlation 0.55). The 2+ and 3+
+thresholds were not tested against graded intensities: no openly licensed
+set with graded cells was found.
+
 ## SAM
 
 1. In the **Segment** step, click **Download** next to the recommended SAM 2.1 Tiny (about
@@ -748,6 +870,17 @@ See [SAM.md](SAM.md) for the manifest format and compatible exports.
     with their area and perimeter. **Add from GeoJSON** reads such a file
     through the same reader as the overlays. An ellipse comes back as its
     outline and holes are left out.
+  - Annotation and overlay files made in another program are read only for
+    slide formats whose level-0 frame is checked against OpenSlide, the
+    reader most such programs use. MRXS is checked on a real slide (CMU-1,
+    CC0): the same size and the same pixels at the same coordinates, one
+    pixel off in any direction at least twice as different. SCN and CZI
+    files are refused with error 10: on a real SCN slide (Leica-1) TAMIAS's
+    level 0 is the slide's first image while OpenSlide's is the whole slide
+    around it, 10,778 px right and 35,096 px down of it, and a program may
+    use either; CZI is not checked yet against a reader that decodes JPEG
+    XR. The opt-in test is `tests/pathology.slide-frame.test.ts`
+    (`TAMIAS_REAL_SLIDES`, `scripts/real-slides/fetch.sh`).
 - **Turn left**, **Turn right** and **Mirror**: turn the slide 90° at a time
   and mirror it left to right. With the slide focused, `[` and `]` turn it
   and `M` mirrors it. The state is shown under the tools (for example
@@ -978,9 +1111,11 @@ outlines are hidden while the map is on and come back when it is off.
 - Slides are read into browser memory; very large SVS or NDPI files may
   exceed what the browser allows. Inference also gives the worker its own
   copy of the file.
-- NDPI files over 4 GB, CZI files with JPEG XR compression and the other
-  cases in [Support by format](#support-by-format) must be converted to
-  OME-TIFF first.
+- NDPI files over 4 GB (the whole file would have to be held in memory and
+  their 32-bit offsets read with their high bits), Ventana BIF, CZI with LZW
+  or split over several files, and the other cases in
+  [Support by format](#support-by-format) must be converted to OME-TIFF
+  first.
 - Only the first image series and one channel and focal plane are shown;
   there is no focal-stack or channel selection (see
   [Channels and focal planes](#channels-and-focal-planes)). For Leica SCN that
