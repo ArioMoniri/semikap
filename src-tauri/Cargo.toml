@@ -71,6 +71,7 @@ ort = { version = "=2.0.0-rc.10", default-features = false, features = ["std", "
 # permission (capabilities/ is unchanged). The same rfd shows the dialog that asks before a
 # DICOMweb server is allowed (src/dicomweb.rs, A3) on every desktop platform: native on macOS
 # (AppKit) and Windows (Win32) without features, GTK 3 on Linux, which Tauri already links.
+[target.'cfg(not(target_os = "linux"))'.dependencies]
 rfd = { version = "0.18", default-features = false }
 
 [target.'cfg(target_os = "linux")'.dependencies]
