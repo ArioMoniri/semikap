@@ -76,7 +76,15 @@ export function probeOutput(
     for (let c = 1; c < classes; c++) if (probs[k * classes + c]! > probs[k * classes + best]!) best = c;
     buffer[cell] = best;
     const g = grid.cells[cell]!;
-    patches.push({ x: g.x, y: g.y, width: g.width, height: g.height, label: best, score: probs[k * classes + best]! });
+    patches.push({
+      x: g.x,
+      y: g.y,
+      width: g.width,
+      height: g.height,
+      label: best,
+      score: probs[k * classes + best]!,
+      probs: Array.from(probs.subarray(k * classes, (k + 1) * classes)),
+    });
   });
   const f = frame(grid, enc);
   return {

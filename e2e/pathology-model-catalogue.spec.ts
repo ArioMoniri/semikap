@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type Page, type Request } from '@playwright/test';
 
@@ -40,14 +41,14 @@ test.beforeAll(async () => {
   if (dir && existsSync(join(dir, 'cx-tissue-seg.onnx'))) {
     model = readFileSync(join(dir, 'cx-tissue-seg.onnx'));
   } else {
-    const cache = join('test-results', 'model-cache', 'cx-tissue-seg.onnx');
+    const cache = join(tmpdir(), 'tamias-e2e-models', 'cx-tissue-seg.onnx');
     if (existsSync(cache)) model = readFileSync(cache);
     else {
       try {
         const res = await fetch(URL0);
         if (res.ok) {
           model = Buffer.from(await res.arrayBuffer());
-          mkdirSync(join('test-results', 'model-cache'), { recursive: true });
+          mkdirSync(join(tmpdir(), 'tamias-e2e-models'), { recursive: true });
           writeFileSync(cache, model);
         }
       } catch {

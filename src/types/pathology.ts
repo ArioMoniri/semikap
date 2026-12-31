@@ -480,6 +480,8 @@ export interface PathologyRunOutput {
     /** Class index (or -1 for detection without label). */
     label: number;
     score: number;
+    /** Classification: the probability of every class, when the model's activation gives them (#374). */
+    probs?: number[];
   }>;
   /** For an instance segmenter: each instance, its level-0 box and its
    *  mask at the model's µm/px, cropped to the box and run-length coded
