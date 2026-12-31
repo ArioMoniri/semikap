@@ -33,6 +33,7 @@ import { getEntry } from '../../lib/registry/registry';
 import { listPathologyRegistry } from '../../lib/registry/pathology-models';
 import { licenseWarnings, type FoundationManifest, type LicenseInfo } from '../../lib/foundation/manifest';
 import { downloadFromHub, foundationRuntime, loadFromCache, type Device } from '../../lib/foundation/runtime';
+import { heldToken } from '../../lib/foundation/hf-token';
 import { modelLabel, newModelId, useFoundationStore } from '../../lib/foundation/store';
 import { downloadForProfile, storedFoundationModels } from '../../lib/foundation/profile-state';
 import { cacheKey } from '../../lib/foundation/cache';
@@ -197,7 +198,7 @@ function SheetBody({ req }: { req: AddModelRequest }) {
   const cat = recommendedId.startsWith(CATALOGUE_PREFIX) ? (catalogueModel(recommendedId.slice(CATALOGUE_PREFIX.length)) ?? null) : null;
   const acks = profileId ? listLicenseAcks(profileId) : [];
   const shownManifest = mode === 'download' ? (rec?.manifest ?? null) : check.state === 'ready' && check.family === 'foundation' ? check.manifest : foundation;
-  const gate = shownManifest ? licenseGate(shownManifest, acks) : null;
+  const gate = shownManifest ? licenseGate(shownManifest, acks, { hasToken: !!(profileId && heldToken(profileId)) }) : null;
   const stored = !!(rec && profileId && storedFoundationModels(profileId).includes(cacheKey(rec.manifest)));
 
   async function guarded(fn: () => Promise<void>) {
@@ -286,6 +287,7 @@ function SheetBody({ req }: { req: AddModelRequest }) {
         download: () =>
           downloadFromHub(m, {
             signal: controller.signal,
+            token: heldToken(profileId!),
             onProgress: (p) =>
               setProgress({ text: `Downloading ${p.file} (${p.index + 1} of ${p.count})`, fraction: p.total ? p.loaded / p.total : 0 }),
           }),
@@ -586,7 +588,7 @@ function SheetBody({ req }: { req: AddModelRequest }) {
               <FoundationTerms manifest={rec.manifest} onAck={() => setAckVersion((v) => v + 1)} />
               <p className="text-caption text-muted">
                 {rec.manifest.license.gated
-                  ? 'Gated model: accept its terms on huggingface.co, download the files there, then choose them here.'
+                  ? 'Gated model: accept its terms on huggingface.co, then enter your access token (Review › Pathology › Get a model), or download the files there and choose them here.'
                   : 'Downloads the files from huggingface.co once and keeps them in this browser. Images never leave this device.'}
               </p>
               <Button

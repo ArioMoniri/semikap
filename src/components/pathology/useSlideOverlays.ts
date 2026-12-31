@@ -17,6 +17,7 @@ import { PRODUCT_STYLES, REFERENCE_STYLE } from '../../lib/overlays/styles';
 import type { Marker } from '../../lib/pathology/vector-layer';
 import type { CoordinateUnits, OverlaySlide } from '../../lib/pathology/vector-load';
 import type { Finding } from '../../lib/geometry/types';
+import type { BoxGridParts } from '../../lib/geometry/grid';
 import { runVectorJob } from '../../lib/pathology/vector-runner';
 import type { MppSource } from '../../lib/pathology/mpp-source';
 import { VECTOR_OPACITY, type LayerLook } from '../../lib/pathology/layers';
@@ -58,16 +59,10 @@ const styleFor = (index: number): VectorStyle => {
   return { color: base.color, lineDash: base.lineDash, lineWidth: base.lineWidth, marker: MARKERS[index]!, ...(index === 0 ? { double: true } : {}) };
 };
 
-function boundsOf(b: Float64Array, count: number): LevelRect | null {
+/** The box around a layer's shapes, as its grid (built in the worker) holds it: no pass over a million items here. */
+function boundsOf(grid: BoxGridParts, count: number): LevelRect | null {
   if (count === 0) return null;
-  let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
-  for (let k = 0; k < count; k++) {
-    x0 = Math.min(x0, b[4 * k]!);
-    y0 = Math.min(y0, b[4 * k + 1]!);
-    x1 = Math.max(x1, b[4 * k + 2]!);
-    y1 = Math.max(y1, b[4 * k + 3]!);
-  }
-  return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+  return { x: grid.ox, y: grid.oy, width: grid.maxX - grid.ox, height: grid.maxY - grid.oy };
 }
 
 export interface SlideOverlays {
@@ -87,6 +82,8 @@ export interface SlideOverlays {
    * drawn. Resolves with the shapes drawn per layer.
    */
   showFindings(reference: readonly Finding[], products: readonly (readonly Finding[])[], slideKey: string): Promise<Record<string, number>>;
+  /** A layer's shapes, as their level-0 boxes (x0, y0, x1, y1 each), for the detection review (#370); null for a layer not shown. */
+  items(key: string): Float64Array | null;
 }
 
 export function useSlideOverlays(
@@ -97,6 +94,8 @@ export function useSlideOverlays(
 ): SlideOverlays {
   const [layers, setLayers] = useState<OverlayLayerView[]>([]);
   const files = useRef(new Map<string, LayerFile>());
+  /** Each shown layer's item boxes (#370). */
+  const itemBoxes = useRef(new Map<string, Float64Array>());
   /** Bumped when the slide changes, so a file read for the last one is dropped. */
   const generation = useRef(0);
   const target = useRef<OverlaySlide | null>(null);
@@ -118,6 +117,7 @@ export function useSlideOverlays(
   useEffect(() => {
     generation.current++;
     files.current.clear();
+    itemBoxes.current.clear();
     setLayers([]);
   }, [slide]);
 
@@ -134,16 +134,17 @@ export function useSlideOverlays(
         const bytes = new Uint8Array(await file.file.arrayBuffer());
         const layer = await runVectorJob({ kind: 'file', bytes, name: file.file.name, units: file.units, reference: key === 'reference', slide: slideNow });
         if (gen !== generation.current || files.current.get(key) !== file) return;
-        const shapes: VectorShapes = { packed: layer.packed, grid: layer.grid };
+        const shapes: VectorShapes = { packed: layer.packed, grid: layer.grid, cells: layer.cells };
         const v = viewer();
         const index = key === 'reference' ? 0 : Number(key.slice('product-'.length));
         v?.setShapes(key, shapes, styleFor(index));
+        itemBoxes.current.set(key, layer.packed.bounds.subarray(0, 4 * layer.packed.count));
         const n = layer.packed.notShown;
         patch(key, {
           status: 'shown',
           issues: layer.issues,
           notShown: n.otherImage + n.shape,
-          bounds: boundsOf(layer.packed.bounds, layer.packed.count),
+          bounds: boundsOf(layer.grid, layer.packed.count),
         });
       } catch (e) {
         if (gen !== generation.current || files.current.get(key) !== file) return;
@@ -200,6 +201,7 @@ export function useSlideOverlays(
   const remove = useCallback(
     (key: string) => {
       files.current.delete(key);
+      itemBoxes.current.delete(key);
       viewer()?.setShapes(key, null);
       setLayers((ls) => ls.filter((l) => l.key !== key));
     },
@@ -249,10 +251,10 @@ export function useSlideOverlays(
         try {
           const layer = await runVectorJob({ kind: 'findings', findings: x.findings, slide: { ...slideNow, slideKey } });
           if (gen !== generation.current) return drawn;
-          viewer()?.setShapes(x.key, { packed: layer.packed, grid: layer.grid }, styleFor(x.index));
+          viewer()?.setShapes(x.key, { packed: layer.packed, grid: layer.grid, cells: layer.cells }, styleFor(x.index));
           drawn[x.key] = layer.packed.count;
           const n = layer.packed.notShown;
-          patch(x.key, { status: 'shown', notShown: n.otherImage + n.shape, bounds: boundsOf(layer.packed.bounds, layer.packed.count) });
+          patch(x.key, { status: 'shown', notShown: n.otherImage + n.shape, bounds: boundsOf(layer.grid, layer.packed.count) });
         } catch (e) {
           if (gen !== generation.current) return drawn;
           patch(x.key, { status: 'refused', error: (e as Error).message, bounds: null });
@@ -263,7 +265,8 @@ export function useSlideOverlays(
     [patch, viewer],
   );
 
-  return { layers, open, remove, setVisible, setLook, fitAll, showFindings };
+  const items = useCallback((key: string) => itemBoxes.current.get(key) ?? null, []);
+  return { layers, open, remove, setVisible, setLook, fitAll, showFindings, items };
 }
 
 const order = (key: string) => (key === 'reference' ? 0 : Number(key.slice('product-'.length)));

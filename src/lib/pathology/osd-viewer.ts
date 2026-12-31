@@ -33,8 +33,10 @@ import {
   type Affine,
   type Orientation,
 } from './view-transform';
-import { ShapeDraw, ShapeIndex, paddedRegion, type Marker, type PackedShapes } from './vector-layer';
+import { ShapeDraw, ShapeIndex, paddedRegion, viewRect, type Marker, type PackedShapes } from './vector-layer';
 import type { BoxGridParts } from '../geometry/grid';
+import { bucketCounts, pointsInView, type BucketCounts, type CellPart } from './cell-markers';
+import { createCellClient, type CellClient } from './cell-client';
 import { chooseScaleBar, screenUmPerPx } from './scale-bar';
 import { bandHeight, drawBand, type FigureKey } from './figure';
 import { BRUSH_PALETTE, clampOpacity, defaultRasterLooks, drawnAlpha, type LayerLook, type RasterLayerKey } from './layers';
@@ -79,6 +81,8 @@ interface VectorLayer {
   job: VectorJob | null;
   /** A canvas to draw the next job into. */
   spare: HTMLCanvasElement | null;
+  /** The layer's points the GPU draws (#369), counted, so the rest is drawn in the mode the whole layer would be. */
+  gpuPoints?: BucketCounts;
 }
 
 /**
@@ -133,8 +137,8 @@ export interface MaskOverlay {
   opacity: number;
 }
 
-/** Overlay layers, drawn in this order (model result below SAM). */
-export type OverlayLayer = 'model' | 'sam';
+/** Overlay layers, drawn in this order (model result, then the built-in tools' masks, then SAM). */
+export type OverlayLayer = 'model' | 'baseline' | 'sam';
 
 /** How a vector layer is drawn: an outline colour, a dash and a point marker (lib/overlays/styles.ts). */
 export interface VectorStyle {
@@ -152,6 +156,12 @@ export interface VectorStyle {
 export interface VectorShapes {
   packed: PackedShapes;
   grid: BoxGridParts;
+  /**
+   * A layer of many points (#369): its points sorted for the GPU, and its
+   * other shapes. Where WebGL2 starts, the GPU draws the points and the 2D
+   * layer the rest; elsewhere the 2D layer draws everything.
+   */
+  cells?: CellPart | null;
 }
 
 export interface BrushBuffer {
@@ -463,6 +473,104 @@ export function createOsdViewer(opts: {
   vectorCanvas.dataset.testid = 'pathology-vector-canvas';
   viewer.canvas.appendChild(vectorCanvas);
   const vectors = new Map<string, VectorLayer>();
+  // Cell markers on the GPU (#369): a canvas above the vector layer that the
+  // cell worker draws on (cell-client.ts), made on the animation frame after
+  // the first layer of many points arrives. Null until then, and 'none'
+  // where a canvas cannot be handed to a worker, or WebGL2 does not start or
+  // link there: the 2D layer then draws the points.
+  let cells: CellClient | null | 'none' = null;
+  /** The layers whose points go to the GPU, with all their shapes, for the 2D layer should the GPU fail. */
+  const cellKeys = new Map<string, { full: VectorShapes; style: VectorStyle }>();
+  /** Of those, the ones not given to the GPU yet. */
+  const cellsPending = new Set<string>();
+  let cellAttachFrame = 0;
+  /** The GPU canvas holds nothing now. */
+  let cellsBlank = true;
+  /** The last view sent to the worker, and the last it drew. */
+  let cellsAsked = 0;
+  let cellsShown = 0;
+  const gpu = (): CellClient | null => (cells && cells !== 'none' ? cells : null);
+  const giveToGpu = (r: CellClient, key: string) => {
+    const c = cellKeys.get(key);
+    if (!c?.full.cells) return;
+    r.setLayer(key, c.full.cells, { color: c.style.color, marker: c.style.marker });
+    const layer = vectors.get(key);
+    r.setVisible(key, (layer?.visible ?? true) && (layer?.opacity ?? 1) > 0);
+  };
+  const attachCells = () => {
+    cellAttachFrame = 0;
+    if (destroyed || cellsPending.size === 0) return;
+    const t0 = performance.now();
+    if (cells === null) {
+      cells =
+        createCellClient({
+          uploaded: () => repaint(),
+          failed: () => cellsTo2D(),
+          ready: (ms) => {
+            const c = gpu();
+            // How long the worker took to make its context: for the performance tests.
+            if (c) c.canvas.dataset.contextMs = ms.toFixed(1);
+          },
+          drawn: (seq, frame) => {
+            const c = gpu();
+            if (!c) return;
+            cellsShown = Math.max(cellsShown, seq);
+            const d = c.canvas.dataset;
+            d.cells = String(frame.drawn);
+            d.inView = String(frame.inView);
+            d.mode = frame.lod;
+            d.workerMs = frame.ms.toFixed(3);
+            d.draws = String(Number(d.draws ?? 0) + 1);
+            showViewState();
+          },
+        }) ?? 'none';
+      if (cells === 'none') return cellsTo2D();
+      Object.assign(cells.canvas.style, { position: 'absolute', inset: '0', width: '100%', height: '100%', pointerEvents: 'none' });
+      cells.canvas.dataset.testid = 'pathology-cell-canvas';
+      viewer.canvas.appendChild(cells.canvas);
+    }
+    const r = gpu();
+    if (r) for (const key of cellsPending) giveToGpu(r, key);
+    cellsPending.clear();
+    // Main-thread time to start the worker (once) and hand it the layers: for the performance tests.
+    if (r) r.canvas.dataset.attachMs = (performance.now() - t0).toFixed(1);
+  };
+  /** No GPU after all: the 2D layer draws every layer's points. */
+  const cellsTo2D = () => {
+    const r = gpu();
+    cells = 'none';
+    for (const [key, { full }] of cellKeys) {
+      const layer = vectors.get(key);
+      if (layer) vectors.set(key, { ...layer, shapes: full, index: new ShapeIndex(full.packed, full.grid), cache: null, job: null, gpuPoints: undefined });
+    }
+    cellKeys.clear();
+    cellsPending.clear();
+    if (r) {
+      r.canvas.remove();
+      r.destroy();
+    }
+    repaint();
+  };
+  /**
+   * Ask the worker to draw the GPU's cell markers for the view: every
+   * repaint, as the main thread's part is one message whatever the cells.
+   * The worker draws the latest view it has, once per frame. While the view
+   * moves, its frame can come a frame after the slide's; once the view
+   * rests, the viewer reads "settled" only when the worker has drawn it.
+   */
+  const drawCells = (v: VectorView) => {
+    const r = gpu();
+    if (!r) return;
+    const t0 = performance.now();
+    let shown = false;
+    for (const key of cellKeys.keys()) if (vectors.get(key)?.visible) shown = true;
+    if (!shown && cellsBlank) return;
+    cellsAsked = r.draw(v.m, v.w, v.h, v.bw, v.bh);
+    cellsBlank = !shown;
+    const d = r.canvas.dataset;
+    d.frameMs = (performance.now() - t0).toFixed(3);
+    d.frames = String(Number(d.frames ?? 0) + 1);
+  };
   /** The view the vector canvas was last composed for. */
   let vectorView: VectorView | null = null;
   let vectorFrame = 0;
@@ -471,8 +579,8 @@ export function createOsdViewer(opts: {
   viewer.canvas.setAttribute('aria-label', 'Slide');
 
   const overlays: Record<OverlayLayer, { overlay: MaskOverlay; canvas: HTMLCanvasElement } | null> =
-    { model: null, sam: null };
-  /** Show or hide and opacity of the rasters (#287 PV2). */
+    { model: null, baseline: null, sam: null };
+  /** Show or hide and opacity of the rasters (#287 PV2). The built-in tools' layer has its own switch in their panel. */
   const rasterLooks = defaultRasterLooks();
   const rasterAlpha = (k: RasterLayerKey): number => drawnAlpha(rasterLooks[k]);
 
@@ -607,6 +715,7 @@ export function createOsdViewer(opts: {
     const m = currentTransform();
     vectorView = { m, w, h, bw, bh };
     composeVectors();
+    drawCells(vectorView);
     drawnListeners.forEach((fn) => fn());
     const resized = overlayCanvas.width !== bw || overlayCanvas.height !== bh;
     if (resized) {
@@ -617,6 +726,7 @@ export function createOsdViewer(opts: {
     // in a frame is copied to the compositor in that frame (#285).
     const empty =
       !(overlays.model && rasterAlpha('model') > 0) &&
+      !overlays.baseline &&
       !(overlays.sam && rasterAlpha('sam') > 0) &&
       !measureLine &&
       (rasterAlpha('brush') === 0 || brushIsEmpty());
@@ -636,9 +746,9 @@ export function createOsdViewer(opts: {
     // keep their size and read upright.
     const toDevice = (): void =>
       ctx.setTransform(sx * m.a, sy * m.b, sx * m.c, sy * m.d, sx * m.e, sy * m.f);
-    for (const layer of ['model', 'sam'] as const) {
+    for (const layer of ['model', 'baseline', 'sam'] as const) {
       const entry = overlays[layer];
-      const alpha = entry ? entry.overlay.opacity * rasterAlpha(layer) : 0;
+      const alpha = entry ? entry.overlay.opacity * (layer === 'baseline' ? 1 : rasterAlpha(layer)) : 0;
       if (entry && alpha > 0) drawImageOverSlide(ctx, toDevice, entry.canvas, entry.overlay.level0, alpha);
     }
     if (rasterAlpha('brush') > 0) drawBrush(ctx, toDevice);
@@ -726,7 +836,7 @@ export function createOsdViewer(opts: {
   };
   function showViewState(): void {
     const v = vectorView;
-    let drawing = vectorFrame !== 0;
+    let drawing = vectorFrame !== 0 || cellsPending.size > 0 || (gpu() !== null && (gpu()!.uploading() || cellsShown < cellsAsked));
     for (const layer of vectors.values()) {
       if (!layer.visible || layer.shapes.packed.count === 0) continue;
       if (layer.job || !layer.cache || !v || !sameView(layer.cache.view, v)) drawing = true;
@@ -797,7 +907,8 @@ export function createOsdViewer(opts: {
       c?.setTransform(1, 0, 0, 1, 0, 0);
       c?.clearRect(0, 0, v.bw, v.bh);
     }
-    const draw = new ShapeDraw(layer.shapes.packed, layer.index, v.m, { width: v.w, height: v.h }, layer.style.marker);
+    const gpuInView = layer.gpuPoints ? pointsInView(layer.gpuPoints, viewRect(v.m, v.w, v.h, 0)) : 0;
+    const draw = new ShapeDraw(layer.shapes.packed, layer.index, v.m, { width: v.w, height: v.h }, layer.style.marker, gpuInView);
     return { canvas, view: v, draw };
   }
 
@@ -1106,6 +1217,8 @@ export function createOsdViewer(opts: {
       ctx.drawImage(tileCanvas, 0, 0);
       ctx.drawImage(overlayCanvas, 0, 0, tileCanvas.width, tileCanvas.height);
       ctx.drawImage(vectorCanvas, 0, 0, tileCanvas.width, tileCanvas.height);
+      const gl = gpu();
+      if (gl) ctx.drawImage(gl.canvas, 0, 0, tileCanvas.width, tileCanvas.height);
       drawBand(ctx, { ...band, top: tileCanvas.height, width: out.width, scale });
       return new Promise<Blob | null>((res) => out.toBlob((b) => res(b), 'image/png'));
     },
@@ -1182,16 +1295,38 @@ export function createOsdViewer(opts: {
       repaint();
     },
     setShapes(key, shapes, style) {
+      if (cellKeys.delete(key)) gpu()?.setLayer(key, null);
+      cellsPending.delete(key);
       if (!shapes) {
         vectors.delete(key);
       } else {
         const prev = vectors.get(key);
         const s = style ?? prev?.style;
         if (!s) throw new Error('A new vector layer needs a style.');
+        const visible = prev?.visible ?? true;
+        // Many points, and WebGL2 not known to be missing: the GPU draws the
+        // points, the 2D layer the rest. The GPU gets them on the next frame.
+        const toGpu = !!shapes.cells && cells !== 'none';
+        const flat = toGpu && shapes.cells ? { packed: shapes.cells.rest.packed, grid: shapes.cells.rest.grid } : shapes;
+        if (toGpu) {
+          cellKeys.set(key, { full: shapes, style: s });
+          cellsPending.add(key);
+          if (!cellAttachFrame) cellAttachFrame = requestAnimationFrame(attachCells);
+        }
         // New shapes: no bitmap yet; it is drawn in steps from the next frame.
-        vectors.set(key, { shapes, index: new ShapeIndex(shapes.packed, shapes.grid), style: s, visible: prev?.visible ?? true, opacity: prev?.opacity ?? 1, cache: null, job: null, spare: null });
+        vectors.set(key, {
+          shapes: flat,
+          index: new ShapeIndex(flat.packed, flat.grid),
+          style: s,
+          visible,
+          opacity: prev?.opacity ?? 1,
+          cache: null,
+          job: null,
+          spare: null,
+          ...(toGpu && shapes.cells ? { gpuPoints: bucketCounts(shapes.cells.points) } : {}),
+        });
       }
-      composeVectors();
+      repaint();
     },
     setShapesVisible(key, visible) {
       api.setLayerLook(key, { visible });
@@ -1213,6 +1348,12 @@ export function createOsdViewer(opts: {
       if (visible === layer.visible && opacity === layer.opacity) return;
       layer.visible = visible;
       layer.opacity = opacity;
+      const r = gpu();
+      if (cellKeys.has(key) && r) {
+        // The GPU draws its points at their own alpha: shown or not, with 0 % as hidden.
+        r.setVisible(key, visible && opacity > 0);
+        if (vectorView) drawCells(vectorView);
+      }
       // A blit of the layer's bitmap, or a job started if the view moved while it was hidden.
       composeVectors();
     },
@@ -1295,6 +1436,10 @@ export function createOsdViewer(opts: {
       tileQueue.clear();
       if (vectorFrame) cancelAnimationFrame(vectorFrame);
       vectors.clear();
+      if (cellAttachFrame) cancelAnimationFrame(cellAttachFrame);
+      gpu()?.destroy();
+      cellKeys.clear();
+      cellsPending.clear();
       orientationListeners.clear();
       regionListeners.clear();
       if (viewFrame) cancelAnimationFrame(viewFrame);
