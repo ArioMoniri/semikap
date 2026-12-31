@@ -69,83 +69,6 @@ function sanitizeAccept(accept: Record<string, string[]>): Record<string, string
 }
 
 /**
- * v0.8.16 — opt-in escape hatch for "Browse any file".
- *
- * When `anyFile` is true the FSA picker is invoked WITHOUT the `types`
- * filter so the user's OS dialog defaults to "All files" and accepts any
- * extension. Mirrors the input fallback's behaviour when `accept` is
- * empty. Used by the LocalFilePicker's "Any file" button so unusual
- * formats (legacy MGH variants, vendor-specific .vol exports, gzipped
- * series with non-standard suffix) can still be loaded — the loader
- * does its own header sniffing.
- */
-export async function pickFile(
-  accept: Record<string, string[]>,
-  opts: { anyFile?: boolean } = {}
-): Promise<PickedFile | null> {
-  if (FSA_AVAILABLE) {
-    try {
-      const safeAccept = sanitizeAccept(accept);
-      const hasAnyExt = Object.values(safeAccept).some((arr) => arr.length > 0);
-      const [handle] = await window.showOpenFilePicker({
-        multiple: false,
-        excludeAcceptAllOption: false,
-        // `types: undefined` = OS default "All files" picker. Used when
-        // the caller passes anyFile, OR when sanitisation left no usable
-        // extensions (defensive — shouldn't happen with our accept maps).
-        ...(opts.anyFile || !hasAnyExt
-          ? {}
-          : {
-              types: [
-                {
-                  description: 'Medical image or model file',
-                  accept: safeAccept,
-                },
-              ],
-            }),
-      });
-      if (!handle) return null;
-      const file = await handle.getFile();
-      const bytes = asBytes(new Uint8Array(await file.arrayBuffer()));
-      return { name: file.name, hint: filePathHint(file), bytes, handle };
-    } catch (err) {
-      if ((err as DOMException).name === 'AbortError') return null;
-      // v0.8.16 — Chromium throws TypeError when a single-segment extension
-      // is rejected (rare — should be cleaned by sanitizeAccept above) or
-      // when the system dialog is in a weird state. Retry once with the
-      // any-file fallback so the user can still pick the file rather than
-      // get a hard "could not load" toast.
-      if (err instanceof TypeError && !opts.anyFile) {
-        return pickFile(accept, { anyFile: true });
-      }
-      throw err;
-    }
-  }
-
-  return new Promise<PickedFile | null>((resolve, reject) => {
-    const input = document.createElement('input');
-    input.type = 'file';
-    // Empty `accept` = browser default "show every file in the folder".
-    // The HTML <input> spec DOES accept compound extensions like
-    // ".nii.gz" so we keep the original list verbatim here (only the
-    // FSA picker path needs sanitisation).
-    input.accept = opts.anyFile ? '' : Object.values(accept).flat().join(',');
-    input.onchange = async () => {
-      const file = input.files?.[0];
-      if (!file) return resolve(null);
-      try {
-        const bytes = asBytes(new Uint8Array(await file.arrayBuffer()));
-        resolve({ name: file.name, hint: filePathHint(file), bytes });
-      } catch (e) {
-        reject(e);
-      }
-    };
-    input.oncancel = () => resolve(null);
-    input.click();
-  });
-}
-
-/**
  * v0.8.16 — best-effort path hint extractor.
  *
  * In a plain browser PWA the File API never exposes the absolute path
@@ -388,9 +311,11 @@ async function walkEntry(
 }
 
 /**
- * Multi-file picker — the `multiple: true` cousin of `pickFile`. Used by the
- * radiology primary-image picker for multi-frame DICOM series and the
- * pathology slide picker for OME-TIFF tile sets. Returns an empty array
+ * Multi-file picker. Used by the radiology primary-image picker for
+ * multi-frame DICOM series and the pathology slide picker (a slide file, or
+ * the files of a DICOM whole-slide image). With `anyFile` the dialog is
+ * opened without a type filter, so it shows every file; the loaders detect
+ * the format from the file content. Returns an empty array
  * on cancel rather than null so callers can `for…of` without a null
  * guard. Falls back to a hidden `<input type="file" multiple>` outside
  * Chromium browsers.
@@ -426,7 +351,7 @@ export async function pickFiles(
       return out;
     } catch (err) {
       if ((err as DOMException).name === 'AbortError') return [];
-      // v0.8.16 — same TypeError fallback as pickFile (multi-segment ext etc).
+      // Chromium throws a TypeError for an extension it rejects: retry without the filter.
       if (err instanceof TypeError && !opts.anyFile) {
         return pickFiles(accept, { anyFile: true });
       }

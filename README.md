@@ -65,7 +65,7 @@ turn and mirror the slide, apply the colour profile the scanner embedded, and dr
 up to three products' findings over it from GeoJSON. Display settings change the view only: models
 and exports read the stored pixels. See [docs/PATHOLOGY.md](docs/PATHOLOGY.md).
 
-DICOM whole-slide images do not open yet. Convert them to OME-TIFF first.
+DICOM whole-slide images open too, from the files or the folder of one series, in JPEG baseline, JPEG 2000 or uncompressed; other DICOM compressions are refused by name.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/readme/pathology-slide-dark.png"><img src="docs/assets/screenshots/readme/pathology-slide-light.png" width="100%" alt="The example colon H&E slide with the tissue mask of the example model drawn in green, beside the Pathology panel"></picture>
 
@@ -90,7 +90,7 @@ the plan's cut-off, with Lin's CCC and ICC as secondary results, and ordinal sco
 exact agreement and weighted kappa. A change after the lock is kept as an amendment with its
 reason, and a review queue lists every miss and false alarm the locked result counts.
 
-There is no form to set up a scored plan yet, and no way to import a plan file.
+A pathology plan is set up in the same form: yes or no at a threshold, or scored with its scale, cut-offs, region and readers, and optionally cell detection by class or a slide-QC product; its slide tables load beside it. Save plan file and Load a plan file move a plan as JSON. A loaded plan is a draft, shown in short lines first, and is locked in the app.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/readme/study-results-dark.png"><img src="docs/assets/screenshots/readme/study-results-light.png" width="100%" alt="The results of a locked Ki-67 study on made-up score tables: no target was set, so no verdict; sensitivity, specificity and overall agreement at the 30% cut-off, each with its patient bootstrap and Wilson interval"></picture>
 
@@ -112,7 +112,7 @@ monitoring examples use made-up results, and the app labels them so.
 
 ## Install and update
 
-On a Mac, open the .dmg and drag TAMIAS to Applications.
+On a Mac, open the .dmg and drag TAMIAS to Applications. Opened straight from the .dmg or from Downloads, it offers once to move itself there.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/readme-dmg-dark.png"><img src="docs/assets/screenshots/readme-dmg.png" width="100%" alt="The TAMIAS installer window on macOS (rendered preview): the app icon on the left, an arrow to the Applications folder on the right, and the line Drag TAMIAS to Applications"></picture>
 

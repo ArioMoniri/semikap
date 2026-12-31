@@ -65,6 +65,13 @@ ort = { version = "=2.0.0-rc.10", default-features = false, features = ["std", "
 [target.'cfg(windows)'.dependencies]
 ort = { version = "=2.0.0-rc.10", default-features = false, features = ["std", "directml"] }
 
+# The native "Move to Applications?" dialog at launch (src/move_to_applications.rs, #312): rfd,
+# the library tauri-plugin-dialog itself uses, called from Rust. Not the plugin: it would replace
+# the page's window.alert and window.confirm with its own (#234), and the page needs no dialog
+# permission (capabilities/ is unchanged). Only the macOS app asks, so only it has it.
+[target.'cfg(target_os = "macos")'.dependencies]
+rfd = { version = "0.18", default-features = false }
+
 [features]
 default = ["custom-protocol", "ort-dynamic"]
 custom-protocol = ["tauri/custom-protocol"]

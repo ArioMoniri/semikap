@@ -500,7 +500,8 @@ export function StudyImportPage() {
   const plan = <StudyPlan profileId={profileId} study={study} live={live} onStudy={setStudy} />;
   if (storeError) return <InlineMessage tone="danger">{storeError}</InlineMessage>;
   // Once the plan is locked the data are fixed: the locked study replaces the import steps.
-  if (study && study.versions.length > 0) return <div className="space-y-4">{plan}</div>;
+  // A pathology draft loads its slide tables with the plan, so these radiology steps are not shown.
+  if (study && (study.versions.length > 0 || study.draft?.domain === 'pathology')) return <div className="space-y-4">{plan}</div>;
 
   return (
     <div className="space-y-4">

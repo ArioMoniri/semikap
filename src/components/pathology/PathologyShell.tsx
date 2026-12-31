@@ -37,7 +37,16 @@ import { PathologyExportPanel, type SamMaskRecord } from './PathologyExportPanel
 import { PathologySamPanel, type SamMode } from './PathologySamPanel';
 import { PathologySamOverlay } from './PathologySamOverlay';
 import { PathologyViewer, type PathologyViewerHandle } from './PathologyViewer';
-import { PathologyOverlayLegend, PathologyOverlaysPanel } from './PathologyOverlays';
+import { PathologyOverlayLegend, PathologyOverlaysPanel, type RasterLayerView } from './PathologyOverlays';
+import {
+  BRUSH_PALETTE,
+  RASTER_LAYERS,
+  cleanBrushName,
+  defaultBrushNames,
+  defaultRasterLooks,
+  type LayerLook,
+  type RasterLayerKey,
+} from '../../lib/pathology/layers';
 import { useSlideOverlays } from './useSlideOverlays';
 import {
   formatLength,
@@ -64,7 +73,7 @@ import type { DisplayRange, PathologyRunOutput, PickedSlide, SlideMetadata } fro
 import { EmptyState } from '../ui/EmptyState';
 import { DisplayWindowControls } from './DisplayWindowControls';
 import { SlideDisplayControls } from './SlideDisplayControls';
-import { DEFAULT_DISPLAY, displayCaption, type SlideDisplaySettings } from '../../lib/pathology/display';
+import { DEFAULT_DISPLAY, displayCaption, displayRecord, type SlideDisplaySettings } from '../../lib/pathology/display';
 import { useNotices } from '../../lib/ui/notice-store';
 
 export interface SlideCalibration {
@@ -128,6 +137,11 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
   const [dragMode, setDragMode] = useState<DragMode>('pan');
   const [brushLabel, setBrushLabel] = useState(1);
   const [brushRadius, setBrushRadius] = useState(24);
+  /** Brush labels go by name (#287 PV2): "Label 1" … until renamed. */
+  const [brushNames, setBrushNames] = useState(() => defaultBrushNames(BRUSH_PALETTE.length));
+  /** Show or hide and opacity of the model result, the brush and the SAM mask (#287 PV2). */
+  const [rasterLooks, setRasterLooks] = useState(defaultRasterLooks);
+  const [brushPainted, setBrushPainted] = useState(false);
   const [measurement, setMeasurement] = useState<DistanceMeasurement | null>(null);
   const [probe, setProbe] = useState<ProbeReading | null>(null);
   const [orientation, setOrientation] = useState<Orientation>(UPRIGHT);
@@ -155,6 +169,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
 
   const samRoi = useAppStore((s) => s.samPathology.roi);
   const samLoaded = useAppStore((s) => s.samPathology.modelLoaded);
+  const samPreview = useAppStore((s) => !!s.samPathology.preview);
 
   const viewerRef = useRef<PathologyViewerHandle | null>(null);
   const viewer = useCallback(() => viewerRef.current?.viewer() ?? null, []);
@@ -265,6 +280,10 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
       v.onProbe(setProbe);
       v.onMeasure(setMeasurement);
       v.onOrientation(setOrientation);
+      v.onBrushChange(setBrushPainted);
+      setBrushPainted(false);
+      // A new viewer starts with every layer shown at its usual opacity.
+      setRasterLooks(defaultRasterLooks());
       setOrientation(v.orientation());
       // Carry the active tool over to the new slide.
       v.setDragMode(dragMode);
@@ -295,6 +314,11 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
   }, [viewer, slideView, slide]);
   const hasProfile = !!meta?.colourProfile;
   const caption = displayCaption(hasProfile, slideView);
+  // A review decision records how the open slide is shown (#286).
+  useEffect(() => {
+    useReviewSession.getState().setDisplay(meta ? displayRecord(hasProfile, slideView) : null);
+  }, [meta, hasProfile, slideView]);
+  useEffect(() => () => useReviewSession.getState().setDisplay(null), []);
 
   const handleDisplayRange = useCallback(
     (range: DisplayRange) => {
@@ -331,6 +355,25 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
     },
     [viewer]
   );
+
+  const handleBrushName = useCallback((label: number, name: string) => {
+    setBrushNames((ns) => ns.map((n, i) => (i === label - 1 ? name : n)));
+  }, []);
+  const brushLabelNames = brushNames.map((n, i) => cleanBrushName(n, i + 1));
+
+  const handleRasterLook = useCallback(
+    (key: RasterLayerKey, look: Partial<LayerLook>) => {
+      setRasterLooks((ls) => ({ ...ls, [key]: { ...ls[key], ...look } }));
+      viewer()?.setLayerLook(key, look);
+    },
+    [viewer]
+  );
+  const rasters: RasterLayerView[] = RASTER_LAYERS.map((l) => ({
+    key: l.key,
+    name: l.name,
+    look: rasterLooks[l.key],
+    present: l.key === 'model' ? !!result : l.key === 'brush' ? brushPainted : !!samMask || samPreview,
+  }));
 
   const handleBrushRadius = useCallback(
     (r: number) => {
@@ -372,7 +415,8 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
         width: output.resultWidth,
         height: output.resultHeight,
         level0: output.roi,
-        opacity: 0.55,
+        // The layer's opacity (0.55 to start) is set in the layer panel.
+        opacity: 1,
       });
     },
     [viewer, readyStep, slide]
@@ -648,8 +692,8 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
               </p>
             ) : null}
             {slide ? (
-              <Section title="Overlays">
-                <PathologyOverlaysPanel overlays={overlays} hasSlide={!!slide} />
+              <Section title="Layers">
+                <PathologyOverlaysPanel overlays={overlays} hasSlide={!!slide} rasters={rasters} onRasterLook={handleRasterLook} />
               </Section>
             ) : null}
             {display ? (
@@ -716,6 +760,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
                 samMask={samMask}
                 slideHash={slideHash}
                 viewer={viewer}
+                brushNames={brushLabelNames}
                 figureCaption={caption}
               />
             </Section>
@@ -744,6 +789,8 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
             onDragMode={handleDragMode}
             brushLabel={brushLabel}
             onBrushLabel={handleBrushLabel}
+            brushNames={brushNames}
+            onBrushName={handleBrushName}
             brushRadius={brushRadius}
             onBrushRadius={handleBrushRadius}
             orientation={orientation}
@@ -752,7 +799,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
 
         {/* Readouts sit bottom left, clear of the tool bar (top) and the navigator (bottom right). */}
         <div className="pointer-events-none absolute bottom-2 left-2 z-20 flex max-w-[60%] flex-col items-start gap-1">
-          <PathologyOverlayLegend overlays={overlays} />
+          <PathologyOverlayLegend overlays={overlays} rasters={rasters} onRasterLook={handleRasterLook} />
           {samMissed > 0 && samPlacing && (
             <div role="status" className="rounded-sm border border-line bg-viewer px-2.5 py-1.5 text-caption text-danger">
               That click was outside the slide.

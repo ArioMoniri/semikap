@@ -538,11 +538,47 @@ test('pathology: the control on the colon slide opens it whole with the V2 layer
   await expect(bar(page)).toHaveAttribute('data-item', `unit:control:-:${colonKey}`);
   await expect(bar(page).getByTestId('review-bar-status')).toHaveAttribute('data-ok', 'true');
 
+  // The slide shown brighter (#286): the decisions record it.
+  await page.getByRole('tablist', { name: 'Pathology steps' }).getByRole('tab', { name: 'Open' }).click();
+  const display = page.getByRole('group', { name: 'Slide display' });
+  await display.getByLabel('Brightness').evaluate((el) => {
+    const input = el as HTMLInputElement;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '0.1');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await expect(display.getByTestId('display-adjusted')).toHaveText('Brightness +10 %');
+
   // First look, then a category, from the bar.
   await bar(page).getByRole('button', { name: '3. Cannot tell' }).click();
   await expect(bar(page).getByTestId('review-bar-facts')).toContainText('Control: every product agrees with the reference');
   await bar(page).getByRole('button', { name: '1. Reference correct' }).click();
   await expect(bar(page).getByRole('button', { name: '1. Reference correct' })).toHaveAttribute('aria-pressed', 'true');
+
+  // Both review.decided records in the study's audit chain carry the display settings in use.
+  const decided = await page.evaluate(
+    (id) =>
+      new Promise<unknown[]>((resolve, reject) => {
+        const open = indexedDB.open('tamias-profile-data', 1);
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const get = open.result.transaction('kv').objectStore('kv').get(`tamias.data.studies.v1__u_${id}`);
+          get.onerror = () => reject(get.error);
+          get.onsuccess = () => {
+            const v = get.result as { studies: { audit: { kind: string; data: Record<string, unknown> }[] }[] };
+            resolve(v.studies[0]!.audit.filter((r) => r.kind === 'review.decided').map((r) => r.data));
+          };
+        };
+      }),
+    profile!,
+  );
+  expect(decided).toHaveLength(2);
+  for (const [k, decision] of (['first-look', 'category'] as const).entries()) {
+    expect(decided[k]).toMatchObject({
+      itemId: `unit:control:-:${colonKey}`,
+      decision,
+      display: { colourProfile: 'none-in-file', brightness: 0.1, contrast: 1, gamma: 1 },
+    });
+  }
 
   // After a reload, with the files loaded again: the disposition is there.
   await page.reload();

@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- Mac app: opened from outside Applications (the disk image, Downloads or another folder), it asks once in a native dialog whether to move itself to Applications (#312). Yes copies it to /Applications, or to ~/Applications when /Applications is not writable, keeps its signature and quarantine flag, opens the new copy, quits the old one and ejects the disk image it ran from. "Not now" is remembered and it does not ask again. Not on Windows or Linux.
+- Pathology layer panel (#287, PV2): the reference, each product, the model result, the reviewer's brush and the SAM mask each have show or hide and an opacity slider (the model result still opens at 55 %). The key on the slide also lists the brush and SAM once they hold something. The reference is drawn as a double line. Brush labels go by name: rename a label in the brush settings, and the brush mask's JSON names each value by it.
+- Pathology opens DICOM whole-slide images (#283): the files or the folder of one series, one file per level, read on the device. The levels are the series' VOLUME images, TILED_FULL or TILED_SPARSE, with the µm/px from the header's pixel spacing and its ICC profile. JPEG baseline frames are decoded by the browser's image decoder and JPEG 2000 frames (also the 4:2:2 YCbCr of converted Aperio scans) by OpenJPEG, both in the tile decode workers; uncompressed frames are read as stored. Other transfer syntaxes are refused by name. Label, overview and thumbnail images are never decoded, and the patient's name, ID and accession number are never kept, shown or logged. Tested on real IDC slides from GTEx and CPTAC-COAD (CC BY 4.0), cut to a few tiles in `tests/fixtures/pathology/dicom-wsi`.
+- The analysis plan form sets up pathology plans (#258): yes or no at a threshold, or scored (marker, antibody clone, platform, tissue, guideline, scale and its fixed range, cut-offs and the primary one, Bland–Altman differences or kappa weights, scoring region, and readers with Lin's CCC, ICC(A,1) or weighted kappa), plus cell detection by class and a slide-QC product. A pathology study starts from the plan, with its products named there and its slide tables loaded beside it. Save plan file writes the plan as JSON (`tamias.plan.v1`, a draft) and Load a plan file reads one strictly, naming the field of each problem, and shows it in short lines before it is used; a loaded plan is always a draft and is locked in the app.
+
 ### Changed
 
 - Every model kind (segmentation, detection, SAM, pathology, foundation encoders and vision-language models) now takes its session from one backend selector: WebGPU when the browser grants a graphics card, then WebAssembly with threads (one thread when the page is not cross-origin isolated). WebNN is tried only when a model asks for it. Each session records the backend it got and why better ones were skipped, for Settings and the status bar. New test: WebGPU against WebAssembly on every example model and the real example images (masks Dice 1.0, embeddings cosine 1.0 on a software WebGPU device) (#40).
@@ -20,9 +27,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   project page leads with the launch video. The release history moved out of the README into this
   file. The project page no longer plays the lung outline or the button lift animations.
 
+### Fixed
+
+- A review decision on a pathology study now records how the open slide was shown (its colour profile on or off, brightness, contrast and gamma) in the study's audit chain, as the pathology guide says; before, every `review.decided` record had no display settings (#286). Undoing a propagation, with the panel's Undo or in the viewer, now takes the slices it wrote off the slice map's "to check" list. The download table in `examples/README.md` no longer gives the three niivue-demo-images images a BSD 2-Clause licence: that licence covers the repository, and the images' own licence is not stated (#143). A test comment no longer names a reference-tile script that is not in the repository.
+
 ### Removed
 
 - Repository clean-up: two source modules left without a caller (`inference/model-files.ts`, `datasets/nifti-volume.ts`) and their tests, 51 old review screenshots under `docs/design/screenshots/` that nothing links to, two stale ignore entries, a product comparison note under `docs/research/` and the links to it, and the removed foundation panel from `docs/FOUNDATION_MODELS.md`. No change to the app.
+
+### Fixed
+
+- Offline, a viewer saved for offline use could fail to load one of its own parts ("Loading chunk N failed"), and a study could then never draw (#255). The cause was the browser stopping the service worker while it answered the viewer's requests: every request it was answering ends then, though the file is in the cache. The viewer now asks again for a script, stylesheet or worker of its own whose load failed, a few times over about 5 s.
 
 ## [0.22.0] — Product evaluation with a locked plan, scored slide endpoints, a fuller slide viewer
 

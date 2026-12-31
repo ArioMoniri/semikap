@@ -880,23 +880,50 @@ test.describe('real slides', () => {
 
   // #283: a DICOM whole-slide image from IDC (CPTAC-COAD, CC BY 4.0: the
   // instance the example slide is cut from; scripts/build_pathology_example.py).
-  // Its preamble holds a TIFF header; it must be refused as DICOM, not as a TIFF codec.
-  test('a DICOM whole-slide image is refused as DICOM, not with a codec error', async ({ page }) => {
+  // Its preamble holds a TIFF header; it must be read as DICOM, not as a TIFF.
+  // It is one level, JPEG 2000, 4.0016 µm/px in its header.
+  test('a DICOM whole-slide image from IDC opens as DICOM, with its own µm/px', async ({ page }) => {
     const file = join(dir, 'c7b53ed9-3dd3-4e10-886e-9784ded4f017.dcm');
     test.skip(!existsSync(file), 'the IDC DICOM instance is not in E2E_WSI_DIR');
     await openPathology(page);
     const chooser = page.waitForEvent('filechooser');
     await page.getByRole('button', { name: 'Open slide' }).click();
     await (await chooser).setFiles(file);
-    const problem = page.getByTestId('pathology-error');
-    await expect(problem.getByRole('alert')).toHaveText(
-      'c7b53ed9-3dd3-4e10-886e-9784ded4f017.dcm is a DICOM whole-slide image.'
+    await expect(page.getByRole('status', { name: 'Slide metadata' })).toContainText(
+      '2,880 × 1,545 px · 1 level · 4.002 µm/px (≈ 2.5× objective, from the slide file)'
     );
-    await problem.getByRole('button', { name: 'What to try' }).click();
-    await expect(problem).toContainText('TAMIAS does not open DICOM whole-slide images yet, here or in Radiology.');
-    await expect(problem).not.toContainText(/JPEG 2000|compression|could not be decoded/);
-    await expect(page.getByRole('status', { name: 'Slide metadata' })).toHaveCount(0);
+    await expect(page.getByTestId('pathology-error')).toHaveCount(0);
   });
+
+  // Whole DICOM whole-slide image series from IDC, as their folders (every
+  // instance of the series: the levels and the label, overview or thumbnail
+  // images, which are never decoded). CPTAC-COAD series d77f85fb-… (6 files,
+  // JPEG 2000 levels, 0.2501 µm/px, CC BY 4.0) and GTEx series 0dd042f4-…
+  // (4 files, JPEG baseline levels, 0.4942 µm/px, CC BY 4.0); see
+  // tests/fixtures/pathology/dicom-wsi/README.md for how to download them.
+  for (const [folder, expected] of [
+    ['d77f85fb-b172-4077-90d2-1c48b07c53a8', '46,080 × 24,733 px · 3 levels · 0.250 µm/px (≈ 40× objective, from the slide file)'],
+    ['0dd042f4-35ba-43ce-89f6-e1e07dafdab2', '5,975 × 4,743 px · 2 levels · 0.494 µm/px (≈ 20× objective, from the slide file)'],
+  ] as const) {
+    test(`the DICOM series ${folder.slice(0, 8)} opens from its folder, every tile drawn`, async ({ page }) => {
+      test.skip(!existsSync(join(dir, folder)), `${folder} not in E2E_WSI_DIR`);
+      const tileErrors: string[] = [];
+      page.on('console', (m) => {
+        if (m.type() === 'error' && /Tile .* failed/.test(m.text())) tileErrors.push(m.text());
+      });
+      await openPathology(page);
+      const chooser = page.waitForEvent('filechooser');
+      await page.getByRole('button', { name: 'Open folder' }).click();
+      await (await chooser).setFiles(join(dir, folder));
+      const meta = page.getByRole('status', { name: 'Slide metadata' });
+      await expect(meta).toContainText(expected, { timeout: 120_000 });
+      for (let i = 0; i < 6; i++) await page.getByRole('button', { name: 'Zoom in' }).click();
+      await page.waitForTimeout(2500);
+      expect(tileErrors).toEqual([]);
+      expect((await viewerShot(page)).teal).toBeLessThan(0.05);
+      await expect(page.locator('body')).not.toContainText(/GTEX-|C3[LN]-/);
+    });
+  }
 
   // MRXS slides (the .mrxs file with its data folder) and CZI files found in
   // the folder. A CZI with JPEG XR subblocks must be refused by name.

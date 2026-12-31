@@ -74,8 +74,14 @@ test('before the lock, the HER2 plan shows its levels, cut-offs and kappa weight
   await seed(page, FIXTURE.draft);
   await expectWords(page);
   await expect(page.getByTestId('study-plan').getByLabel('Threshold for Product A')).toHaveCount(0);
-  // Read-only by decision (UI test 2, finding 26), and the form says so.
-  await expect(page.getByTestId('plan-scoring-note')).toContainText('This version has no form to change it');
+  // The scored endpoint is set in the form (#258): the levels, the cut-offs, the primary one and the weights.
+  const form = page.getByTestId('plan-scoring-form');
+  await expect(form.getByRole('textbox', { name: /^Levels, lowest first/ })).toHaveValue('0, 1+, 2+, 3+');
+  await expect(form.getByRole('checkbox', { name: '1+' })).toBeChecked();
+  await expect(form.getByRole('checkbox', { name: '2+' })).not.toBeChecked();
+  await expect(form.getByRole('checkbox', { name: '3+' })).toBeChecked();
+  await expect(form.getByRole('combobox', { name: 'Primary cut-off' })).toHaveValue('0');
+  await expect(form.getByRole('combobox', { name: 'Kappa weights' })).toHaveValue('quadratic');
   await expect(page.getByTestId('lock-checklist')).not.toContainText('ordinal');
   await expect(page.locator('[data-result]')).toHaveCount(0);
 });

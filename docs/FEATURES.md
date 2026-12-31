@@ -73,8 +73,8 @@ Leica SCN, 3DHISTECH MRXS, Zeiss CZI, TIFF, JPEG 2000, PNG, JPEG) open in OpenSe
 decoded on the device. Tile models run for segmentation, classification, detection or
 heatmaps, on the whole slide or the visible area. Measurements use the slide's microns per
 pixel. Files TAMIAS cannot decode are refused with the conversion to use; see
-[PATHOLOGY.md](PATHOLOGY.md#support-by-format). DICOM whole-slide images are not supported
-yet, in Pathology or in Radiology. One channel and one focal plane are shown; the slide details
+[PATHOLOGY.md](PATHOLOGY.md#support-by-format). DICOM whole-slide images open in Pathology
+(JPEG baseline, JPEG 2000 or uncompressed; see [PATHOLOGY.md](PATHOLOGY.md#dicom-whole-slide-images)). One channel and one focal plane are shown; the slide details
 say which when the file holds more, and a model runs on such a slide only when its manifest
 names the one it takes.
 
