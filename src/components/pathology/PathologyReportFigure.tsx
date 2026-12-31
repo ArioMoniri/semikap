@@ -12,7 +12,7 @@ function overlayKey(result: ModelResult | null): { color: string; label: string 
   if (!result) return [];
   const out = result.model.manifest.output;
   const colors = resolveLabelColors(out);
-  if (out.type === 'heatmap') return [{ color: colors[1] ?? '#ef4444', label: `${out.label} (higher score, stronger colour)` }];
+  if (out.type === 'heatmap') return colors[1] ? [{ color: colors[1], label: `${out.label} (higher score, stronger colour)` }] : [];
   return Object.entries(out.labels)
     .filter(([k]) => colors[Number(k)])
     .map(([k, name]) => ({ color: colors[Number(k)]!, label: String(name) }));
@@ -51,7 +51,8 @@ export function PathologyReportFigure({
     canvas.height = bitmap.height;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    ctx.fillStyle = '#ffffff';
+    // JPEG has no transparency: what the view leaves transparent is white, as on paper.
+    ctx.fillStyle = 'white';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(bitmap, 0, 0);
     const jpegBlob = await new Promise<Blob | null>((res) => canvas.toBlob(res, 'image/jpeg', 0.9));

@@ -39,7 +39,7 @@ export function ReportPdfButton({ study, computed, appVersion }: { study: Study;
   }
 
   return (
-    <div className="space-y-1.5 border-t border-line pt-3" data-testid="report-pdf">
+    <div className="space-y-1.5 border-t border-line pt-3" data-result="report-pdf" data-testid="report-pdf">
       <div className="flex flex-wrap items-center gap-2">
         <Button size="sm" variant="outline" onClick={() => void save()}>
           <FileDown /> PDF report
