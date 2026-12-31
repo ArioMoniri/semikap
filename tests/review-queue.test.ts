@@ -20,7 +20,21 @@ import { canonicalV2 } from '../src/lib/plan/canonical';
 import { buildDataFingerprint, type DataFingerprint, type FileFingerprint } from '../src/lib/plan/fingerprint';
 import { importFingerprint, planProductsFromImport } from '../src/lib/plan/from-import';
 import { draftPlan, type AnalysisPlan } from '../src/lib/plan/plan';
-import { createStudy, lockStudy, lockedAnalysis, NotLockedError, openResults, recordReviewDecision, verifyStudy, type LockedAnalysis, type Study, type StudyContext } from '../src/lib/plan/study';
+import {
+  createStudy,
+  lockStudy,
+  lockedAnalysis,
+  NotLockedError,
+  openResults,
+  recordReferenceVersion,
+  recordReviewDecision,
+  StudyStateError,
+  verifyStudy,
+  type LockedAnalysis,
+  type Study,
+  type StudyContext,
+} from '../src/lib/plan/study';
+import { correctedUnits, referenceVersionFile, referenceVersions, referenceVersionSha256 } from '../src/lib/study/reference-versions';
 import { computeResults, resultsDigest } from '../src/lib/results/engine';
 import { STATS_MODULE_VERSION } from '../src/lib/stats/version';
 import type { EvalUnit } from '../src/lib/study/eval-unit';
@@ -32,6 +46,8 @@ import {
   CONTROL_FRACTION,
   dispositions,
   queueRule,
+  reviewCorrections,
+  type ReviewItem,
   type ReviewQueue,
 } from '../src/lib/study/review-queue';
 
@@ -351,5 +367,160 @@ describe('names, gate and wording', () => {
     expect(keys('pathology', 'false-alarm')).toEqual(['true-false-alarm', 'reference-missed', 'mimic', 'artefact', 'out-of-focus', 'stain-issue', 'tissue-edge', 'second-opinion']);
     const all = (['radiology', 'pathology'] as const).flatMap((d) => (['miss', 'false-alarm', 'control'] as const).flatMap((k) => categoriesFor(d, { kind: k, positive: true }).map((c) => c.label)));
     for (const w of ['validated', 'approved', 'certified', 'pre-registered', 'proves', 'guarantees']) expect(all.join(' ').toLowerCase()).not.toContain(w);
+  });
+});
+
+describe('a correction in review makes a new reference version (#287 PV8)', () => {
+  async function reviewed() {
+    const { study, analysis, units } = await radiology();
+    const q = await buildReviewQueue(analysis, units);
+    const miss = q.items.find((i) => i.kind === 'miss' && i.productIndex === 1)!;
+    const fa = q.items.find((i) => i.kind === 'false-alarm' && i.productIndex === 1)!;
+    const control = q.items.find((i) => i.kind === 'control')!;
+    let s = await recordReviewDecision(study, { itemId: miss.id, version: 1, decision: 'category', category: 'reference-wrong' }, ctx);
+    s = await recordReviewDecision(s, { itemId: fa.id, version: 1, decision: 'category', category: 'reference-missed' }, ctx);
+    s = await recordReviewDecision(s, { itemId: control.id, version: 1, decision: 'category', category: 'reference-correct' }, ctx);
+    return { study, s, analysis, units, q, miss, fa };
+  }
+
+  it('saves version 2 in the audit chain; the locked versions, the units and every result stay byte-identical', async () => {
+    const { study, s, analysis, units, q, miss, fa } = await reviewed();
+    const before = await resultsDigest(computeResults(analysis, units));
+    const versionsBefore = canonicalV2(study.versions);
+    const unitsBefore = canonicalV2(units);
+    const { corrections, conflicts } = reviewCorrections(q, dispositions(s, q.lockSha256));
+    expect(conflicts).toBe(0);
+    expect(corrections).toEqual([
+      { target: 'unit', unitId: expect.any(String), findingId: null, productId: null, change: expect.any(String), itemIds: [expect.any(String)] },
+      { target: 'unit', unitId: expect.any(String), findingId: null, productId: null, change: expect.any(String), itemIds: [expect.any(String)] },
+    ]);
+    expect(corrections.find((c) => c.unitId === miss.unitId)).toMatchObject({ change: 'positive-to-negative', itemIds: [miss.id] });
+    expect(corrections.find((c) => c.unitId === fa.unitId)).toMatchObject({ change: 'negative-to-positive', itemIds: [fa.id] });
+
+    const s2 = await recordReferenceVersion(s, { version: 1, corrections }, { ...ctx, now: '2026-12-28T12:00:00.000Z' });
+    const rec = s2.audit[s2.audit.length - 1]!;
+    expect(rec).toMatchObject({ kind: 'reference.versioned', actor: 'Dr R', data: { studyId: s.id, lockSha256: q.lockSha256, number: 2, parentSha256: q.lockSha256 } });
+    expect(rec.data.sha256).toBe(await referenceVersionSha256({ lockSha256: q.lockSha256, number: 2, parentSha256: q.lockSha256, corrections }));
+    expect((await verifyStudy(s2)).ok).toBe(true);
+    const versions = referenceVersions(s2, q.lockSha256);
+    expect(versions.map((v) => [v.number, v.corrections.length])).toEqual([
+      [1, 0],
+      [2, 2],
+    ]);
+
+    // Nothing locked moved: the versions are the same bytes, so are the units, and the results the same digest.
+    expect(canonicalV2(s2.versions)).toBe(versionsBefore);
+    const again = lockedAnalysis(s2, { version: 1, appVersion: ctx.appVersion, statsVersion: ctx.statsVersion });
+    expect(await resultsDigest(computeResults(again, units))).toBe(before);
+    // The corrected reference is a copy.
+    const fixed = correctedUnits(units, versions[1]!.corrections);
+    expect(canonicalV2(units)).toBe(unitsBefore);
+    expect(fixed.find((u) => u.unitId === miss.unitId)!.reference.positive).toBe(false);
+    expect(fixed.find((u) => u.unitId === fa.unitId)!.reference.positive).toBe(true);
+    expect(fixed.filter((u, k) => u !== units[k]).length).toBe(2);
+    // The file names units by pseudonym only, and no product by name.
+    const file = JSON.stringify(referenceVersionFile(s2.id, versions[1]!, units));
+    expect(file).not.toMatch(/Product A|Product B|reference\.tsv|product-a/);
+  });
+
+  it('refuses to save the same corrections twice; a changed decision makes version 3, linked to version 2', async () => {
+    const { s, q, miss, fa } = await reviewed();
+    const first = reviewCorrections(q, dispositions(s, q.lockSha256)).corrections;
+    const s2 = await recordReferenceVersion(s, { version: 1, corrections: first }, ctx);
+    await expect(recordReferenceVersion(s2, { version: 1, corrections: first }, ctx)).rejects.toThrow(StudyStateError);
+    // No correction at all is not a version either.
+    await expect(recordReferenceVersion(s, { version: 1, corrections: [] }, ctx)).rejects.toThrow(/nothing new/);
+    const s3a = await recordReviewDecision(s2, { itemId: miss.id, version: 1, decision: 'category', category: 'clear-miss' }, ctx);
+    const now = reviewCorrections(q, dispositions(s3a, q.lockSha256)).corrections;
+    expect(now.map((c) => c.unitId)).toEqual([fa.unitId]);
+    const s3 = await recordReferenceVersion(s3a, { version: 1, corrections: now }, ctx);
+    const [, v2, v3] = referenceVersions(s3, q.lockSha256);
+    expect(v3).toMatchObject({ number: 3, parentSha256: v2!.sha256 });
+    expect(v3!.corrections).toHaveLength(1);
+    expect((await verifyStudy(s3)).ok).toBe(true);
+  });
+
+  it('verification catches a reference version whose corrections were changed afterwards', async () => {
+    const { s, q } = await reviewed();
+    const s2 = await recordReferenceVersion(s, { version: 1, corrections: reviewCorrections(q, dispositions(s, q.lockSha256)).corrections }, ctx);
+    const forged: Study = structuredClone(s2);
+    const rec = forged.audit[forged.audit.length - 1]!;
+    const c = (rec.data.corrections as { change: string }[])[0]!;
+    c.change = c.change === 'positive-to-negative' ? 'negative-to-positive' : 'positive-to-negative';
+    const v = await verifyStudy(forged);
+    expect(v.ok).toBe(false);
+    expect(v.problems).toContainEqual({ where: 'reference version 2', message: 'Its corrections do not match its recorded hash.' });
+  });
+
+  it('items that disagree about one unit are a conflict and are left out', () => {
+    const item = (id: string, kind: ReviewItem['kind'], productIndex: number): ReviewItem => ({
+      id,
+      kind,
+      level: 'unit',
+      unitId: 'exam-7',
+      clusterId: 'p-7',
+      slideIds: null,
+      positive: true,
+      productId: `P${productIndex}`,
+      productIndex,
+      score: 0.1,
+      threshold: 0.5,
+      noOutput: false,
+      findingId: null,
+    });
+    const q = { domain: 'radiology', items: [item('a', 'miss', 1), item('b', 'miss', 2)] } as unknown as ReviewQueue;
+    const d = (category: string) => ({ firstLook: null, category, actor: 'Dr R', at: ctx.now! });
+    expect(reviewCorrections(q, new Map([['a', d('reference-wrong')], ['b', d('reference-wrong')]]))).toMatchObject({ conflicts: 0, corrections: [{ itemIds: ['a', 'b'] }] });
+    expect(reviewCorrections(q, new Map([['a', d('reference-wrong')], ['b', d('clear-miss')]]))).toEqual({ conflicts: 1, corrections: [] });
+  });
+
+  it('on a slide: a missed reference object is removed, a real false alarm is added to the reference', async () => {
+    const UNITS = JSON.parse(readFileSync('tests/fixtures/detection-metrics/units.json', 'utf8')) as EvalUnit[];
+    const p = draftPlan({
+      title: 'Mitosis detection, 2026 cohort',
+      domain: 'pathology',
+      intendedUse: 'Mark mitotic figures on H&E slides for the pathologist to review.',
+      population: { description: 'Consecutive resections', sites: ['site-1'] },
+      products: [{ id: 'A', name: 'Product A', version: '1' }],
+      productUnderTest: 'A',
+    });
+    const h = (c: string) => c.repeat(64);
+    const file = (role: FileFingerprint['role'], c: string, productId: string | null = null): FileFingerprint => ({ role, productId, format: 'csv', size: 100, bytesSha256: h(c), contentSha256: h(c) });
+    const plan: AnalysisPlan = {
+      ...p,
+      thresholds: [{ productId: 'A', threshold: 0.5, positiveWhen: 'score>=threshold' }],
+      matching: {
+        criterion: 'centre-distance',
+        threshold: 10,
+        unit: 'um',
+        assignment: 'greedy-score',
+        tieBreak: 'score-desc-then-iou-desc-then-id',
+        duplicates: 'ignore',
+        mpp: { x: 0.5, y: 0.25, source: 'file' },
+        ignoreLabels: ['uncertain'],
+        region: 'whole-image',
+        unitFromFindings: null,
+      },
+      detection: { tissue: { source: 'none', modelSha256: null, modelThreshold: null }, areaMm2: 1, froc: null, counts: null },
+      bootstrap: { resamples: 200, seed: 7, cluster: 'patient' },
+    };
+    const st = await lockStudy(await createStudy(plan, { ...ctx, id: 'study_pv8_h1' }), buildDataFingerprint([file('cases', 'a'), file('reference', 'b'), file('output', 'c', 'A')]), ctx);
+    const { study, analysis } = await openResults(st, ctx);
+    const q = await buildReviewQueue(analysis, UNITS);
+    const miss = q.items.find((i) => i.level === 'finding' && i.kind === 'miss')!;
+    const fa = q.items.find((i) => i.level === 'finding' && i.kind === 'false-alarm')!;
+    let s = await recordReviewDecision(study, { itemId: miss.id, version: 1, decision: 'category', category: 'reference-wrong' }, ctx);
+    s = await recordReviewDecision(s, { itemId: fa.id, version: 1, decision: 'category', category: 'reference-missed' }, ctx);
+    const { corrections } = reviewCorrections(q, dispositions(s, q.lockSha256));
+    expect(corrections).toContainEqual({ target: 'finding', unitId: miss.unitId, findingId: miss.findingId, productId: null, change: 'positive-to-negative', itemIds: [miss.id] });
+    expect(corrections).toContainEqual({ target: 'finding', unitId: fa.unitId, findingId: fa.findingId, productId: 'A', change: 'negative-to-positive', itemIds: [fa.id] });
+    s = await recordReferenceVersion(s, { version: 1, corrections }, ctx);
+    expect((await verifyStudy(s)).ok).toBe(true);
+    const fixed = correctedUnits(UNITS, referenceVersions(s, q.lockSha256)[1]!.corrections);
+    const refIds = (us: EvalUnit[], id: string) => us.find((u) => u.unitId === id)!.reference.findings!.map((f) => f.id);
+    expect(refIds(UNITS, miss.unitId)).toContain(miss.findingId);
+    expect(refIds(fixed, miss.unitId)).not.toContain(miss.findingId);
+    expect(refIds(UNITS, fa.unitId)).not.toContain(fa.findingId);
+    expect(refIds(fixed, fa.unitId)).toContain(fa.findingId);
   });
 });
