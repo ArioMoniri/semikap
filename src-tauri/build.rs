@@ -49,7 +49,13 @@ fn stage(name: &str, target: &str) {
         .into_iter()
         .map(|d| d.join(name))
         .find(|p| p.is_file())
-        .unwrap_or_else(|| panic!("{name} not found where ort-sys keeps ONNX Runtime for {target}; set ORT_LIB_LOCATION"));
+        .unwrap_or_else(|| {
+            panic!(
+                "{name} not found where ort-sys keeps ONNX Runtime for {target}. If the target folder was \
+                 restored from a cache without ort-sys's download folder (ort.pyke.io), ort-sys did not run \
+                 again: clear the target folder or cache both together. Or set ORT_LIB_LOCATION."
+            )
+        });
     println!("cargo:rerun-if-changed={}", src.display());
     let profile = profile_dir().expect("cannot tell the target folder from OUT_DIR");
     for dir in [profile.clone(), profile.join("deps"), profile.join("examples")] {
