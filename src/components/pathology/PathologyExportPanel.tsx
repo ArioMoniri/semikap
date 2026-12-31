@@ -7,6 +7,7 @@ import { asBytes } from '../../types';
 import type { PathologyManifest, PickedSlide, SlideMetadata } from '../../types';
 import { slideBoxRecords } from '../../lib/boxes/coords';
 import type { SamPrompt } from '../../lib/sam/types';
+import type { FigureKey } from '../../lib/pathology/figure';
 import { BRUSH_PALETTE, brushValueNames } from '../../lib/pathology/layers';
 import type { DistanceMeasurement, OsdViewer } from '../../lib/pathology/osd-viewer';
 import { labelBufferToRgba, resolveLabelColors } from '../../lib/pathology/overlay';
@@ -48,6 +49,8 @@ interface Props {
   viewer(): OsdViewer | null;
   /** The display settings in words, for the caption of the view figure (#286). */
   figureCaption: string;
+  /** The shown layers by name, for the figure's key (#287 PV4). */
+  figureKeys?: readonly FigureKey[];
   /** The brush labels' names, label 1 first (#287 PV2). */
   brushNames?: readonly string[];
 }
@@ -69,6 +72,7 @@ export function PathologyExportPanel({
   slideHash,
   viewer,
   figureCaption,
+  figureKeys = [],
   brushNames = [],
 }: Props) {
   const [note, setNote] = useState<string | null>(null);
@@ -233,7 +237,7 @@ export function PathologyExportPanel({
   const saveView = useCallback(async () => {
     const v = viewer();
     if (!v || !slide) return;
-    const blob = await v.screenshot(figureCaption);
+    const blob = await v.screenshot(figureCaption, figureKeys);
     const stem = await stemOf('view');
     if (!blob || !stem) return;
     await saveBytes(
@@ -242,7 +246,7 @@ export function PathologyExportPanel({
       'PNG image',
       '.png'
     );
-  }, [viewer, slide, stemOf, figureCaption]);
+  }, [viewer, slide, stemOf, figureCaption, figureKeys]);
 
   const isHeatmap = result?.output.kind === 'heatmap';
   const boxModel =

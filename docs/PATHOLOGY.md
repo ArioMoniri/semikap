@@ -25,13 +25,14 @@ it opens.
 
 | Capability | Notes |
 |---|---|
-| Pyramidal viewer (pan, zoom, fit, 1:1, reset) | OpenSeadragon with an in-memory tile bridge; no tile ever touches the network |
+| Pyramidal viewer (pan, zoom, fit, slide pixels, reset) | OpenSeadragon with an in-memory tile bridge; no tile ever touches the network |
 | OME-TIFF, pyramidal TIFF, Aperio SVS, Hamamatsu NDPI | Pyramids as a top-level IFD chain or as SubIFDs (OME-TIFF 6); 2× and 4× level steps |
 | Leica SCN, 3DHISTECH MRXS, Zeiss CZI | Read natively; limits per format are in the table under [Opening your own slides](#opening-your-own-slides) |
 | JPEG 2000 | Aperio SVS tiles (compression 33003, 33005) and other JPEG 2000 TIFFs; stand-alone `.jp2` / `.j2k` images |
 | PNG and JPEG | Single level |
 | Scan resolution (µm/px) | Read from OME-XML, the Aperio description or the TIFF resolution tags; otherwise from a sidecar or entered by hand |
 | Cursor readout | Level-0 pixel and µm position |
+| Scale bar and zoom | A scale bar of a round length, and the zoom in µm per screen pixel with presets from 16 to 0.25 µm |
 | Ruler | Drag with **Measure**; the line and its length stay until the next measurement, **Reset** or a new slide |
 | Brush and eraser | Six labels, named by you, radius 1 to 256 px, 16-step undo, **Clear all** |
 | Compare | Two panes side by side, this slide twice (one tile loader) or another slide, moving together in µm, with a switch to move one alone and its own layers |
@@ -277,7 +278,11 @@ the stored pixels, whatever the display settings. `e2e/pathology-display.spec.ts
 checks this byte for byte, with the profile on and off and every slider moved.
 **Current view PNG**, a figure of the screen, has a caption band that states
 the settings it was made with, for example "Display: slide's colour profile
-applied; brightness +10 %, contrast 1.00, gamma 1.00."
+applied; brightness +10 %, contrast 1.00, gamma 1.00." Above the caption, a
+second row has a scale bar (when the slide's µm per pixel is known) and the
+key of the layers shown, by name only (the reference, products, model result,
+Reviewer and SAM; a hidden layer or one at 0 % is left out). The band is drawn on the figure's own
+canvas, not copied from the page, so no file name gets into it.
 
 A locked study plan says whether slides are shown through their colour
 profile (`slideDisplay` in the plan, see
@@ -446,8 +451,14 @@ See [SAM.md](SAM.md) for the manifest format and compatible exports.
   brush mask's JSON gives each value its name, number and colour. The brush
   layer covers the whole slide at up to 4096 px on its long edge, so on a
   100 000 px slide one brush pixel is about 25 slide pixels.
-- **Zoom in**, **Zoom out**, **Fit**, **1:1** (one slide pixel per screen
-  pixel) and **Reset** (fit, turn upright and clear the measurement;
+- **Scale bar and zoom** (lower left, above the slide's details): a scale
+  bar of a round length (1, 2 or 5 × 10ⁿ µm) and the zoom in µm per screen
+  pixel, with presets from 16 µm to 0.25 µm, no finer than 8 screen pixels
+  per slide pixel. Both are read off the view transform, so they stay right
+  when the slide is turned or mirrored or its pixels are not square. Without
+  a µm per pixel, the bar says there is no scale.
+- **Zoom in**, **Zoom out**, **Fit**, **Slide pixels** (one slide pixel
+  per screen pixel; it was called 1:1) and **Reset** (fit, turn upright and clear the measurement;
   overlays and painting stay).
 - **Compare** (Open): **This slide twice** opens a second pane on the right
   on the same tile loader; **Another slide…** opens a second slide there
@@ -527,7 +538,7 @@ TAMIAS; nothing was sent anywhere."
 | Result JSON | slide size, SHA-256 and the resolution the run used with its source, model name, version, licence, SHA-256, settings (including activation and pad colour), labels and colours, the covered region, the transparent label, provider, duration, per-label pixel counts, classification or detection records, the measurement, and the names of the PNG files |
 | Brush mask and measurement | greyscale PNG with the brush labels (if anything was painted) and a JSON with its placement on the slide and the measurement |
 | SAM mask PNG and JSON | 0/255 mask over the SAM region, with the region, model name and prompts |
-| Current view PNG | the viewer as shown, including overlays, with a caption band stating the display settings |
+| Current view PNG | the viewer as shown, including overlays, with a band under it: scale bar and key, then the display settings |
 | Add view to PDF report | keeps the view as shown, with its µm per pixel and the overlay's key, for the PDF report of a locked study (Evaluate, results page; [EVALUATION.md §18](EVALUATION.md#18-pdf-evaluation-report-379)) |
 
 The result PNGs cover the region in the JSON (`result.roi`, level-0 pixels)
