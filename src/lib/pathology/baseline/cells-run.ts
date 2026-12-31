@@ -8,9 +8,9 @@ import type { RegionReader } from './qc-run';
 import type { Cell, NucleiResult, NucleiSettings, Picture } from './nuclei';
 
 /** Longest side of the analysed picture, pixels. */
-export const CELLS_MAX_SIDE = 2048;
+const CELLS_MAX_SIDE = 2048;
 /** Coarsest resolution nuclei are looked for at, µm per pixel. */
-export const CELLS_MAX_MPP = 1;
+const CELLS_MAX_MPP = 1;
 /** Finest resolution used, µm per pixel. */
 const CELLS_MIN_MPP = 0.25;
 

@@ -31,7 +31,7 @@ const unit = (v: Vec3): Vec3 => {
 const cross = (a: Vec3, b: Vec3): Vec3 => unit([a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]);
 
 /** A stain set from two (or three) OD vectors; the third, when not given, is orthogonal to both. */
-export function stainSet(id: StainSet['id'], names: readonly [string, string, string], a: Vec3, b: Vec3, c?: Vec3): StainSet {
+function stainSet(id: StainSet['id'], names: readonly [string, string, string], a: Vec3, b: Vec3, c?: Vec3): StainSet {
   const ua = unit(a);
   const ub = unit(b);
   return { id, names, vectors: [ua, ub, c ? unit(c) : cross(ua, ub)] };
