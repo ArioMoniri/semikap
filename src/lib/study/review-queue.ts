@@ -41,6 +41,7 @@ import { findingOutcomes } from '../results/detection';
 import { unitCalls, type ResultUnit } from '../results/engine';
 import type { SlideRecord } from '../pathology/eval/slide-manifest';
 import type { EvalUnit } from './eval-unit';
+import { cmp, targetKey, type ReferenceChange, type ReferenceCorrection } from './reference-versions';
 
 export const REVIEW_QUEUE_SCHEMA = 'tamias.review-queue.v1' as const;
 
@@ -473,4 +474,51 @@ export function afterReview(q: ReviewQueue, done: ReadonlyMap<string, Dispositio
     });
   }
   return { rows, referenceWrong: ref, reviewed, items: q.items.length };
+}
+
+// ---------------------------------------------------------------------------
+// Corrections for a new reference version (#287 PV8)
+// ---------------------------------------------------------------------------
+
+/**
+ * The corrections the review asks for now: each item whose latest category
+ * says the reference is wrong, one correction per unit or finding. A unit or
+ * finding that one item calls wrong and another calls right (or wrong the
+ * other way) is a conflict, and is left out.
+ */
+export function reviewCorrections(q: ReviewQueue, done: ReadonlyMap<string, Disposition>): { corrections: ReferenceCorrection[]; conflicts: number } {
+  const byTarget = new Map<string, { c: ReferenceCorrection; changes: Set<string> }>();
+  for (const i of q.items) {
+    const key = done.get(i.id)?.category;
+    if (!key) continue;
+    const cat = categoriesFor(q.domain, i).find((x) => x.key === key);
+    const finding = i.level === 'finding' && i.findingId !== null;
+    const base = {
+      target: finding ? ('finding' as const) : ('unit' as const),
+      unitId: i.unitId,
+      findingId: finding ? i.findingId : null,
+      // A product's finding is its own; a missed reference object is the reference's.
+      productId: finding && i.kind === 'false-alarm' ? i.productId : null,
+    };
+    const k = targetKey(base);
+    const entry = byTarget.get(k) ?? { c: { ...base, change: 'positive-to-negative' as ReferenceChange, itemIds: [] }, changes: new Set<string>() };
+    entry.changes.add(cat?.referenceWrong ?? 'keep');
+    if (cat?.referenceWrong) {
+      entry.c.change = cat.referenceWrong;
+      entry.c.itemIds.push(i.id);
+    }
+    byTarget.set(k, entry);
+  }
+  const corrections: ReferenceCorrection[] = [];
+  let conflicts = 0;
+  for (const { c, changes } of byTarget.values()) {
+    if (c.itemIds.length === 0) continue;
+    if (changes.size > 1) {
+      conflicts++;
+      continue;
+    }
+    corrections.push({ ...c, itemIds: [...c.itemIds].sort(cmp) });
+  }
+  corrections.sort((a, b) => cmp(targetKey(a), targetKey(b)));
+  return { corrections, conflicts };
 }

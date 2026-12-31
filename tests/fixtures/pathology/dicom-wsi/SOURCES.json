@@ -1,0 +1,99 @@
+{
+ "schema": "tamias.fixture-sources.v1",
+ "about": "Where the DICOM whole-slide image fixtures in this folder come from, the licence evidence, and how they were made (scripts/build_dicom_wsi_fixture.py). Nothing about the person is recorded here.",
+ "files": [
+  {
+   "file": "gtex/level-0.dcm",
+   "source_sop_instance_uid": "1.3.6.1.4.1.5962.99.1.2218940421.790215425.1720205891589.10.0",
+   "source_object": "s3://idc-open-data/0dd042f4-35ba-43ce-89f6-e1e07dafdab2/aaade107-15b5-4353-a923-cea4a6d215aa.dcm",
+   "source_sha256": "6537dc0a3b0e538871de3ed99ff9d154b05f36bdcadf63474cbaef2507a7a6e0",
+   "cut": {
+    "first_tile": [
+     4,
+     6
+    ],
+    "tiles": [
+     8,
+     6
+    ]
+   },
+   "sha256": "0ba438e4adef81b8157847540c4077a1f29f4615018dccf544f31c9fb5749fa6"
+  },
+  {
+   "file": "gtex/level-1.dcm",
+   "source_sop_instance_uid": "1.3.6.1.4.1.5962.99.1.2218940421.790215425.1720205891589.24.0",
+   "source_object": "s3://idc-open-data/0dd042f4-35ba-43ce-89f6-e1e07dafdab2/0c69830d-b6de-4e9d-ae0e-e2bcd748de0a.dcm",
+   "source_sha256": "766081693d0544a97b7850a172690a4a489fff8495065725cb15fc43c09e4ca2",
+   "cut": {
+    "first_tile": [
+     2,
+     3
+    ],
+    "tiles": [
+     4,
+     3
+    ]
+   },
+   "sha256": "654f5210e67993b5bf3b0f5d092d935d5482640c18dc7ab8e41df75c027bb53d"
+  },
+  {
+   "file": "cptac/level-0.dcm",
+   "source_sop_instance_uid": "1.3.6.1.4.1.5962.99.1.188878827.930833010.1640866418667.28.0",
+   "source_object": "s3://idc-open-data/d77f85fb-b172-4077-90d2-1c48b07c53a8/c7b53ed9-3dd3-4e10-886e-9784ded4f017.dcm",
+   "source_sha256": "a69a1c8605429587e8c3179394a14caaf4e8a0e8a8be29b0ed24af93f164352b",
+   "cut": {
+    "first_tile": [
+     0,
+     0
+    ],
+    "tiles": [
+     4,
+     3
+    ]
+   },
+   "sha256": "b1be2c85771be90b602ffa2734e715409bd82f9adb7769de8af18c799a0ca55c"
+  }
+ ],
+ "sources": {
+  "gtex": {
+   "archive": "NCI Imaging Data Commons (IDC)",
+   "idc_version": "v26",
+   "collection_id": "gtex",
+   "SeriesInstanceUID": "1.3.6.1.4.1.5962.99.1.2218940421.790215425.1720205891589.4.0",
+   "source_DOI": "10.5281/zenodo.11099099",
+   "de_identified_by": "GTEx",
+   "dicom_conversion_by": "IDC",
+   "license": {
+    "short_name": "CC BY 4.0",
+    "long_name": "Creative Commons Attribution 4.0 International License",
+    "url": "https://creativecommons.org/licenses/by/4.0/",
+    "evidence": [
+     "IDC API v3, POST /sql on collections_index: sources[].license of the collection's slide microscopy source, read 2026-12-30 (IDC data version 26).",
+     "IDC API v3, POST /sql on index: license_short_name of the series."
+    ]
+   },
+   "attribution": "Clunie, D., GTEx Consortium, Clifford, W., Pot, D., Wagner, U., Kim, E., Sutton, G., & Fedorov, A. (2024). GTEx: DICOM converted whole slide hematoxylin and eosin stained images from the Genotype-Tissue Expression (GTEx) Project [Data set]. Zenodo. https://doi.org/10.5281/zenodo.11099099. Licensed under CC BY 4.0. Changed: two pyramid levels cut to the same 8 x 6 and 4 x 3 tiles, header reduced."
+  },
+  "cptac": {
+   "archive": "NCI Imaging Data Commons (IDC)",
+   "idc_version": "v26",
+   "collection_id": "cptac_coad",
+   "SeriesInstanceUID": "1.3.6.1.4.1.5962.99.1.188878827.930833010.1640866418667.2.0",
+   "source_DOI": "10.5281/zenodo.12666784",
+   "de_identified_by": "TCIA",
+   "dicom_conversion_by": "IDC",
+   "license": {
+    "short_name": "CC BY 4.0",
+    "long_name": "Creative Commons Attribution 4.0 International License",
+    "url": "https://creativecommons.org/licenses/by/4.0/",
+    "evidence": [
+     "IDC API v3, POST /sql on collections_index: sources[].license of the collection's slide microscopy source, read 2026-12-30 (IDC data version 26).",
+     "IDC API v3, POST /sql on index: license_short_name of the series."
+    ]
+   },
+   "attribution": "Clunie, D., Clifford, W., Pot, D., Wagner, U., Farahani, K., Kim, E., & Fedorov, A. (2024). DICOM converted Slide Microscopy images for the CPTAC-COAD collection [Data set]. Zenodo. https://doi.org/10.5281/zenodo.12666784. Licensed under CC BY 4.0. Changed: one pyramid level cut to its top left 4 x 3 tiles, header reduced."
+  }
+ },
+ "header_changes": "Kept: image type, size, tiles, pixel spacing, optical path with its ICC profile, transfer syntax. Left out: dates, age, sex, specimen and container identifiers, private tags. New 2.25 UIDs. Patient Name, Patient ID, Accession Number and Container Identifier hold test markers (SENTINEL^NAME^Q7X, SENTINEL-ID-Q7X, SENTINEL-ACC-Q7X, SENTINEL-SLIDE-Q7X).",
+ "not_checked": "The data set pages behind the two DOIs (Zenodo) were not opened; the licence is IDC's record."
+}

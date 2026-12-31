@@ -17,13 +17,14 @@ import {
 } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { cn } from '../../lib/ui/cn';
-import { BRUSH_PALETTE, type DragMode, type OsdViewer } from '../../lib/pathology/osd-viewer';
+import type { DragMode, OsdViewer } from '../../lib/pathology/osd-viewer';
 import {
   ORIENTATION_KEYS,
   UPRIGHT,
   orientationText,
   type Orientation,
 } from '../../lib/pathology/view-transform';
+import { BRUSH_NAME_MAX, BRUSH_PALETTE, cleanBrushName } from '../../lib/pathology/layers';
 
 interface Props {
   viewer(): OsdViewer | null;
@@ -31,6 +32,9 @@ interface Props {
   onDragMode(mode: DragMode): void;
   brushLabel: number;
   onBrushLabel(label: number): void;
+  /** Each brush label's name as typed, label 1 first (#287 PV2). */
+  brushNames?: readonly string[];
+  onBrushName?(label: number, name: string): void;
   brushRadius: number;
   onBrushRadius(r: number): void;
   /** How the slide is shown now (turned, mirrored). */
@@ -71,6 +75,8 @@ export function PathologyTools({
   onDragMode,
   brushLabel,
   onBrushLabel,
+  brushNames = [],
+  onBrushName,
   brushRadius,
   onBrushRadius,
   orientation = UPRIGHT,
@@ -230,26 +236,46 @@ export function PathologyTools({
         <div
           role="group"
           aria-label={dragMode === 'brush' ? 'Brush settings' : 'Eraser settings'}
-          className="pointer-events-auto w-60 space-y-2 rounded-md border border-line bg-panel p-2 shadow-overlay"
+          className="pointer-events-auto w-72 space-y-2 rounded-md border border-line bg-panel p-2 shadow-overlay"
         >
           <div>
             <div className="mb-1 text-caption text-muted">Label</div>
-            <div className="flex flex-wrap gap-1.5">
-              {BRUSH_PALETTE.map((c) => (
-                <button
-                  key={c.label}
-                  type="button"
-                  onClick={() => onBrushLabel(c.label)}
-                  aria-label={`Brush label ${c.label} (${c.name})`}
-                  aria-pressed={brushLabel === c.label}
-                  title={`Label ${c.label} (${c.name})`}
-                  className={`h-6 w-6 rounded-sm border-2 transition ${
-                    brushLabel === c.label ? 'border-line ring-2 ring-accent' : 'border-transparent hover:border-line'
-                  }`}
-                  style={{ backgroundColor: c.hex }}
-                />
-              ))}
+            {/* Labels go by name; the colour is a second cue only (#287 PV2). */}
+            <div className="grid grid-cols-3 gap-1">
+              {BRUSH_PALETTE.map((c) => {
+                const name = cleanBrushName(brushNames[c.label - 1] ?? '', c.label);
+                const on = brushLabel === c.label;
+                return (
+                  <button
+                    key={c.label}
+                    type="button"
+                    onClick={() => onBrushLabel(c.label)}
+                    aria-pressed={on}
+                    data-brush-label={c.label}
+                    className={cn(
+                      'flex h-6 min-w-0 items-center gap-1 rounded-sm border px-1 text-left text-caption transition-colors motion-reduce:transition-none',
+                      on ? 'border-accent bg-accent-soft text-fg' : 'border-line text-muted hover:bg-hover hover:text-fg'
+                    )}
+                  >
+                    <span aria-hidden="true" className="h-3 w-3 shrink-0 rounded-sm" style={{ backgroundColor: c.hex }} />
+                    <span className="truncate">{name}</span>
+                  </button>
+                );
+              })}
             </div>
+            {dragMode === 'brush' && onBrushName ? (
+              <label className="mt-1 flex items-center gap-2 text-caption text-muted">
+                <span className="shrink-0">Name of this label</span>
+                <input
+                  type="text"
+                  value={brushNames[brushLabel - 1] ?? ''}
+                  maxLength={BRUSH_NAME_MAX}
+                  placeholder={`Label ${brushLabel}`}
+                  onChange={(e) => onBrushName(brushLabel, e.target.value)}
+                  className="h-6 min-w-0 flex-1 rounded-sm border border-line-control bg-raised px-1.5 text-caption text-fg"
+                />
+              </label>
+            ) : null}
           </div>
           <div>
             <div className="mb-1 flex items-center justify-between text-caption text-muted">
