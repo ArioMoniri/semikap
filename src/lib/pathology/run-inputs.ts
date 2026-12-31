@@ -19,6 +19,8 @@ export interface PathologyRunInputs {
   /** Display window for slides with more than 8 bits per sample, so the
    *  model sees what the viewer shows. */
   displayRange?: DisplayRange | null;
+  /** DICOMweb servers the page may contact (A3), for a streamed slide. */
+  dicomwebServers?: string[];
   /** Channels and focal plane shown (A1), so the model is given them. Checked
    *  against the slide once the worker has opened it. */
   stackView?: StackView | null;

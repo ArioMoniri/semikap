@@ -175,7 +175,10 @@ impl<R: Runtime> Context<R> {
             return self.status(404, "Not found");
         };
         let is_html = key.ends_with(".html");
-        let mut response = Response::from_data(asset.bytes);
+        // DICOMweb servers the user allowed join connect-src (dicomweb.rs, A3).
+        let origins = if is_html { crate::dicomweb::allowed_origins() } else { Vec::new() };
+        let body = if is_html { crate::dicomweb::html_with_connect_sources(&asset.bytes, &origins) } else { asset.bytes };
+        let mut response = Response::from_data(body);
         response.add_header(header(
             "Content-Type",
             &content_type(&key, &asset.mime_type),
@@ -185,7 +188,8 @@ impl<R: Runtime> Context<R> {
             // Tauri's per-document CSP (configured policy plus hashes of the
             // document's inline scripts), else the configured one.
             if let Some(csp) = asset.csp_header.as_ref().or(self.csp.as_ref()) {
-                response.add_header(header("Content-Security-Policy", csp));
+                let csp = crate::dicomweb::with_connect_sources(csp, &origins);
+                response.add_header(header("Content-Security-Policy", &csp));
             }
         }
         self.with_security_headers(response)

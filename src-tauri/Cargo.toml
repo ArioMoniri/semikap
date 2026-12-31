@@ -72,9 +72,14 @@ ort = { version = "=2.0.0-rc.10", default-features = false, features = ["std", "
 # The native "Move to Applications?" dialog at launch (src/move_to_applications.rs, #312): rfd,
 # the library tauri-plugin-dialog itself uses, called from Rust. Not the plugin: it would replace
 # the page's window.alert and window.confirm with its own (#234), and the page needs no dialog
-# permission (capabilities/ is unchanged). Only the macOS app asks, so only it has it.
-[target.'cfg(target_os = "macos")'.dependencies]
+# permission (capabilities/ is unchanged). The same rfd shows the dialog that asks before a
+# DICOMweb server is allowed (src/dicomweb.rs, A3) on every desktop platform: native on macOS
+# (AppKit) and Windows (Win32) without features, GTK 3 on Linux, which Tauri already links.
+[target.'cfg(not(target_os = "linux"))'.dependencies]
 rfd = { version = "0.18", default-features = false }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rfd = { version = "0.18", default-features = false, features = ["gtk3"] }
 
 [features]
 default = ["custom-protocol", "ort-dynamic"]

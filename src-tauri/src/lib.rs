@@ -18,6 +18,7 @@
 // build. `tauri dev` keeps the Vite dev server (devUrl). See docs/DEPLOY.md,
 // "Desktop app origin".
 
+mod dicomweb;
 pub mod accel;
 mod localhost;
 mod move_to_applications;
@@ -150,6 +151,8 @@ pub fn run() {
             if let Ok(dir) = app.path().app_log_dir() {
                 let _ = CRASH_DIR.set(dir.join("crashes"));
             }
+            // DICOMweb servers the user allowed, before the first page is served (A3).
+            dicomweb::init(app.handle());
             // Compiled models of the GPU providers (CoreML, TensorRT) are kept here.
             if let Ok(dir) = app.path().app_cache_dir() {
                 native_ort::set_cache_dir(dir.join("compiled-models"));
@@ -169,6 +172,9 @@ pub fn run() {
             native_ort::ort_report,
             native_ort::ort_release,
             native_ort::ort_release_all,
+            dicomweb::dicomweb_servers,
+            dicomweb::dicomweb_add_server,
+            dicomweb::dicomweb_remove_server,
             secrets::hf_token_get,
             secrets::hf_token_set,
             secrets::hf_token_delete,

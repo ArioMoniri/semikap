@@ -222,3 +222,41 @@ flowchart LR
 ```
 
 Every box right of "Browser" is on the user's machine. Bytes never traverse the proxy except for the initial app shell download.
+
+## DICOMweb servers for slide streaming
+
+Pathology streams slides from DICOMweb servers (Open, DICOMweb): only the
+frames in view are fetched, from that server only. The public build (GitHub
+Pages) offers the IDC public proxy and nothing else. A copy you host yourself
+can offer your own servers. They are fixed when the app is built, because the
+page's Content-Security-Policy must name every host the page may contact.
+
+Set `TAMIAS_DICOMWEB_SERVERS` to a JSON array before `npm run build`, or put
+the array in a file and point `TAMIAS_DICOMWEB_SERVERS_FILE` at it:
+
+```sh
+TAMIAS_DICOMWEB_SERVERS='[{"name":"Pathology archive","url":"https://pacs.example.org/dicom-web"}]' npm run build
+```
+
+- `url` is the DICOMweb root (the part before `/studies`). It must use
+  `https://` (`http://` only for `localhost` or `127.0.0.1`) and hold no user
+  name, password, query or fragment. At most 20 servers; `name` is 1 to 60
+  characters.
+- The build adds each server's origin to `connect-src` of the CSP in
+  `index.html`, and changes no other directive. Check it in
+  `dist/index.html`. A list that fails the checks stops the build.
+- The servers must answer CORS requests from the app's origin
+  (`Access-Control-Allow-Origin`) for `GET` on `/studies/.../metadata`,
+  `/frames/...` and QIDO-RS `/series`, with the `Accept` header allowed.
+  Under the app's cross-origin isolation (COEP `require-corp`), a CORS answer
+  is enough.
+- Servers that need a sign-in are not supported yet: put them behind a proxy
+  on your network that adds the credentials, and list the proxy.
+- Docker: `docker build --build-arg TAMIAS_DICOMWEB_SERVERS='[...]' .` (the
+  Dockerfile's build stage declares the argument).
+
+The desktop app needs none of this: there, **Add a server** asks the user in a
+dialog of the operating system, and the allowed servers are kept per profile
+in `dicomweb-servers.json` in the app's config folder. The app's asset server
+adds their origins to `connect-src` from the next page load.
+

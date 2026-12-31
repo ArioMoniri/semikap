@@ -89,6 +89,7 @@ import { revealed, useReviewSession } from '../../lib/state/review-session';
 import { itemSlides, onSlide, pathologyRegion, unitFindings, withinTime } from '../../lib/study/review-open';
 import { ReviewBar } from '../shell/ReviewBar';
 import { slideStackNotes } from '../../lib/pathology/slide-stack';
+import { DicomwebSlidePanel } from './DicomwebSlidePanel';
 import { SlideOverviewPanel } from './SlideOverviewPanel';
 import { stackLegend } from '../../lib/pathology/stack-view';
 import { SlideStackPanel } from './SlideStackPanel';
@@ -116,7 +117,7 @@ export interface ModelResult {
 }
 
 type Step = PanelId<'pathology'>;
-type SlideSource = 'local' | 'examples';
+type SlideSource = 'local' | 'examples' | 'dicomweb';
 
 const STEP_TABS = panelNav('pathology').map(({ id, label }) => ({ id, label }));
 
@@ -698,6 +699,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
     if (el?.isConnected && el.getClientRects().length > 0) el.focus({ preventScroll: true });
   }, [replaceAsk]);
   const onSlidePicked = useCallback((s: PickedSlide) => void handleSlide(s), [handleSlide]);
+  const profileId = useBenchmarkStore((st) => st.currentProfileId);
   const onSlidePickError = useCallback((message: string) => setError(slideProblem(null, message)), []);
   const { pick: chooseSlide } = useSlideChooser({ onPicked: onSlidePicked, onError: onSlidePickError });
   const compareLayers: CompareLayer[] = [
@@ -779,6 +781,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
                 items={[
                   { id: 'local', label: 'Local' },
                   { id: 'examples', label: 'Examples' },
+                  { id: 'dicomweb', label: 'DICOMweb' },
                 ]}
                 value={source}
                 onChange={setSource}
@@ -791,6 +794,12 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
                   onError={onSlidePickError}
                   current={slide}
                 />
+                {problem}
+              </Section>
+            )}
+            {source === 'dicomweb' && (
+              <Section title="Slide from a DICOMweb server">
+                <DicomwebSlidePanel profile={profileId} onPicked={onSlidePicked} />
                 {problem}
               </Section>
             )}
