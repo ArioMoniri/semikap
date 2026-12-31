@@ -35,18 +35,10 @@ import {
 } from './view-transform';
 import { ShapeDraw, ShapeIndex, paddedRegion, type Marker, type PackedShapes } from './vector-layer';
 import type { BoxGridParts } from '../geometry/grid';
+import { BRUSH_PALETTE, clampOpacity, defaultRasterLooks, drawnAlpha, type LayerLook, type RasterLayerKey } from './layers';
 
 export type DragMode = 'pan' | 'distance' | 'brush' | 'eraser';
 
-/** Brush colours. Same six colours as the radiology brush. */
-export const BRUSH_PALETTE: ReadonlyArray<{ label: number; name: string; hex: string }> = [
-  { label: 1, name: 'red', hex: '#ef4444' },
-  { label: 2, name: 'green', hex: '#22c55e' },
-  { label: 3, name: 'blue', hex: '#3b82f6' },
-  { label: 4, name: 'yellow', hex: '#eab308' },
-  { label: 5, name: 'cyan', hex: '#06b6d4' },
-  { label: 6, name: 'magenta', hex: '#d946ef' },
-];
 
 const TILE_SIZE = 512;
 /** A tile parked out of view is read anyway after this long, so that
@@ -78,6 +70,8 @@ interface VectorLayer {
   index: ShapeIndex;
   style: VectorStyle;
   visible: boolean;
+  /** 0..1, applied when the layer's bitmap is composed: a change draws no shapes. */
+  opacity: number;
   /** The layer drawn for `view`. */
   cache: { canvas: HTMLCanvasElement; view: VectorView } | null;
   job: VectorJob | null;
@@ -148,6 +142,8 @@ export interface VectorStyle {
   lineDash: string;
   lineWidth: number;
   marker: Marker;
+  /** Two parallel lines with a clear gap between them (the reference, #287 PV2). */
+  double?: boolean;
 }
 
 /** A packed layer and its grid, as the vector worker hands them over (vector-load.ts). */
@@ -207,6 +203,14 @@ export interface OsdViewer {
    */
   setShapes(key: string, shapes: VectorShapes | null, style?: VectorStyle): void;
   setShapesVisible(key: string, visible: boolean): void;
+  /**
+   * Show or hide a layer and set its opacity (#287 PV2): a vector layer by
+   * its key, or the model result, the brush or the SAM mask. Display only:
+   * the masks and the brush buffer are not changed. Unknown keys are ignored.
+   */
+  setLayerLook(key: string, look: Partial<LayerLook>): void;
+  /** Called after each brush stroke, undo and clear: whether anything is painted. */
+  onBrushChange(listener: (painted: boolean) => void): () => void;
   /** Fit a level-0 region in the view, with `padding` of its size around it on each side. */
   goToRegion(rect: LevelRect, padding?: number): void;
   setBrushLabel(label: number): void;
@@ -378,6 +382,7 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
   });
 
   const measureListeners = new Set<(m: DistanceMeasurement | null) => void>();
+  const brushListeners = new Set<(painted: boolean) => void>();
   const probeListeners = new Set<(p: ProbeReading | null) => void>();
   const orientationListeners = new Set<(o: Orientation) => void>();
   let orientation: Orientation = UPRIGHT;
@@ -412,6 +417,9 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
 
   const overlays: Record<OverlayLayer, { overlay: MaskOverlay; canvas: HTMLCanvasElement } | null> =
     { model: null, sam: null };
+  /** Show or hide and opacity of the rasters (#287 PV2). */
+  const rasterLooks = defaultRasterLooks();
+  const rasterAlpha = (k: RasterLayerKey): number => drawnAlpha(rasterLooks[k]);
 
   // Brush buffer: capped at 4096 px on the long edge and mapped onto the
   // whole slide, so painting stays memory-bounded on 100k px slides.
@@ -551,7 +559,11 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     }
     // An empty overlay that is already clear is left alone: a canvas touched
     // in a frame is copied to the compositor in that frame (#285).
-    const empty = !overlays.model && !overlays.sam && !measureLine && brushIsEmpty();
+    const empty =
+      !(overlays.model && rasterAlpha('model') > 0) &&
+      !(overlays.sam && rasterAlpha('sam') > 0) &&
+      !measureLine &&
+      (rasterAlpha('brush') === 0 || brushIsEmpty());
     if (empty && overlayBlank && !resized) return;
     overlayBlank = empty;
     const ctx = overlayCanvas.getContext('2d');
@@ -570,9 +582,10 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
       ctx.setTransform(sx * m.a, sy * m.b, sx * m.c, sy * m.d, sx * m.e, sy * m.f);
     for (const layer of ['model', 'sam'] as const) {
       const entry = overlays[layer];
-      if (entry) drawImageOverSlide(ctx, toDevice, entry.canvas, entry.overlay.level0, entry.overlay.opacity);
+      const alpha = entry ? entry.overlay.opacity * rasterAlpha(layer) : 0;
+      if (entry && alpha > 0) drawImageOverSlide(ctx, toDevice, entry.canvas, entry.overlay.level0, alpha);
     }
-    drawBrush(ctx, toDevice);
+    if (rasterAlpha('brush') > 0) drawBrush(ctx, toDevice);
     ctx.setTransform(sx, 0, 0, sy, 0, 0);
     if (measureLine) drawMeasurement(ctx, measureLine[0], measureLine[1]);
   };
@@ -613,6 +626,7 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     for (const layer of vectors.values()) {
       if (!layer.visible || layer.shapes.packed.count === 0) continue;
       const c = layer.cache;
+      ctx.globalAlpha = layer.opacity;
       if (c && sameView(c.view, v)) {
         // The view it was drawn for: a plain copy, pixel for pixel.
         ctx.drawImage(c.canvas, 0, 0);
@@ -627,6 +641,7 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
       }
       if (!c || !sameView(c.view, v)) stale = true;
     }
+    ctx.globalAlpha = 1;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     if (stale && !vectorFrame) vectorFrame = requestAnimationFrame(drawVectorJobs);
     showViewState();
@@ -751,16 +766,40 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
       // One batch: the step stops at its first check.
       done = job.draw.step({ stroke, fill, marker }, () => false);
       ctx.setLineDash([]);
-      ctx.lineWidth = lineWidth + 2;
-      ctx.strokeStyle = 'rgba(0, 0, 0, 0.6)';
-      ctx.stroke(stroke);
-      ctx.stroke(marker);
-      ctx.setLineDash(dash);
-      ctx.lineWidth = lineWidth;
-      ctx.strokeStyle = color;
-      ctx.stroke(stroke);
-      ctx.setLineDash([]);
-      ctx.stroke(marker);
+      if (layer.style.double) {
+        // Two lines of lineWidth with a gap of lineWidth between them: a line
+        // 3 × lineWidth wide with its middle cut out of this layer's own
+        // bitmap, so the tissue shows through the gap. A dark edge runs
+        // along the outside of the pair.
+        ctx.lineWidth = 3 * lineWidth + 2;
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.6)';
+        ctx.stroke(stroke);
+        ctx.lineWidth = 3 * lineWidth;
+        ctx.strokeStyle = color;
+        ctx.stroke(stroke);
+        ctx.globalCompositeOperation = 'destination-out';
+        ctx.lineWidth = lineWidth;
+        ctx.strokeStyle = '#000';
+        ctx.stroke(stroke);
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.6)';
+        ctx.lineWidth = lineWidth + 2;
+        ctx.stroke(marker);
+        ctx.lineWidth = lineWidth;
+        ctx.strokeStyle = color;
+        ctx.stroke(marker);
+      } else {
+        ctx.lineWidth = lineWidth + 2;
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.6)';
+        ctx.stroke(stroke);
+        ctx.stroke(marker);
+        ctx.setLineDash(dash);
+        ctx.lineWidth = lineWidth;
+        ctx.strokeStyle = color;
+        ctx.stroke(stroke);
+        ctx.setLineDash([]);
+        ctx.stroke(marker);
+      }
       ctx.globalAlpha = job.draw.mode === 'density' ? 0.55 : 1;
       ctx.fillStyle = color;
       ctx.fill(fill);
@@ -876,7 +915,10 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
       }
     },
     releaseHandler: (event) => {
-      brushStrokeActive = false;
+      if (brushStrokeActive) {
+        brushStrokeActive = false;
+        emitBrush();
+      }
       if (dragMode !== 'distance' || !measureStart) return;
       const pos = (event as { position?: OpenSeadragon.Point }).position;
       const end = pos ? toImage(pos) : (measureLine?.[1] ?? measureStart);
@@ -924,6 +966,10 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     onProbe(fn) {
       probeListeners.add(fn);
       return () => probeListeners.delete(fn);
+    },
+    onBrushChange(fn) {
+      brushListeners.add(fn);
+      return () => brushListeners.delete(fn);
     },
     setCalibration(mppX, mppY) {
       meta.mppX = mppX;
@@ -1058,14 +1104,30 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
         const s = style ?? prev?.style;
         if (!s) throw new Error('A new vector layer needs a style.');
         // New shapes: no bitmap yet; it is drawn in steps from the next frame.
-        vectors.set(key, { shapes, index: new ShapeIndex(shapes.packed, shapes.grid), style: s, visible: prev?.visible ?? true, cache: null, job: null, spare: null });
+        vectors.set(key, { shapes, index: new ShapeIndex(shapes.packed, shapes.grid), style: s, visible: prev?.visible ?? true, opacity: prev?.opacity ?? 1, cache: null, job: null, spare: null });
       }
       composeVectors();
     },
     setShapesVisible(key, visible) {
+      api.setLayerLook(key, { visible });
+    },
+    setLayerLook(key, look) {
+      if (key === 'model' || key === 'sam' || key === 'brush') {
+        const now = rasterLooks[key];
+        rasterLooks[key] = {
+          visible: look.visible ?? now.visible,
+          opacity: look.opacity === undefined ? now.opacity : clampOpacity(look.opacity),
+        };
+        repaint();
+        return;
+      }
       const layer = vectors.get(key);
-      if (!layer || layer.visible === visible) return;
+      if (!layer) return;
+      const visible = look.visible ?? layer.visible;
+      const opacity = look.opacity === undefined ? layer.opacity : clampOpacity(look.opacity);
+      if (visible === layer.visible && opacity === layer.opacity) return;
       layer.visible = visible;
+      layer.opacity = opacity;
       // A blit of the layer's bitmap, or a job started if the view moved while it was hidden.
       composeVectors();
     },
@@ -1086,12 +1148,14 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
       brushBuffer.set(prev);
       brushCanvas = null;
       repaint();
+      emitBrush();
     },
     clearBrush() {
       pushBrushUndo();
       brushBuffer.fill(0);
       brushCanvas = null;
       repaint();
+      emitBrush();
     },
     getBrushBuffer() {
       return {
@@ -1205,6 +1269,12 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     while (brushUndoStack.length > BRUSH_UNDO_LIMIT) brushUndoStack.shift();
   }
 
+  function emitBrush(): void {
+    if (brushListeners.size === 0) return;
+    const painted = !brushIsEmpty();
+    brushListeners.forEach((fn) => fn(painted));
+  }
+
   function brushIsEmpty(): boolean {
     if (brushCanvas === null) {
       // Not built since the last change: build it (or find it empty) now.
@@ -1243,7 +1313,7 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
       toDevice,
       brushCanvas,
       { x: 0, y: 0, width: meta.width, height: meta.height },
-      0.7
+      rasterAlpha('brush')
     );
   }
 
