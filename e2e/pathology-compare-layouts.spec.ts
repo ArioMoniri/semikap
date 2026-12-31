@@ -155,7 +155,7 @@ async function lensAgainstFile(page: Page, factor: number, scale: number, turn: 
 test('the lens shows the slide file\'s own pixels around the pointer, upright and turned, and the readout reads its centre', async ({ page }) => {
   test.setTimeout(180_000);
   await openExample(page);
-  await page.getByRole('button', { name: '1:1', exact: true }).click();
+  await page.getByRole('button', { name: 'Slide pixels', exact: true }).click();
   await settled(page);
   await page.getByRole('toolbar', { name: 'Slide tools' }).getByRole('button', { name: 'Magnifier lens' }).click();
   await expect(page.getByRole('toolbar', { name: 'Slide tools' }).getByRole('button', { name: 'Magnifier lens' })).toHaveAttribute('aria-pressed', 'true');
