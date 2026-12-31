@@ -39,11 +39,31 @@ describe('model catalogue egress', () => {
     const src = read('src/lib/catalogue/download.ts');
     const calls = src.match(/\bfetch\s*\([^;]*/g) ?? [];
     expect(calls).toHaveLength(1);
-    expect(src).toMatch(/fetchImpl\(url, \{ signal, credentials: 'omit' \}\)/);
+    expect(src).toMatch(/fetchImpl\(url, \{ signal, credentials: 'omit', \.\.\.\(Object\.keys\(headers\)\.length \? \{ headers \} : \{\}\) \}\)/);
     expect(src).toMatch(/const host = new URL\(res\.url \|\| url\)\.host;\s*if \(!isHfHost\(host\)\) throw/);
     expect(src).toMatch(/if \(new URL\(url\)\.host !== 'huggingface\.co'\) throw/);
-    // It sends nothing: no body, no method other than GET, no headers of its own.
-    expect(src).not.toMatch(/method:|body:|headers:/);
+    // It sends nothing: no body, no method other than GET. Its one header is the user's own Hugging
+    // Face token for a gated repository, which hubAuthHeaders gives for https://huggingface.co only (#372).
+    expect(src).not.toMatch(/method:|body:/);
+    const sent = src.split('\n').filter((l) => /\bheaders\b/.test(l) && !/res\.headers\.get/.test(l)).map((l) => l.trim());
+    expect(sent).toEqual([
+      'const headers = hubAuthHeaders(url, token);',
+      "return await fetchImpl(url, { signal, credentials: 'omit', ...(Object.keys(headers).length ? { headers } : {}) });",
+    ]);
+    expect(src).toMatch(/const headers = hubAuthHeaders\(url, token\);/);
+  });
+
+  it('the pathology catalogue downloads through fetchPinned only, from its Get button', () => {
+    const src = read('src/lib/pathology/catalog-download.ts');
+    expect(src).not.toMatch(/\bfetch\s*\(/);
+    expect(src).toMatch(/await fetchPinned\(catalogueFileUrl\(e, pin\), pin,/);
+    const users = [...collect('src/components'), ...collect('src/lib')].filter(
+      (f) => !f.endsWith('pathology/catalog-download.ts') && /\bgetCatalogueModel\b/.test(read(f))
+    );
+    expect(users).toEqual(['src/components/pathology/PathologyModelCatalog.tsx']);
+    const ui = read('src/components/pathology/PathologyModelCatalog.tsx');
+    expect(ui).not.toMatch(/useEffect\([^)]*\bget\(\)/s);
+    expect(ui).toMatch(/onClick=\{\(\) => void get\(\)\}/);
   });
 
   it('the download runs from a button handler of the Add model sheet only', () => {

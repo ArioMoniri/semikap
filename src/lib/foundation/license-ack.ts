@@ -41,17 +41,18 @@ export function licenseAckLabel(license: LicenseInfo): string {
 /**
  * Which load paths are open for a model, given the acknowledgements stored for the
  * profile. A non-commercial model is closed on every path until acknowledged; a gated
- * model also cannot be downloaded here (its terms are accepted on the hub, then the
- * files are loaded from disk).
+ * model can be downloaded here only with the user's Hugging Face access token (its terms
+ * are accepted on the hub with that account; ./hf-token.ts), else its files are loaded
+ * from disk.
  */
-export function licenseGate(m: FoundationManifest, acknowledged: readonly string[]): LicenseGate {
+export function licenseGate(m: FoundationManifest, acknowledged: readonly string[], opts: { hasToken?: boolean } = {}): LicenseGate {
   const needsAck = m.license.nonCommercial;
   const acked = acknowledged.includes(licenseAckKey(m));
   const ok = !needsAck || acked;
   return {
     needsAck,
     acknowledged: acked,
-    allowed: { hub: ok && !m.license.gated, files: ok, cache: ok },
+    allowed: { hub: ok && (!m.license.gated || !!opts.hasToken), files: ok, cache: ok },
   };
 }
 
@@ -76,7 +77,16 @@ export function setLicenseAck(
   acknowledged: boolean,
   store: KVStore | null = sessionKV(),
 ): string[] {
-  const key = licenseAckKey(m);
+  return setLicenseAckKey(profileId, licenseAckKey(m), acknowledged, store);
+}
+
+/** setLicenseAck by key, for a model known before its manifest exists (the pathology catalogue). */
+export function setLicenseAckKey(
+  profileId: string,
+  key: string,
+  acknowledged: boolean,
+  store: KVStore | null = sessionKV(),
+): string[] {
   const acks = listLicenseAcks(profileId, store);
   if (acks.includes(key) === acknowledged) return acks;
   const next = acknowledged ? [...acks, key] : acks.filter((k) => k !== key);

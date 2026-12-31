@@ -443,6 +443,45 @@ leaves the previous model loaded.
 | `inputChannel` | no | for slides with several channels: the channel the model takes, by name as the slide gives it (`"DAPI"` matches `DAPI 02`), or `"all"` for channels stored together in one colour image (3DHISTECH fluorescence). See [Channels and focal planes](#channels-and-focal-planes) |
 | `inputFocalPlane` | no | for z-stacks: the focal plane the model takes (`1` is the first), or `"any"` |
 
+### Getting a model: the catalogue
+
+**Run › Get a model** lists pathology models with their resolution, patch size
+and licence (name, the page it was read on and the day; non-commercial, no
+derivatives and gated are shown as tags). Nothing is downloaded until you ask.
+
+| Model | µm/px, patch | Licence (read 2026-12-31) | How you get it |
+|---|---|---|---|
+| CxTissueSeg tissue detection | 40, 512 × 512 | Apache 2.0, training masks CC0 ([card](https://huggingface.co/conflux-xyz/cx-tissue-seg)) | **Get**: one click |
+| ResNet-18 colorectal tissue classes (TIAToolbox, Kather100K) | 0.5, 224 × 224 | CC BY 4.0 ([card](https://huggingface.co/1aurent/resnet18.tiatoolbox-kather100k)) | export on your computer |
+| ResNet-18 lymph node metastasis (TIAToolbox, PCam) | 1.0, 96 × 96 | CC0 1.0 ([card](https://huggingface.co/1aurent/resnet18.tiatoolbox-pcam)) | export on your computer |
+| H-optimus-0 (encoder, 1536-d) | 0.5, 224 × 224 | Apache 2.0, gated ([card](https://huggingface.co/bioptimus/H-optimus-0)) | export, with your token |
+| UNI (encoder, 1024-d) | 0.5, 224 × 224 | CC BY-NC-ND 4.0, gated ([card](https://huggingface.co/MahmoodLab/UNI)) | accept the licence, then export with your token |
+| UNI2-h (encoder, 1536-d) | 0.5, 224 × 224 | CC BY-NC-ND 4.0, gated ([card](https://huggingface.co/MahmoodLab/UNI2-h)) | accept the licence, then export with your token |
+| Virchow2 (encoder, 2560-d) | 0.5, 224 × 224 | CC BY-NC-ND 4.0, gated ([card](https://huggingface.co/paige-ai/Virchow2)) | accept the licence, then export with your token |
+
+- **Get** downloads the file from huggingface.co at a pinned commit, refuses it
+  unless its size and SHA-256 are the ones the catalogue pins, adds it to
+  Library with its source (repository, commit, file, licence page) and loads it.
+- Models published only as PyTorch weights are exported to ONNX on your own
+  computer with `scripts/export_pathology_onnx.py --preset <id> --out <folder>`
+  (needs `torch`, `timm`, `onnx`, `onnxruntime`). The script checks the export
+  against PyTorch on a real patch of the example slide and writes the manifest
+  next to it: a pathology manifest for a classifier, a `tamias.foundation.v1`
+  manifest (with `mpp`) for an encoder. Add the files with **Add a model…**.
+  The weights and the export stay with you: nothing is redistributed, which
+  licences without derivatives require.
+- A non-commercial or no-derivatives model shows its terms and stays locked until
+  you tick that you will use it only for non-commercial research and not share
+  it. The answer is kept for the profile and the model's version, and also lets
+  the exported encoder load.
+- **Hugging Face access token** (gated or private repositories): typed by you,
+  sent only to huggingface.co as an `Authorization` header, never shown again,
+  logged or written to the page's storage. In a browser it is kept in memory
+  until the tab closes. In the desktop app, **Keep in this computer's keychain**
+  saves it in the system keychain (Keychain on macOS, Credential Manager on
+  Windows, the Secret Service on Linux) for the profile; without a keychain the
+  app keeps it for the session and says so. **Forget token** removes it.
+
 ### Serial sections: registration and carrying marks across
 
 **Run › Serial section** registers another section of the same block (for

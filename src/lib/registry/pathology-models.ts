@@ -35,6 +35,18 @@ export interface PathologyRegistryEntry {
   manifest?: PathologyManifest;
   /** Earlier `name@version` ids of this file, when it was added again under another name. */
   aliases?: string[];
+  /** Where it came from, for a model added from the pathology catalogue (lib/pathology/model-catalog.ts). */
+  source?: PathologyModelSource;
+}
+
+/** Provenance of a catalogue model: repository, commit, file, and the licence as it was read. */
+export interface PathologyModelSource {
+  catalogueId: string;
+  repo: string;
+  revision: string;
+  path: string;
+  licenceUrl: string;
+  licenceChecked: string;
 }
 
 const BASE_KEY = 'tamias.registry.pathology.v1';
@@ -66,7 +78,7 @@ export function listPathologyRegistry(profileId: string, store: KVStore | null =
 /** Add (or refresh) a pathology model; idempotent by hash, and it keeps the day it was first added. */
 export function registerPathologyModel(
   profileId: string,
-  input: { hash: string; manifest: PathologyManifest; validation: OnnxValidation; sizeBytes?: number },
+  input: { hash: string; manifest: PathologyManifest; validation: OnnxValidation; sizeBytes?: number; source?: PathologyModelSource },
   store: KVStore | null = defaultStore()
 ): PathologyRegistryEntry {
   const all = listPathologyRegistry(profileId, store);
@@ -84,6 +96,7 @@ export function registerPathologyModel(
     ...(input.sizeBytes !== undefined ? { sizeBytes: input.sizeBytes } : {}),
     validation: validationSummary(input.validation),
     manifest: m,
+    ...((input.source ?? previous?.source) ? { source: input.source ?? previous!.source } : {}),
   };
   const aliases = previous ? entryIds(previous).filter((id) => id !== modelId(m)) : [];
   if (aliases.length) entry.aliases = aliases;
