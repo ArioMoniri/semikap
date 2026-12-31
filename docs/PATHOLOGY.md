@@ -357,6 +357,46 @@ leaves the previous model loaded.
 | `inputChannel` | no | for slides with several channels: the channel the model takes, by name as the slide gives it (`"DAPI"` matches `DAPI 02`), or `"all"` for channels stored together in one colour image (3DHISTECH fluorescence). See [Channels and focal planes](#channels-and-focal-planes) |
 | `inputFocalPlane` | no | for z-stacks: the focal plane the model takes (`1` is the first), or `"any"` |
 
+### Serial sections: registration and carrying marks across
+
+**Run › Serial section** registers another section of the same block (for
+example the IHC next to this H&E) onto the open slide, and carries the region
+on screen and the current model result across. It runs in a worker, on the
+device.
+
+1. **Other section of the same block:** its file or files, and its µm/px when
+   the file does not say.
+2. **Register:** both slides are read as thumbnails at one µm/px (the larger
+   slide's longer side over 512 px) and turned into stain density
+   (1 − luminance, which reads alike on H&E and IHC).
+   - Rigid: rotation every 15°, also mirrored (a section laid face down), placed
+     by the tissue centroids and scored by normalised cross-correlation (NCC);
+     the best is refined on each level of a pyramid.
+   - Non-rigid (on by default): a smooth displacement field by demons, coarse to
+     fine, kept only when it improves the match.
+3. The summary gives the rotation, shift, mirror and the NCC at the start,
+   after rigid and at the end: 0.7 or more reads "match well", 0.5 to 0.7 asks
+   you to check the preview, below 0.5 says what is carried is not reliable.
+   The preview shows this slide and the registered section in alternating
+   squares.
+4. **Carry the region on screen across** and **Carry the current result
+   across** draw them on the other section's view; **Save what was carried
+   (JSON)** writes them in the other section's level-0 pixels with the
+   registration (`tamias.pathology.serial-section.v1`; no file names).
+
+The methods follow published, permissively licensed registration work
+(intensity-based rigid search, demons); no code is taken from it.
+
+Measured on a known warp of the real example slide (CPTAC-COAD, 4 µm/px,
+work images at 22.7 µm/px, 277 landmarks over the tissue; no openly licensed
+consecutive H&E and IHC pair was found on an allowed host):
+
+| Warp | TRE median before | after | p90 after |
+|---|---|---|---|
+| rigid: 12°, (40, −30) px, other stain contrast and noise | 1375 µm | 1.4 µm (rigid) | 1.4 µm |
+| rigid −8°, (−25, 20) px, plus a 56 µm smooth bend | 1042 µm | 49.6 µm rigid only, 17.8 µm with non-rigid | 46.5 µm |
+| mirrored, 30° | | 16.8 µm | |
+
 ### Expected model outputs
 
 The model receives `[1, 3, patch_h, patch_w]` float32.
