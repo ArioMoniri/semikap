@@ -64,12 +64,19 @@ jobs:
           targets: ${{ matrix.target }}
       - uses: actions/cache@v4
         with:
+          # ONNX Runtime as ort-sys fetched it (its download folder on each OS) is cached with the
+          # target folder, under one key: a restored target says ort-sys already ran, so the files
+          # it unpacked must come back too, or the link and build.rs's staging of Dawn and
+          # DirectML.dll find nothing (issue #40). "ort1" keeps older caches without them out.
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             src-tauri/target
-          key: check-${{ runner.os }}-${{ matrix.target }}-cargo-${{ hashFiles('src-tauri/Cargo.lock') }}
-          restore-keys: check-${{ runner.os }}-${{ matrix.target }}-cargo-
+            ~/.cache/ort.pyke.io
+            ~/Library/Caches/ort.pyke.io
+            ~/AppData/Local/ort.pyke.io
+          key: check-ort1-${{ runner.os }}-${{ matrix.target }}-cargo-${{ hashFiles('src-tauri/Cargo.lock') }}
+          restore-keys: check-ort1-${{ runner.os }}-${{ matrix.target }}-cargo-
       - name: Linux system dependencies
         if: matrix.platform == 'ubuntu-22.04'
         run: |
@@ -132,12 +139,19 @@ jobs:
           targets: ${{ matrix.target }}
       - uses: actions/cache@v4
         with:
+          # ONNX Runtime as ort-sys fetched it (its download folder on each OS) is cached with the
+          # target folder, under one key: a restored target says ort-sys already ran, so the files
+          # it unpacked must come back too, or the link and build.rs's staging of Dawn and
+          # DirectML.dll find nothing (issue #40). "ort1" keeps older caches without them out.
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             src-tauri/target
-          key: check-${{ runner.os }}-${{ matrix.target }}-cargo-${{ hashFiles('src-tauri/Cargo.lock') }}
-          restore-keys: check-${{ runner.os }}-${{ matrix.target }}-cargo-
+            ~/.cache/ort.pyke.io
+            ~/Library/Caches/ort.pyke.io
+            ~/AppData/Local/ort.pyke.io
+          key: check-ort1-${{ runner.os }}-${{ matrix.target }}-cargo-${{ hashFiles('src-tauri/Cargo.lock') }}
+          restore-keys: check-ort1-${{ runner.os }}-${{ matrix.target }}-cargo-
       - name: Linux system dependencies
         if: matrix.platform == 'ubuntu-22.04'
         run: |
