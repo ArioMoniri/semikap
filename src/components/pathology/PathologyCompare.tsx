@@ -7,7 +7,7 @@
  * Off, each pane moves alone; on again, the panes keep the offset they had,
  * so two serial sections can be lined up by hand.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { FlipHorizontal2, RotateCcwSquare, RotateCwSquare, X } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { Checkbox } from '../ui/Input';
@@ -37,6 +37,9 @@ export function PathologyComparePane({
   layers,
   layersVersion,
   onClose,
+  label = 'Second pane',
+  place,
+  overlay = false,
 }: {
   primary(): OsdViewer | null;
   source: CompareSource;
@@ -47,6 +50,16 @@ export function PathologyComparePane({
   /** Changes when the first pane's layers change, so the copies here follow. */
   layersVersion: unknown;
   onClose(): void;
+  /** The pane's name: "Second pane", "Third pane", … (#368). */
+  label?: string;
+  /** Where the pane sits in the slide area; the right half when not given. */
+  place?: CSSProperties;
+  /**
+   * Laid over the first pane for swipe or flicker (#368): no controls of its
+   * own, always moving with the first pane, and it takes no pointer events,
+   * so the first pane leads.
+   */
+  overlay?: boolean;
 }) {
   const host = useRef<HTMLDivElement | null>(null);
   const pane = useRef<HTMLDivElement | null>(null);
@@ -170,8 +183,27 @@ export function PathologyComparePane({
   }, [viewer, primary, layersKey, layersVersion, shown]);
 
   const units = linkUnits(mppA, mppB);
+  if (overlay) {
+    return (
+      <div ref={pane} className="pointer-events-none absolute bg-viewer" style={place ?? { inset: 0 }} data-testid="compare-overlay" aria-label={label} role="region">
+        <div ref={host} className="absolute inset-0" data-testid="compare-overlay-viewer" />
+        {error ? (
+          <div className="absolute bottom-2 right-2 z-20 text-caption">
+            <InlineMessage tone="danger">{`The second slide could not be opened. ${error}`}</InlineMessage>
+          </div>
+        ) : null}
+      </div>
+    );
+  }
   return (
-    <div ref={pane} className="absolute inset-y-0 right-0 w-1/2 border-l border-line bg-viewer" data-testid="compare-pane" aria-label="Second pane" role="region">
+    <div
+      ref={pane}
+      className={place ? 'absolute border-line bg-viewer' : 'absolute inset-y-0 right-0 w-1/2 border-l border-line bg-viewer'}
+      style={place}
+      data-testid="compare-pane"
+      aria-label={label}
+      role="region"
+    >
       <div ref={host} className="absolute inset-0" data-testid="compare-viewer" />
       <div className="pointer-events-none absolute left-2 right-2 top-2 z-20 flex flex-col items-end gap-1">
         <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-2 rounded-md border border-line bg-panel px-2 py-1 text-caption text-fg shadow-overlay">
@@ -190,7 +222,7 @@ export function PathologyComparePane({
               </Button>
             </span>
           ) : null}
-          <Button size="xs" variant="ghost" aria-label="Close the second pane" onClick={onClose}>
+          <Button size="xs" variant="ghost" aria-label={`Close the ${label.toLowerCase()}`} onClick={onClose}>
             <X className={ICON} />
           </Button>
         </div>
@@ -223,12 +255,12 @@ export function PathologyComparePane({
       <div className="pointer-events-none absolute bottom-2 left-2 z-20 flex flex-col items-start gap-1 text-caption">
         {error ? <InlineMessage tone="danger">{`The second slide could not be opened. ${error}`}</InlineMessage> : null}
         {orientation.rotation !== 0 || orientation.mirrored ? (
-          <p role="status" aria-label="Second pane orientation" className="rounded-sm border border-line bg-viewer px-2 py-1 text-muted">
+          <p role="status" aria-label={`${label} orientation`} className="rounded-sm border border-line bg-viewer px-2 py-1 text-muted">
             {orientationText(orientation)}
           </p>
         ) : null}
         {probe ? (
-          <p role="status" aria-label="Second pane cursor" className="rounded-sm border border-line bg-viewer px-2 py-1 tabular-nums text-muted">
+          <p role="status" aria-label={`${label} cursor`} className="rounded-sm border border-line bg-viewer px-2 py-1 tabular-nums text-muted">
             {probe[0].toFixed(0)}, {probe[1].toFixed(0)} px
           </p>
         ) : null}

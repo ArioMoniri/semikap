@@ -474,6 +474,45 @@ leaves the previous model loaded.
 | `inputChannel` | no | for slides with several channels: the channel the model takes, by name as the slide gives it (`"DAPI"` matches `DAPI 02`), or `"all"` for channels stored together in one colour image (3DHISTECH fluorescence). See [Channels and focal planes](#channels-and-focal-planes) |
 | `inputFocalPlane` | no | for z-stacks: the focal plane the model takes (`1` is the first), or `"any"` |
 
+### Getting a model: the catalogue
+
+**Run › Get a model** lists pathology models with their resolution, patch size
+and licence (name, the page it was read on and the day; non-commercial, no
+derivatives and gated are shown as tags). Nothing is downloaded until you ask.
+
+| Model | µm/px, patch | Licence (read 2026-12-31) | How you get it |
+|---|---|---|---|
+| CxTissueSeg tissue detection | 40, 512 × 512 | Apache 2.0, training masks CC0 ([card](https://huggingface.co/conflux-xyz/cx-tissue-seg)) | **Get**: one click |
+| ResNet-18 colorectal tissue classes (TIAToolbox, Kather100K) | 0.5, 224 × 224 | CC BY 4.0 ([card](https://huggingface.co/1aurent/resnet18.tiatoolbox-kather100k)) | export on your computer |
+| ResNet-18 lymph node metastasis (TIAToolbox, PCam) | 1.0, 96 × 96 | CC0 1.0 ([card](https://huggingface.co/1aurent/resnet18.tiatoolbox-pcam)) | export on your computer |
+| H-optimus-0 (encoder, 1536-d) | 0.5, 224 × 224 | Apache 2.0, gated ([card](https://huggingface.co/bioptimus/H-optimus-0)) | export, with your token |
+| UNI (encoder, 1024-d) | 0.5, 224 × 224 | CC BY-NC-ND 4.0, gated ([card](https://huggingface.co/MahmoodLab/UNI)) | accept the licence, then export with your token |
+| UNI2-h (encoder, 1536-d) | 0.5, 224 × 224 | CC BY-NC-ND 4.0, gated ([card](https://huggingface.co/MahmoodLab/UNI2-h)) | accept the licence, then export with your token |
+| Virchow2 (encoder, 2560-d) | 0.5, 224 × 224 | CC BY-NC-ND 4.0, gated ([card](https://huggingface.co/paige-ai/Virchow2)) | accept the licence, then export with your token |
+
+- **Get** downloads the file from huggingface.co at a pinned commit, refuses it
+  unless its size and SHA-256 are the ones the catalogue pins, adds it to
+  Library with its source (repository, commit, file, licence page) and loads it.
+- Models published only as PyTorch weights are exported to ONNX on your own
+  computer with `scripts/export_pathology_onnx.py --preset <id> --out <folder>`
+  (needs `torch`, `timm`, `onnx`, `onnxruntime`). The script checks the export
+  against PyTorch on a real patch of the example slide and writes the manifest
+  next to it: a pathology manifest for a classifier, a `tamias.foundation.v1`
+  manifest (with `mpp`) for an encoder. Add the files with **Add a model…**.
+  The weights and the export stay with you: nothing is redistributed, which
+  licences without derivatives require.
+- A non-commercial or no-derivatives model shows its terms and stays locked until
+  you tick that you will use it only for non-commercial research and not share
+  it. The answer is kept for the profile and the model's version, and also lets
+  the exported encoder load.
+- **Hugging Face access token** (gated or private repositories): typed by you,
+  sent only to huggingface.co as an `Authorization` header, never shown again,
+  logged or written to the page's storage. In a browser it is kept in memory
+  until the tab closes. In the desktop app, **Keep in this computer's keychain**
+  saves it in the system keychain (Keychain on macOS, Credential Manager on
+  Windows, the Secret Service on Linux) for the profile; without a keychain the
+  app keeps it for the session and says so. **Forget token** removes it.
+
 ### Serial sections: registration and carrying marks across
 
 **Run › Serial section** registers another section of the same block (for
@@ -563,6 +602,60 @@ run finishes the result is drawn over the slide and the **Export** step opens.
 Results are limited to 16 384 × 16 384 pixels at the model's resolution
 (about 16 mm at 1 µm/px). Larger requests are refused with a message to zoom
 in and run on the visible area.
+
+## Built-in tools
+
+The **Run** step has **Built-in tools** under the model run: classical
+methods that need no model file and run on the device, in a worker. They are
+research aids. Every rule they use is shown under **Rules used**, and their
+output is meant to be checked on the slide.
+
+### Slide quality
+
+**Check slide quality** reads a low-power picture of the whole slide (8 µm
+per pixel, at most 2048 px on its longer side) and then the tissue tiles
+nearer full resolution (0.5 µm per pixel, or the slide's own if coarser). It
+needs the slide's µm per pixel.
+
+- **Tissue**: pixels darker than bare glass (Otsu's threshold of the
+  luminance, kept between 160 and 235) or clearly coloured, with specks
+  removed and small holes filled. Glass and the slide's edges are not tissue.
+- **Pen mark**: strongly saturated green to blue ink, and near-black ink.
+  Red ink is too close to eosin to tell apart by colour and is not looked for.
+- **Fold**: tissue whose saturation minus value is well above the slide's
+  own tissue (folded tissue is darker and more saturated).
+- **Bubble**: a round hole in the tissue with a darker rim. A weak rule.
+- **Blurred tile**: the mean squared gradient of the luminance (Tenengrad,
+  in 8-bit units squared) on the tile's tissue, below 400. It also falls on
+  faintly stained tissue, so a flag means "look at this tile".
+- **Out of focus**: a quarter or more of the tissue tiles blurred.
+- **Evaluable**: at least 0.5 mm² of tissue, artefacts on at most half of
+  it, and not out of focus. When a slide is not evaluable the reasons are
+  listed.
+
+How well it does, on real images:
+
+- On the slide-QC blur test (real regions of the example section with tiles
+  blurred by construction, see `tests/fixtures/pathology-qc`) it flags all 9
+  blurred tiles and none of the others, and its flags file goes through the
+  slide-QC evaluation as a QC product.
+- On a sample of TCGA@Focus (CC BY 4.0: 113 in-focus patches from 23 TCGA
+  slides and 53 out-of-focus patches from 12, of at least 5 organs each, the
+  centre 256 px of each, halved), it flags 40% of the out-of-focus patches and
+  3% of the in-focus ones (AUC 0.81). It misses most mild defocus. Folds, pen marks and
+  bubbles were not measured against a reference: no openly licensed set with
+  those outlined was found.
+
+**Show the QC mask on the slide** lays the masks over the slide: tissue
+green, blurred tiles yellow, folds orange, bubbles cyan and pen marks
+magenta. **Save QC flags (CSV)** writes the flags in the layout a slide-QC
+study reads for a QC product (see the slide-QC section of
+[EVALUATION.md](EVALUATION.md)): `slide_id`, `x`, `y` and `flag`, one row per
+tile and flag on the chosen tile grid, and a row with an empty flag for a
+tile checked and not flagged. Type the slide's pseudonymous id from the
+study's slide list; it is put in the file only. The plan must list the flag
+classes used (`blur`, `out-of-focus`, `fold`, `pen-mark`, `bubble`,
+`no-tissue`) and the same tile size.
 
 ## SAM
 
@@ -666,6 +759,11 @@ See [SAM.md](SAM.md) for the manifest format and compatible exports.
   and lengths in every orientation. Turning and mirroring change the view
   only, never a result or an export's coordinates. OpenSeadragon's own `R`,
   `F`, `J` and `K` keys stay off.
+- **Magnifier lens** (in the slide tools, or `Z` with the slide focused): a
+  round lens follows the pointer and shows the tissue under it at 2, 4 or 8
+  times the view's zoom, read from the slide's own pixels and turned and
+  mirrored with the view. The cursor readout still reads the pixel under its
+  centre.
 
 ## Export
 
@@ -699,6 +797,35 @@ are not square, each axis is resampled by its own value, and the screen shows
 both (for example `0.329 × 0.327 µm/px`). The slide SHA-256 is computed in the background when the
 slide opens, a few megabytes at a time, without a second copy of the file;
 an export made before it finishes waits for it.
+
+### DICOM exports
+
+Under **DICOM** in the Export step, three objects of the standard, written on
+this device with dcmjs (Explicit VR Little Endian), each a `.dcm` file:
+
+| Button | Object | What it holds |
+|---|---|---|
+| DICOM SEG | Segmentation (1.2.840.10008.5.1.4.1.1.66.4) | **Segmentation from** the model result (one BINARY segment per class shown, the background left out; a heatmap is one FRACTIONAL segment, probability 0 to 255), the brush mask (one segment per label painted, MANUAL) or the SAM mask (SEMIAUTOMATIC). The total pixel matrix is the whole slide at the mask's resolution, stored TILED_SPARSE in 256 px tiles: only tiles with pixels of a segment are frames, each with its segment number and its position (Plane Position (Slide)). Pixel spacing is the mask pixel in mm. Each class has a code of its own (scheme `99TAMIAS`); no standard code is claimed for a model's class. |
+| DICOM annotations | Microscopy Bulk Simple Annotations (1.2.840.10008.5.1.4.1.1.91.1) | Detections, a group per class: a RECTANGLE per box with its score; the ruler as a POLYLINE with its length in µm. 2D coordinates on the slide's total pixel matrix. |
+| DICOM SR measurement report | Comprehensive SR (1.2.840.10008.5.1.4.1.1.88.33), TID 1500 Imaging Measurement Report | A measurement group per measurement: the ruler's length in µm with its line as SCOORD, each class's area in µm² from a segmentation result, each class's count from a detection result. Observer: the app as a device. |
+
+Coordinates are level-0 pixels of the slide, the top left corner of the top
+left pixel at (0, 0) (pixel centres at .5), columns first: the frame SCOORD
+and 2D annotations use. When the slide is a DICOM whole-slide image, each
+object refers to it: its study, frame of reference, series and base-level
+instance (and the SEG takes its slide origin and orientation), and the
+SR's regions are SCOORD on that instance. Otherwise the objects refer to no
+image, the SR leaves its regions out, and the SEG and annotation objects
+name the slide by its SHA-256 in their content description. The patient and
+study modules are always left empty: nothing about the patient is copied or
+invented.
+
+Checked by tests that write each object and read it back (geometry, labels
+and values the same; SEG frames equal to the mask pixel for pixel) on the
+example section and on the GTEx DICOM slide in the fixtures. The files of
+those tests were also read with highdicom 0.29.1 (SEG total pixel matrix,
+annotation groups with their measurements, and the SR as a TID 1500 report
+with a planar ROI group for the ruler).
 
 ### De-identification on export
 
