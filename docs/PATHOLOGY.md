@@ -436,10 +436,10 @@ How well it does, on real images:
   blurred by construction, see `tests/fixtures/pathology-qc`) it flags all 9
   blurred tiles and none of the others, and its flags file goes through the
   slide-QC evaluation as a QC product.
-- On a sample of TCGA@Focus (CC BY 4.0: 113 in-focus and 53 out-of-focus
-  patches of TCGA slides, read in runs of consecutive patches, so from a few
-  dozen slides), it flags 40% of the out-of-focus patches and 3% of the
-  in-focus ones (AUC 0.81). It misses most mild defocus. Folds, pen marks and
+- On a sample of TCGA@Focus (CC BY 4.0: 113 in-focus patches from 23 TCGA
+  slides and 53 out-of-focus patches from 12, of at least 5 organs each, the
+  centre 256 px of each, halved), it flags 40% of the out-of-focus patches and
+  3% of the in-focus ones (AUC 0.81). It misses most mild defocus. Folds, pen marks and
   bubbles were not measured against a reference: no openly licensed set with
   those outlined was found.
 
