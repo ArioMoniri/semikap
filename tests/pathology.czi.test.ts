@@ -146,11 +146,10 @@ describe('Zeiss CZI', () => {
     expect(pixelAt((await alpha.readRegion(0, 0, 8, 8, 8, 8)).rgba, 8, 3, 3)).toEqual([10, 20, 30, 255]);
   });
 
-  it('names JPEG XR and says how to convert', async () => {
+  it('opens JPEG XR subblocks (A5, tests/pathology.jpegxr.test.ts); bytes that are not JPEG XR fail when read, by name', async () => {
     const czi = buildCzi({ subblocks: [{ ...tile(0, 0, 8, 8, fine), compression: 4 }] });
-    await expect(open(czi, 'scanner.czi')).rejects.toThrow(
-      /CZI file scanner\.czi uses JPEG XR compression.*bioformats2raw.*QuPath.*ZEN/s
-    );
+    const loader = await open(czi, 'scanner.czi');
+    await expect(loader.readRegion(0, 0, 8, 8, 8, 8)).rejects.toThrow(/CZI file scanner\.czi could not be opened: a JPEG XR subblock could not be decoded/);
   });
 
   it('explains other unsupported files', async () => {

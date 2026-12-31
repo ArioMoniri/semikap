@@ -496,7 +496,7 @@ test.describe('slide picker and errors', () => {
       await expectInside(formats, box);
       // The formats read as one paragraph, under the buttons.
       expect(await formats.evaluate((el) => el.tagName)).toBe('P');
-      await expect(formats).toHaveText('OME-TIFF, TIFF, SVS, NDPI, SCN, BIF, MRXS, CZI, DICOM, JPEG 2000, PNG, JPEG');
+      await expect(formats).toHaveText('OME-TIFF, TIFF, SVS, NDPI, SCN, BIF, MRXS, CZI, DICOM, OME-Zarr (folder), JPEG 2000, PNG, JPEG');
       const [o, f] = [(await open.boundingBox())!, (await formats.boundingBox())!];
       expect(f.y).toBeGreaterThanOrEqual(o.y + o.height);
       // Neither button's label is cut.

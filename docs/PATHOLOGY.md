@@ -73,8 +73,9 @@ slide is several files; use **Open folder** or drop the folder (see
 | Hamamatsu NDPI (`.ndpi`) | TIFF path, files under 4 GB; YCbCr converted to RGB; the macro and map pages (`SourceLens` -1, -2) are skipped | resolution tags |
 | Ventana BIF (`.bif`) | TIFF path; levels "level=N mag=M"; the camera tiles of level 0 placed by its stitching XML (see [Ventana BIF](#ventana-bif)), the lower levels by the same joints; the label and probability images are skipped | `ScanRes` of the `iScan` XML |
 | Leica SCN (`.scn`) | TIFF path; the XML description picks the pyramid of the first brightfield image; the macro (overview) image is skipped | `<pixels>` sizes against the image's physical size in the XML |
-| 3DHISTECH MRXS (`.mrxs` and its folder) | `Slidedat.ini`, `Index.dat` and `Data*.dat`; JPEG, PNG and BMP camera images placed by the stored camera positions | `MICROMETER_PER_PIXEL_X/Y` in `Slidedat.ini` |
-| Zeiss CZI (`.czi`) | subblock directory; uncompressed, JPEG and Zstandard subblocks; pyramid subblocks as zoom levels | `Scaling` in the XML metadata |
+| 3DHISTECH MRXS (`.mrxs` and its folder) | `Slidedat.ini`, `Index.dat` and `Data*.dat`; JPEG, PNG, BMP and JPEG XR camera images placed by the stored camera positions | `MICROMETER_PER_PIXEL_X/Y` in `Slidedat.ini` |
+| Zeiss CZI (`.czi`) | subblock directory; uncompressed, JPEG, JPEG XR and Zstandard subblocks; pyramid subblocks as zoom levels | `Scaling` in the XML metadata |
+| OME-Zarr (a `.zarr` folder) | OME-NGFF 0.4 (Zarr v2) and 0.5 (Zarr v3) with zarrita; the datasets of the first multiscale as the levels; Blosc (LZ4, Zstandard, zlib), Zstandard, LZ4, gzip and zlib chunks | the dataset's `scale` transformation on the x and y axes, with their unit (micrometer, nanometer, millimeter) |
 | DICOM whole-slide image (`.dcm`, one file per level) | headers with dcmjs; the VOLUME images of one series as the levels; JPEG baseline, JPEG 2000 and uncompressed frames | `PixelSpacing` in the shared functional groups (`PixelMeasuresSequence`), mm converted to µm |
 | JPEG 2000 (`.jp2`, `.j2k`) | OpenJPEG (WebAssembly); the wavelet levels serve as the pyramid; up to 64 megapixels each level is decoded whole, larger images tile by tile (the codestream's own tiles) | `res` box of a `.jp2`, else sidecar or manual entry |
 | PNG, JPEG | decoded once with `createImageBitmap` | sidecar or manual entry |
@@ -120,8 +121,9 @@ these files is committed.
 | JPEG 2000 in TIFF / SVS | Aperio 33003 (YCbCr) and 33005 (RGB), and TIFF compression 34712; 8- to 16-bit, 1, 3 or 4 components | subsampled components, signed samples, more than 16 bits |
 | Stand-alone JPEG 2000 | `.jp2`, `.j2k`, `.j2c`; sYCC converted to RGB; over 64 megapixels, decoded tile by tile from the codestream's tiles, each at the zoom level needed (levels of 16 megapixels or less whole) | images over 64 megapixels stored as a single tile, or in tiles over 64 megapixels, or with all packet headers in the main header (PPM): convert with `vips tiffsave … --tile --pyramid` |
 | Leica SCN | the first brightfield image of the collection, its pyramid and pixel size | fluorescence images, and any further tissue regions of the slide (only one is shown) |
-| 3DHISTECH MRXS | JPEG, PNG and BMP camera images, all zoom levels, camera positions, slides with empty areas | JPEG XR or other image formats, a slide whose `Data*.dat` files are missing; label and macro images are not shown; the filters of a fluorescence slide are not shown one by one ([Channels and focal planes](#channels-and-focal-planes)) |
-| Zeiss CZI | uncompressed, JPEG and Zstandard subblocks; Gray8, Gray16, Bgr24, Bgr48, Bgra32; all scenes and mosaic tiles; pyramid subblocks | JPEG XR (the usual Zeiss scanner setting), LZW, floating-point and complex pixels, CZI split over several files; without a pyramid, slides over 256 megapixels |
+| 3DHISTECH MRXS | JPEG, PNG, BMP and JPEG XR camera images, all zoom levels, camera positions, slides with empty areas | other image formats (the JPEG XR format name, `JPEGXR` or `JXR`, is not confirmed on a real slide), a slide whose `Data*.dat` files are missing; label and macro images are not shown; the filters of a fluorescence slide are not shown one by one ([Channels and focal planes](#channels-and-focal-planes)) |
+| Zeiss CZI | uncompressed, JPEG, JPEG XR (the usual Zeiss scanner setting) and Zstandard subblocks; Gray8, Gray16, Bgr24, Bgr48, Bgra32; all scenes and mosaic tiles; pyramid subblocks | LZW (no reference decoder or sample file to check one against), floating-point and complex pixels, CZI split over several files; without a pyramid, slides over 256 megapixels |
+| OME-Zarr | a local folder: NGFF 0.4 and 0.5, x and y with c, z and t; three 8-bit channels as one colour image, otherwise the first channel through the display window; checked against files written by ome-zarr-py | remote stores (http), BloscLZ, Snappy and bit-shuffled Blosc chunks (the error names them), a z or t other than the first, labels and plates |
 | DICOM whole-slide image | JPEG baseline and extended, JPEG lossless (any predictor), JPEG-LS lossless and near-lossless, JPEG 2000 (also 4:2:2 YCbCr), High-Throughput JPEG 2000 (lossless, lossless RPCL, lossy), JPEG XL (lossless, JPEG recompression, lossy), RLE Lossless, uncompressed (Implicit and Explicit VR Little Endian, Deflated Explicit VR Little Endian, Explicit VR Big Endian); TILED_FULL and TILED_SPARSE; greyscale and colour, 8 to 16 bits per sample through the display window; checked with real IDC slides, not only synthetic files ([DICOM whole-slide images](#dicom-whole-slide-images)) | signed samples above 8 bits, more than 16 bits, 12-bit JPEG extended and JPEG XL above 8 bits; transfer syntaxes no slide uses (video, JPIP references, JPEG 2000 Part 2 multi-component); label and overview images are not shown |
 
 JPEG 2000 and High-Throughput JPEG 2000 are decoded by OpenJPEG compiled to
@@ -267,16 +269,45 @@ The first channel, focal plane and time point are shown, with every scene
 and mosaic tile of it composited on one canvas; with more than one channel or
 focal plane the slide details say so. Files saved by ZEN with an
 image pyramid open fast at any zoom; files without one are shown from full
-resolution, which is slow for large scans. Most Zeiss slide scanners store
-JPEG XR, which no decoder in the app reads. Those files are refused with a
-message; convert them first:
+resolution, which is slow for large scans. JPEG XR subblocks, which most
+Zeiss slide scanners store, are decoded by jxrlib, Microsoft's reference
+codec (BSD 2-Clause), compiled to WebAssembly by the `jpegxr` package
+(BSD-3-Clause, about 240 KB, loaded only for such a slide). It is checked on
+JPEG XR codestreams that jxrlib's own encoder wrote losslessly from real
+pixels: the decode gives back exactly the samples encoded. It is also checked
+on a real slide, SurGen SR1482_40X_HE_T015_01.czi (H&E, ZEISS Axioscan,
+719 JPEG XR subblocks; CC BY 4.0, BioImage Archive S-BIAD1285), against
+ZEISS's own reader (libCZI through pylibCZIrw): the same size (62,094 x
+49,856 px, its bounding box) and the same pixels at the same coordinates
+(mean difference 0.0 and 0.6; one pixel off, 2.8 to 3.3). Opt-in test:
+`tests/pathology.czi-real.test.ts` (`TAMIAS_REAL_SLIDES`,
+`scripts/real-slides/fetch-czi.sh`). LZW subblocks and
+CZI split over several files are refused with a message; convert them first:
 
 ```sh
 bioformats2raw scan.czi out.zarr && raw2ometiff out.zarr out.ome.tif
 ```
 
-or open them in QuPath and use File > Export > OME-TIFF, or export
-OME-TIFF from ZEN.
+or export OME-TIFF from ZEN.
+
+#### OME-Zarr
+
+Choose the `.zarr` folder with **Open folder** (or drop it, or the folder that
+holds it). The image is the first multiscale of the root group; zarrita (MIT)
+reads its arrays. Blosc, LZ4 and Zstandard chunks are decoded by small
+decoders of the app (`zarr-codecs.ts`; Zstandard by `zstddec`), because the
+WebAssembly builds zarrita would load create functions from strings, which
+the page's Content-Security-Policy forbids. Checked on files ome-zarr-py
+wrote from the example section (NGFF 0.4 with Blosc LZ4, 0.5 with Zstandard):
+every level comes back exactly as zarr-python reads it.
+
+#### Formats that need a vendor's own software
+
+Olympus VSI has no open-source reader with a permissive licence (the open
+readers are GPL), so it is refused; convert it to OME-TIFF first. Philips
+iSyntax has one, libisyntax (BSD 2-Clause, C), but no build of it runs in
+the browser yet, so iSyntax is refused too for now; convert it with the
+vendor's software.
 
 ### Channels and focal planes
 
@@ -983,9 +1014,11 @@ outlines are hidden while the map is on and come back when it is off.
 - Slides are read into browser memory; very large SVS or NDPI files may
   exceed what the browser allows. Inference also gives the worker its own
   copy of the file.
-- NDPI files over 4 GB, CZI files with JPEG XR compression and the other
-  cases in [Support by format](#support-by-format) must be converted to
-  OME-TIFF first.
+- NDPI files over 4 GB (the whole file would have to be held in memory and
+  their 32-bit offsets read with their high bits), Ventana BIF, CZI with LZW
+  or split over several files, and the other cases in
+  [Support by format](#support-by-format) must be converted to OME-TIFF
+  first.
 - Only the first image series and one channel and focal plane are shown;
   there is no focal-stack or channel selection (see
   [Channels and focal planes](#channels-and-focal-planes)). For Leica SCN that

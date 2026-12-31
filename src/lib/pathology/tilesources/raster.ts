@@ -8,7 +8,7 @@
 import { getDecoder } from 'geotiff';
 import type { RgbaImage } from './mosaic';
 
-export type RasterFormat = 'jpeg' | 'png' | 'bmp';
+export type RasterFormat = 'jpeg' | 'png' | 'bmp' | 'jpegxr';
 
 /** Decode one image tile. `what` names the slide format for errors. */
 export async function decodeRasterImage(
@@ -18,12 +18,33 @@ export async function decodeRasterImage(
 ): Promise<RgbaImage> {
   try {
     if (format === 'bmp') return decodeBmp(bytes);
+    if (format === 'jpegxr') return await decodeJpegXrRgba(bytes);
     if (typeof createImageBitmap === 'function') return await decodeWithBrowser(bytes, format);
     if (format === 'jpeg') return await decodeJpegInJs(bytes);
   } catch (e) {
     throw new Error(`${what}: a ${format.toUpperCase()} tile could not be decoded (${(e as Error).message}).`);
   }
   throw new Error(`${what}: ${format.toUpperCase()} tiles need a browser image decoder.`);
+}
+
+/** An 8-bit JPEG XR tile (MRXS) as RGBA. */
+async function decodeJpegXrRgba(bytes: Uint8Array): Promise<RgbaImage> {
+  const { decodeJpegXr } = await import('./jpegxr');
+  const img = await decodeJpegXr(bytes);
+  if (img.data instanceof Uint16Array) throw new Error('16-bit JPEG XR tiles are not read here');
+  const n = img.width * img.height;
+  const rgba = new Uint8ClampedArray(n * 4);
+  for (let i = 0; i < n; i++) {
+    const o = i * img.samples;
+    if (img.samples === 1) rgba[i * 4] = rgba[i * 4 + 1] = rgba[i * 4 + 2] = img.data[o]!;
+    else {
+      rgba[i * 4] = img.data[o + 2]!;
+      rgba[i * 4 + 1] = img.data[o + 1]!;
+      rgba[i * 4 + 2] = img.data[o]!;
+    }
+    rgba[i * 4 + 3] = img.samples === 4 ? img.data[o + 3]! : 255;
+  }
+  return { width: img.width, height: img.height, rgba };
 }
 
 async function decodeWithBrowser(bytes: Uint8Array, format: RasterFormat): Promise<RgbaImage> {
