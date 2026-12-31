@@ -120,7 +120,8 @@ test('heatmap: colour map, colour bar, score under the cursor, display-only thre
   const box = (await page.getByTestId('pathology-viewer').boundingBox())!;
   const [cx, cy] = [box.x + box.width / 2, box.y + box.height / 2];
   expect(await scoreAtScreen(page, cx + 80, cy)).toBeGreaterThan(0.5);
-  expect(await scoreAtScreen(page, box.x + 40, cy - 150)).toBeLessThan(0.5);
+  // The glass point is 80 px in, clear of the mark tools bar down the viewer's left edge (#287 PV3).
+  expect(await scoreAtScreen(page, box.x + 80, cy - 150)).toBeLessThan(0.5);
 
   // The score map as saved, before the threshold moves.
   await page.getByRole('tablist', { name: 'Pathology steps' }).getByRole('tab', { name: 'Export' }).click();
@@ -134,7 +135,7 @@ test('heatmap: colour map, colour bar, score under the cursor, display-only thre
   expect(shown.high).toBeGreaterThan(all.high * 0.9);
   expect(shown.n).toBeLessThan(all.n * 0.8);
   // The readout still gives the score where it is hidden.
-  expect(await scoreAtScreen(page, box.x + 40, cy - 150)).toBeLessThan(0.5);
+  expect(await scoreAtScreen(page, box.x + 80, cy - 150)).toBeLessThan(0.5);
 
   // Display only: the score map is the same bytes.
   const after = await download(page, /Score map PNG/);
