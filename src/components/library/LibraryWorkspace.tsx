@@ -33,6 +33,7 @@ import { Tag } from '../ui/Tag';
 import { CheckChip, ModelDetails } from './ModelDetails';
 import { DatasetsPage } from './DatasetsPage';
 import { LabelListsPage } from './LabelListsPage';
+import { SlideLibraryPage } from './SlideLibraryPage';
 import { NARROW_CONTENT, NARROW_MAIN } from '../../lib/ui/narrow';
 
 /** Page titles and hints come from the command registry, so the palette names them alike. */
@@ -77,7 +78,7 @@ export function LibraryWorkspace({ nav, hidden, onGo }: { nav: NavState; hidden:
       <LeftPanel width={240} collapsed={nav.collapsed.library} label="Library navigation" stackWhenNarrow>
         <SideNav title="Library" items={NAV} value={page} onChange={(p: PanelId<'library'>) => onGo({ view: 'library', panel: p })} />
       </LeftPanel>
-      {page === 'datasets' ? <DatasetsPage /> : page === 'labels' ? <LabelListsPage /> : <ModelsPage nav={nav} onGo={onGo} />}
+      {page === 'datasets' ? <DatasetsPage /> : page === 'slides' ? <SlideLibraryPage onGo={onGo} /> : page === 'labels' ? <LabelListsPage /> : <ModelsPage nav={nav} onGo={onGo} />}
     </main>
   );
 }
