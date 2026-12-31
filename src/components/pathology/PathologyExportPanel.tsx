@@ -1,15 +1,18 @@
 import { useCallback, useMemo, useState } from 'react';
 import { Camera, FileJson, Image as ImageIcon, Layers, PenTool, Shapes } from 'lucide-react';
 import { Button } from '../ui/Button';
-import { saveBytes } from '../../lib/fs/filesystem';
+import { saveBytes } from '../../lib/pathology/deid/save';
+import { PathologyDeidExport } from './PathologyDeidExport';
 import { markWorkSaved, PATHOLOGY_WORK } from '../../lib/state/unsaved-work';
 import { asBytes } from '../../types';
 import type { PathologyManifest, PickedSlide, SlideMetadata } from '../../types';
 import { slideBoxRecords } from '../../lib/boxes/coords';
 import type { SamPrompt } from '../../lib/sam/types';
+import type { FigureKey } from '../../lib/pathology/figure';
 import { BRUSH_PALETTE, brushValueNames } from '../../lib/pathology/layers';
 import type { DistanceMeasurement, OsdViewer } from '../../lib/pathology/osd-viewer';
 import { labelBufferToRgba, resolveLabelColors } from '../../lib/pathology/overlay';
+import { heatmapToRgba } from '../../lib/pathology/heatmap';
 import {
   RUO_STATEMENT,
   buildMaskSidecar,
@@ -20,6 +23,7 @@ import {
 } from '../../lib/pathology/export';
 import type { Roi } from '../../lib/pathology/sam-roi';
 import { slideExportName } from '../../lib/pathology/neutral-name';
+import { PathologyReportFigure } from './PathologyReportFigure';
 import { BUNDLED_SLIDE_CREDIT, isBundledSlide } from '../../lib/fs/bundled-examples';
 import type { ModelResult, SlideCalibration } from './PathologyShell';
 
@@ -46,6 +50,8 @@ interface Props {
   viewer(): OsdViewer | null;
   /** The display settings in words, for the caption of the view figure (#286). */
   figureCaption: string;
+  /** The shown layers by name, for the figure's key (#287 PV4). */
+  figureKeys?: readonly FigureKey[];
   /** The brush labels' names, label 1 first (#287 PV2). */
   brushNames?: readonly string[];
 }
@@ -67,6 +73,7 @@ export function PathologyExportPanel({
   slideHash,
   viewer,
   figureCaption,
+  figureKeys = [],
   brushNames = [],
 }: Props) {
   const [note, setNote] = useState<string | null>(null);
@@ -123,13 +130,11 @@ export function PathologyExportPanel({
     const files = await resultFiles();
     if (!result || !files) return;
     const { output, model } = result;
-    const rgba = labelBufferToRgba(
-      output.buffer,
-      resolveLabelColors(model.manifest.output),
-      output.kind === 'heatmap' ? 'heatmap' : 'labels',
-      200,
-      output.transparentLabel
-    );
+    // A heatmap in the colour map shown (#287 PV5), every score: the display threshold is not applied.
+    const rgba =
+      output.kind === 'heatmap'
+        ? heatmapToRgba(output.buffer)
+        : labelBufferToRgba(output.buffer, resolveLabelColors(model.manifest.output), 'labels', 200, output.transparentLabel);
     const png = await rgbaToPng(rgba, output.resultWidth, output.resultHeight);
     if (png) await saveBytes(png, files.overlay, 'PNG image', '.png');
   }, [result, resultFiles]);
@@ -233,7 +238,7 @@ export function PathologyExportPanel({
   const saveView = useCallback(async () => {
     const v = viewer();
     if (!v || !slide) return;
-    const blob = await v.screenshot(figureCaption);
+    const blob = await v.screenshot(figureCaption, figureKeys);
     const stem = await stemOf('view');
     if (!blob || !stem) return;
     await saveBytes(
@@ -242,7 +247,7 @@ export function PathologyExportPanel({
       'PNG image',
       '.png'
     );
-  }, [viewer, slide, stemOf, figureCaption]);
+  }, [viewer, slide, stemOf, figureCaption, figureKeys]);
 
   const isHeatmap = result?.output.kind === 'heatmap';
   const boxModel =
@@ -300,7 +305,12 @@ export function PathologyExportPanel({
         <ExportButton icon={<Camera />} disabled={!slide} onClick={saveView}>
           Current view PNG
         </ExportButton>
+        <PathologyReportFigure viewer={viewer} mppX={mpp?.x ?? null} result={result} caption={figureCaption} disabled={!slide} />
         {note ? <Hint>{note}</Hint> : null}
+      </Group>
+
+      <Group title="Slide">
+        <PathologyDeidExport slide={slide} slideHash={slideHash} />
       </Group>
 
       <p className="text-caption text-muted">{RUO_STATEMENT}</p>

@@ -83,6 +83,15 @@ jobs:
       - name: Install Chromium for Playwright
         run: npx playwright install --with-deps chromium
 
+      # The pathology viewer self-test (e2e/pathology-self-test.spec.ts) makes its calibration grid
+      # and decodes its colour reference with Pillow, an independent decoder, at test time.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Pillow for the viewer self-test
+        run: python3 -m pip install 'pillow==11.3.0'
+
       # "Save everything for a demo" (e2e/demo-pack.spec.ts) downloads every example, and two of
       # the real public images are not in this repository (their terms are not stated). The test
       # fetches them once into this folder and checks each SHA-256 against src/lib/fs/examples.ts;

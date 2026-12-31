@@ -732,3 +732,40 @@ export function findingOutcomes(plan: AnalysisPlan, units: readonly EvalUnit[]):
   }
   return out;
 }
+
+/**
+ * What the agreement map needs for one slide and one product (#287 PV7):
+ * the slide's reference and product findings, and the locked rule at the
+ * product's operating point, chosen exactly as {@link findingOutcomes}
+ * chooses them, so a map of a slide shows the misses and false alarms the
+ * locked result counts for it. `reason` says why there is none.
+ */
+export type SlideMatchInput =
+  | { refs: readonly Finding[]; preds: readonly Finding[]; rule: MatchRule; cells: CellClassPlan | null; failed: boolean }
+  | { reason: string };
+
+/** `findingKey`: the key of the product's findings in the units (the review session's `findingKeys`). */
+export function slideMatchInput(plan: AnalysisPlan, unit: EvalUnit, productId: string, findingKey: string | null): SlideMatchInput {
+  if (!plan.detection) return { reason: 'The plan counts no findings, so it has no match rule for them.' };
+  if (!plan.matching) return { reason: 'The plan has no matching rule.' };
+  const p = plan.products.find((x) => x.id === productId);
+  if (!p) return { reason: 'The plan has no such product.' };
+  const r = unit.reference;
+  if (r.positive === null || r.positive === undefined || (r.positive === true && r.findings === undefined)) {
+    return { reason: 'This slide has no reference findings, so it is not in the finding results.' };
+  }
+  const t = plan.thresholds.find((x) => x.productId === p.id);
+  if (!t) return { reason: 'The plan gives this product no operating point, so its misses and false alarms are not counted.' };
+  if (findingKey === null) return { reason: 'This product has no findings in the study.' };
+  const skey = keyOf(p, [unit.scores]);
+  const failed = skey !== null && unit.scores[skey] === null;
+  if (failed && plan.failureHandling.primary === 'exclude') return { reason: 'The product gave no output for this slide, and the plan leaves such slides out.' };
+  let rule: MatchRule;
+  try {
+    rule = matchRule(plan, p.id);
+  } catch (e) {
+    return { reason: (e as Error).message };
+  }
+  const cells = 'cellClasses' in plan.detection ? plan.detection.cellClasses! : null;
+  return { refs: r.findings ?? [], preds: failed ? [] : (unit.findings?.[findingKey] ?? []), rule: { ...rule, unitFromFindings: null }, cells, failed };
+}

@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fromArrayBuffer } from 'geotiff';
 import { describe, expect, it } from 'vitest';
+import { deltaE00, srgbToLab } from '../e2e/fixtures/colour-difference';
 import { wideGamutTestProfile, TEST_PROFILE_DESCRIPTION } from '../e2e/fixtures/icc';
 import { realJpegTiledSlide } from '../e2e/fixtures/real-jpeg-slide';
 import { createSrgbTransform, readIccInfo } from '../src/lib/pathology/colour-profile';
@@ -76,6 +77,7 @@ function inProcessBackend(): TiffDecodeBackend {
     // Node has no canvas: these tests read stored levels at their own pixels.
     resample: () => Promise.reject(new Error('no canvas in Node')),
     decodeImage: () => Promise.reject(new Error('not used')),
+    decodeSamples: () => Promise.reject(new Error('not used')),
     async transformColour(key, profile, rgba) {
       if (profile) transforms.set(key, createSrgbTransform(profile));
       return (await transforms.get(key)!).apply(new Uint8Array(rgba)).buffer as ArrayBuffer;
@@ -130,64 +132,6 @@ describe("the slide's colour profile", () => {
 // (scripts/build_icc_reference.py) applied to the libjpeg-turbo tiles. Put
 // 340DD_HE.svs, ref/ref_*.rgb and ref/icc_*.rgb in E2E_WSI_DIR to run.
 // ---------------------------------------------------------------------------
-
-function srgbToLab(r: number, g: number, b: number): [number, number, number] {
-  const lin = (v: number) => {
-    const c = v / 255;
-    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-  };
-  const [R, G, B] = [lin(r), lin(g), lin(b)];
-  const x = (0.4124 * R + 0.3576 * G + 0.1805 * B) / 0.95047;
-  const y = 0.2126 * R + 0.7152 * G + 0.0722 * B;
-  const z = (0.0193 * R + 0.1192 * G + 0.9505 * B) / 1.08883;
-  const f = (t: number) => (t > 216 / 24389 ? Math.cbrt(t) : ((24389 / 27) * t + 16) / 116);
-  return [116 * f(y) - 16, 500 * (f(x) - f(y)), 200 * (f(y) - f(z))];
-}
-
-/** CIEDE2000 colour difference (Sharma, Wu and Dalal 2005). */
-function deltaE00([L1, a1, b1]: number[], [L2, a2, b2]: number[]): number {
-  const rad = Math.PI / 180;
-  const C1 = Math.hypot(a1!, b1!);
-  const C2 = Math.hypot(a2!, b2!);
-  const Cb = (C1 + C2) / 2;
-  const G = 0.5 * (1 - Math.sqrt(Cb ** 7 / (Cb ** 7 + 25 ** 7)));
-  const a1p = (1 + G) * a1!;
-  const a2p = (1 + G) * a2!;
-  const C1p = Math.hypot(a1p, b1!);
-  const C2p = Math.hypot(a2p, b2!);
-  const h = (b: number, a: number) => ((Math.atan2(b, a) / rad) % 360 + 360) % 360;
-  const h1p = h(b1!, a1p);
-  const h2p = h(b2!, a2p);
-  const dLp = L2! - L1!;
-  const dCp = C2p - C1p;
-  let dh = h2p - h1p;
-  if (C1p * C2p === 0) dh = 0;
-  else if (dh > 180) dh -= 360;
-  else if (dh < -180) dh += 360;
-  const dHp = 2 * Math.sqrt(C1p * C2p) * Math.sin((dh / 2) * rad);
-  const Lbp = (L1! + L2!) / 2;
-  const Cbp = (C1p + C2p) / 2;
-  let hbp = h1p + h2p;
-  if (C1p * C2p !== 0) hbp = Math.abs(h1p - h2p) <= 180 ? hbp / 2 : hbp < 360 ? (hbp + 360) / 2 : (hbp - 360) / 2;
-  const T =
-    1 - 0.17 * Math.cos((hbp - 30) * rad) + 0.24 * Math.cos(2 * hbp * rad) + 0.32 * Math.cos((3 * hbp + 6) * rad) - 0.2 * Math.cos((4 * hbp - 63) * rad);
-  const dth = 30 * Math.exp(-(((hbp - 275) / 25) ** 2));
-  const Rc = 2 * Math.sqrt(Cbp ** 7 / (Cbp ** 7 + 25 ** 7));
-  const Sl = 1 + (0.015 * (Lbp - 50) ** 2) / Math.sqrt(20 + (Lbp - 50) ** 2);
-  const Sc = 1 + 0.045 * Cbp;
-  const Sh = 1 + 0.015 * Cbp * T;
-  const Rt = -Math.sin(2 * dth * rad) * Rc;
-  return Math.sqrt((dLp / Sl) ** 2 + (dCp / Sc) ** 2 + (dHp / Sh) ** 2 + Rt * (dCp / Sc) * (dHp / Sh));
-}
-
-describe('CIEDE2000', () => {
-  it('matches published test pairs (Sharma, Wu and Dalal 2005, table 1)', () => {
-    expect(deltaE00([50, 2.6772, -79.7751], [50, 0, -82.7485])).toBeCloseTo(2.0425, 4);
-    expect(deltaE00([50, 0, 0], [50, -1, 2])).toBeCloseTo(2.3669, 4);
-    expect(deltaE00([50, 2.5, 0], [73, 25, -18])).toBeCloseTo(27.1492, 4);
-    expect(deltaE00([50, 2.5, 0], [56, -27, -3])).toBeCloseTo(31.903, 3);
-  });
-});
 
 describe('real Aperio AT2 slide: the profile against LittleCMS through Pillow', () => {
   const dir = process.env.E2E_WSI_DIR ?? '';
