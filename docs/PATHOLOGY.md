@@ -568,6 +568,7 @@ TAMIAS; nothing was sent anywhere."
 | Brush mask and measurement | greyscale PNG with the brush labels (if anything was painted) and a JSON with its placement on the slide and the measurement |
 | SAM mask PNG and JSON | 0/255 mask over the SAM region, with the region, model name and prompts |
 | Current view PNG | the viewer as shown, including overlays, with a band under it: scale bar and key, then the display settings |
+| Add view to PDF report | keeps the view as shown, with its µm per pixel and the overlay's key, for the PDF report of a locked study (Evaluate, results page; [EVALUATION.md §18](EVALUATION.md#18-pdf-evaluation-report-379)) |
 
 The result PNGs cover the region in the JSON (`result.roi`, level-0 pixels)
 at `result.mpp` on both axes. `result.slideMpp` gives the slide's resolution
