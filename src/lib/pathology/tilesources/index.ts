@@ -116,7 +116,7 @@ async function openAnySlide({
   }
   throw new Error(
     `${filename} is not a supported slide. TAMIAS opens OME-TIFF, pyramidal TIFF, ` +
-      `Aperio SVS, Hamamatsu NDPI, Leica SCN, 3DHISTECH MRXS, Zeiss CZI, DICOM whole-slide images, ` +
+      `Aperio SVS, Hamamatsu NDPI, Leica SCN, Ventana BIF, 3DHISTECH MRXS, Zeiss CZI, DICOM whole-slide images, ` +
       `JPEG 2000, PNG and JPEG. Other vendor formats need ` +
       `converting to OME-TIFF first, for example with bioformats2raw and raw2ometiff.`
   );
