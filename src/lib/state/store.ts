@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type { RuntimeTimings } from '../benchmark/runtime-log';
+import type { BackendKind, BackendReport } from '../inference/backend-plan';
 import type { NativeOrtStatus } from '../inference/native-backend';
 import type { RecordedRun } from '../inference/run-inputs';
 import type {
@@ -86,6 +87,10 @@ export interface AppState {
   /** Desktop app only: whether native ONNX Runtime loaded (null in a browser). */
   nativeOrt: NativeOrtStatus | null;
   setNativeOrt(s: NativeOrtStatus): void;
+
+  /** The backend each model kind last ran on in this window's workers, and why (issue #40). */
+  backendReports: Partial<Record<BackendKind, BackendReport>>;
+  setBackendReport(r: BackendReport): void;
 
   volume: VolumeRecord | null;
   setVolume(v: VolumeRecord | null): void;
@@ -330,6 +335,9 @@ export const useAppStore = create<AppState>((set) => ({
 
   nativeOrt: null,
   setNativeOrt: (s) => set({ nativeOrt: s }),
+
+  backendReports: {},
+  setBackendReport: (r) => set((st) => ({ backendReports: { ...st.backendReports, [r.kind]: r } })),
 
   volume: null,
   setVolume: (v) => {

@@ -39,6 +39,8 @@ interface Props {
   onBrushRadius(r: number): void;
   /** How the slide is shown now (turned, mirrored). */
   orientation?: Orientation;
+  /** A mark tool has the mouse (#287 PV3): no drag tool shows as active. */
+  noneActive?: boolean;
 }
 
 interface Tool {
@@ -78,6 +80,7 @@ export function PathologyTools({
   brushRadius,
   onBrushRadius,
   orientation = UPRIGHT,
+  noneActive = false,
 }: Props) {
   const bar = useRef<HTMLDivElement>(null);
   const [focus, setFocus] = useState(0);
@@ -174,7 +177,7 @@ export function PathologyTools({
             {g > 0 && <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-line" />}
             {group.map((t) => {
               const i = index++;
-              const active = t.mode !== undefined ? dragMode === t.mode : t.pressed === true;
+              const active = t.mode !== undefined ? !noneActive && dragMode === t.mode : t.pressed === true;
               return (
                 <button
                   key={t.id}
