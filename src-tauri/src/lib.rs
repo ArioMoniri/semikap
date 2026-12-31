@@ -19,6 +19,7 @@
 // "Desktop app origin".
 
 mod localhost;
+mod move_to_applications;
 pub mod native_ort;
 mod onnx_scan;
 mod secrets;
@@ -149,6 +150,9 @@ pub fn run() {
                 let _ = CRASH_DIR.set(dir.join("crashes"));
             }
             create_main_window(app)?;
+            // Run from outside Applications (the disk image, Downloads): offer once to move there (#312).
+            #[cfg(target_os = "macos")]
+            move_to_applications::offer(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
