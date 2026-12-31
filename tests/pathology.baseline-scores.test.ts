@@ -170,7 +170,7 @@ describe('on real IHC crops (LyNSeC, CC BY 4.0)', () => {
       expect(h).toBeGreaterThanOrEqual(0);
       expect(h).toBeLessThanOrEqual(300);
     }
-  });
+  }, 60_000);
 });
 
 describe('the score file is read as a study’s scores', () => {

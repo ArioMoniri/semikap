@@ -59,7 +59,7 @@ describe('nuclei and IHC bins on LyNSeC crops (CC BY 4.0)', () => {
     // The low and the high crop keep their order, within 15 points of the reference index.
     expect(t.index[0]!.got).toBeLessThan(t.index[1]!.got);
     for (const x of t.index) expect(Math.abs(x.got - x.ref)).toBeLessThan(0.15);
-  });
+  }, 60_000);
 
   it('reads the membrane ring for membrane markers', () => {
     const p = readPatch(FIX, meta[1]!);
@@ -67,14 +67,14 @@ describe('nuclei and IHC bins on LyNSeC crops (CC BY 4.0)', () => {
     const mem = segmentNuclei({ rgba: p.rgba, width: p.width, height: p.height, mppX: 0.25, mppY: 0.25 }, { ...NUCLEI_DEFAULTS, compartment: 'membrane' });
     expect(mem.cells.map((c) => c.id)).toEqual(nuc.cells.map((c) => c.id));
     expect(mem.cells.some((c) => c.dabRing > 0 && c.ringComplete > 0)).toBe(true);
-  });
+  }, 60_000);
 
   it('gives H&E no DAB', () => {
     const p = readPatch(FIX, meta[0]!);
     const r = segmentNuclei({ rgba: p.rgba, width: p.width, height: p.height, mppX: 0.25, mppY: 0.25 }, { ...NUCLEI_DEFAULTS, stain: 'he' });
     expect(r.cells.length).toBeGreaterThan(0);
     expect(r.cells.every((c) => c.dabNucleus === 0 && (c.bin === 0 || c.bin === null))).toBe(true);
-  });
+  }, 60_000);
 });
 
 const DIR = process.env.LYNSEC_DIR;

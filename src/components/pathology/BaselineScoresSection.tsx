@@ -206,7 +206,7 @@ export function BaselineScoresSection({ viewer, slide, meta, mpp, cells, active,
       {needCells && source === 'file' ? (
         <FilePicker
           label="Cells file (GeoJSON points)"
-          help="Level-0 pixels; the class in classification.name (for example Tumor: Positive, Immune cells: Negative), the bin in bin (0 to 3+) when known."
+          help="Points in level-0 pixels; class in classification.name (such as Tumor: Positive), bin in bin when known."
           accept=".geojson,.json"
           onFiles={(f) => void readFile(f, 'cells')}
         />
