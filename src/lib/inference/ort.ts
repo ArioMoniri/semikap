@@ -1,5 +1,6 @@
 import { ort } from './ort-runtime';
 import { createNativeSession, inDesktopOrigin } from './native-backend';
+import { gpuPref } from './compute-pref';
 import {
   gpuProbe,
   publishBackendReport,
@@ -117,6 +118,8 @@ export async function createSession(
 
   // The native runtime has its own GPU providers, so it comes first for a manifest that asks for a
   // GPU too; one that asks for WASM (the CPU) stays in the web view.
+  // Settings › Compute › Graphics card: Off keeps every model on the CPU.
+  const gpuOff = (await gpuPref()) === 'off';
   if (opts.native !== false && preferred !== 'wasm' && inDesktopOrigin()) {
     if (opts.externalData?.length) {
       fallbacks.push({ backend: 'native', reason: EXTERNAL_DATA });
@@ -124,6 +127,7 @@ export async function createSession(
       attempted.push('native');
       try {
         const native = await createNativeSession(bytes, {
+          cpuOnly: gpuOff,
           // A GPU session whose first run failed now runs on the CPU: say so.
           onReport: (ep) => {
             if (opts.kind) publishBackendReport({ ...nativeReport, gpu: ep.gpu, native: ep, at: Date.now() });
@@ -149,7 +153,7 @@ export async function createSession(
   }
 
   configureOrt();
-  const { chain, skipped } = webChain(preferred, await webGpuState());
+  const { chain, skipped } = webChain(preferred, await webGpuState(), { gpuOff });
   fallbacks.push(...skipped);
 
   for (const provider of chain) {

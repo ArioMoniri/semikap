@@ -553,9 +553,36 @@ pub fn create_session_with(model: &[u8], order: Option<Vec<Accel>>) -> Result<(u
 #[tauri::command]
 pub async fn ort_create(request: Request<'_>) -> Result<SessionInfo, String> {
     let model = raw_body(&request)?;
-    tauri::async_runtime::spawn_blocking(move || create_session(&model).map(|(_, i)| i))
-        .await
-        .map_err(|e| e.to_string())?
+    // Settings › Compute › Graphics card set to Off: the CPU provider only.
+    let cpu_only = request.headers().get("x-ort-provider").and_then(|v| v.to_str().ok()) == Some("cpu");
+    tauri::async_runtime::spawn_blocking(move || {
+        if cpu_only {
+            create_session_cpu_only(&model).map(|(_, i)| i)
+        } else {
+            create_session(&model).map(|(_, i)| i)
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// The graphics card turned off in Settings: the CPU provider only, and the report says why.
+pub fn create_session_cpu_only(model: &[u8]) -> Result<(u32, SessionInfo), String> {
+    let (id, mut info) = create_session_with(model, Some(vec![Accel::Cpu]))?;
+    let mut skipped: Vec<Skip> = available()
+        .providers
+        .into_iter()
+        .filter(|a| a.is_gpu())
+        .map(|a| Skip::new(a, "the graphics card is turned off in Settings"))
+        .collect();
+    skipped.extend(info.ep.skipped.drain(..));
+    info.ep.skipped = skipped;
+    if let Ok(shared) = entry(id) {
+        if let Ok(mut e) = shared.lock() {
+            e.report = info.ep.clone();
+        }
+    }
+    Ok((id, info))
 }
 
 pub fn parse_dims(s: &str) -> Result<Vec<i64>, String> {

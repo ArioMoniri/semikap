@@ -3872,6 +3872,7 @@ name = "tamias"
 version = "0.22.0"
 dependencies = [
  "ort",
+ "ort-sys",
  "serde",
  "serde_json",
  "sha2 0.10.9",

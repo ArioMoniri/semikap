@@ -40,7 +40,7 @@ export const DESKTOP_PORT = 26427;
 
 export type NativeOp =
   | { op: 'available' }
-  | { op: 'create'; model: Uint8Array; owner?: string }
+  | { op: 'create'; model: Uint8Array; owner?: string; cpuOnly?: boolean }
   | { op: 'run'; id: number; input: string; dims: number[]; data: Float32Array }
   | { op: 'runNamed'; id: number; body: Uint8Array }
   | { op: 'report'; id: number }
@@ -172,7 +172,9 @@ export function startNativeOrtBridge(opts: BridgeOptions = {}): boolean {
         return invoke('ort_available');
       case 'create': {
         if (m.owner) watchOwner(m.owner);
-        const info = (await invoke('ort_create', m.model)) as SessionInfo;
+        const info = (await (m.cpuOnly
+          ? invoke('ort_create', m.model, { headers: { 'x-ort-provider': 'cpu' } })
+          : invoke('ort_create', m.model))) as SessionInfo;
         if (m.owner && gone.has(m.owner)) {
           // The worker was stopped while the model loaded: nobody will release this session.
           await invoke('ort_release', { id: info.id }).catch(() => {});
@@ -482,6 +484,8 @@ export interface NativeSessionOptions {
   lifetime?: Promise<unknown>;
   /** Called when the provider changes after the first run (a GPU run that fell back to the CPU). */
   onReport?: (ep: NativeEpReport) => void;
+  /** Settings › Compute › Graphics card: Off. The CPU provider only. */
+  cpuOnly?: boolean;
 }
 
 /**
@@ -508,7 +512,12 @@ export async function createNativeSession(model: Uint8Array, opts: NativeSession
     return null;
   }
   const owner = await holdOwnerLock(opts.locks ?? navigatorLocks(), opts.lifetime ?? new Promise(() => {}));
-  const s = await transport.call<SessionInfo>({ op: 'create', model, ...(owner ? { owner } : {}) });
+  const s = await transport.call<SessionInfo>({
+    op: 'create',
+    model,
+    ...(owner ? { owner } : {}),
+    ...(opts.cpuOnly ? { cpuOnly: true } : {}),
+  });
   let released = false;
   let ep = s.ep;
   let first = true;

@@ -21,7 +21,7 @@ use std::io::{self, Read, Write};
 
 use serde_json::{json, Value};
 use tamias_lib::native_ort::{
-    available, create_session, decode_named, encode_named, open_sessions, release_all,
+    available, create_session, create_session_cpu_only, decode_named, encode_named, open_sessions, release_all,
     release_session, run_named, run_session, session_report,
 };
 
@@ -44,6 +44,9 @@ fn handle(header: &Value, body: &[u8]) -> Result<Vec<u8>, String> {
     let id = || header["id"].as_u64().map(|n| n as u32).ok_or("missing id");
     match header["op"].as_str() {
         Some("available") => Ok(serde_json::to_vec(&available()).unwrap()),
+        Some("create") if header["cpu_only"].as_bool() == Some(true) => {
+            create_session_cpu_only(body).map(|(_, info)| serde_json::to_vec(&info).unwrap())
+        }
         Some("create") => create_session(body).map(|(_, info)| serde_json::to_vec(&info).unwrap()),
         Some("run") => {
             let input = header["input"].as_str().ok_or("missing input")?;
