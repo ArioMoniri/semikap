@@ -131,6 +131,15 @@ export interface WsiInstance {
   /** TILED_SPARSE: each frame's position. TILED_FULL: null (computed). */
   positions: TilePosition[] | null;
   manufacturer: string | null;
+  /** What an export made on the slide refers to (A4): UIDs and the slide's frame, nothing about the patient. */
+  ref: {
+    studyUid: string;
+    seriesUid: string;
+    sopInstanceUid: string;
+    frameOfReferenceUid: string | null;
+    origin?: { x: number; y: number };
+    orientation?: number[];
+  } | null;
   /** ICC Profile (0028,2000) of the first optical path, or of the image. */
   icc: Uint8Array | null;
   /** Frame `k` (0-based), a view into the file where it is one fragment. */
@@ -403,6 +412,7 @@ export function parseDicomWsiInstance(bytes: Uint8Array): WsiInstance {
         ? sparsePositions(ds, frames, tileColumns, tileRows, pathIds)
         : null,
     manufacturer: str(ds.Manufacturer),
+    ref: wsiRef(ds),
     icc: bytesOf(item(paths[0])?.ICCProfile) ?? bytesOf(ds.ICCProfile),
     frame: () => {
       throw new Error('it holds no pixel data');
@@ -420,6 +430,26 @@ export function parseDicomWsiInstance(bytes: Uint8Array): WsiInstance {
     };
   }
   return inst;
+}
+
+/** UIDs and the slide frame of an instance, for exports that refer to it (A4). */
+function wsiRef(ds: Ds): WsiInstance['ref'] {
+  const studyUid = str(ds.StudyInstanceUID);
+  const seriesUid = str(ds.SeriesInstanceUID);
+  const sopInstanceUid = str(ds.SOPInstanceUID);
+  if (!studyUid || !seriesUid || !sopInstanceUid) return null;
+  const o = item(ds.TotalPixelMatrixOriginSequence);
+  const ox = num(o?.XOffsetInSlideCoordinateSystem);
+  const oy = num(o?.YOffsetInSlideCoordinateSystem);
+  const orientation = Array.isArray(ds.ImageOrientationSlide) ? (ds.ImageOrientationSlide as unknown[]).map(Number) : null;
+  return {
+    studyUid,
+    seriesUid,
+    sopInstanceUid,
+    frameOfReferenceUid: str(ds.FrameOfReferenceUID),
+    ...(ox !== null && oy !== null ? { origin: { x: ox, y: oy } } : {}),
+    ...(orientation && orientation.length === 6 && orientation.every(Number.isFinite) ? { orientation } : {}),
+  };
 }
 
 /** 0-based tile positions of TILED_SPARSE frames (Plane Position (Slide) is 1-based pixels). */
@@ -693,6 +723,7 @@ export async function createDicomWsiTileLoader(
     ...mosaic.levelMeta(),
     sourceName: filename,
     ...(base.manufacturer ? { vendor: base.manufacturer } : {}),
+    ...(base.ref ? { dicomRef: base.ref } : {}),
     ...(colour ? { colourProfile: colour.info } : {}),
     ...(channels ? { channels } : {}),
     ...(focalPlanes ? { focalPlanes } : {}),

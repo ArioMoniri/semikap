@@ -97,6 +97,16 @@ export interface SlideMetadata {
   colourProfile?: ColourProfileInfo;
   /** Original file name, for the audit log. */
   sourceName: string;
+  /** A DICOM whole-slide image: the UIDs and slide frame of its base level,
+   *  for DICOM exports that refer to it (A4). No patient attribute. */
+  dicomRef?: {
+    studyUid: string;
+    seriesUid: string;
+    sopInstanceUid: string;
+    frameOfReferenceUid: string | null;
+    origin?: { x: number; y: number };
+    orientation?: number[];
+  };
   /** Present only when the file holds more than one channel (#284). */
   channels?: SlideChannels;
   /** Present only when the file holds more than one focal plane (#284). */
