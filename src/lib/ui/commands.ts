@@ -161,8 +161,16 @@ export const SETTINGS = [
     label: 'Graphics card',
     page: 'compute',
     section: 'Compute',
-    description: 'Models use it through WebGPU when the browser offers it, else the CPU.',
-    keywords: ['compute', 'webgpu', 'gpu', 'acceleration', 'backend', 'wasm', 'adapter'],
+    description: 'Models use it when they can: WebGPU in a browser; CoreML, DirectML or WebGPU in the desktop app. Else the CPU.',
+    keywords: ['compute', 'webgpu', 'gpu', 'acceleration', 'backend', 'wasm', 'adapter', 'coreml', 'directml', 'graphics card'],
+  },
+  {
+    id: 'model-backends',
+    label: 'Models',
+    page: 'compute',
+    section: 'Compute',
+    description: 'Where each kind of model last ran, and why when it was not the graphics card.',
+    keywords: ['compute', 'gpu', 'cpu', 'backend', 'provider', 'fallback', 'segmentation', 'sam', 'pathology', 'foundation'],
   },
   {
     id: 'cpu-threads',

@@ -5,6 +5,7 @@ import { saveBytes, pickDirectory } from '../lib/fs/filesystem';
 import { describeWritePath, listSamBlobs, deleteSamBlob } from '../lib/sam/cache';
 import { revealPath } from '../lib/fs/reveal';
 import { useAppStore } from '../lib/state/store';
+import { graphicsCard, modelLines } from '../lib/inference/where-models-run';
 import { ActionButton, Button } from './ui/Button';
 import { Input } from './ui/Input';
 import { InlineMessage } from './ui/Panel';
@@ -149,14 +150,33 @@ const RESOURCE_BUFFER = 250;
 /** The model runtime found at start: WebGPU and its adapter, or the CPU. */
 export function GpuStatus() {
   const backend = useAppStore((s) => s.backend);
-  if (!backend) return <p className="text-body-sm text-muted">Checking</p>;
-  const gpu = backend.provider === 'webgpu';
-  const vendor = backend.adapter?.vendor && backend.adapter.vendor !== 'unknown' ? backend.adapter.vendor : null;
+  const native = useAppStore((s) => s.nativeOrt);
+  if (!backend && !native) return <p className="text-body-sm text-muted">Checking</p>;
+  // The desktop app follows its own runtime (CoreML, DirectML, WebGPU); a browser, its WebGPU (issue #40).
+  const g = graphicsCard(backend, native);
   return (
-    <div className="flex items-center gap-2 text-body text-fg">
-      <StatusDot status={gpu ? 'success' : 'neutral'} />
-      {gpu ? `WebGPU${vendor ? ` · ${vendor}` : ''}` : 'Not available: models run on the CPU'}
+    <div className="space-y-0.5">
+      <div className="flex items-center gap-2 text-body text-fg" data-testid="graphics-card">
+        <StatusDot status={g.status} />
+        {g.text}
+      </div>
+      {g.detail && <p className="text-body-sm text-muted">{g.detail}</p>}
     </div>
+  );
+}
+
+/** Where each kind of model last ran in this window, and why (issue #40). */
+export function ModelBackends() {
+  const reports = useAppStore((s) => s.backendReports);
+  return (
+    <ul className="space-y-0.5" aria-label="Where each kind of model ran">
+      {modelLines(reports).map((l) => (
+        <li key={l.kind} className="flex items-center gap-2 text-body-sm text-fg" title={l.detail} data-testid={`model-backend-${l.kind}`}>
+          <StatusDot status={l.status} />
+          {l.text}
+        </li>
+      ))}
+    </ul>
   );
 }
 
