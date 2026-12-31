@@ -14,6 +14,7 @@ import { useAppStore } from '../../lib/state/store';
 import { PathologySlidePicker } from './PathologySlidePicker';
 import { useSlideChooser } from './useSlideChooser';
 import { PathologyModelSection } from '../library/PathologyModelSection';
+import { PathologyRegistrationPanel } from './PathologyRegistrationPanel';
 import { useLibraryStore } from '../../lib/state/libraryStore';
 import { useBenchmarkStore } from '../../lib/state/benchmarkStore';
 import { noteModelUsed, rememberPathologyModel } from '../../lib/registry/library-actions';
@@ -36,6 +37,7 @@ function workId(o: object): number {
   return id;
 }
 import { PathologyExportPanel, type SamMaskRecord } from './PathologyExportPanel';
+import { PathologyLibraryCard } from './PathologyLibraryCard';
 import { PathologySamPanel, type SamMode } from './PathologySamPanel';
 import { PathologySamOverlay } from './PathologySamOverlay';
 import { PathologyViewer, type PathologyViewerHandle } from './PathologyViewer';
@@ -779,6 +781,11 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
               </p>
             ) : null}
             {slide ? (
+              <Section title="Slide library">
+                <PathologyLibraryCard slide={slide} meta={meta} mpp={mpp} slideHash={slideHash} result={result} />
+              </Section>
+            ) : null}
+            {slide ? (
               <Section title="Layers">
                 <PathologyOverlaysPanel overlays={overlays} hasSlide={!!slide} rasters={rasters} onRasterLook={handleRasterLook} />
               </Section>
@@ -836,6 +843,15 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
                 getVisibleRegion={() => viewer()?.getVisibleRegion() ?? null}
                 getDisplayRange={() => viewer()?.display?.current() ?? null}
                 onResult={handleResult}
+              />
+            </Section>
+            <Section title="Serial section">
+              <PathologyRegistrationPanel
+                slide={slide}
+                meta={meta}
+                mpp={mpp}
+                getViewer={viewer}
+                result={result ? { output: result.output, name: `${result.model.manifest.name} ${result.model.manifest.version}` } : null}
               />
             </Section>
           </div>
