@@ -75,7 +75,7 @@ slide is several files; use **Open folder** or drop the folder (see
 | 3DHISTECH MRXS (`.mrxs` and its folder) | `Slidedat.ini`, `Index.dat` and `Data*.dat`; JPEG, PNG and BMP camera images placed by the stored camera positions | `MICROMETER_PER_PIXEL_X/Y` in `Slidedat.ini` |
 | Zeiss CZI (`.czi`) | subblock directory; uncompressed, JPEG and Zstandard subblocks; pyramid subblocks as zoom levels | `Scaling` in the XML metadata |
 | DICOM whole-slide image (`.dcm`, one file per level) | headers with dcmjs; the VOLUME images of one series as the levels; JPEG baseline, JPEG 2000 and uncompressed frames | `PixelSpacing` in the shared functional groups (`PixelMeasuresSequence`), mm converted to µm |
-| JPEG 2000 (`.jp2`, `.j2k`) | OpenJPEG (WebAssembly); the wavelet levels serve as the pyramid; up to 64 megapixels | `res` box of a `.jp2`, else sidecar or manual entry |
+| JPEG 2000 (`.jp2`, `.j2k`) | OpenJPEG (WebAssembly); the wavelet levels serve as the pyramid; up to 64 megapixels each level is decoded whole, larger images tile by tile (the codestream's own tiles) | `res` box of a `.jp2`, else sidecar or manual entry |
 | PNG, JPEG | decoded once with `createImageBitmap` | sidecar or manual entry |
 
 TIFF compression: none, JPEG, LZW, Deflate, PackBits, LERC, Zstandard and
@@ -117,7 +117,7 @@ these files is committed.
 | Format | Opens | Not supported (the error says so) |
 |---|---|---|
 | JPEG 2000 in TIFF / SVS | Aperio 33003 (YCbCr) and 33005 (RGB), and TIFF compression 34712; 8- to 16-bit, 1, 3 or 4 components | subsampled components, signed samples, more than 16 bits |
-| Stand-alone JPEG 2000 | `.jp2`, `.j2k`, `.j2c`; sYCC converted to RGB | images over 64 megapixels (decoded whole: convert with `vips tiffsave … --tile --pyramid`) |
+| Stand-alone JPEG 2000 | `.jp2`, `.j2k`, `.j2c`; sYCC converted to RGB; over 64 megapixels, decoded tile by tile from the codestream's tiles, each at the zoom level needed (levels of 16 megapixels or less whole) | images over 64 megapixels stored as a single tile, or in tiles over 64 megapixels, or with all packet headers in the main header (PPM): convert with `vips tiffsave … --tile --pyramid` |
 | Leica SCN | the first brightfield image of the collection, its pyramid and pixel size | fluorescence images, and any further tissue regions of the slide (only one is shown) |
 | 3DHISTECH MRXS | JPEG, PNG and BMP camera images, all zoom levels, camera positions, slides with empty areas | JPEG XR or other image formats, a slide whose `Data*.dat` files are missing; label and macro images are not shown; the filters of a fluorescence slide are not shown one by one ([Channels and focal planes](#channels-and-focal-planes)) |
 | Zeiss CZI | uncompressed, JPEG and Zstandard subblocks; Gray8, Gray16, Bgr24, Bgr48, Bgra32; all scenes and mosaic tiles; pyramid subblocks | JPEG XR (the usual Zeiss scanner setting), LZW, floating-point and complex pixels, CZI split over several files; without a pyramid, slides over 256 megapixels |
