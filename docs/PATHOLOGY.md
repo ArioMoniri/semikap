@@ -69,6 +69,7 @@ slide is several files; use **Open folder** or drop the folder (see
 | Pyramidal TIFF (`.tif`) | as OME-TIFF | `XResolution`/`YResolution` with `ResolutionUnit` cm or inch |
 | Aperio SVS (`.svs`) | TIFF path; the label and macro images are skipped by their tags (description, `NewSubfileType`), and any image that is not a whole-number downsample of the base is never a zoom level; JPEG or JPEG 2000 tiles | `MPP = …` in `ImageDescription` |
 | Hamamatsu NDPI (`.ndpi`) | TIFF path, files under 4 GB; YCbCr converted to RGB; the macro and map pages (`SourceLens` -1, -2) are skipped | resolution tags |
+| Ventana BIF (`.bif`) | TIFF path; levels "level=N mag=M"; the camera tiles of level 0 placed by its stitching XML (see [Ventana BIF](#ventana-bif)), the lower levels by the same joints; the label and probability images are skipped | `ScanRes` of the `iScan` XML |
 | Leica SCN (`.scn`) | TIFF path; the XML description picks the pyramid of the first brightfield image; the macro (overview) image is skipped | `<pixels>` sizes against the image's physical size in the XML |
 | 3DHISTECH MRXS (`.mrxs` and its folder) | `Slidedat.ini`, `Index.dat` and `Data*.dat`; JPEG, PNG and BMP camera images placed by the stored camera positions | `MICROMETER_PER_PIXEL_X/Y` in `Slidedat.ini` |
 | Zeiss CZI (`.czi`) | subblock directory; uncompressed, JPEG and Zstandard subblocks; pyramid subblocks as zoom levels | `Scaling` in the XML metadata |
@@ -208,6 +209,28 @@ averaged. Every file of the slide is read into memory, like every other
 format. For an MRXS slide the SHA-256 in exports and the audit log is that
 of `Slidedat.ini`, which carries the slide's unique ID, not of the image
 data.
+
+#### Ventana BIF
+
+A BIF's full-resolution level is a grid of 1024 px camera tiles stored side
+by side, but the camera's fields overlap: its XMP stitching XML
+(`<EncodeInfo>`, `TileJointInfo`) gives the overlap of each pair of
+neighbouring tiles. The tiles are numbered from 1 in a serpentine from the
+bottom left; a horizontal joint (Direction LEFT or RIGHT) moves the right
+tile OverlapX pixels left, a vertical one (UP) moves the upper tile OverlapY
+pixels down. Each tile is drawn up to where the next one starts, and the
+lower levels are the same grid shrunk. Without the stitching XML (a plain
+Ventana TIFF) the file is read as a pyramidal TIFF.
+
+Checked on a real slide (Ventana-1.bif: human liver, trichrome, VENTANA DP
+200; CC0 1.0, credit PathAI, from the OpenSlide test data): every fourth
+column boundary of its 23 x 21 tiles overlaps by 24 px. Across such a
+boundary the unstitched pixels jump by 58 grey levels from one column to the
+next, against 10 inside a tile; stitched, the jump is 12. A crop inside a
+tile matches the tile as tifffile decodes it (under 2.5 levels, the gap
+between two JPEG decoders), and two pixels off it is more than three times
+worse. Not checked: slides with several scanned areas, or with a vertical
+overlap or a cross-axis offset (this slide has neither).
 
 #### Zeiss CZI
 

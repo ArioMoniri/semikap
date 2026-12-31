@@ -61,6 +61,7 @@ import {
   type TiffDecoderParameters,
 } from './tiff-decode-pool';
 import { resampleWindow } from './resample';
+import { createBifMosaic, parseBifLayout, type BifLayout } from './ventana-bif';
 import { descendantsNamed, parseXml } from './xml';
 
 interface LevelInfo {
@@ -260,6 +261,36 @@ export async function createOmeTiffTileLoader(
     ...(focalPlanes ? { focalPlanes } : {}),
     ...(colour ? { colourProfile: colour.info } : {}),
   };
+
+  // Ventana BIF: camera tiles placed by the stitching XML of level 0 (ventana-bif.ts).
+  const bif = await readBifLayout(base, filename);
+  if (bif) {
+    const mosaic = createBifMosaic(
+      bif.layout,
+      levels.map((l) => ({ image: l.image, downsample: Math.round(base.width / l.width) })),
+      () => poolFor() as unknown as Pool | null
+    );
+    const bifMeta: SlideMetadata = {
+      ...meta,
+      width: bif.layout.width,
+      height: bif.layout.height,
+      ...mosaic.levelMeta(),
+      vendor: 'Ventana',
+      ...(bif.mpp !== null ? { mppX: bif.mpp, mppY: bif.mpp } : {}),
+    };
+    return {
+      meta: bifMeta,
+      async readRegion(x0, y0, w, h, targetW, targetH, read) {
+        if (read?.signal?.aborted) throw abortError();
+        const tile = await mosaic.readRegion(x0, y0, w, h, targetW, targetH);
+        if (read?.signal?.aborted) throw abortError();
+        // The colour profile is for display only (#286).
+        if (read?.colourProfile && colour) tile.rgba = new Uint8ClampedArray(await colour.toSrgb(tile.rgba, decodePool, read.signal));
+        return tile;
+      },
+      dispose: () => mosaic.clearCache(),
+    };
+  }
 
   return {
     meta,
@@ -751,6 +782,32 @@ function toMicrons(v: number, unit: string): number {
     default:
       return v; // µm, um, micrometre, or unrecognised: assume µm
   }
+}
+
+/** XMP (TIFF tag 700) as text. */
+async function loadXmp(fd: FileDirectory): Promise<string | undefined> {
+  const v = (await fd.loadValue(700 as never)) as unknown;
+  if (typeof v === 'string') return v;
+  if (v && typeof v === 'object' && 'length' in (v as object)) return new TextDecoder().decode(Uint8Array.from(v as ArrayLike<number>));
+  return undefined;
+}
+
+/** The stitching of a Ventana BIF and its scan resolution (iScan ScanRes, µm), or null. */
+async function readBifLayout(base: LevelInfo, filename: string): Promise<{ layout: BifLayout; mpp: number | null } | null> {
+  const fd = base.image.getFileDirectory();
+  const desc = await loadString(fd, 'ImageDescription');
+  if (!desc || !/(^|\s)level=0(\s|$)/.test(desc)) return null;
+  const xmp = await loadXmp(fd);
+  let layout: BifLayout | null;
+  try {
+    layout = parseBifLayout(xmp, base.image.getTileWidth(), base.image.getTileHeight());
+  } catch (e) {
+    throw new SlideFormatError(`Ventana BIF file ${filename} could not be opened: ${(e as Error).message}.`);
+  }
+  if (!layout) return null;
+  const res = /<iScan\b[^>]*\bScanRes="([\d.]+)"/.exec(xmp ?? '');
+  const mpp = res ? Number(res[1]) : NaN;
+  return { layout, mpp: isPlausibleMpp(mpp) ? mpp : null };
 }
 
 function parseVendor(desc: string | undefined, filename: string): string | undefined {
