@@ -65,7 +65,7 @@ turn and mirror the slide, apply the colour profile the scanner embedded, and dr
 up to three products' findings over it from GeoJSON. Display settings change the view only: models
 and exports read the stored pixels. See [docs/PATHOLOGY.md](docs/PATHOLOGY.md).
 
-DICOM whole-slide images do not open yet. Convert them to OME-TIFF first.
+DICOM whole-slide images open too, from the files or the folder of one series, in JPEG baseline, JPEG 2000 or uncompressed; other DICOM compressions are refused by name.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/readme/pathology-slide-dark.png"><img src="docs/assets/screenshots/readme/pathology-slide-light.png" width="100%" alt="The example colon H&E slide with the tissue mask of the example model drawn in green, beside the Pathology panel"></picture>
 
@@ -112,7 +112,7 @@ monitoring examples use made-up results, and the app labels them so.
 
 ## Install and update
 
-On a Mac, open the .dmg and drag TAMIAS to Applications.
+On a Mac, open the .dmg and drag TAMIAS to Applications. Opened straight from the .dmg or from Downloads, it offers once to move itself there.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/readme-dmg-dark.png"><img src="docs/assets/screenshots/readme-dmg.png" width="100%" alt="The TAMIAS installer window on macOS (rendered preview): the app icon on the left, an arrow to the Applications folder on the right, and the line Drag TAMIAS to Applications"></picture>
 

@@ -14,13 +14,12 @@ said under the button that was used, once, with the file name once; the longer
 explanation is behind **Supported formats** or **What to try**. Links: `#/review/pathology/open`, `…/run`, `…/segment`,
 `…/export`; the old `#/pathology` still works.
 
-DICOM whole-slide images are not supported yet, here or in Radiology. A DICOM
-file chosen here is refused with a message that says so (a DICOM whole-slide
-image from IDC also carries a TIFF header, and is recognised as DICOM first).
-Radiology's viewer shows nothing for one: no microscopy viewer is set up in
-it. Convert the slide to OME-TIFF first, for example in QuPath (File > Export
-> OME-TIFF) or with bioformats2raw and raw2ometiff. This view uses
-OpenSeadragon for every format it opens.
+DICOM whole-slide images open here, from the files or the folder of one
+series, in JPEG baseline, JPEG 2000 or uncompressed (see
+[DICOM whole-slide images](#dicom-whole-slide-images)). Radiology does not
+show them: no microscopy viewer is set up in it. Other DICOM files chosen here
+are sent to Radiology by name. This view uses OpenSeadragon for every format
+it opens.
 
 ## What works
 
@@ -34,8 +33,9 @@ OpenSeadragon for every format it opens.
 | Scan resolution (µm/px) | Read from OME-XML, the Aperio description or the TIFF resolution tags; otherwise from a sidecar or entered by hand |
 | Cursor readout | Level-0 pixel and µm position |
 | Ruler | Drag with **Measure**; the line and its length stay until the next measurement, **Reset** or a new slide |
-| Brush and eraser | Six labels, radius 1 to 256 px, 16-step undo, **Clear all** |
+| Brush and eraser | Six labels, named by you, radius 1 to 256 px, 16-step undo, **Clear all** |
 | Compare | Two panes side by side, this slide twice (one tile loader) or another slide, moving together in µm, with a switch to move one alone and its own layers |
+| Layers | Reference, Product 1 to 3, Model result, Reviewer (the brush) and SAM, each with show or hide and opacity |
 | Tile inference | Segmentation, classification, heatmap and detection models, on the whole slide or on the visible area |
 | SAM | SAM 2.1 Tiny, SAM 2.1 Base+, MedSAM, SAM 3, custom URLs or local files; region, point and box prompts |
 | Export | Overlay PNG, label-mask PNG, result JSON, brush mask, SAM mask, current view PNG |
@@ -71,6 +71,7 @@ slide is several files; use **Open folder** or drop the folder (see
 | Leica SCN (`.scn`) | TIFF path; the XML description picks the pyramid of the first brightfield image; the macro (overview) image is skipped | `<pixels>` sizes against the image's physical size in the XML |
 | 3DHISTECH MRXS (`.mrxs` and its folder) | `Slidedat.ini`, `Index.dat` and `Data*.dat`; JPEG, PNG and BMP camera images placed by the stored camera positions | `MICROMETER_PER_PIXEL_X/Y` in `Slidedat.ini` |
 | Zeiss CZI (`.czi`) | subblock directory; uncompressed, JPEG and Zstandard subblocks; pyramid subblocks as zoom levels | `Scaling` in the XML metadata |
+| DICOM whole-slide image (`.dcm`, one file per level) | headers with dcmjs; the VOLUME images of one series as the levels; JPEG baseline, JPEG 2000 and uncompressed frames | `PixelSpacing` in the shared functional groups (`PixelMeasuresSequence`), mm converted to µm |
 | JPEG 2000 (`.jp2`, `.j2k`) | OpenJPEG (WebAssembly); the wavelet levels serve as the pyramid; up to 64 megapixels | `res` box of a `.jp2`, else sidecar or manual entry |
 | PNG, JPEG | decoded once with `createImageBitmap` | sidecar or manual entry |
 
@@ -101,13 +102,14 @@ E2E_WSI_DIR=/path/to/slides npx playwright test e2e/pathology.spec.ts -g "real s
 
 It opens the OpenSlide test slides it knows by name (including
 `CMU-1-JP2K-33005.svs` and `Leica-1.scn`), every `.czi` file in the folder,
-and every `.mrxs` file whose data folder sits next to it. Two more are checked
+and every `.mrxs` file whose data folder sits next to it. More are checked
 by name when present: the 3-channel fluorescence MRXS `3-channel_jpg80.mrxs`
 with its folder (Zenodo record 10966338, CC BY 4.0), which must list its three
-filters, and the IDC DICOM instance
-`c7b53ed9-3dd3-4e10-886e-9784ded4f017.dcm` the example slide is cut from
-(CPTAC-COAD, CC BY 4.0), which must be refused as DICOM. None of these files
-is committed.
+filters; the IDC DICOM instance `c7b53ed9-3dd3-4e10-886e-9784ded4f017.dcm` the
+example slide is cut from (CPTAC-COAD, CC BY 4.0), which must open as DICOM at
+its own 4.0016 µm/px; and the folders of two whole IDC DICOM series
+(`d77f85fb-…`, CPTAC-COAD, and `0dd042f4-…`, GTEx, both CC BY 4.0). None of
+these files is committed.
 
 | Format | Opens | Not supported (the error says so) |
 |---|---|---|
@@ -116,6 +118,7 @@ is committed.
 | Leica SCN | the first brightfield image of the collection, its pyramid and pixel size | fluorescence images, and any further tissue regions of the slide (only one is shown) |
 | 3DHISTECH MRXS | JPEG, PNG and BMP camera images, all zoom levels, camera positions, slides with empty areas | JPEG XR or other image formats, a slide whose `Data*.dat` files are missing; label and macro images are not shown; the filters of a fluorescence slide are not shown one by one ([Channels and focal planes](#channels-and-focal-planes)) |
 | Zeiss CZI | uncompressed, JPEG and Zstandard subblocks; Gray8, Gray16, Bgr24, Bgr48, Bgra32; all scenes and mosaic tiles; pyramid subblocks | JPEG XR (the usual Zeiss scanner setting), LZW, floating-point and complex pixels, CZI split over several files; without a pyramid, slides over 256 megapixels |
+| DICOM whole-slide image | JPEG baseline, JPEG 2000 (also 4:2:2 YCbCr), uncompressed; TILED_FULL and TILED_SPARSE; 8-bit greyscale and colour; checked with real IDC slides, not only synthetic files ([DICOM whole-slide images](#dicom-whole-slide-images)) | JPEG-LS, JPEG XL, High-Throughput JPEG 2000, RLE, JPEG lossless and deflated transfer syntaxes; more than 8 bits per sample; label and overview images are not shown |
 
 JPEG 2000 is decoded by OpenJPEG compiled to WebAssembly
 (`@cornerstonejs/codec-openjpeg`, BSD-2-Clause, about 260 KB), in up to four
@@ -137,6 +140,53 @@ Where WebGL runs without a GPU (software rendering), the view draws with the
 `E2E_WSI_DIR`, `e2e/pathology-tile-decode.spec.ts` checks that six zoom-ins
 and a 400 px pan cause no main-thread task over 100 ms; the same check runs
 on the example slide in every e2e run.
+
+#### DICOM whole-slide images
+
+A DICOM whole-slide image (VL Whole Slide Microscopy Image Storage) is one
+file per pyramid level, plus label, overview and thumbnail images, as scanners
+and IDC export it. Pick all the files of the series with **Open slide**, drop
+them, or use **Open folder** on the series' folder. Files that are not DICOM
+are left out, and a selection with two series is refused; open one at a time.
+
+- **Levels:** the images whose ImageType says VOLUME, largest first. The
+  pyramid is built from each level's TotalPixelMatrixColumns and Rows and its
+  tile size (Columns and Rows). TILED_FULL frames are placed along each row of
+  tiles, then down, then through the focal planes and optical paths;
+  TILED_SPARSE frames where their Plane Position (Slide) says, with missing
+  tiles left empty. The first focal plane and optical path are shown, and the
+  slide details say how many there are ([Channels and focal planes](#channels-and-focal-planes)).
+- **Label, overview and thumbnail images** are never decoded or shown: a
+  label image can carry a name or a barcode. No other view of TAMIAS shows a
+  slide's label or macro image either.
+- **Resolution:** `PixelSpacing` of `SharedFunctionalGroupsSequence` ›
+  `PixelMeasuresSequence`, in mm (row spacing first), converted to µm/px for
+  each axis.
+- **Transfer syntaxes:** JPEG baseline and extended 8-bit (1.2.840.10008.1.2.4.50,
+  .51), decoded by the browser's image decoder in the tile decode workers;
+  JPEG 2000 and JPEG 2000 lossless (.90, .91), decoded by OpenJPEG in the same
+  workers, including the 4:2:2 YCbCr codestreams of converted Aperio scans;
+  Explicit and Implicit VR Little Endian (uncompressed). JPEG-LS, JPEG XL,
+  High-Throughput JPEG 2000, RLE, JPEG lossless and deflated files are refused
+  with a message that names the transfer syntax. 8-bit greyscale and colour
+  only.
+- **Colour profile:** the ICC Profile (0028,2000) of the first optical path,
+  applied as for the other formats ([Colour profile](#colour-profile-brightness-contrast-and-gamma)).
+- **Privacy:** only the image attributes are read into the slide; the
+  patient's name and ID, the accession number, dates and specimen identifiers
+  are never kept, shown, logged or put in an error message, and dcmjs's own
+  logging is off while a header is read. The SHA-256 in exports and the
+  audit log is that of the largest file (the full-resolution level).
+- **Memory:** every file is held in browser memory, as for the other formats;
+  the frames are read from the files in place.
+
+The tests use two real slides from IDC, cut to a few tiles with their
+compressed frames unchanged (`tests/fixtures/pathology/dicom-wsi`, CC BY 4.0):
+a GTEx slide in JPEG baseline with two levels and the CPTAC-COAD level the
+example comes from, in JPEG 2000. Each decoded tile is compared with Pillow's
+decoding of the same frame. With the two whole series in `E2E_WSI_DIR` (how to
+get them is in that folder's README), the opt-in suite opens each from its
+folder.
 
 #### 3DHISTECH MRXS
 
@@ -384,7 +434,9 @@ See [SAM.md](SAM.md) for the manifest format and compatible exports.
 - **Pan**: drag to move, wheel to zoom.
 - **Measure**: drag to draw a line; the length is shown in µm (or pixels
   without a resolution) in the lower left.
-- **Brush** and **Eraser**: paint labels 1 to 6 on the slide. The brush
+- **Brush** and **Eraser**: paint labels 1 to 6 on the slide. Labels go by
+  name ("Label 1" until you rename it under **Name of this label**); the
+  brush mask's JSON gives each value its name, number and colour. The brush
   layer covers the whole slide at up to 4096 px on its long edge, so on a
   100 000 px slide one brush pixel is about 25 slide pixels.
 - **Zoom in**, **Zoom out**, **Fit**, **1:1** (one slide pixel per screen
@@ -402,6 +454,13 @@ See [SAM.md](SAM.md) for the manifest format and compatible exports.
   pane shows the first pane's layers you tick in its corner, so one slide
   can be shown with two layer sets. Opening another slide in the first pane
   closes the second.
+- **Layers** (Open): every layer has **Show** and an opacity slider. The
+  model result opens at 55 %, the brush (Reviewer) at 70 %, the overlays and
+  SAM at 100 %. The reference is drawn as a double line, the products as
+  dashed lines. The key on the slide lists the layers that hold something,
+  each with a box to show or hide it. Show, hide and opacity change only
+  what is drawn on screen and in the current view PNG, never an export's
+  data.
 - **Turn left**, **Turn right** and **Mirror**: turn the slide 90° at a time
   and mirror it left to right. With the slide focused, `[` and `]` turn it
   and `M` mirrors it. The state is shown under the tools (for example
@@ -503,7 +562,9 @@ after the lock is an amendment. See
   there is no focal-stack or channel selection (see
   [Channels and focal planes](#channels-and-focal-planes)). For Leica SCN that
   means the first brightfield image.
-- DICOM whole-slide images are not supported yet.
+- DICOM whole-slide images in JPEG-LS, JPEG XL, High-Throughput JPEG 2000,
+  RLE or deflated transfer syntaxes, with more than 8 bits per sample, are
+  refused by name; their label and overview images are not shown.
 - There is no stain normalisation.
 - Segmentation overlap is last-write-wins (no soft blending).
 - The model overlay and the SAM overlay each hold one result; a new run
