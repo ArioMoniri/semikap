@@ -185,9 +185,9 @@ test('the lens shows the slide file\'s own pixels around the pointer, upright an
     // A wrong turn would not match.
     expect(await lensAgainstFile(page, 2, 1, turn + 1), `${label}: the lens turned another way does not match`).toBeGreaterThan(2 * err + 4);
   }
-  // L on the slide switches it off.
+  // Z on the slide switches it off (L is the Freehand mark tool).
   await page.getByTestId('first-pane').getByRole('img', { name: 'Slide' }).focus();
-  await page.keyboard.press('l');
+  await page.keyboard.press('z');
   await expect(lens).toHaveCount(0);
 });
 

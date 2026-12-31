@@ -516,6 +516,11 @@ See [SAM.md](SAM.md) for the manifest format and compatible exports.
   and lengths in every orientation. Turning and mirroring change the view
   only, never a result or an export's coordinates. OpenSeadragon's own `R`,
   `F`, `J` and `K` keys stay off.
+- **Magnifier lens** (in the slide tools, or `Z` with the slide focused): a
+  round lens follows the pointer and shows the tissue under it at 2, 4 or 8
+  times the view's zoom, read from the slide's own pixels and turned and
+  mirrored with the view. The cursor readout still reads the pixel under its
+  centre.
 
 ## Export
 

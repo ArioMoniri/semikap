@@ -785,7 +785,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
                   compare={compare}
                   lens={
                     <div className="flex flex-wrap items-center gap-2 border-t border-line pt-2">
-                      <Button size="sm" variant="secondary" aria-pressed={lens} onClick={() => setLens((l) => !l)} title="Magnifier lens (L on the slide)">
+                      <Button size="sm" variant="secondary" aria-pressed={lens} onClick={() => setLens((l) => !l)} title="Magnifier lens (Z on the slide)">
                         {lens ? 'Hide the lens' : 'Magnifier lens'}
                       </Button>
                       {lens ? <LensFactorPicker factor={lensFactor} onFactor={setLensFactor} /> : null}

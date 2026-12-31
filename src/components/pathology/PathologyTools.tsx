@@ -25,6 +25,7 @@ import {
   orientationText,
   type Orientation,
 } from '../../lib/pathology/view-transform';
+import { LENS_KEY } from '../../lib/pathology/lens';
 import { BRUSH_NAME_MAX, BRUSH_PALETTE, cleanBrushName } from '../../lib/pathology/layers';
 
 interface Props {
@@ -40,7 +41,7 @@ interface Props {
   onBrushRadius(r: number): void;
   /** How the slide is shown now (turned, mirrored). */
   orientation?: Orientation;
-  /** The magnifier lens (#368): on or off, and its switch (L on the slide too). */
+  /** The magnifier lens (#368): on or off, and its switch (Z on the slide too). */
   lens?: { on: boolean; toggle(): void };
   /** A mark tool has the mouse (#287 PV3): no drag tool shows as active. */
   noneActive?: boolean;
@@ -88,13 +89,13 @@ export function PathologyTools({
 }: Props) {
   const bar = useRef<HTMLDivElement>(null);
   const [focus, setFocus] = useState(0);
-  // L on the focused slide switches the lens (#368), as [, ] and M turn and mirror it.
+  // Z on the focused slide switches the lens (#368), as [, ] and M turn and mirror it.
   const lensToggle = useRef(lens?.toggle);
   lensToggle.current = lens?.toggle;
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
-      if (e.key.toLowerCase() !== 'l' || e.ctrlKey || e.metaKey || e.altKey || t?.getAttribute('aria-label') !== 'Slide') return;
+      if (e.key.toLowerCase() !== LENS_KEY || e.ctrlKey || e.metaKey || e.altKey || t?.getAttribute('aria-label') !== 'Slide') return;
       lensToggle.current?.();
     };
     document.addEventListener('keydown', onKey);
@@ -120,7 +121,7 @@ export function PathologyTools({
         onClick: () => viewer()?.oneToOne(),
       },
       ...(lens
-        ? [{ id: 'lens', label: 'Magnifier lens', title: 'Magnifier lens (L)', keys: 'L', pressed: lens.on, icon: <Search className={ICON} />, onClick: lens.toggle }]
+        ? [{ id: 'lens', label: 'Magnifier lens', title: `Magnifier lens (${LENS_KEY.toUpperCase()})`, keys: LENS_KEY.toUpperCase(), pressed: lens.on, icon: <Search className={ICON} />, onClick: lens.toggle }]
         : []),
     ],
     [

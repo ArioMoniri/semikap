@@ -4,8 +4,9 @@
  * not, with hand-worked numbers for the upright case.
  */
 import { describe, expect, it } from 'vitest';
-import { LENS_FACTORS, lensPlan, lensToLevel0 } from '../src/lib/pathology/lens';
-import { ORIENTATIONS, applyAffine, viewTransform } from '../src/lib/pathology/view-transform';
+import { LENS_FACTORS, LENS_KEY, lensPlan, lensToLevel0 } from '../src/lib/pathology/lens';
+import { COUNT_CLASSES, MARK_TOOLS } from '../src/lib/pathology/reviewer-marks';
+import { ORIENTATIONS, ORIENTATION_KEYS, applyAffine, viewTransform } from '../src/lib/pathology/view-transform';
 
 const view = (scale: number, o = ORIENTATIONS[0]!) =>
   viewTransform({ scale, originX: 40, originY: -12, pivotX: 450, pivotY: 320, mirrorX: 450 }, o);
@@ -69,5 +70,23 @@ describe('lensPlan', () => {
 
   it('refuses a view with no scale', () => {
     expect(() => lensPlan({ a: 0, b: 0, c: 0, d: 0, e: 0, f: 0 }, { x: 0, y: 0 }, 2)).toThrow('The lens needs a view');
+  });
+});
+
+describe('the slide keys', () => {
+  it('give every slide shortcut its own key: the lens (Z), Freehand (L), the other mark tools, the turns and mirror, and the viewer\'s own keys', () => {
+    const keys = [
+      LENS_KEY,
+      // Count cells is C, the Counted class's key, as the mark bar reads it.
+      ...MARK_TOOLS.filter((t) => t.tool !== 'point').map((t) => t.key),
+      ...COUNT_CLASSES.map((c) => c.shortcut),
+      ORIENTATION_KEYS.turnLeft,
+      ORIENTATION_KEYS.turnRight,
+      ORIENTATION_KEYS.mirror,
+      // OpenSeadragon's own: pan, zoom and fit; R, F, J and K stay off and reserved.
+      'w', 'a', 's', 'd', '+', '-', '=', '0', 'r', 'f', 'j', 'k',
+    ].map((k) => k.toLowerCase());
+    expect(keys.filter((k, i) => keys.indexOf(k) !== i)).toEqual([]);
+    expect(LENS_KEY).toBe('z');
   });
 });

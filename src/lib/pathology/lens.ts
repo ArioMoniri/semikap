@@ -17,6 +17,13 @@ import { applyAffine, invertAffine, type Affine } from './view-transform';
 export const LENS_FACTORS = [2, 4, 8] as const;
 export type LensFactor = (typeof LENS_FACTORS)[number];
 
+/**
+ * The key that switches the lens on the focused slide. Not L: that is the
+ * Freehand mark tool (#287 PV3). tests/pathology-lens.test.ts checks that no
+ * two slide keys are the same.
+ */
+export const LENS_KEY = 'z';
+
 /** Lens radius, CSS pixels. */
 export const LENS_RADIUS = 110;
 
