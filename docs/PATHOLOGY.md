@@ -479,6 +479,33 @@ both (for example `0.329 × 0.327 µm/px`). The slide SHA-256 is computed in the
 slide opens, a few megabytes at a time, without a second copy of the file;
 an export made before it finishes waits for it.
 
+## Slide library
+
+Library › Pathology slides (`#/library/slides`) keeps the slides you work on,
+per profile, on this device. Open a slide in Pathology and choose **Add to
+slide library** in the Open step. A slide is kept by its SHA-256 and its
+neutral name (`slide-` and the first 12 hex digits), with its format, file
+size, size in pixels and µm/px: never its file name, a path, or anything from
+its label or header.
+
+- **Studies and tags:** click a slide's name to set its study (a name you
+  type) and add or remove tags.
+- **Worklist status:** to do, in review or done, set in the list or in the
+  Open step while the slide is open.
+- **Search and filters:** by name, study or tag, and by study, tag and status.
+- **AI-based priority:** each model run on a slide in the library records a
+  score from 0 to 1 with the model's name, version and SHA-256 (a newer run of
+  the same version replaces it): the share of the region labelled for a label
+  mask, the highest score for patches, boxes or a heatmap. **Import result
+  JSON** reads the same score from a result JSON exported here (a heatmap's
+  scores are in its PNG, so it has none). Order by a model's score to put the
+  highest first; slides without a score from that model come last.
+- **Open in Pathology** asks for the file and checks it: the Open step says
+  whether the file opened is the slide chosen in the library, by SHA-256.
+
+Deleting the profile deletes its library. Tests:
+`tests/pathology.slide-library.test.ts`, `e2e/pathology-slide-library.spec.ts`.
+
 ## Slide lists for a product evaluation
 
 A locked-plan product evaluation (#258) of a pathology product reads three

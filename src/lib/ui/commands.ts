@@ -95,6 +95,7 @@ const PANEL_INFO: { [W in WorkspaceId]: Record<PanelId<W>, { title: string; hint
   library: {
     models: { title: 'Models', hint: 'Task models, encoders and vision-language models' },
     datasets: { title: 'Datasets', hint: 'Cases read on this device, with what each holds' },
+    slides: { title: 'Pathology slides', hint: 'Slides by study, status, tag and model score' },
     labels: { title: 'Label lists', hint: 'Label names, colours and guidelines for segments' },
   },
   monitor: {
@@ -514,6 +515,7 @@ const PANEL_KEYWORDS: { [W in WorkspaceId]: Record<PanelId<W>, string[]> } = {
       'cached models',
     ],
     datasets: ['open datasets', 'dataset manifest', 'cases', 'case list', 'dicom folder', 'reference set', 'test set'],
+    slides: ['slide library', 'slides', 'worklist', 'whole-slide images', 'studies', 'tags', 'priority', 'pathology datasets'],
     // The Settings row Label schema moved here (#94).
     labels: ['labels', 'label list', 'label schema', 'label names', 'colours', 'colors', 'codes', 'snomed', 'guidelines'],
   },
