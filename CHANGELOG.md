@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- Reference versions (#287, PV8): corrections made in the review queue ("Reference wrong", "Reference missed it") can be saved as a new reference version under the after-review table. Each version is a record in the study's audit chain, linked by hash to the one before, and can be downloaded with every unit's corrected reference. The locked versions and every locked number stay as they are.
 - Pathology scale (#287, PV4): a scale bar on the slide and the zoom in µm per screen pixel, with presets from 16 to 0.25 µm. Both stay right when the slide is turned or mirrored. The current view PNG has a scale bar and the key of the layers shown, drawn on the figure's own canvas, above its caption.
 - Mac app: opened from outside Applications (the disk image, Downloads or another folder), it asks once in a native dialog whether to move itself to Applications (#312). Yes copies it to /Applications, or to ~/Applications when /Applications is not writable, keeps its signature and quarantine flag, opens the new copy, quits the old one and ejects the disk image it ran from. "Not now" is remembered and it does not ask again. Not on Windows or Linux.
 - Pathology layer panel (#287, PV2): the reference, each product, the model result, the reviewer's brush and the SAM mask each have show or hide and an opacity slider (the model result still opens at 55 %). The key on the slide also lists the brush and SAM once they hold something. The reference is drawn as a double line. Brush labels go by name: rename a label in the brush settings, and the brush mask's JSON names each value by it.
@@ -16,8 +17,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
-- The pathology viewer's "1:1" tool is now called "Slide pixels" (one slide pixel per screen pixel).
 - The launch video is recorded again from the real app and edited anew: the window on a soft backdrop, the recorded pointer with click marks, the camera easing in on the work, short captions under the window, and two new parts (the Ki-67 results with the review queue, and the slide's colour profile). 66 s, no sound; a new poster and a smaller looping preview.
+- The pathology viewer's "1:1" tool is now called "Slide pixels" (one slide pixel per screen pixel).
 - The README and the project page are rewritten and shorter (292 to 174 lines in the README). The
   download buttons are larger store-style badges (232 × 64) with the platform's mark, in light and
   dark. The pictures are cropped to the part of the app they show, each in light and dark, and the
