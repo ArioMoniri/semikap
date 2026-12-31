@@ -322,6 +322,12 @@ export class ShapeDraw {
     private readonly m: Affine,
     view: { width: number; height: number },
     private readonly marker: Marker,
+    /**
+     * Shapes of the layer in view that another layer draws (its points on the
+     * GPU, #369): they count towards {@link DENSITY_ABOVE}, so the layer is
+     * drawn in the same mode as it would be with them.
+     */
+    private readonly alsoInView = 0,
   ) {
     this.scale = viewScale(m);
     this.view = view;
@@ -345,7 +351,7 @@ export class ShapeDraw {
 
   /** Culling is done: choose outlines or density cells. */
   private culled(): void {
-    this.mode = this.visible.length > DENSITY_ABOVE ? 'density' : 'outline';
+    this.mode = this.visible.length + this.alsoInView > DENSITY_ABOVE ? 'density' : 'outline';
     if (this.mode === 'density') {
       this.cols = Math.ceil(this.view.width / CELL_PX);
       this.cells = new Uint8Array(this.cols * Math.ceil(this.view.height / CELL_PX));

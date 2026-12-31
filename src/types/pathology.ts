@@ -106,23 +106,43 @@ export interface SlideMetadata {
 }
 
 /** The channels of a slide that has more than one (fluorescence MRXS, CZI,
- *  OME-TIFF). Choosing a channel is not possible yet: `shown` says which
- *  are on screen and given to a model. */
+ *  OME-TIFF, DICOM optical paths). `shown` says which are on screen and given
+ *  to a model; the channel panel changes it (stack-view.ts). */
 export interface SlideChannels {
   /** Channel names in file order, as the file gives them ("DAPI 02");
    *  "Channel n" when it gives none. */
   names: string[];
   /** 0-based indices of the channels shown: one, or every channel the file
-   *  stores together in the colours of one image (3DHISTECH fluorescence). */
+   *  stores together in the colours of one image (3DHISTECH fluorescence),
+   *  or the channels the user turned on. */
   shown: number[];
+  /** Display colour per channel as the file gives it (sRGB 0..255), null
+   *  where it gives none. */
+  colours?: Array<[number, number, number] | null>;
 }
 
-/** The focal planes of a z-stack (CZI, OME-TIFF, NDPI). One plane is shown. */
+/** The focal planes of a z-stack (CZI, OME-TIFF, NDPI, DICOM). One plane is
+ *  shown, or every plane fused into one image of best focus. */
 export interface SlideFocalPlanes {
   count: number;
-  /** 0-based index of the plane shown: in Z order for CZI and OME-TIFF, in
-   *  order of focus depth for NDPI. */
+  /** 0-based index of the plane shown: in Z order for CZI, OME-TIFF and
+   *  DICOM, in order of focus depth for NDPI. With `projection` set, the
+   *  plane the slide opened with. */
   shown: number;
+  /** Set when every plane is fused per pixel into the sharpest one. */
+  projection?: 'extended-focus';
+}
+
+/** Opens the image of one channel and focal plane of a slide that has
+ *  several (A1). The loader returned shows that one image as the file
+ *  stores it: greyscale for a channel of its own, colour for a colour plane. */
+export interface SlidePlanes {
+  /** `channel` indexes meta.channels.names (0 without channels), `plane`
+   *  0..focalPlanes.count-1 (0 without planes). */
+  open(channel: number, plane: number): Promise<TileLoader>;
+  /** False for a channel or plane this reader cannot read (it is listed but
+   *  not offered). */
+  readable(channel: number, plane: number): boolean;
 }
 
 /** An embedded ICC profile, from its header and description tag. */
@@ -139,6 +159,43 @@ export interface ColourProfileInfo {
   intent: 'perceptual' | 'relative colorimetric' | 'saturation' | 'absolute colorimetric';
   /** The profile's own description, as text (at most 120 characters). */
   description: string | null;
+}
+
+/** How one channel is drawn in the channel view (A1). */
+export interface ChannelView {
+  /** Name shown in the panel; the user may rename it. Starts as the file's. */
+  name: string;
+  visible: boolean;
+  /** sRGB 0..255. The channel's intensity, after `range`, scales it. */
+  colour: [number, number, number];
+  /** Intensity window in stored sample values (0..255 for 8-bit channels);
+   *  null for the automatic one (the channel's own display window, or the
+   *  whole 0..255 of an 8-bit channel). */
+  range: DisplayRange | null;
+}
+
+/** What a slide with several channels or focal planes shows (A1). */
+export interface StackView {
+  /** One per channel of meta.channels, in file order; empty without channels. */
+  channels: ChannelView[];
+  /** The focal plane shown (0-based), or every plane fused at best focus. */
+  plane: number | 'extended-focus';
+}
+
+/** The view of a slide with several channels or focal planes (A1). Like the
+ *  display window, tiles read after `set` resolves use the new view. */
+export interface SlideStackControl {
+  /** The view the slide opened with. */
+  readonly initial: StackView;
+  current(): StackView;
+  /** Opens what the view needs, then uses it; meta.channels.shown and
+   *  meta.focalPlanes follow. Rejects (and keeps the old view) when a
+   *  channel or plane cannot be read. */
+  set(view: StackView): Promise<void>;
+  /** The automatic window and the largest stored value of a channel. */
+  channelRange(channel: number): Promise<{ auto: DisplayRange; max: number }>;
+  /** False for a channel or plane the reader cannot read. */
+  readable(channel: number, plane: number): boolean;
 }
 
 /** A single image tile served by a `TileLoader`. RGBA pixels are flat
@@ -172,6 +229,12 @@ export interface TileLoader {
   meta: SlideMetadata;
   /** Present only for slides with more than 8 bits per sample. */
   display?: SlideDisplayWindow;
+  /** Present only for slides with several channels or focal planes whose
+   *  reader can open each one (A1). */
+  planes?: SlidePlanes;
+  /** Present on the loader openSlide returns for such slides: what is shown
+   *  (stack-view.ts). */
+  stack?: SlideStackControl;
   /** Read a level-0 rectangle resampled to `targetW × targetH`. The loader
    *  picks the stored pyramid level that best matches the downsample.
    *  Parts of the rectangle outside the slide come back transparent.
