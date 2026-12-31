@@ -399,7 +399,7 @@ export interface PathologyRunOutput {
    *  so exports record it even if the calibration changes later. */
   calibration?: { x: number; y: number; source: 'file' | 'sidecar' | 'manual' };
   /** ONNX provider that serviced the run. */
-  provider: 'webgpu' | 'webnn' | 'wasm';
+  provider: 'webgpu' | 'webnn' | 'wasm' | 'native';
   attempted: string[];
   /** Wall-clock duration in milliseconds. */
   durationMs: number;
