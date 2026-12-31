@@ -105,6 +105,8 @@ interface Common {
   /** Where the weights come from; drives the explicit "Download from Hugging Face" action. */
   source?: { hfRepo: string; revision?: string };
   preferredEP?: 'auto' | 'webgpu' | 'wasm';
+  /** Microns per pixel of the images the model was trained on (pathology encoders). */
+  mpp?: number;
 }
 
 export interface OrtEmbeddingManifest extends Common {
@@ -439,10 +441,15 @@ function parseCommon(o: Obj): Common {
     }
   }
   if (o.preferredEP !== undefined) c.preferredEP = oneOf(o.preferredEP, 'preferredEP', ['auto', 'webgpu', 'wasm'] as const);
+  if (o.mpp !== undefined) {
+    const mpp = num(o.mpp, 'mpp');
+    if (!(mpp > 0 && mpp <= 100)) fail('mpp', `expected microns per pixel above 0 and at most 100, got ${show(o.mpp)}`);
+    c.mpp = mpp;
+  }
   return c;
 }
 
-const COMMON_KEYS = ['schema', 'task', 'runtime', 'name', 'version', 'description', 'family', 'license', 'source', 'preferredEP'];
+const COMMON_KEYS = ['schema', 'task', 'runtime', 'name', 'version', 'description', 'family', 'license', 'source', 'preferredEP', 'mpp'];
 
 function needSourceOrFiles(c: Common, files: ModelFile[] | undefined): void {
   if (!c.source && (!files || files.length === 0)) {

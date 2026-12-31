@@ -24,6 +24,7 @@ import type { FoundationManifest } from './manifest';
 import { describeFetchFailure, hfApiUrl, hfResolveUrl, isHfHost, matchLocalFiles, requiredFiles, selectTransformersFiles } from './hub';
 import { cacheKey, deleteCachedFile, openCachedFile, readCachedFile } from './cache';
 import { Sha256 } from './sha256';
+import { hubAuthHeaders } from './hf-token';
 import { watchWorker } from '../diagnostics/crash-log';
 import { looksLikeAssetFailure } from '../offline/assets';
 import { FOUNDATION_RUNTIME_LOST } from './store';
@@ -66,13 +67,14 @@ export interface DownloadProgress {
  * bare "Failed to fetch" into a message naming the host
  * when the Content-Security-Policy blocked a redirect.
  */
-async function hubFetch(url: string, file: string, signal?: AbortSignal): Promise<Response> {
+async function hubFetch(url: string, file: string, signal?: AbortSignal, token?: string | null): Promise<Response> {
   const blocked: string[] = [];
   const onViolation = (e: SecurityPolicyViolationEvent) => blocked.push(e.blockedURI);
   const doc = typeof document !== 'undefined' ? document : null;
   doc?.addEventListener('securitypolicyviolation', onViolation);
   try {
-    return await fetch(url, { signal, credentials: 'omit' });
+    const headers = hubAuthHeaders(url, token);
+    return await fetch(url, { signal, credentials: 'omit', ...(Object.keys(headers).length ? { headers } : {}) });
   } catch (e) {
     await new Promise((r) => setTimeout(r, 0)); // violation events are queued as separate tasks
     throw new Error(describeFetchFailure(e, file, blocked));
@@ -81,12 +83,14 @@ async function hubFetch(url: string, file: string, signal?: AbortSignal): Promis
   }
 }
 
-async function listRepo(repo: string, revision: string, signal?: AbortSignal): Promise<string[]> {
-  const res = await hubFetch(hfApiUrl(repo, revision), 'the file list', signal);
+async function listRepo(repo: string, revision: string, signal?: AbortSignal, token?: string | null): Promise<string[]> {
+  const res = await hubFetch(hfApiUrl(repo, revision), 'the file list', signal, token);
   if (!res.ok) {
     throw new Error(
       res.status === 401 || res.status === 403
-        ? `${repo} is gated or private. Accept its licence on huggingface.co, download the files there and load them as a local folder.`
+        ? token
+          ? `Hugging Face refused the access token for ${repo}. Check that you accepted its terms with that account.`
+          : `${repo} is gated or private. Accept its licence on huggingface.co and enter an access token, or download the files there and load them as a local folder.`
         : `Could not list ${repo} (HTTP ${res.status}).`,
     );
   }
@@ -104,11 +108,11 @@ function shaFor(m: FoundationManifest, path: string): string | undefined {
 }
 
 /** Files of this manifest, by path, as they should come from the hub. */
-async function hubFileList(m: FoundationManifest, signal?: AbortSignal): Promise<string[]> {
+async function hubFileList(m: FoundationManifest, signal?: AbortSignal, token?: string | null): Promise<string[]> {
   if (!m.source) throw new Error('The manifest has no Hugging Face source (source.hfRepo).');
   const listed = requiredFiles(m);
   if (listed.length > 0 && m.runtime === 'ort') return listed;
-  const siblings = await listRepo(m.source.hfRepo, m.source.revision ?? 'main', signal);
+  const siblings = await listRepo(m.source.hfRepo, m.source.revision ?? 'main', signal, token);
   const dtype = 'dtype' in m && m.dtype ? m.dtype : 'fp32';
   const selected = selectTransformersFiles(siblings, dtype);
   return [...new Set([...listed, ...selected])];
@@ -120,9 +124,14 @@ async function hubFileList(m: FoundationManifest, signal?: AbortSignal): Promise
  */
 export async function downloadFromHub(
   m: FoundationManifest,
-  opts: { onProgress?: (p: DownloadProgress) => void; signal?: AbortSignal } = {},
+  opts: {
+    onProgress?: (p: DownloadProgress) => void;
+    signal?: AbortSignal;
+    /** The user's Hugging Face token for a gated or private repo; sent to huggingface.co only (./hf-token.ts). */
+    token?: string | null;
+  } = {},
 ): Promise<Record<string, Blob>> {
-  const paths = await hubFileList(m, opts.signal);
+  const paths = await hubFileList(m, opts.signal, opts.token);
   const key = cacheKey(m);
   const out: Record<string, Blob> = {};
   for (let i = 0; i < paths.length; i++) {
@@ -135,7 +144,7 @@ export async function downloadFromHub(
       continue;
     }
     const url = hfResolveUrl(m.source!.hfRepo, path, m.source!.revision ?? 'main');
-    const res = await hubFetch(url, path, opts.signal);
+    const res = await hubFetch(url, path, opts.signal, opts.token);
     if (!res.ok || !res.body) throw new Error(`Download of ${path} failed (HTTP ${res.status}).`);
     const host = new URL(res.url || url).host;
     if (!isHfHost(host)) throw new Error(`Download of ${path} was redirected to ${host}, which is not a Hugging Face host.`);

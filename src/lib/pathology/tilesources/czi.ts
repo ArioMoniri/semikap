@@ -9,13 +9,15 @@
 // What is shown: every scene and mosaic tile of the first channel, focal
 // plane, time point (and the first index of any other dimension), composited
 // by the shared mosaic. With more than one channel or focal plane the
-// metadata says so (#284), with the channel names from the XML metadata. Without pyramid subblocks only the full-resolution
+// metadata says so (#284), with the channel names and colours from the XML
+// metadata, and each other channel and plane opens as a loader of its own
+// (`planes`, A1). Without pyramid subblocks only the full-resolution
 // level exists and zoomed-out views are computed from it.
 //
-// Decoded here: uncompressed, JPEG and Zstandard (both CZI variants)
-// subblocks in Gray8, Gray16, Bgr24, Bgr48 and Bgra32. JPEG XR, the usual
-// compression of Zeiss scanners, has no decoder that runs here, so those
-// files get a message with the conversion to use.
+// Decoded here: uncompressed, JPEG, JPEG XR (jpegxr.ts, the usual
+// compression of Zeiss scanners) and Zstandard (both CZI variants) subblocks
+// in Gray8, Gray16, Bgr24, Bgr48 and Bgra32. LZW gets a message with the
+// conversion to use.
 
 import { ZSTDDecoder } from 'zstddec/stream';
 import type {
@@ -28,6 +30,7 @@ import type {
 } from '../../../types';
 import { SlideFormatError } from './errors';
 import { createMosaic, type MosaicLevel, type MosaicPiece, type RgbaImage } from './mosaic';
+import { decodeJpegXr } from './jpegxr';
 import { decodeRasterImage } from './raster';
 import { child, descendantsNamed, parseXml, type XmlElement } from './xml';
 
@@ -87,7 +90,12 @@ interface Entry {
   dims: Map<string, Dim>;
 }
 
-export async function createCziTileLoader(bytes: Uint8Array, filename: string): Promise<TileLoader> {
+export async function createCziTileLoader(
+  bytes: Uint8Array,
+  filename: string,
+  /** The channel and focal plane to show, by order of their C and Z indices (A1). */
+  pick?: { channel: number; plane: number }
+): Promise<TileLoader> {
   const what = `CZI file ${filename}`;
   const fail = (msg: string) => new SlideFormatError(`${what} could not be opened: ${msg}`);
   const convert =
@@ -158,8 +166,17 @@ export async function createCziTileLoader(bytes: Uint8Array, filename: string): 
     throw new SlideFormatError(`${what} keeps its images in several files. TAMIAS opens single-file CZI only. ${convert}`);
   }
 
+  // Every index of C and Z in the file; the lowest is the one shown, unless
+  // another is picked.
+  const indices = (dim: string) =>
+    [...new Set(entries.filter((e) => e.dims.has('X') && e.dims.has('Y')).map((e) => e.dims.get(dim)?.start))]
+      .filter((v): v is number => v !== undefined)
+      .sort((a, b) => a - b);
+  const channelIndices = indices('C');
+  const planeIndices = indices('Z');
+  const planeCount = planeIndices.length;
   // One plane: the lowest index of every dimension other than the slide
-  // plane (X, Y), mosaic tiles (M) and scenes (S).
+  // plane (X, Y), mosaic tiles (M) and scenes (S); C and Z as picked.
   const lowest = new Map<string, number>();
   for (const e of entries) {
     for (const [name, d] of e.dims) {
@@ -167,19 +184,21 @@ export async function createCziTileLoader(bytes: Uint8Array, filename: string): 
       lowest.set(name, Math.min(lowest.get(name) ?? Infinity, d.start));
     }
   }
+  if (pick) {
+    const c = channelIndices[pick.channel];
+    const z = planeIndices[pick.plane];
+    if ((channelIndices.length > 0 && c === undefined) || (planeIndices.length > 0 && z === undefined)) {
+      throw fail(`it has no channel ${pick.channel + 1}, focal plane ${pick.plane + 1}.`);
+    }
+    if (c !== undefined) lowest.set('C', c);
+    if (z !== undefined) lowest.set('Z', z);
+  }
   const plane = entries.filter((e) => {
     if (!e.dims.has('X') || !e.dims.has('Y')) return false;
     for (const [name, min] of lowest) if ((e.dims.get(name)?.start ?? min) !== min) return false;
     return true;
   });
   if (plane.length === 0) throw fail('no subblock has a position on the slide.');
-  // Every index of C and Z in the file; the lowest is the one shown.
-  const indices = (dim: string) =>
-    [...new Set(entries.filter((e) => e.dims.has('X') && e.dims.has('Y')).map((e) => e.dims.get(dim)?.start))]
-      .filter((v): v is number => v !== undefined)
-      .sort((a, b) => a - b);
-  const channelIndices = indices('C');
-  const planeCount = indices('Z').length;
 
   const pixelType = plane[0]!.pixelType;
   const layout = LAYOUT[pixelType];
@@ -189,13 +208,8 @@ export async function createCziTileLoader(bytes: Uint8Array, filename: string): 
   }
   if (plane.some((e) => e.pixelType !== pixelType)) throw fail('its images mix pixel types.');
   const compressions = new Set(plane.map((e) => e.compression));
-  if (compressions.has(4)) {
-    throw new SlideFormatError(
-      `${what} uses JPEG XR compression, which TAMIAS cannot decode in the browser. ${convert}`
-    );
-  }
   for (const c of compressions) {
-    if (![0, 1, 5, 6].includes(c)) {
+    if (![0, 1, 4, 5, 6].includes(c)) {
       const name = COMPRESSION[c] ?? `compression ${c}`;
       throw new SlideFormatError(`${what} uses ${name} compression, which TAMIAS does not decode. ${convert}`);
     }
@@ -274,6 +288,7 @@ export async function createCziTileLoader(bytes: Uint8Array, filename: string): 
     const w = e.dims.get('X')!.stored;
     const h = e.dims.get('Y')!.stored;
     const expected = w * h * layout!.samples * layout!.bytes;
+    if (e.compression === 4) return jpegXrSamples(data, w, h);
     let raw: Uint8Array;
     if (e.compression === 0) raw = data;
     else if (e.compression === 5) raw = await zstd(data, expected);
@@ -294,6 +309,25 @@ export async function createCziTileLoader(bytes: Uint8Array, filename: string): 
     const out = new Uint16Array(expected / 2);
     const view = new DataView(raw.buffer, raw.byteOffset, expected);
     for (let i = 0; i < out.length; i++) out[i] = view.getUint16(i * 2, true);
+    return out;
+  }
+
+  async function jpegXrSamples(data: Uint8Array, w: number, h: number): Promise<Uint8Array | Uint16Array> {
+    let img;
+    try {
+      img = await decodeJpegXr(data);
+    } catch (e) {
+      throw fail(`a JPEG XR subblock could not be decoded (${(e as Error).message}).`);
+    }
+    if (img.width < w || img.height < h) throw fail('a JPEG XR subblock is smaller than its size says.');
+    const bits = img.data instanceof Uint16Array ? 2 : 1;
+    if (img.samples !== layout!.samples || bits !== layout!.bytes) {
+      throw fail(`a JPEG XR subblock holds ${img.samples} samples of ${bits * 8} bits, not the subblock's pixel type.`);
+    }
+    if (img.width === w && img.height === h) return img.data;
+    // Cropped to the subblock's stored size.
+    const out = bits === 1 ? new Uint8Array(w * h * img.samples) : new Uint16Array(w * h * img.samples);
+    for (let y = 0; y < h; y++) out.set(img.data.subarray(y * img.width * img.samples, (y * img.width + w) * img.samples), y * w * img.samples);
     return out;
   }
 
@@ -334,9 +368,16 @@ export async function createCziTileLoader(bytes: Uint8Array, filename: string): 
   }
 
   const xml = metadataXml(metadataAt);
+  const colours = channelColours(xml, channelIndices);
   const channels: SlideChannels | null =
-    channelIndices.length > 1 ? { names: channelNames(xml, channelIndices), shown: [0] } : null;
-  const focalPlanes: SlideFocalPlanes | null = planeCount > 1 ? { count: planeCount, shown: 0 } : null;
+    channelIndices.length > 1
+      ? {
+          names: channelNames(xml, channelIndices),
+          shown: [pick?.channel ?? 0],
+          ...(colours.some((c) => c) ? { colours } : {}),
+        }
+      : null;
+  const focalPlanes: SlideFocalPlanes | null = planeCount > 1 ? { count: planeCount, shown: pick?.plane ?? 0 } : null;
   const meta: SlideMetadata = {
     width,
     height,
@@ -350,6 +391,16 @@ export async function createCziTileLoader(bytes: Uint8Array, filename: string): 
   return {
     meta,
     ...(display ? { display } : {}),
+    // Each channel and plane opens as a loader of its own (A1).
+    ...(!pick && (channels || focalPlanes)
+      ? {
+          planes: {
+            readable: (c: number, z: number) =>
+              c >= 0 && c < Math.max(1, channelIndices.length) && z >= 0 && z < Math.max(1, planeCount),
+            open: (c: number, z: number) => createCziTileLoader(bytes, filename, { channel: c, plane: z }),
+          },
+        }
+      : {}),
     readRegion: (x0, y0, w, h, tw, th) => mosaic.readRegion(x0, y0, w, h, tw, th),
     dispose: () => mosaic.clearCache(),
   };
@@ -387,6 +438,19 @@ function channelNames(xml: XmlElement | null, indices: number[]): string[] {
   let list = listed(child(info, 'Image', 'Dimensions', 'Channels'));
   if (list.length === 0 && xml) list = listed(child(descendantsNamed(xml, 'DisplaySetting')[0], 'Channels'));
   return indices.map((c, k) => list[c]?.attrs.Name?.trim() || `Channel ${k + 1}`);
+}
+
+/** Display colours of the channels (Color "#AARRGGBB" or "#RRGGBB"), from the same lists. */
+function channelColours(xml: XmlElement | null, indices: number[]): Array<[number, number, number] | null> {
+  const listed = (el: XmlElement | undefined) => (el ? el.children.filter((c) => c.name === 'Channel') : []);
+  const display = xml ? listed(child(descendantsNamed(xml, 'DisplaySetting')[0], 'Channels')) : [];
+  const info = xml ? listed(child(descendantsNamed(xml, 'Information')[0], 'Image', 'Dimensions', 'Channels')) : [];
+  return indices.map((c) => {
+    const el = display[c] ?? info[c];
+    const text = el ? (child(el, 'Color')?.text ?? '').trim() : '';
+    const m = /^#(?:[0-9a-f]{2})?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(text);
+    return m ? [parseInt(m[1]!, 16), parseInt(m[2]!, 16), parseInt(m[3]!, 16)] : null;
+  });
 }
 
 let zstdReady: Promise<ZSTDDecoder> | null = null;

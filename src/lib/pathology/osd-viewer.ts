@@ -7,7 +7,7 @@
 // the tiles that leave the view (tile-queue.ts, #285).
 
 import OpenSeadragon from 'openseadragon';
-import type { SlideDisplayWindow, SlideMetadata, TileLoader } from '../../types';
+import type { SlideAssociatedImages, SlideDisplayWindow, SlideMetadata, SlideStackControl, TileLoader } from '../../types';
 import { drawerForRenderer, webglRendererName } from './osd-drawer';
 import {
   adjustmentTable,
@@ -34,8 +34,12 @@ import {
   type Affine,
   type Orientation,
 } from './view-transform';
-import { ShapeDraw, ShapeIndex, paddedRegion, type Marker, type PackedShapes } from './vector-layer';
+import { ShapeDraw, ShapeIndex, paddedRegion, viewRect, type Marker, type PackedShapes } from './vector-layer';
 import type { BoxGridParts } from '../geometry/grid';
+import { bucketCounts, pointsInView, type BucketCounts, type CellPart } from './cell-markers';
+import { createCellClient, type CellClient } from './cell-client';
+import { chooseScaleBar, screenUmPerPx } from './scale-bar';
+import { bandHeight, drawBand, type FigureKey } from './figure';
 import { BRUSH_PALETTE, clampOpacity, defaultRasterLooks, drawnAlpha, type LayerLook, type RasterLayerKey } from './layers';
 
 export type DragMode = 'pan' | 'distance' | 'brush' | 'eraser';
@@ -78,6 +82,8 @@ interface VectorLayer {
   job: VectorJob | null;
   /** A canvas to draw the next job into. */
   spare: HTMLCanvasElement | null;
+  /** The layer's points the GPU draws (#369), counted, so the rest is drawn in the mode the whole layer would be. */
+  gpuPoints?: BucketCounts;
 }
 
 /**
@@ -151,6 +157,12 @@ export interface VectorStyle {
 export interface VectorShapes {
   packed: PackedShapes;
   grid: BoxGridParts;
+  /**
+   * A layer of many points (#369): its points sorted for the GPU, and its
+   * other shapes. Where WebGL2 starts, the GPU draws the points and the 2D
+   * layer the rest; elsewhere the 2D layer draws everything.
+   */
+  cells?: CellPart | null;
 }
 
 export interface BrushBuffer {
@@ -166,6 +178,16 @@ export interface OsdViewer {
   /** Display window, for slides with more than 8 bits per sample. Call
    *  refreshTiles() after changing it. */
   display?: SlideDisplayWindow;
+  /** Label, macro and overview images of the file (A2). Read only while the
+   *  user has the label and macro switch on; never drawn into the view. */
+  associated?: SlideAssociatedImages;
+  /** The visible level-0 region after the view moved, at most once a frame (A2). */
+  onVisibleRegion(listener: (region: LevelRect | null) => void): () => void;
+  /** Centre the view on a level-0 point, keeping the zoom (A2). */
+  panTo(level0X: number, level0Y: number): void;
+  /** Channels and focal plane, for slides with several (A1). Call
+   *  refreshTiles() after changing it. */
+  stack?: SlideStackControl;
   setDragMode(mode: DragMode): void;
   /** Measurement events: a finished line, or null when cleared. */
   onMeasure(listener: (m: DistanceMeasurement | null) => void): () => void;
@@ -186,9 +208,17 @@ export interface OsdViewer {
   onOrientation(listener: (o: Orientation) => void): () => void;
   /** Level-0 pixel → viewer-element CSS pixel, for the view on screen now. */
   viewTransform(): Affine;
-  /** The current view (slide + overlays) as PNG, with `caption` (the
-   *  display settings, #286) in a band under the image. */
-  screenshot(caption?: string): Promise<Blob | null>;
+  /** The current view (slide + overlays) as PNG. Under the image, a band
+   *  drawn on the figure's canvas (#287 PV4): a scale bar (when the slide's
+   *  µm per pixel is known) and `keys`, the shown layers by name, on one
+   *  row, then `caption` (the display settings, #286). */
+  screenshot(caption?: string, keys?: readonly FigureKey[]): Promise<Blob | null>;
+  /** µm one screen (CSS) pixel spans now, along the screen's x axis; null without a resolution. */
+  screenUmPerPx(): number | null;
+  /** Zoom about the view's centre until one screen pixel spans `um` µm (within the viewer's zoom limits). */
+  zoomToUmPerPx(um: number): void;
+  /** Called after the view is drawn for a new zoom, pan, turn or size (the scale bar, #287 PV4). */
+  onViewDrawn(listener: () => void): () => void;
   /** How tiles are shown (#286): the slide's colour profile, brightness,
    *  contrast and gamma. Display only: `readLevel0Region` and every other
    *  reader get the stored pixels. Re-reads the tiles when it changes. */
@@ -239,6 +269,27 @@ export interface OsdViewer {
   /** Re-read every tile, e.g. after the display window changed. */
   refreshTiles(): void;
   destroy(): void;
+  /** The view now (#287 PV6): the level-0 pixel at the viewer's centre and CSS pixels per level-0 pixel. */
+  getView(): SlideViewState;
+  /** Go to a view at once. */
+  setView(v: SlideViewState): void;
+  /** Called whenever the view moves, zooms, turns or mirrors. */
+  onViewChange(listener: () => void): () => void;
+  /** Turn and mirror to this orientation. */
+  setOrientation(o: Orientation): void;
+  /** A vector layer as set, to draw it in another pane; null when there is none. */
+  getShapes(key: string): { shapes: VectorShapes; style: VectorStyle } | null;
+  /** The keys of the vector layers, in the order they are drawn. */
+  shapeKeys(): string[];
+  /** A raster overlay as set, to draw it in another pane. */
+  getOverlay(layer: OverlayLayer): MaskOverlay | null;
+}
+
+/** A view of a slide: its centre in level-0 pixels and its scale in CSS pixels per level-0 pixel. */
+export interface SlideViewState {
+  cx: number;
+  cy: number;
+  scale: number;
 }
 
 /**
@@ -248,7 +299,12 @@ export interface OsdViewer {
  */
 const VIEWER_KEYS_OFF = new Set([82, 70, 74, 75]);
 
-export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader }): OsdViewer {
+export function createOsdViewer(opts: {
+  element: HTMLElement;
+  loader: TileLoader;
+  /** False when another viewer shares the loader (a compare pane, #287 PV6): destroy() leaves it open. */
+  ownsLoader?: boolean;
+}): OsdViewer {
   const { loader } = opts;
   const meta: SlideMetadata = { ...loader.meta };
 
@@ -381,9 +437,21 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
   });
 
   const measureListeners = new Set<(m: DistanceMeasurement | null) => void>();
+  const drawnListeners = new Set<() => void>();
   const brushListeners = new Set<(painted: boolean) => void>();
   const probeListeners = new Set<(p: ProbeReading | null) => void>();
   const orientationListeners = new Set<(o: Orientation) => void>();
+  const regionListeners = new Set<(r: LevelRect | null) => void>();
+  let viewFrame = 0;
+  const emitView = () => {
+    if (viewFrame || regionListeners.size === 0) return;
+    viewFrame = requestAnimationFrame(() => {
+      viewFrame = 0;
+      if (destroyed) return;
+      const r = api.getVisibleRegion();
+      regionListeners.forEach((fn) => fn(r));
+    });
+  };
   let orientation: Orientation = UPRIGHT;
 
   let dragMode: DragMode = 'pan';
@@ -407,6 +475,104 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
   vectorCanvas.dataset.testid = 'pathology-vector-canvas';
   viewer.canvas.appendChild(vectorCanvas);
   const vectors = new Map<string, VectorLayer>();
+  // Cell markers on the GPU (#369): a canvas above the vector layer that the
+  // cell worker draws on (cell-client.ts), made on the animation frame after
+  // the first layer of many points arrives. Null until then, and 'none'
+  // where a canvas cannot be handed to a worker, or WebGL2 does not start or
+  // link there: the 2D layer then draws the points.
+  let cells: CellClient | null | 'none' = null;
+  /** The layers whose points go to the GPU, with all their shapes, for the 2D layer should the GPU fail. */
+  const cellKeys = new Map<string, { full: VectorShapes; style: VectorStyle }>();
+  /** Of those, the ones not given to the GPU yet. */
+  const cellsPending = new Set<string>();
+  let cellAttachFrame = 0;
+  /** The GPU canvas holds nothing now. */
+  let cellsBlank = true;
+  /** The last view sent to the worker, and the last it drew. */
+  let cellsAsked = 0;
+  let cellsShown = 0;
+  const gpu = (): CellClient | null => (cells && cells !== 'none' ? cells : null);
+  const giveToGpu = (r: CellClient, key: string) => {
+    const c = cellKeys.get(key);
+    if (!c?.full.cells) return;
+    r.setLayer(key, c.full.cells, { color: c.style.color, marker: c.style.marker });
+    const layer = vectors.get(key);
+    r.setVisible(key, (layer?.visible ?? true) && (layer?.opacity ?? 1) > 0);
+  };
+  const attachCells = () => {
+    cellAttachFrame = 0;
+    if (destroyed || cellsPending.size === 0) return;
+    const t0 = performance.now();
+    if (cells === null) {
+      cells =
+        createCellClient({
+          uploaded: () => repaint(),
+          failed: () => cellsTo2D(),
+          ready: (ms) => {
+            const c = gpu();
+            // How long the worker took to make its context: for the performance tests.
+            if (c) c.canvas.dataset.contextMs = ms.toFixed(1);
+          },
+          drawn: (seq, frame) => {
+            const c = gpu();
+            if (!c) return;
+            cellsShown = Math.max(cellsShown, seq);
+            const d = c.canvas.dataset;
+            d.cells = String(frame.drawn);
+            d.inView = String(frame.inView);
+            d.mode = frame.lod;
+            d.workerMs = frame.ms.toFixed(3);
+            d.draws = String(Number(d.draws ?? 0) + 1);
+            showViewState();
+          },
+        }) ?? 'none';
+      if (cells === 'none') return cellsTo2D();
+      Object.assign(cells.canvas.style, { position: 'absolute', inset: '0', width: '100%', height: '100%', pointerEvents: 'none' });
+      cells.canvas.dataset.testid = 'pathology-cell-canvas';
+      viewer.canvas.appendChild(cells.canvas);
+    }
+    const r = gpu();
+    if (r) for (const key of cellsPending) giveToGpu(r, key);
+    cellsPending.clear();
+    // Main-thread time to start the worker (once) and hand it the layers: for the performance tests.
+    if (r) r.canvas.dataset.attachMs = (performance.now() - t0).toFixed(1);
+  };
+  /** No GPU after all: the 2D layer draws every layer's points. */
+  const cellsTo2D = () => {
+    const r = gpu();
+    cells = 'none';
+    for (const [key, { full }] of cellKeys) {
+      const layer = vectors.get(key);
+      if (layer) vectors.set(key, { ...layer, shapes: full, index: new ShapeIndex(full.packed, full.grid), cache: null, job: null, gpuPoints: undefined });
+    }
+    cellKeys.clear();
+    cellsPending.clear();
+    if (r) {
+      r.canvas.remove();
+      r.destroy();
+    }
+    repaint();
+  };
+  /**
+   * Ask the worker to draw the GPU's cell markers for the view: every
+   * repaint, as the main thread's part is one message whatever the cells.
+   * The worker draws the latest view it has, once per frame. While the view
+   * moves, its frame can come a frame after the slide's; once the view
+   * rests, the viewer reads "settled" only when the worker has drawn it.
+   */
+  const drawCells = (v: VectorView) => {
+    const r = gpu();
+    if (!r) return;
+    const t0 = performance.now();
+    let shown = false;
+    for (const key of cellKeys.keys()) if (vectors.get(key)?.visible) shown = true;
+    if (!shown && cellsBlank) return;
+    cellsAsked = r.draw(v.m, v.w, v.h, v.bw, v.bh);
+    cellsBlank = !shown;
+    const d = r.canvas.dataset;
+    d.frameMs = (performance.now() - t0).toFixed(3);
+    d.frames = String(Number(d.frames ?? 0) + 1);
+  };
   /** The view the vector canvas was last composed for. */
   let vectorView: VectorView | null = null;
   let vectorFrame = 0;
@@ -551,6 +717,8 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     const m = currentTransform();
     vectorView = { m, w, h, bw, bh };
     composeVectors();
+    drawCells(vectorView);
+    drawnListeners.forEach((fn) => fn());
     const resized = overlayCanvas.width !== bw || overlayCanvas.height !== bh;
     if (resized) {
       overlayCanvas.width = bw;
@@ -670,7 +838,7 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
   };
   function showViewState(): void {
     const v = vectorView;
-    let drawing = vectorFrame !== 0;
+    let drawing = vectorFrame !== 0 || cellsPending.size > 0 || (gpu() !== null && (gpu()!.uploading() || cellsShown < cellsAsked));
     for (const layer of vectors.values()) {
       if (!layer.visible || layer.shapes.packed.count === 0) continue;
       if (layer.job || !layer.cache || !v || !sameView(layer.cache.view, v)) drawing = true;
@@ -741,7 +909,8 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
       c?.setTransform(1, 0, 0, 1, 0, 0);
       c?.clearRect(0, 0, v.bw, v.bh);
     }
-    const draw = new ShapeDraw(layer.shapes.packed, layer.index, v.m, { width: v.w, height: v.h }, layer.style.marker);
+    const gpuInView = layer.gpuPoints ? pointsInView(layer.gpuPoints, viewRect(v.m, v.w, v.h, 0)) : 0;
+    const draw = new ShapeDraw(layer.shapes.packed, layer.index, v.m, { width: v.w, height: v.h }, layer.style.marker, gpuInView);
     return { canvas, view: v, draw };
   }
 
@@ -829,8 +998,21 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
   });
   sizeWatch.observe(viewer.canvas);
   viewer.addHandler('animation', repaintView);
+  viewer.addHandler('update-viewport', emitView);
+  viewer.addHandler('resize', emitView);
+  // The view moved (a compare pane follows it, #287 PV6).
+  const viewListeners = new Set<() => void>();
+  const viewChanged = () => viewListeners.forEach((fn) => fn());
+  viewer.addHandler('viewport-change', viewChanged);
   viewer.addHandler('update-viewport', repaintView);
   viewer.addHandler('open', repaint);
+  // A view asked for before the slide opened (a compare pane, #287 PV6).
+  let pendingView: SlideViewState | null = null;
+  viewer.addHandler('open', () => {
+    const v = pendingView;
+    pendingView = null;
+    if (v) api.setView(v);
+  });
   viewer.addHandler('rotate', repaint);
   viewer.addHandler('flip', repaint);
   const onWindowResize = () => {
@@ -949,6 +1131,16 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
   const api: OsdViewer = {
     meta,
     ...(loader.display ? { display: loader.display } : {}),
+    ...(loader.associated ? { associated: loader.associated } : {}),
+    onVisibleRegion(fn) {
+      regionListeners.add(fn);
+      emitView();
+      return () => regionListeners.delete(fn);
+    },
+    panTo(x, y) {
+      viewer.viewport.panTo(viewer.viewport.imageToViewportCoordinates(x, y), false);
+    },
+    ...(loader.stack ? { stack: loader.stack } : {}),
     setDragMode(mode) {
       dragMode = mode;
       // Tool modes own the mouse; OSD keeps drag-to-pan and wheel zoom
@@ -1011,29 +1203,38 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
     viewTransform() {
       return currentTransform();
     },
-    async screenshot(caption) {
+    async screenshot(caption, keys = []) {
       const drawer = (viewer as unknown as { drawer?: { canvas?: HTMLCanvasElement } }).drawer;
       const tileCanvas = drawer?.canvas;
       if (!tileCanvas) return null;
       const out = document.createElement('canvas');
       const scale = Math.max(1, tileCanvas.width / Math.max(1, viewer.canvas.clientWidth || tileCanvas.width));
-      const band = caption ? Math.round(28 * scale) : 0;
+      // The bar at most 200 CSS px, measured on the view drawn now.
+      const bar = chooseScaleBar(api.screenUmPerPx(), 200);
+      const band = { bar, keys, caption: caption ?? null };
       out.width = tileCanvas.width;
-      out.height = tileCanvas.height + band;
+      out.height = tileCanvas.height + bandHeight(band, scale);
       const ctx = out.getContext('2d');
       if (!ctx) return null;
       ctx.drawImage(tileCanvas, 0, 0);
       ctx.drawImage(overlayCanvas, 0, 0, tileCanvas.width, tileCanvas.height);
       ctx.drawImage(vectorCanvas, 0, 0, tileCanvas.width, tileCanvas.height);
-      if (caption) {
-        ctx.fillStyle = '#0b1220';
-        ctx.fillRect(0, tileCanvas.height, out.width, band);
-        ctx.fillStyle = '#e5e7eb';
-        ctx.font = `${Math.round(13 * scale)}px ui-sans-serif, system-ui, sans-serif`;
-        ctx.textBaseline = 'middle';
-        ctx.fillText(caption, Math.round(8 * scale), tileCanvas.height + band / 2, out.width - 16 * scale);
-      }
+      const gl = gpu();
+      if (gl) ctx.drawImage(gl.canvas, 0, 0, tileCanvas.width, tileCanvas.height);
+      drawBand(ctx, { ...band, top: tileCanvas.height, width: out.width, scale });
       return new Promise<Blob | null>((res) => out.toBlob((b) => res(b), 'image/png'));
+    },
+    screenUmPerPx() {
+      return screenUmPerPx(currentTransform(), meta.mppX, meta.mppY);
+    },
+    zoomToUmPerPx(um) {
+      const now = api.screenUmPerPx();
+      if (!now || !(um > 0)) return;
+      viewer.viewport.zoomTo(viewer.viewport.getZoom(true) * (now / um), undefined, false);
+    },
+    onViewDrawn(fn) {
+      drawnListeners.add(fn);
+      return () => drawnListeners.delete(fn);
     },
     setDisplay(settings) {
       const next = normaliseDisplay(settings);
@@ -1097,16 +1298,38 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
       repaint();
     },
     setShapes(key, shapes, style) {
+      if (cellKeys.delete(key)) gpu()?.setLayer(key, null);
+      cellsPending.delete(key);
       if (!shapes) {
         vectors.delete(key);
       } else {
         const prev = vectors.get(key);
         const s = style ?? prev?.style;
         if (!s) throw new Error('A new vector layer needs a style.');
+        const visible = prev?.visible ?? true;
+        // Many points, and WebGL2 not known to be missing: the GPU draws the
+        // points, the 2D layer the rest. The GPU gets them on the next frame.
+        const toGpu = !!shapes.cells && cells !== 'none';
+        const flat = toGpu && shapes.cells ? { packed: shapes.cells.rest.packed, grid: shapes.cells.rest.grid } : shapes;
+        if (toGpu) {
+          cellKeys.set(key, { full: shapes, style: s });
+          cellsPending.add(key);
+          if (!cellAttachFrame) cellAttachFrame = requestAnimationFrame(attachCells);
+        }
         // New shapes: no bitmap yet; it is drawn in steps from the next frame.
-        vectors.set(key, { shapes, index: new ShapeIndex(shapes.packed, shapes.grid), style: s, visible: prev?.visible ?? true, opacity: prev?.opacity ?? 1, cache: null, job: null, spare: null });
+        vectors.set(key, {
+          shapes: flat,
+          index: new ShapeIndex(flat.packed, flat.grid),
+          style: s,
+          visible,
+          opacity: prev?.opacity ?? 1,
+          cache: null,
+          job: null,
+          spare: null,
+          ...(toGpu && shapes.cells ? { gpuPoints: bucketCounts(shapes.cells.points) } : {}),
+        });
       }
-      composeVectors();
+      repaint();
     },
     setShapesVisible(key, visible) {
       api.setLayerLook(key, { visible });
@@ -1128,6 +1351,12 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
       if (visible === layer.visible && opacity === layer.opacity) return;
       layer.visible = visible;
       layer.opacity = opacity;
+      const r = gpu();
+      if (cellKeys.has(key) && r) {
+        // The GPU draws its points at their own alpha: shown or not, with 0 % as hidden.
+        r.setVisible(key, visible && opacity > 0);
+        if (vectorView) drawCells(vectorView);
+      }
       // A blit of the layer's bitmap, or a job started if the view moved while it was hidden.
       composeVectors();
     },
@@ -1210,7 +1439,13 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
       tileQueue.clear();
       if (vectorFrame) cancelAnimationFrame(vectorFrame);
       vectors.clear();
+      if (cellAttachFrame) cancelAnimationFrame(cellAttachFrame);
+      gpu()?.destroy();
+      cellKeys.clear();
+      cellsPending.clear();
       orientationListeners.clear();
+      regionListeners.clear();
+      if (viewFrame) cancelAnimationFrame(viewFrame);
       hiddenWatch.disconnect();
       window.removeEventListener('resize', onWindowResize);
       sizeWatch.disconnect();
@@ -1221,7 +1456,44 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
       } catch {
         /* some OSD versions throw on double destroy */
       }
-      loader.dispose();
+      viewListeners.clear();
+      drawnListeners.clear();
+      if (opts.ownsLoader !== false) loader.dispose();
+    },
+    getView() {
+      const vp = viewer.viewport;
+      const c = vp.viewportToImageCoordinates(vp.getCenter(true));
+      return { cx: c.x, cy: c.y, scale: vp.viewportToImageZoom(vp.getZoom(true)) };
+    },
+    setView(v) {
+      const vp = viewer.viewport;
+      if (!(v.scale > 0) || !Number.isFinite(v.cx) || !Number.isFinite(v.cy)) return;
+      // Before the slide is open the viewport has no image to place the view
+      // on, and opening goes to the home view: keep it for then.
+      if (viewer.world.getItemCount() === 0) {
+        pendingView = v;
+        return;
+      }
+      pendingView = null;
+      vp.zoomTo(vp.imageToViewportZoom(v.scale), undefined, true);
+      vp.panTo(vp.imageToViewportCoordinates(new OpenSeadragon.Point(v.cx, v.cy)), true);
+    },
+    onViewChange(fn) {
+      viewListeners.add(fn);
+      return () => viewListeners.delete(fn);
+    },
+    setOrientation(o) {
+      if (o.rotation !== orientation.rotation || o.mirrored !== orientation.mirrored) setOrientation(o);
+    },
+    getShapes(key) {
+      const l = vectors.get(key);
+      return l ? { shapes: l.shapes, style: l.style } : null;
+    },
+    shapeKeys() {
+      return [...vectors.keys()];
+    },
+    getOverlay(layer) {
+      return overlays[layer]?.overlay ?? null;
     },
   };
   return api;

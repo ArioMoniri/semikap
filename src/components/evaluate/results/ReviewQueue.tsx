@@ -43,6 +43,7 @@ import { Button } from '../../ui/Button';
 import { Checkbox } from '../../ui/Input';
 import { InlineMessage } from '../../ui/Panel';
 import { Segmented } from '../../ui/Tabs';
+import { ReferenceVersions } from './ReferenceVersions';
 
 /** Per plan product, the key its findings are under in the units: its plan id, or the name the import gave it. */
 function findingKeysOf(products: readonly { id: string; name: string }[], units: readonly EvalUnit[]): (string | null)[] {
@@ -104,7 +105,7 @@ function AfterReviewTable({ queue, done }: { queue: Queue; done: ReadonlyMap<str
       </table>
       <p className="text-body-sm text-fg" data-testid="after-review-reference">
         References called wrong: {a.referenceWrong.positiveToNegative} positive to negative, {a.referenceWrong.negativeToPositive} negative to positive. The
-        reference stays as locked: corrected labels need a new study.
+        locked reference stays as it is. Corrections can be saved as a new reference version below.
       </p>
     </section>
   );
@@ -242,8 +243,8 @@ export function ReviewQueue({
   const findingKeys = useMemo(() => findingKeysOf(locked.plan.products, rows.units), [locked, rows]);
   const slides = useMemo(() => (locked.data.slides ?? []).map((x) => ({ slideKey: x.slideKey, sha256: x.sha256 })), [locked]);
   useEffect(() => {
-    if (queue) useReviewSession.getState().start({ queue, units, record, findingKeys, slides, profileId });
-  }, [queue, units, record, findingKeys, slides, profileId]);
+    if (queue) useReviewSession.getState().start({ queue, units, record, findingKeys, slides, profileId, plan: locked.plan });
+  }, [queue, units, record, findingKeys, slides, profileId, locked]);
   useEffect(() => useReviewSession.getState().setDone(done), [done]);
   useEffect(() => () => useReviewSession.getState().clear(), []);
 
@@ -348,6 +349,7 @@ export function ReviewQueue({
             </div>
           )}
           <AfterReviewTable queue={queue} done={done} />
+          <ReferenceVersions study={study} version={version} queue={queue} done={done} units={rows.units} profileId={profileId} actor={ctx.actor} onStudy={onStudy} />
         </>
       )}
     </section>

@@ -84,6 +84,7 @@ const PANEL_INFO: { [W in WorkspaceId]: Record<PanelId<W>, { title: string; hint
     score: { title: 'Score cases', hint: 'Reference, score, batch' },
     import: { title: 'Import results', hint: 'From a spreadsheet' },
     study: { title: 'Product evaluation', hint: 'Cases, reference and product outputs' },
+    'reader-study': { title: 'Reader study', hint: 'Unaided and aided reads, washout, agreement' },
     leaderboard: { title: 'Leaderboard', hint: 'Paired comparison' },
     'many-models': { title: 'Many models', hint: 'Rank many models, across datasets' },
     tasks: { title: 'Classification and detection', hint: 'ROC, FROC' },
@@ -95,6 +96,7 @@ const PANEL_INFO: { [W in WorkspaceId]: Record<PanelId<W>, { title: string; hint
   library: {
     models: { title: 'Models', hint: 'Task models, encoders and vision-language models' },
     datasets: { title: 'Datasets', hint: 'Cases read on this device, with what each holds' },
+    slides: { title: 'Pathology slides', hint: 'Slides by study, status, tag and model score' },
     labels: { title: 'Label lists', hint: 'Label names, colours and guidelines for segments' },
   },
   monitor: {
@@ -161,9 +163,10 @@ export const SETTINGS = [
     label: 'Graphics card',
     page: 'compute',
     section: 'Compute',
-    description: 'Models use it through WebGPU when the browser offers it, else the CPU.',
-    keywords: ['compute', 'webgpu', 'gpu', 'acceleration', 'backend', 'wasm', 'adapter'],
+    description: 'Models use it when they can, else the CPU. Show says where each kind ran.',
+    keywords: ['compute', 'webgpu', 'gpu', 'acceleration', 'backend', 'wasm', 'adapter', 'coreml', 'directml', 'graphics card', 'cpu only', 'turn off gpu', 'models', 'provider', 'fallback', 'segmentation', 'sam', 'pathology', 'foundation'],
   },
+
   {
     id: 'cpu-threads',
     label: 'CPU threads',
@@ -497,6 +500,7 @@ const PANEL_KEYWORDS: { [W in WorkspaceId]: Record<PanelId<W>, string[]> } = {
       'bundle',
     ],
     traces: ['agent work-ups', 'agent', 'reasoning'],
+    'reader-study': ['reader study', 'readers', 'aided', 'unaided', 'washout', 'blinded', 'kappa', 'pathologists'],
     new: ['new comparison', 'compare two models', 'set up', 'setup', 'guided'],
     result: [],
   },
@@ -514,6 +518,7 @@ const PANEL_KEYWORDS: { [W in WorkspaceId]: Record<PanelId<W>, string[]> } = {
       'cached models',
     ],
     datasets: ['open datasets', 'dataset manifest', 'cases', 'case list', 'dicom folder', 'reference set', 'test set'],
+    slides: ['slide library', 'slides', 'worklist', 'whole-slide images', 'studies', 'tags', 'priority', 'pathology datasets'],
     // The Settings row Label schema moved here (#94).
     labels: ['labels', 'label list', 'label schema', 'label names', 'colours', 'colors', 'codes', 'snomed', 'guidelines'],
   },

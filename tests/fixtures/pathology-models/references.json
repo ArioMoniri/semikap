@@ -1,0 +1,1371 @@
+{
+ "made_by": "scripts/build_pathology_model_refs.py",
+ "onnxruntime": "1.32.0",
+ "cx_tissue_seg": {
+  "model_sha256": "3a30565a64ebcee8fbac11eb794a534283965236d59961d08351329ed6061893",
+  "width": 256,
+  "height": 102,
+  "tissue_fraction": 0.44692,
+  "mask_rle": [
+   449,
+   6,
+   248,
+   10,
+   244,
+   14,
+   240,
+   19,
+   234,
+   23,
+   230,
+   28,
+   225,
+   32,
+   221,
+   36,
+   182,
+   4,
+   30,
+   41,
+   177,
+   13,
+   23,
+   44,
+   174,
+   31,
+   1,
+   51,
+   172,
+   85,
+   169,
+   88,
+   167,
+   90,
+   164,
+   93,
+   161,
+   96,
+   146,
+   111,
+   144,
+   113,
+   143,
+   114,
+   141,
+   116,
+   140,
+   117,
+   138,
+   118,
+   137,
+   119,
+   136,
+   120,
+   134,
+   122,
+   133,
+   123,
+   131,
+   125,
+   129,
+   128,
+   125,
+   131,
+   123,
+   133,
+   121,
+   136,
+   118,
+   139,
+   116,
+   141,
+   114,
+   143,
+   112,
+   145,
+   110,
+   148,
+   108,
+   149,
+   106,
+   151,
+   105,
+   151,
+   104,
+   152,
+   104,
+   153,
+   103,
+   153,
+   102,
+   154,
+   101,
+   155,
+   101,
+   155,
+   79,
+   15,
+   6,
+   156,
+   77,
+   179,
+   76,
+   181,
+   74,
+   182,
+   73,
+   183,
+   72,
+   184,
+   71,
+   185,
+   70,
+   186,
+   68,
+   188,
+   67,
+   188,
+   68,
+   187,
+   69,
+   186,
+   70,
+   185,
+   70,
+   30,
+   2,
+   153,
+   71,
+   28,
+   6,
+   150,
+   69,
+   30,
+   8,
+   148,
+   67,
+   31,
+   12,
+   145,
+   67,
+   31,
+   14,
+   143,
+   65,
+   31,
+   22,
+   137,
+   58,
+   4,
+   1,
+   26,
+   33,
+   133,
+   59,
+   26,
+   40,
+   130,
+   47,
+   2,
+   16,
+   19,
+   44,
+   127,
+   46,
+   6,
+   15,
+   18,
+   46,
+   125,
+   45,
+   7,
+   16,
+   16,
+   49,
+   123,
+   45,
+   7,
+   17,
+   15,
+   51,
+   121,
+   45,
+   7,
+   17,
+   15,
+   52,
+   120,
+   45,
+   7,
+   19,
+   12,
+   55,
+   118,
+   45,
+   6,
+   22,
+   10,
+   56,
+   118,
+   46,
+   3,
+   25,
+   7,
+   58,
+   117,
+   74,
+   6,
+   61,
+   115,
+   75,
+   5,
+   63,
+   114,
+   74,
+   4,
+   65,
+   113,
+   74,
+   3,
+   67,
+   112,
+   145,
+   112,
+   146,
+   110,
+   146,
+   110,
+   148,
+   109,
+   149,
+   107,
+   151,
+   106,
+   153,
+   103,
+   156,
+   100,
+   159,
+   98,
+   160,
+   97,
+   160,
+   96,
+   163,
+   93,
+   166,
+   89,
+   169,
+   43,
+   11,
+   30,
+   173,
+   38,
+   21,
+   20,
+   179,
+   33,
+   27,
+   13,
+   185,
+   29,
+   229,
+   25,
+   233,
+   20,
+   242,
+   11,
+   856
+  ]
+ },
+ "tia_resnet18_kather100k": {
+  "model_sha256": "e6e5f42f89008bf88589205c0265da15c3caa14455666fe9aab23f69fc61e3d2",
+  "dataset": "1aurent/NCT-CRC-HE",
+  "revision": "97765ecb14bf11ce7bb8779a1097d187844a67cb",
+  "split": "CRC_VAL_HE_7K",
+  "license": "CC-BY-4.0",
+  "accuracy": 0.77778,
+  "patches": [
+   {
+    "file": "DEB_17.jpg",
+    "label": "DEB",
+    "pred": "DEB",
+    "p": 0.99526
+   },
+   {
+    "file": "DEB_23.jpg",
+    "label": "DEB",
+    "pred": "DEB",
+    "p": 0.99999
+   },
+   {
+    "file": "DEB_28.jpg",
+    "label": "DEB",
+    "pred": "DEB",
+    "p": 0.99805
+   },
+   {
+    "file": "DEB_42.jpg",
+    "label": "DEB",
+    "pred": "DEB",
+    "p": 1.0
+   },
+   {
+    "file": "DEB_53.jpg",
+    "label": "DEB",
+    "pred": "DEB",
+    "p": 0.99995
+   },
+   {
+    "file": "DEB_62.jpg",
+    "label": "DEB",
+    "pred": "DEB",
+    "p": 0.99999
+   },
+   {
+    "file": "DEB_80.jpg",
+    "label": "DEB",
+    "pred": "DEB",
+    "p": 1.0
+   },
+   {
+    "file": "DEB_99.jpg",
+    "label": "DEB",
+    "pred": "DEB",
+    "p": 1.0
+   },
+   {
+    "file": "DEB_135.jpg",
+    "label": "DEB",
+    "pred": "DEB",
+    "p": 1.0
+   },
+   {
+    "file": "DEB_149.jpg",
+    "label": "DEB",
+    "pred": "DEB",
+    "p": 0.99998
+   },
+   {
+    "file": "DEB_159.jpg",
+    "label": "DEB",
+    "pred": "DEB",
+    "p": 1.0
+   },
+   {
+    "file": "DEB_167.jpg",
+    "label": "DEB",
+    "pred": "DEB",
+    "p": 0.99998
+   },
+   {
+    "file": "DEB_193.jpg",
+    "label": "DEB",
+    "pred": "DEB",
+    "p": 0.99945
+   },
+   {
+    "file": "DEB_234.jpg",
+    "label": "DEB",
+    "pred": "DEB",
+    "p": 0.99998
+   },
+   {
+    "file": "DEB_248.jpg",
+    "label": "DEB",
+    "pred": "DEB",
+    "p": 0.99632
+   },
+   {
+    "file": "DEB_279.jpg",
+    "label": "DEB",
+    "pred": "DEB",
+    "p": 0.99997
+   },
+   {
+    "file": "DEB_284.jpg",
+    "label": "DEB",
+    "pred": "DEB",
+    "p": 0.99857
+   },
+   {
+    "file": "DEB_287.jpg",
+    "label": "DEB",
+    "pred": "DEB",
+    "p": 1.0
+   },
+   {
+    "file": "DEB_292.jpg",
+    "label": "DEB",
+    "pred": "DEB",
+    "p": 1.0
+   },
+   {
+    "file": "DEB_313.jpg",
+    "label": "DEB",
+    "pred": "DEB",
+    "p": 0.99956
+   },
+   {
+    "file": "STR_370.jpg",
+    "label": "STR",
+    "pred": "STR",
+    "p": 0.91994
+   },
+   {
+    "file": "STR_381.jpg",
+    "label": "STR",
+    "pred": "STR",
+    "p": 0.9825
+   },
+   {
+    "file": "STR_392.jpg",
+    "label": "STR",
+    "pred": "STR",
+    "p": 0.8543
+   },
+   {
+    "file": "STR_399.jpg",
+    "label": "STR",
+    "pred": "STR",
+    "p": 0.99589
+   },
+   {
+    "file": "STR_419.jpg",
+    "label": "STR",
+    "pred": "STR",
+    "p": 0.99616
+   },
+   {
+    "file": "STR_439.jpg",
+    "label": "STR",
+    "pred": "STR",
+    "p": 0.9975
+   },
+   {
+    "file": "STR_449.jpg",
+    "label": "STR",
+    "pred": "STR",
+    "p": 0.97958
+   },
+   {
+    "file": "STR_489.jpg",
+    "label": "STR",
+    "pred": "STR",
+    "p": 0.64104
+   },
+   {
+    "file": "STR_530.jpg",
+    "label": "STR",
+    "pred": "MUS",
+    "p": 0.94649
+   },
+   {
+    "file": "STR_544.jpg",
+    "label": "STR",
+    "pred": "STR",
+    "p": 0.9767
+   },
+   {
+    "file": "STR_560.jpg",
+    "label": "STR",
+    "pred": "STR",
+    "p": 0.52317
+   },
+   {
+    "file": "STR_582.jpg",
+    "label": "STR",
+    "pred": "STR",
+    "p": 0.99973
+   },
+   {
+    "file": "STR_587.jpg",
+    "label": "STR",
+    "pred": "STR",
+    "p": 0.9993
+   },
+   {
+    "file": "STR_593.jpg",
+    "label": "STR",
+    "pred": "STR",
+    "p": 0.99948
+   },
+   {
+    "file": "STR_619.jpg",
+    "label": "STR",
+    "pred": "STR",
+    "p": 0.99868
+   },
+   {
+    "file": "STR_622.jpg",
+    "label": "STR",
+    "pred": "STR",
+    "p": 0.89668
+   },
+   {
+    "file": "STR_668.jpg",
+    "label": "STR",
+    "pred": "MUC",
+    "p": 0.51215
+   },
+   {
+    "file": "STR_672.jpg",
+    "label": "STR",
+    "pred": "STR",
+    "p": 0.99573
+   },
+   {
+    "file": "STR_702.jpg",
+    "label": "STR",
+    "pred": "STR",
+    "p": 0.8037
+   },
+   {
+    "file": "STR_750.jpg",
+    "label": "STR",
+    "pred": "STR",
+    "p": 0.97628
+   },
+   {
+    "file": "ADI_882.jpg",
+    "label": "ADI",
+    "pred": "ADI",
+    "p": 0.99661
+   },
+   {
+    "file": "ADI_946.jpg",
+    "label": "ADI",
+    "pred": "ADI",
+    "p": 1.0
+   },
+   {
+    "file": "ADI_1000.jpg",
+    "label": "ADI",
+    "pred": "MUS",
+    "p": 0.52985
+   },
+   {
+    "file": "ADI_1020.jpg",
+    "label": "ADI",
+    "pred": "ADI",
+    "p": 0.99995
+   },
+   {
+    "file": "ADI_1039.jpg",
+    "label": "ADI",
+    "pred": "ADI",
+    "p": 1.0
+   },
+   {
+    "file": "ADI_1187.jpg",
+    "label": "ADI",
+    "pred": "ADI",
+    "p": 0.93436
+   },
+   {
+    "file": "ADI_1203.jpg",
+    "label": "ADI",
+    "pred": "ADI",
+    "p": 1.0
+   },
+   {
+    "file": "ADI_1256.jpg",
+    "label": "ADI",
+    "pred": "ADI",
+    "p": 1.0
+   },
+   {
+    "file": "ADI_1257.jpg",
+    "label": "ADI",
+    "pred": "ADI",
+    "p": 0.87803
+   },
+   {
+    "file": "ADI_1370.jpg",
+    "label": "ADI",
+    "pred": "ADI",
+    "p": 0.99907
+   },
+   {
+    "file": "ADI_1380.jpg",
+    "label": "ADI",
+    "pred": "ADI",
+    "p": 0.98142
+   },
+   {
+    "file": "ADI_1515.jpg",
+    "label": "ADI",
+    "pred": "ADI",
+    "p": 1.0
+   },
+   {
+    "file": "ADI_1517.jpg",
+    "label": "ADI",
+    "pred": "ADI",
+    "p": 1.0
+   },
+   {
+    "file": "ADI_1646.jpg",
+    "label": "ADI",
+    "pred": "ADI",
+    "p": 1.0
+   },
+   {
+    "file": "ADI_1709.jpg",
+    "label": "ADI",
+    "pred": "ADI",
+    "p": 1.0
+   },
+   {
+    "file": "ADI_1789.jpg",
+    "label": "ADI",
+    "pred": "MUS",
+    "p": 0.38314
+   },
+   {
+    "file": "ADI_1845.jpg",
+    "label": "ADI",
+    "pred": "ADI",
+    "p": 0.99818
+   },
+   {
+    "file": "ADI_1904.jpg",
+    "label": "ADI",
+    "pred": "ADI",
+    "p": 0.99856
+   },
+   {
+    "file": "ADI_1970.jpg",
+    "label": "ADI",
+    "pred": "MUS",
+    "p": 0.84242
+   },
+   {
+    "file": "ADI_1982.jpg",
+    "label": "ADI",
+    "pred": "ADI",
+    "p": 0.99988
+   },
+   {
+    "file": "LYM_2179.jpg",
+    "label": "LYM",
+    "pred": "LYM",
+    "p": 0.971
+   },
+   {
+    "file": "LYM_2183.jpg",
+    "label": "LYM",
+    "pred": "LYM",
+    "p": 1.0
+   },
+   {
+    "file": "LYM_2200.jpg",
+    "label": "LYM",
+    "pred": "DEB",
+    "p": 0.99977
+   },
+   {
+    "file": "LYM_2222.jpg",
+    "label": "LYM",
+    "pred": "LYM",
+    "p": 0.69881
+   },
+   {
+    "file": "LYM_2256.jpg",
+    "label": "LYM",
+    "pred": "LYM",
+    "p": 0.99999
+   },
+   {
+    "file": "LYM_2278.jpg",
+    "label": "LYM",
+    "pred": "LYM",
+    "p": 0.99765
+   },
+   {
+    "file": "LYM_2281.jpg",
+    "label": "LYM",
+    "pred": "DEB",
+    "p": 0.96957
+   },
+   {
+    "file": "LYM_2285.jpg",
+    "label": "LYM",
+    "pred": "DEB",
+    "p": 0.99774
+   },
+   {
+    "file": "LYM_2340.jpg",
+    "label": "LYM",
+    "pred": "DEB",
+    "p": 0.76213
+   },
+   {
+    "file": "LYM_2475.jpg",
+    "label": "LYM",
+    "pred": "DEB",
+    "p": 0.99906
+   },
+   {
+    "file": "LYM_2484.jpg",
+    "label": "LYM",
+    "pred": "LYM",
+    "p": 0.99721
+   },
+   {
+    "file": "LYM_2542.jpg",
+    "label": "LYM",
+    "pred": "LYM",
+    "p": 1.0
+   },
+   {
+    "file": "LYM_2548.jpg",
+    "label": "LYM",
+    "pred": "DEB",
+    "p": 0.99496
+   },
+   {
+    "file": "LYM_2580.jpg",
+    "label": "LYM",
+    "pred": "LYM",
+    "p": 1.0
+   },
+   {
+    "file": "LYM_2591.jpg",
+    "label": "LYM",
+    "pred": "LYM",
+    "p": 1.0
+   },
+   {
+    "file": "LYM_2597.jpg",
+    "label": "LYM",
+    "pred": "LYM",
+    "p": 1.0
+   },
+   {
+    "file": "LYM_2629.jpg",
+    "label": "LYM",
+    "pred": "DEB",
+    "p": 0.99994
+   },
+   {
+    "file": "LYM_2646.jpg",
+    "label": "LYM",
+    "pred": "LYM",
+    "p": 0.99999
+   },
+   {
+    "file": "LYM_2699.jpg",
+    "label": "LYM",
+    "pred": "DEB",
+    "p": 0.99996
+   },
+   {
+    "file": "LYM_2721.jpg",
+    "label": "LYM",
+    "pred": "LYM",
+    "p": 0.99055
+   },
+   {
+    "file": "NORM_2773.jpg",
+    "label": "NORM",
+    "pred": "NORM",
+    "p": 1.0
+   },
+   {
+    "file": "NORM_2780.jpg",
+    "label": "NORM",
+    "pred": "NORM",
+    "p": 1.0
+   },
+   {
+    "file": "NORM_2785.jpg",
+    "label": "NORM",
+    "pred": "NORM",
+    "p": 0.9998
+   },
+   {
+    "file": "NORM_2806.jpg",
+    "label": "NORM",
+    "pred": "NORM",
+    "p": 1.0
+   },
+   {
+    "file": "NORM_2807.jpg",
+    "label": "NORM",
+    "pred": "NORM",
+    "p": 1.0
+   },
+   {
+    "file": "NORM_2817.jpg",
+    "label": "NORM",
+    "pred": "NORM",
+    "p": 1.0
+   },
+   {
+    "file": "NORM_2851.jpg",
+    "label": "NORM",
+    "pred": "NORM",
+    "p": 1.0
+   },
+   {
+    "file": "NORM_2864.jpg",
+    "label": "NORM",
+    "pred": "NORM",
+    "p": 1.0
+   },
+   {
+    "file": "NORM_2932.jpg",
+    "label": "NORM",
+    "pred": "NORM",
+    "p": 1.0
+   },
+   {
+    "file": "NORM_2933.jpg",
+    "label": "NORM",
+    "pred": "NORM",
+    "p": 1.0
+   },
+   {
+    "file": "NORM_3075.jpg",
+    "label": "NORM",
+    "pred": "NORM",
+    "p": 1.0
+   },
+   {
+    "file": "NORM_3109.jpg",
+    "label": "NORM",
+    "pred": "NORM",
+    "p": 1.0
+   },
+   {
+    "file": "NORM_3182.jpg",
+    "label": "NORM",
+    "pred": "NORM",
+    "p": 1.0
+   },
+   {
+    "file": "NORM_3193.jpg",
+    "label": "NORM",
+    "pred": "NORM",
+    "p": 1.0
+   },
+   {
+    "file": "NORM_3199.jpg",
+    "label": "NORM",
+    "pred": "NORM",
+    "p": 1.0
+   },
+   {
+    "file": "NORM_3231.jpg",
+    "label": "NORM",
+    "pred": "NORM",
+    "p": 0.99994
+   },
+   {
+    "file": "NORM_3268.jpg",
+    "label": "NORM",
+    "pred": "NORM",
+    "p": 1.0
+   },
+   {
+    "file": "NORM_3322.jpg",
+    "label": "NORM",
+    "pred": "NORM",
+    "p": 0.99473
+   },
+   {
+    "file": "NORM_3354.jpg",
+    "label": "NORM",
+    "pred": "NORM",
+    "p": 0.79904
+   },
+   {
+    "file": "NORM_3472.jpg",
+    "label": "NORM",
+    "pred": "NORM",
+    "p": 1.0
+   },
+   {
+    "file": "TUM_3492.jpg",
+    "label": "TUM",
+    "pred": "TUM",
+    "p": 0.99998
+   },
+   {
+    "file": "TUM_3545.jpg",
+    "label": "TUM",
+    "pred": "TUM",
+    "p": 1.0
+   },
+   {
+    "file": "TUM_3570.jpg",
+    "label": "TUM",
+    "pred": "TUM",
+    "p": 0.99992
+   },
+   {
+    "file": "TUM_3574.jpg",
+    "label": "TUM",
+    "pred": "TUM",
+    "p": 1.0
+   },
+   {
+    "file": "TUM_3582.jpg",
+    "label": "TUM",
+    "pred": "DEB",
+    "p": 0.53619
+   },
+   {
+    "file": "TUM_3595.jpg",
+    "label": "TUM",
+    "pred": "TUM",
+    "p": 0.99945
+   },
+   {
+    "file": "TUM_3818.jpg",
+    "label": "TUM",
+    "pred": "TUM",
+    "p": 0.99869
+   },
+   {
+    "file": "TUM_3866.jpg",
+    "label": "TUM",
+    "pred": "TUM",
+    "p": 0.99994
+   },
+   {
+    "file": "TUM_4111.jpg",
+    "label": "TUM",
+    "pred": "TUM",
+    "p": 1.0
+   },
+   {
+    "file": "TUM_4146.jpg",
+    "label": "TUM",
+    "pred": "TUM",
+    "p": 0.99344
+   },
+   {
+    "file": "TUM_4166.jpg",
+    "label": "TUM",
+    "pred": "TUM",
+    "p": 1.0
+   },
+   {
+    "file": "TUM_4189.jpg",
+    "label": "TUM",
+    "pred": "TUM",
+    "p": 1.0
+   },
+   {
+    "file": "TUM_4330.jpg",
+    "label": "TUM",
+    "pred": "TUM",
+    "p": 0.99992
+   },
+   {
+    "file": "TUM_4348.jpg",
+    "label": "TUM",
+    "pred": "TUM",
+    "p": 0.99471
+   },
+   {
+    "file": "TUM_4349.jpg",
+    "label": "TUM",
+    "pred": "TUM",
+    "p": 1.0
+   },
+   {
+    "file": "TUM_4434.jpg",
+    "label": "TUM",
+    "pred": "MUC",
+    "p": 0.94843
+   },
+   {
+    "file": "TUM_4513.jpg",
+    "label": "TUM",
+    "pred": "TUM",
+    "p": 1.0
+   },
+   {
+    "file": "TUM_4530.jpg",
+    "label": "TUM",
+    "pred": "TUM",
+    "p": 0.36039
+   },
+   {
+    "file": "TUM_4587.jpg",
+    "label": "TUM",
+    "pred": "TUM",
+    "p": 1.0
+   },
+   {
+    "file": "TUM_4630.jpg",
+    "label": "TUM",
+    "pred": "TUM",
+    "p": 0.98558
+   },
+   {
+    "file": "BACK_4752.jpg",
+    "label": "BACK",
+    "pred": "DEB",
+    "p": 0.94439
+   },
+   {
+    "file": "BACK_4850.jpg",
+    "label": "BACK",
+    "pred": "DEB",
+    "p": 0.98836
+   },
+   {
+    "file": "BACK_4861.jpg",
+    "label": "BACK",
+    "pred": "DEB",
+    "p": 0.98644
+   },
+   {
+    "file": "BACK_4922.jpg",
+    "label": "BACK",
+    "pred": "DEB",
+    "p": 0.92131
+   },
+   {
+    "file": "BACK_4925.jpg",
+    "label": "BACK",
+    "pred": "DEB",
+    "p": 0.98138
+   },
+   {
+    "file": "BACK_4962.jpg",
+    "label": "BACK",
+    "pred": "DEB",
+    "p": 0.96523
+   },
+   {
+    "file": "BACK_4984.jpg",
+    "label": "BACK",
+    "pred": "DEB",
+    "p": 0.99754
+   },
+   {
+    "file": "BACK_4985.jpg",
+    "label": "BACK",
+    "pred": "DEB",
+    "p": 0.99174
+   },
+   {
+    "file": "BACK_5004.jpg",
+    "label": "BACK",
+    "pred": "DEB",
+    "p": 0.98104
+   },
+   {
+    "file": "BACK_5016.jpg",
+    "label": "BACK",
+    "pred": "DEB",
+    "p": 0.94898
+   },
+   {
+    "file": "BACK_5088.jpg",
+    "label": "BACK",
+    "pred": "DEB",
+    "p": 0.91894
+   },
+   {
+    "file": "BACK_5138.jpg",
+    "label": "BACK",
+    "pred": "DEB",
+    "p": 0.97535
+   },
+   {
+    "file": "BACK_5290.jpg",
+    "label": "BACK",
+    "pred": "DEB",
+    "p": 0.99893
+   },
+   {
+    "file": "BACK_5292.jpg",
+    "label": "BACK",
+    "pred": "DEB",
+    "p": 0.95017
+   },
+   {
+    "file": "BACK_5388.jpg",
+    "label": "BACK",
+    "pred": "DEB",
+    "p": 0.98552
+   },
+   {
+    "file": "BACK_5437.jpg",
+    "label": "BACK",
+    "pred": "DEB",
+    "p": 0.95867
+   },
+   {
+    "file": "BACK_5462.jpg",
+    "label": "BACK",
+    "pred": "DEB",
+    "p": 0.92268
+   },
+   {
+    "file": "BACK_5469.jpg",
+    "label": "BACK",
+    "pred": "DEB",
+    "p": 0.83859
+   },
+   {
+    "file": "BACK_5518.jpg",
+    "label": "BACK",
+    "pred": "DEB",
+    "p": 0.99127
+   },
+   {
+    "file": "BACK_5523.jpg",
+    "label": "BACK",
+    "pred": "DEB",
+    "p": 0.97734
+   },
+   {
+    "file": "MUC_5554.jpg",
+    "label": "MUC",
+    "pred": "MUC",
+    "p": 0.99963
+   },
+   {
+    "file": "MUC_5600.jpg",
+    "label": "MUC",
+    "pred": "MUC",
+    "p": 0.99996
+   },
+   {
+    "file": "MUC_5631.jpg",
+    "label": "MUC",
+    "pred": "MUC",
+    "p": 0.99999
+   },
+   {
+    "file": "MUC_5659.jpg",
+    "label": "MUC",
+    "pred": "MUC",
+    "p": 0.99981
+   },
+   {
+    "file": "MUC_5702.jpg",
+    "label": "MUC",
+    "pred": "MUC",
+    "p": 0.99966
+   },
+   {
+    "file": "MUC_5722.jpg",
+    "label": "MUC",
+    "pred": "MUC",
+    "p": 0.99879
+   },
+   {
+    "file": "MUC_5879.jpg",
+    "label": "MUC",
+    "pred": "MUC",
+    "p": 0.99488
+   },
+   {
+    "file": "MUC_6013.jpg",
+    "label": "MUC",
+    "pred": "MUC",
+    "p": 0.99924
+   },
+   {
+    "file": "MUC_6051.jpg",
+    "label": "MUC",
+    "pred": "MUC",
+    "p": 0.99999
+   },
+   {
+    "file": "MUC_6067.jpg",
+    "label": "MUC",
+    "pred": "MUC",
+    "p": 0.99837
+   },
+   {
+    "file": "MUC_6113.jpg",
+    "label": "MUC",
+    "pred": "MUC",
+    "p": 0.99998
+   },
+   {
+    "file": "MUC_6174.jpg",
+    "label": "MUC",
+    "pred": "MUC",
+    "p": 0.99914
+   },
+   {
+    "file": "MUC_6189.jpg",
+    "label": "MUC",
+    "pred": "MUC",
+    "p": 0.99999
+   },
+   {
+    "file": "MUC_6191.jpg",
+    "label": "MUC",
+    "pred": "MUC",
+    "p": 0.99933
+   },
+   {
+    "file": "MUC_6274.jpg",
+    "label": "MUC",
+    "pred": "MUC",
+    "p": 0.99998
+   },
+   {
+    "file": "MUC_6372.jpg",
+    "label": "MUC",
+    "pred": "MUC",
+    "p": 0.99923
+   },
+   {
+    "file": "MUC_6374.jpg",
+    "label": "MUC",
+    "pred": "MUC",
+    "p": 0.99763
+   },
+   {
+    "file": "MUC_6405.jpg",
+    "label": "MUC",
+    "pred": "MUC",
+    "p": 0.99967
+   },
+   {
+    "file": "MUC_6425.jpg",
+    "label": "MUC",
+    "pred": "MUC",
+    "p": 0.99991
+   },
+   {
+    "file": "MUC_6462.jpg",
+    "label": "MUC",
+    "pred": "MUC",
+    "p": 1.0
+   },
+   {
+    "file": "MUS_6667.jpg",
+    "label": "MUS",
+    "pred": "MUS",
+    "p": 0.5935
+   },
+   {
+    "file": "MUS_6694.jpg",
+    "label": "MUS",
+    "pred": "MUS",
+    "p": 0.99666
+   },
+   {
+    "file": "MUS_6701.jpg",
+    "label": "MUS",
+    "pred": "MUS",
+    "p": 0.99377
+   },
+   {
+    "file": "MUS_6834.jpg",
+    "label": "MUS",
+    "pred": "MUS",
+    "p": 0.93259
+   },
+   {
+    "file": "MUS_6836.jpg",
+    "label": "MUS",
+    "pred": "MUS",
+    "p": 0.9063
+   },
+   {
+    "file": "MUS_6844.jpg",
+    "label": "MUS",
+    "pred": "MUS",
+    "p": 0.99933
+   },
+   {
+    "file": "MUS_6848.jpg",
+    "label": "MUS",
+    "pred": "MUS",
+    "p": 0.86141
+   },
+   {
+    "file": "MUS_6866.jpg",
+    "label": "MUS",
+    "pred": "STR",
+    "p": 0.99232
+   },
+   {
+    "file": "MUS_6922.jpg",
+    "label": "MUS",
+    "pred": "STR",
+    "p": 0.59004
+   },
+   {
+    "file": "MUS_6930.jpg",
+    "label": "MUS",
+    "pred": "MUS",
+    "p": 0.72432
+   },
+   {
+    "file": "MUS_6941.jpg",
+    "label": "MUS",
+    "pred": "MUS",
+    "p": 0.99986
+   },
+   {
+    "file": "MUS_6950.jpg",
+    "label": "MUS",
+    "pred": "MUS",
+    "p": 0.99823
+   },
+   {
+    "file": "MUS_7027.jpg",
+    "label": "MUS",
+    "pred": "STR",
+    "p": 0.98462
+   },
+   {
+    "file": "MUS_7061.jpg",
+    "label": "MUS",
+    "pred": "STR",
+    "p": 0.79582
+   },
+   {
+    "file": "MUS_7063.jpg",
+    "label": "MUS",
+    "pred": "STR",
+    "p": 0.97701
+   },
+   {
+    "file": "MUS_7083.jpg",
+    "label": "MUS",
+    "pred": "MUS",
+    "p": 0.94771
+   },
+   {
+    "file": "MUS_7085.jpg",
+    "label": "MUS",
+    "pred": "MUS",
+    "p": 0.594
+   },
+   {
+    "file": "MUS_7127.jpg",
+    "label": "MUS",
+    "pred": "MUS",
+    "p": 1.0
+   },
+   {
+    "file": "MUS_7150.jpg",
+    "label": "MUS",
+    "pred": "MUS",
+    "p": 0.99915
+   },
+   {
+    "file": "MUS_7168.jpg",
+    "label": "MUS",
+    "pred": "MUS",
+    "p": 0.99768
+   }
+  ]
+ }
+}

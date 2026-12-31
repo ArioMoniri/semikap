@@ -35,7 +35,7 @@ export interface ImportedFinding {
 /** An image the study knows, by its key (see {@link imageKey}). */
 export interface KnownImage {
   dims?: readonly [number, number];
-  /** The slide's format, for pathology: SCN, CZI and MRXS frames are not verified yet (error 10). */
+  /** The slide's format, for pathology: SCN and CZI frames are not verified yet (error 10). */
   format?: string;
   /** The slide's µm per pixel as the study recorded it. */
   mpp?: { x: number; y: number };
@@ -72,8 +72,15 @@ export interface ValidateContext {
   reference?: boolean;
 }
 
-/** Slide formats whose level-0 frame is not verified against OpenSlide yet (decision 3, PR B5). */
-const UNVERIFIED_SLIDE_FORMATS: ReadonlySet<string> = new Set(['scn', 'czi', 'mrxs']);
+/**
+ * Slide formats whose level-0 frame is not verified against OpenSlide (decision 3, PR B5).
+ * MRXS is verified: on a real slide (CMU-1, CC0) TAMIAS's level 0 has OpenSlide's size and the
+ * same pixels at the same coordinates (tests/pathology.slide-frame.test.ts). SCN is not: TAMIAS's
+ * level 0 is the slide's first image, OpenSlide's the whole slide around it, offset by the
+ * image's position (10778, 35096 px on Leica-1), and the program that drew an annotation may use
+ * either. CZI is not checked against a reader with JPEG XR yet.
+ */
+const UNVERIFIED_SLIDE_FORMATS: ReadonlySet<string> = new Set(['scn', 'czi']);
 
 /** Refuse an annotation file for a slide whose format's frame is not verified (decision 3, error 10). */
 export function refuseUnverifiedSlide(format: string, file: string): void {

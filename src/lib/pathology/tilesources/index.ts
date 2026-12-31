@@ -18,6 +18,8 @@ import { isJ2kCodestream, isJp2File } from './jp2k';
 import { createMrxsTileLoader, isMrxsSlidedat } from './mrxs';
 import { createOmeTiffTileLoader } from './ome-tiff';
 import { createSingleFileTileLoader } from './single-file';
+import { omeZarrRoot } from './ome-zarr-root';
+import { withStackView } from '../stack-view';
 
 export type SlideContainer = 'dicom' | 'tiff' | 'png' | 'jpeg' | 'jp2' | 'mrxs' | 'czi' | 'unknown';
 
@@ -71,7 +73,8 @@ export async function openSlide(args: {
   /** The other files of a multi-file slide (MRXS). */
   files?: SlideFile[];
 }): Promise<TileLoader> {
-  return withPlausibleMpp(await openAnySlide(args));
+  // Slides with several channels or focal planes show what the channel panel chooses (A1).
+  return withStackView(withPlausibleMpp(await openAnySlide(args)));
 }
 
 async function openAnySlide({
@@ -84,6 +87,17 @@ async function openAnySlide({
   /** The other files of a multi-file slide (MRXS). */
   files?: SlideFile[];
 }): Promise<TileLoader> {
+  // An OME-Zarr folder (A5): `bytes` is its root metadata, `files` the store.
+  if (detectPathologyFormat(filename) === 'ome-zarr' || (files.length > 0 && omeZarrRoot(files))) {
+    const root = omeZarrRoot(files);
+    if (!root) {
+      throw new SlideFormatError(
+        `OME-Zarr image ${filename} needs its whole folder: use Open folder and choose the .zarr folder, or drop it.`
+      );
+    }
+    const { createOmeZarrTileLoader } = await import('./ome-zarr');
+    return createOmeZarrTileLoader(files, root.dir, filename);
+  }
   const container = sniffSlideContainer(bytes);
   if (container === 'dicom') {
     if (!isDicomWsi(bytes)) throw dicomError(filename);
@@ -114,7 +128,7 @@ async function openAnySlide({
   }
   throw new Error(
     `${filename} is not a supported slide. TAMIAS opens OME-TIFF, pyramidal TIFF, ` +
-      `Aperio SVS, Hamamatsu NDPI, Leica SCN, 3DHISTECH MRXS, Zeiss CZI, DICOM whole-slide images, ` +
+      `Aperio SVS, Hamamatsu NDPI, Leica SCN, Ventana BIF, 3DHISTECH MRXS, Zeiss CZI, DICOM whole-slide images, ` +
       `JPEG 2000, PNG and JPEG. Other vendor formats need ` +
       `converting to OME-TIFF first, for example with bioformats2raw and raw2ometiff.`
   );

@@ -8,7 +8,7 @@ const SLIDE_ACCEPT: Record<string, string[]> = {
   'image/png': ['.png'],
   'image/jpeg': ['.jpg', '.jpeg'],
   'image/jp2': ['.jp2', '.j2k'],
-  'application/octet-stream': ['.svs', '.ndpi', '.scn', '.mrxs', '.czi'],
+  'application/octet-stream': ['.svs', '.ndpi', '.scn', '.mrxs', '.czi', '.bif'],
   'application/dicom': ['.dcm'],
 };
 

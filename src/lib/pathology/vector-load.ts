@@ -17,6 +17,7 @@ import { readTamiasBoxes } from '../geometry/tamias';
 import type { Finding } from '../geometry/types';
 import type { BoxGridParts } from '../geometry/grid';
 import { ShapeIndex, packFindings, scaleGeoJson, type PackedShapes } from './vector-layer';
+import { cellPart, cellTransfer, type CellPart } from './cell-markers';
 
 /** How a file writes its coordinates: level-0 pixels, or µm from the slide's top-left corner. */
 export type CoordinateUnits = 'px' | 'um';
@@ -43,6 +44,8 @@ export interface VectorLayerData {
   grid: BoxGridParts;
   /** The reader's messages, grouped (no ids, no file names). */
   issues: { severity: 'error' | 'warning'; text: string }[];
+  /** With many points: the points sorted for the GPU, and the other shapes for the 2D layer (#369). */
+  cells: CellPart | null;
 }
 
 export type VectorMessage = { type: 'done'; layer: VectorLayerData } | { type: 'error'; message: string };
@@ -61,15 +64,21 @@ function slideContext(s: OverlaySlide): SlideContext {
 
 function layer(findings: readonly Finding[], s: OverlaySlide, issues: VectorLayerData['issues']): VectorLayerData {
   const packed = packFindings(findings, s);
-  return { packed, grid: new ShapeIndex(packed).parts(), issues };
+  return { packed, grid: new ShapeIndex(packed).parts(), issues, cells: cellPart(packed) };
 }
 
 /** The file named "the file" in messages: its name may carry a product's name. */
 const FILE = 'The file';
 
-/** Read, check, pack and index one layer. Throws an Error with the reason the file cannot be shown. */
-export async function loadVectorLayer(job: VectorJob): Promise<VectorLayerData> {
-  if (job.kind === 'findings') return layer(job.findings, job.slide, []);
+/** A file to read for the open slide. */
+export type FileJob = Extract<VectorJob, { kind: 'file' }>;
+
+/**
+ * Read and check one annotation file on the slide's level-0 frame, through
+ * the shared G1 readers: the findings it gives, and the reader's messages.
+ * Throws an Error with the reason the file cannot be read.
+ */
+export async function readOverlayFile(job: FileJob): Promise<{ findings: Finding[]; issues: VectorLayerData['issues'] }> {
   const { bytes, units, slide } = job;
   const text = new TextDecoder('utf-8').decode(bytes).replace(/^\uFEFF/, '');
   const isJson = /\.(geo)?json$/i.test(job.name) || /^\s*[{[]/.test(text.slice(0, 64));
@@ -111,11 +120,14 @@ export async function loadVectorLayer(job: VectorJob): Promise<VectorLayerData> 
   // it, so the reader's resolution warning is not shown for one.
   const shown = units === 'px' ? read.issues.filter((i) => i.code !== 'mpp-implausible') : read.issues;
   const issues = summarizeIssues(shown).map(({ severity, text }) => ({ severity, text }));
-  return layer(
-    read.findings.map((f) => f.finding),
-    slide,
-    issues,
-  );
+  return { findings: read.findings.map((f) => f.finding), issues };
+}
+
+/** Read, check, pack and index one layer. Throws an Error with the reason the file cannot be shown. */
+export async function loadVectorLayer(job: VectorJob): Promise<VectorLayerData> {
+  if (job.kind === 'findings') return layer(job.findings, job.slide, []);
+  const read = await readOverlayFile(job);
+  return layer(read.findings, job.slide, read.issues);
 }
 
 /** The transferable buffers of a layer, so the worker hands them over without a copy. */
@@ -123,5 +135,6 @@ export function layerTransfer(l: VectorLayerData): ArrayBuffer[] {
   const p = l.packed;
   const g = l.grid;
   const all = [p.boxes, p.points, p.polyRings, p.ringStart, p.coords, p.bounds, g.start, g.items, g.big, g.boxes].map((a) => a.buffer as ArrayBuffer);
+  if (l.cells) all.push(...cellTransfer(l.cells));
   return [...new Set(all)];
 }
