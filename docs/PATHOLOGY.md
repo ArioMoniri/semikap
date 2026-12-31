@@ -440,6 +440,40 @@ study's slide list; it is put in the file only. The plan must list the flag
 classes used (`blur`, `out-of-focus`, `fold`, `pen-mark`, `bubble`,
 `no-tissue`) and the same tile size.
 
+### Cells and IHC
+
+**Find cells in view** looks for nuclei in the area on screen, at the
+finest resolution that keeps the picture within 2048 px (never finer than
+0.25 µm per pixel). It needs a slide of 1 µm per pixel or finer.
+
+1. **Colour deconvolution** (Ruifrok and Johnston 2001) with the published
+   haematoxylin, eosin and DAB vectors splits each pixel into its stains.
+2. **Nuclei**: the haematoxylin, smoothed with a Gaussian of 1 µm, above
+   0.7 times Otsu's threshold and 0.02 OD above its surroundings (3 µm),
+   opened, small holes filled, and split by a watershed of the distance map
+   from seeds about two nuclear radii apart.
+3. **Counted and excluded**: nuclei of 10 to 250 µm² are counted; smaller
+   and larger ones are excluded, drawn grey and counted by reason.
+4. **Bins**: the mean DAB of each counted cell, in the nucleus (nuclear
+   markers such as Ki-67, ER and PR), in a ring of 1.5 µm around it
+   (membrane markers), or the higher of the two, against three thresholds
+   for 1+, 2+ and 3+ (0.23, 0.45 and 0.7 OD by default; they can be
+   changed). Cells are drawn 0 blue, 1+ yellow, 2+ orange and 3+ red.
+
+**Save cells (GeoJSON)** writes one point per cell in level-0 pixels, with
+`classification.name` Positive (1+ or more), Negative or Excluded, the bin
+and the measurements. With a slide id each point carries it as
+`slide_id`, the layout of a study's cell files.
+
+On the held-out half of LyNSeC 1 (189 lymphoma IHC images at 40×, CD3,
+Ki-67 and ERG, CC BY 4.0; the settings were chosen on the other half, and
+the halves may share cases): nuclei precision 0.64 and recall 0.62 (F1 0.63)
+at IoU 0.5, mean IoU 0.69; of the matched nuclei, 90.7% of the positive and
+92.6% of the negative ones are called so; the positive share per image is
+off by 7.8 percentage points on average (correlation 0.55). The 2+ and 3+
+thresholds were not tested against graded intensities: no openly licensed
+set with graded cells was found.
+
 ## SAM
 
 1. In the **Segment** step, click **Download** next to the recommended SAM 2.1 Tiny (about
