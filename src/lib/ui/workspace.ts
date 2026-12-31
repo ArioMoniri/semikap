@@ -56,9 +56,9 @@ export const PANELS = {
   pathology: REVIEW_STEPS,
   // `comparisons` is the list (UX spec §3.3); `new` and `result` are reached by
   // address only (ROUTE_PANELS): the setup and one saved comparison.
-  evaluate: ['comparisons', 'score', 'import', 'study', 'leaderboard', 'many-models', 'tasks', 'analysis', 'traces', 'new', 'result'],
+  evaluate: ['comparisons', 'score', 'import', 'study', 'reader-study', 'leaderboard', 'many-models', 'tasks', 'analysis', 'traces', 'new', 'result'],
   // One list of every model (UX spec §3.5); `?kind=` filters it (library-route.ts).
-  library: ['models', 'datasets', 'labels'],
+  library: ['models', 'datasets', 'slides', 'labels'],
   monitor: ['overview', 'agreement', 'inputs', 'alerts', 'subgroups'],
 } as const satisfies Record<WorkspaceId, readonly string[]>;
 
