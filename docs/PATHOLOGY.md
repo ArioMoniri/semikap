@@ -75,7 +75,7 @@ slide is several files; use **Open folder** or drop the folder (see
 | 3DHISTECH MRXS (`.mrxs` and its folder) | `Slidedat.ini`, `Index.dat` and `Data*.dat`; JPEG, PNG and BMP camera images placed by the stored camera positions | `MICROMETER_PER_PIXEL_X/Y` in `Slidedat.ini` |
 | Zeiss CZI (`.czi`) | subblock directory; uncompressed, JPEG and Zstandard subblocks; pyramid subblocks as zoom levels | `Scaling` in the XML metadata |
 | DICOM whole-slide image (`.dcm`, one file per level) | headers with dcmjs; the VOLUME images of one series as the levels; JPEG baseline, JPEG 2000 and uncompressed frames | `PixelSpacing` in the shared functional groups (`PixelMeasuresSequence`), mm converted to µm |
-| JPEG 2000 (`.jp2`, `.j2k`) | OpenJPEG (WebAssembly); the wavelet levels serve as the pyramid; up to 64 megapixels | `res` box of a `.jp2`, else sidecar or manual entry |
+| JPEG 2000 (`.jp2`, `.j2k`) | OpenJPEG (WebAssembly); the wavelet levels serve as the pyramid; up to 64 megapixels each level is decoded whole, larger images tile by tile (the codestream's own tiles) | `res` box of a `.jp2`, else sidecar or manual entry |
 | PNG, JPEG | decoded once with `createImageBitmap` | sidecar or manual entry |
 
 TIFF compression: none, JPEG, LZW, Deflate, PackBits, LERC, Zstandard and
@@ -117,7 +117,7 @@ these files is committed.
 | Format | Opens | Not supported (the error says so) |
 |---|---|---|
 | JPEG 2000 in TIFF / SVS | Aperio 33003 (YCbCr) and 33005 (RGB), and TIFF compression 34712; 8- to 16-bit, 1, 3 or 4 components | subsampled components, signed samples, more than 16 bits |
-| Stand-alone JPEG 2000 | `.jp2`, `.j2k`, `.j2c`; sYCC converted to RGB | images over 64 megapixels (decoded whole: convert with `vips tiffsave … --tile --pyramid`) |
+| Stand-alone JPEG 2000 | `.jp2`, `.j2k`, `.j2c`; sYCC converted to RGB; over 64 megapixels, decoded tile by tile from the codestream's tiles, each at the zoom level needed (levels of 16 megapixels or less whole) | images over 64 megapixels stored as a single tile, or in tiles over 64 megapixels, or with all packet headers in the main header (PPM): convert with `vips tiffsave … --tile --pyramid` |
 | Leica SCN | the first brightfield image of the collection, its pyramid and pixel size | fluorescence images, and any further tissue regions of the slide (only one is shown) |
 | 3DHISTECH MRXS | JPEG, PNG and BMP camera images, all zoom levels, camera positions, slides with empty areas | JPEG XR or other image formats, a slide whose `Data*.dat` files are missing; label and macro images are not shown; the filters of a fluorescence slide are not shown one by one ([Channels and focal planes](#channels-and-focal-planes)) |
 | Zeiss CZI | uncompressed, JPEG and Zstandard subblocks; Gray8, Gray16, Bgr24, Bgr48, Bgra32; all scenes and mosaic tiles; pyramid subblocks | JPEG XR (the usual Zeiss scanner setting), LZW, floating-point and complex pixels, CZI split over several files; without a pyramid, slides over 256 megapixels |
@@ -257,21 +257,48 @@ OME-TIFF from ZEN.
 
 ### Channels and focal planes
 
-One image of the file is shown. When the file holds more channels or focal
-planes than that, the slide metadata over the viewer and **Details** say which
-one is shown, for example "Channel 1 of 3 (DAPI) shown" or "Focal plane 1 of 5
-shown". Choosing another channel or plane is not possible yet.
+When the file holds more than one channel or focal plane, the slide metadata
+over the viewer and **Details** say what is shown, for example "Channel 1 of 3
+(DAPI) shown", "3 channels (DAPI, CD8, CD20) shown together in one colour
+image", "Focal plane 2 of 5 shown" or "Extended focus of 5 focal planes
+shown". The slide opens with the channel and plane in the table below.
 
-| Format | Read from the file | Shown |
-|---|---|---|
-| 3DHISTECH MRXS | the filters of the "Slide filter level" (`FILTER_NAME`) | the filters stored in the zoom-level images; a 3DHISTECH fluorescence slide usually stores its three filters in the colour channels of one image, shown together as stored |
-| Zeiss CZI | the C and Z indices of the subblocks; channel names from the XML metadata | the first channel and the first focal plane (lowest C and Z index) |
-| OME-TIFF | the OME-XML `Channel` list (channels stored as planes of their own) and `SizeZ` | the first plane of the file (C 0, Z 0) |
-| Hamamatsu NDPI | the Z offset of each page (`ZOffsetFromSlideCenter`, tag 65424) | the plane at offset 0, the scanner's focus; the first in the file when none is at 0 |
+**Channels and focal planes** in the Open step chooses what is shown:
+
+- **Channels**: each channel can be turned on or off (one stays on). A channel
+  shown alone is drawn as stored, in grey. With two or more on, each channel's
+  intensity scales its colour and the colours add up (an additive composite).
+  The colour starts as the file's (OME `Color`, CZI `DisplaySetting`, MRXS
+  `COLOR_R/G/B`) or blue, green, red, magenta, cyan, yellow, orange, white in
+  turn; any colour can be picked. **Minimum** and **Maximum** set the
+  channel's window in stored values (0 to 255 for 8-bit channels);
+  **Automatic** uses the channel's own window (the 0.5th to 99.5th percentile
+  of its coarsest level for 16-bit channels). **Name** renames the channel on
+  screen; the file's name stays what a model manifest is matched against.
+- **Focal plane**: any plane of the z-stack, or **Extended focus**: each point
+  is taken from the plane where the image is sharpest there, by the energy of
+  the Laplacian of its brightness over a 5 × 5 window. Each tile is read with
+  a margin of 3 pixels so the measure at its edge sees its neighbours.
+
+Each channel and plane is opened when first needed and kept while the slide is
+open. Inference, SAM and exports read what is shown. The view export's caption
+names the channels, their colours and the plane.
+
+| Format | Read from the file | Opens with | Can be chosen |
+|---|---|---|---|
+| 3DHISTECH MRXS | the filters of the "Slide filter level" (`FILTER_NAME`, `STORING_CHANNEL_NUMBER`) | the filters stored in the zoom-level images; a 3DHISTECH fluorescence slide usually stores its three filters in the colour channels of one image, shown together as stored | filters stored together in one image, each as its colour channel (storing channel 0 is blue, 1 green, 2 red); filters in filter levels of their own are listed but not read yet |
+| Zeiss CZI | the C and Z indices of the subblocks; channel names and colours from the XML metadata | the first channel and the first focal plane (lowest C and Z index) | every channel and plane |
+| OME-TIFF | the OME-XML `Channel` list (channels stored as planes of their own), `SizeZ`, `DimensionOrder` and `TiffData` | the first plane of the file (C 0, Z 0) | every channel and plane stored in the file, each with its own SubIFD pyramid |
+| Hamamatsu NDPI | the Z offset of each page (`ZOffsetFromSlideCenter`, tag 65424) | the plane at offset 0, the scanner's focus; the first in the file when none is at 0 | every plane |
+| DICOM WSI | optical paths and focal planes of the frames (TILED_FULL order or Plane Position) | the first optical path and plane | every optical path and plane, also optical paths stored in files of their own |
 
 A model is not run on such a slide unless its manifest names the channel
 (`inputChannel`) or focal plane (`inputFocalPlane`) it takes, and that is the
-one shown. The reason is said under **Run on whole slide**.
+one shown: the channel alone for a named channel, every channel for `"all"`,
+and the plane for a numbered plane. `"any"` takes any one plane or the
+extended focus. A channel shown alone is given to the model as its
+intensities, whatever colour it is drawn in. The reason is said under **Run on
+whole slide**.
 
 ### Slide overview, label and macro images
 
@@ -412,6 +439,46 @@ leaves the previous model loaded.
 | `sha256` | no | if present, the ONNX file must match it |
 | `inputChannel` | no | for slides with several channels: the channel the model takes, by name as the slide gives it (`"DAPI"` matches `DAPI 02`), or `"all"` for channels stored together in one colour image (3DHISTECH fluorescence). See [Channels and focal planes](#channels-and-focal-planes) |
 | `inputFocalPlane` | no | for z-stacks: the focal plane the model takes (`1` is the first), or `"any"` |
+
+### Serial sections: registration and carrying marks across
+
+**Run › Serial section** registers another section of the same block (for
+example the IHC next to this H&E) onto the open slide, and carries the region
+on screen and the current model result across. It runs in a worker, on the
+device.
+
+1. **Other section of the same block:** its file or files, and its µm/px when
+   the file does not say.
+2. **Register:** both slides are read as thumbnails at one µm/px (the larger
+   slide's longer side over 512 px) and turned into stain density
+   (1 − luminance, which reads alike on H&E and IHC).
+   - Rigid: rotation every 15°, also mirrored (a section laid face down), placed
+     by the tissue centroids and scored by normalised cross-correlation (NCC);
+     the best is refined on each level of a pyramid.
+   - Non-rigid (on by default): a smooth displacement field by demons, coarse to
+     fine, kept only when it improves the match.
+3. The summary gives the rotation, shift, mirror and the NCC at the start,
+   after rigid and at the end: 0.7 or more reads "match well", 0.5 to 0.7 asks
+   you to check the preview, below 0.5 says what is carried is not reliable.
+   The preview shows this slide and the registered section in alternating
+   squares.
+4. **Carry the region on screen across** and **Carry the current result
+   across** draw them on the other section's view; **Save what was carried
+   (JSON)** writes them in the other section's level-0 pixels with the
+   registration (`tamias.pathology.serial-section.v1`; no file names).
+
+The methods follow published, permissively licensed registration work
+(intensity-based rigid search, demons); no code is taken from it.
+
+Measured on a known warp of the real example slide (CPTAC-COAD, 4 µm/px,
+work images at 22.7 µm/px, 277 landmarks over the tissue; no openly licensed
+consecutive H&E and IHC pair was found on an allowed host):
+
+| Warp | TRE median before | after | p90 after |
+|---|---|---|---|
+| rigid: 12°, (40, −30) px, other stain contrast and noise | 1375 µm | 1.4 µm (rigid) | 1.4 µm |
+| rigid −8°, (−25, 20) px, plus a 56 µm smooth bend | 1042 µm | 49.6 µm rigid only, 17.8 µm with non-rigid | 46.5 µm |
+| mirrored, 30° | | 16.8 µm | |
 
 ### Expected model outputs
 
@@ -588,6 +655,7 @@ TAMIAS; nothing was sent anywhere."
 | Brush mask and measurement | greyscale PNG with the brush labels (if anything was painted) and a JSON with its placement on the slide and the measurement |
 | SAM mask PNG and JSON | 0/255 mask over the SAM region, with the region, model name and prompts |
 | Current view PNG | the viewer as shown, including overlays, with a band under it: scale bar and key, then the display settings |
+| De-identified slide copy | the slide without its label, macro and overview images and without identifying metadata (below); a ZIP of the instances for a DICOM slide |
 | Add view to PDF report | keeps the view as shown, with its µm per pixel and the overlay's key, for the PDF report of a locked study (Evaluate, results page; [EVALUATION.md §18](EVALUATION.md#18-pdf-evaluation-report-379)) |
 
 The result PNGs cover the region in the JSON (`result.roi`, level-0 pixels)
@@ -597,6 +665,55 @@ are not square, each axis is resampled by its own value, and the screen shows
 both (for example `0.329 × 0.327 µm/px`). The slide SHA-256 is computed in the background when the
 slide opens, a few megabytes at a time, without a second copy of the file;
 an export made before it finishes waits for it.
+
+### De-identification on export
+
+Every file the Export step writes goes through a last check before it is
+saved: PNG text, time and EXIF chunks are dropped; JPEG EXIF, XMP, IPTC,
+vendor blocks and comments are dropped (JFIF, the ICC profile and Adobe colour
+stay); JSON keys that can carry a person's details (patient name, ID, birth
+date, sex, age, accession number, barcode, label text, container and specimen
+identifiers, record number, original file name or path, operator, institution,
+referring physician) are dropped at any depth.
+
+**De-identified slide copy** writes the open slide again, named
+`slide-<sha>__deidentified.<ext>`, never by its file name. The image tiles are
+copied byte for byte, so the copy opens and decodes like the original.
+
+- **TIFF-based slides** (pyramidal TIFF, OME-TIFF, SVS, NDPI, SCN): label,
+  macro and overview images are taken out of the image chain and their pixels
+  and text overwritten with zeros, by the rules the slide loader uses to set
+  them aside (a description line starting with label, macro or overview, a
+  non-zero NewSubfileType in a pipe-description file, an NDPI SourceLens of 0
+  or less, a transparency mask, an OME image named label, macro or overview).
+  DocumentName, PageName, DateTime, Artist, HostComputer, XMP, IPTC,
+  Photoshop, the EXIF text tags and every private text tag are zeroed. A
+  pipe-delimited description keeps its layout segment and the keys a viewer
+  needs (AppMag, MPP, StripeWidth, Left, Top, the line camera offsets, Focus
+  Offset, OriginalWidth and OriginalHeight, exposure, DisplayColor, Filtered,
+  Gamma, ICC Profile); file name, title, date, time, user, barcode, scanner
+  and image IDs go. OME and SCN XML lose dates, people, barcodes, serial and
+  lot numbers, file names, image names and free descriptions. Other free text
+  is zeroed.
+- **DICOM slides** (one ZIP, one file per instance): LABEL and OVERVIEW
+  instances are left out. Every name, date and time is emptied, as are the
+  patient, study and accession identifiers; the container and specimen
+  identifiers become the neutral name; descriptions, institution, station,
+  device serial number, label text, barcode, request and clinical trial
+  attributes and private attributes are dropped, inside sequences too.
+  Instance, series, study, frame of reference, pyramid and specimen UIDs are
+  replaced by `2.25` UIDs derived with a key made for this export, so the
+  instances still form one pyramid and cannot be linked back. Patient Identity
+  Removed is YES and De-identification Method says what was done.
+- **PNG and JPEG slides**: their metadata, as for derived files above.
+
+Other formats (MRXS, CZI, JPEG 2000) are not copied. The copy is made in
+memory: a slide needs about twice its size free. A DICOM slide over 4 GB
+cannot be written as one ZIP. Pixels are not changed: text burnt into the
+tissue image itself (a pen mark, a written note scanned with the slide) stays.
+Tests: `tests/pathology.deid.test.ts` (the IDC fixtures' SENTINEL markers,
+written marker files, the example slide and, with `E2E_WSI_DIR`, real SVS
+files with label and macro images) and `e2e/pathology-deid.spec.ts`.
 
 ## Slide library
 
@@ -672,6 +789,30 @@ start at `not-applied`, the slides as stored). A slide that matches opens
 with that setting, and the switch under Display is locked to it. Changing it
 after the lock is an amendment. See
 [Colour profile, brightness, contrast and gamma](#colour-profile-brightness-contrast-and-gamma).
+
+### Agreement map
+
+With a review item of a locked study open on its slide, **Open › Agreement
+map** colours the chosen product's findings and the reference's on the
+slide, after the item's first look:
+
+- **Agree** (green, solid line, circle): a product finding matched to a
+  reference finding.
+- **False alarm** (orange, dashed line, triangle): a product finding that
+  matched nothing.
+- **Missed** (sky blue, dotted line, square): a reference finding nothing
+  matched.
+
+The matching is the study's own: the locked match rule at the product's
+operating point, with the plan's failure rule and cell-class rule, chosen
+as the results choose them and run by the same matcher, so the Missed and
+False alarm findings are the ones the result counts for that slide (a test
+checks this on every slide of a cell study). Findings the rule
+does not count (duplicates, below the operating point, with an ignored label
+or outside the region) are not drawn; the key on the slide says how many
+there are. The three colours differ by ΔE ≥ 40 under deuteranopia and
+protanopia, and each has its own line and marker. The reference and product
+outlines are hidden while the map is on and come back when it is off.
 
 ## Limits
 

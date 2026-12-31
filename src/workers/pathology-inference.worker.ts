@@ -9,6 +9,7 @@ import { ort } from '../lib/inference/ort-runtime';
 import type { PathologyRunOutput } from '../types';
 import { createSession, type Provider } from '../lib/inference/ort';
 import { openSlide } from '../lib/pathology/tilesources/index';
+import { modelStackView } from '../lib/pathology/stack-view';
 import { runTileInference } from '../lib/pathology/tile-inference';
 import { runSlideMpp, validatePathologyRunInputs, type PathologyRunInputs } from '../lib/pathology/run-inputs';
 import { slideStackRefusal } from '../lib/pathology/slide-stack';
@@ -51,6 +52,8 @@ async function runOnce(
     ...(inputs.slideFiles ? { files: inputs.slideFiles } : {}),
   });
   try {
+    // The channels and plane shown (A1); a channel alone is given as its intensities.
+    if (inputs.stackView && loader.stack) await loader.stack.set(modelStackView(inputs.stackView));
     // The panel already refuses these; the worker checks the slide it opened itself (#284).
     const refusal = slideStackRefusal(loader.meta, manifest);
     if (refusal) throw new Error(refusal);

@@ -33,7 +33,9 @@
 // display window per slide (`display`), never per tile.
 // Channels and focal planes (#284): the OME-XML's Channel list and SizeZ, and
 // the NDPI planes above, reach the metadata when there is more than one. The
-// first plane (Z 0, C 0, T 0) is IFD 0, the one shown.
+// first plane (Z 0, C 0, T 0) is IFD 0, the one shown. Each other channel and
+// plane opens as a loader of its own (`planes`, A1): its IFD (by TiffData,
+// else DimensionOrder) and that IFD's SubIFDs, or the NDPI plane by depth.
 
 import { fromArrayBuffer, GeoTIFFImage, type Pool } from 'geotiff';
 import { isPlausibleMpp } from '../../../types/pathology';
@@ -46,6 +48,7 @@ import type {
   SlideFocalPlanes,
   SlideAssociatedImages,
   SlideMetadata,
+  SlidePlanes,
   TileBitmap,
   TileLoader,
 } from '../../../types';
@@ -119,7 +122,13 @@ const CONVERTED_PHOTOMETRIC = new Set([0, 3, 5, 6, 8]);
 export async function createOmeTiffTileLoader(
   bytes: Uint8Array,
   filename: string,
-  opts: { decodePool?: TiffDecodePool | null } = {}
+  opts: {
+    decodePool?: TiffDecodePool | null;
+    /** OME-TIFF: the top-level IFD of the channel and focal plane to show (A1). */
+    ifd?: number;
+    /** NDPI z-stack: the focal plane to show, by order of focus depth (A1). */
+    ndpiPlane?: number;
+  } = {}
 ): Promise<TileLoader> {
   const decodePool = opts.decodePool === undefined ? sharedTiffDecodePool() : opts.decodePool;
   const poolFor = (signal?: AbortSignal): GeotiffDecoderPool | null =>
@@ -150,9 +159,16 @@ export async function createOmeTiffTileLoader(
     images.push(image);
   }
   if (images.length === 0) throw new Error(`${filename} contains no images.`);
+  const topLevel = images.slice();
+  // The channels and planes the OME-XML describes (in IFD 0), and the IFD of each.
+  const omeDesc = await loadString(images[0]!.getFileDirectory(), 'ImageDescription');
+  const omeLayout = omeStack(omeDesc, images[0]!.getSamplesPerPixel());
+  const firstIfd = opts.ifd ?? 0;
+  const first = images[firstIfd];
+  if (!first) throw new SlideFormatError(`${filename} has no image directory ${firstIfd}.`);
 
-  // SubIFDs of the first image (OME-TIFF pyramids).
-  const subIfds = (await images[0]!.getFileDirectory().loadValue('SubIFDs')) as
+  // SubIFDs of the image shown (OME-TIFF pyramids).
+  const subIfds = (await first.getFileDirectory().loadValue('SubIFDs')) as
     | ArrayLike<number | bigint>
     | number
     | bigint
@@ -176,10 +192,14 @@ export async function createOmeTiffTileLoader(
   // images, never levels of image 0.
   const aperio = /aperio/i.test((await loadString(images[0]!.getFileDirectory(), 'ImageDescription')) ?? '');
   const associated = new Set<GeoTIFFImage>();
-  for (const [i, image] of images.entries()) {
-    if (i === 0) continue;
+  for (const image of images) {
+    if (image === first) continue;
     const otherSeries = subImages.length > 0 && !subImages.includes(image);
     if (otherSeries || (await isAssociatedImage(image, aperio))) associated.add(image);
+  }
+  // The other channels and planes of an OME-TIFF are never levels of this one.
+  if (omeLayout?.ifds) {
+    for (const k of omeLayout.ifds) if (k !== firstIfd && topLevel[k]) associated.add(topLevel[k]);
   }
 
   // Label, macro and overview images by kind (A2): only their tags are read here.
@@ -190,7 +210,7 @@ export async function createOmeTiffTileLoader(
   }
 
   const scn = await readScnLayout(images[0]!, filename);
-  const ndpiPlanes = scn ? null : await keepOneNdpiPlane(images, associated);
+  const ndpiPlanes = scn ? null : await keepOneNdpiPlane(images, associated, opts.ndpiPlane);
   const toLevel = (image: GeoTIFFImage): LevelInfo => {
     const fd = image.getFileDirectory();
     const photometric = Number(fd.getValue('PhotometricInterpretation') ?? 2);
@@ -249,9 +269,33 @@ export async function createOmeTiffTileLoader(
   const mpp = read && 'mpp' in read ? read.mpp : null;
   const mppIgnored = read && 'ignored' in read ? read.ignored : undefined;
   const vendor = scn ? 'Leica' : parseVendor(desc, filename);
-  const ome = scn ? null : omeStack(await loadString(images[0]!.getFileDirectory(), 'ImageDescription'), base.samples);
+  const ome = scn ? null : omeLayout;
   const channels = ome?.channels;
   const focalPlanes = ndpiPlanes ?? ome?.focalPlanes;
+  // Each channel and plane opens as a loader of its own (A1).
+  const planes: SlidePlanes | undefined =
+    opts.ifd !== undefined || opts.ndpiPlane !== undefined
+      ? undefined
+      : ndpiPlanes
+        ? {
+            readable: (c, z) => c === 0 && z >= 0 && z < ndpiPlanes.count,
+            open: (_c, z) => createOmeTiffTileLoader(bytes, filename, { ...opts, ndpiPlane: z }),
+          }
+        : ome && (ome.channels || ome.focalPlanes)
+          ? {
+              readable: (c, z) => {
+                const k = ome.ifdOf(c, z);
+                return k !== null && k < topLevel.length;
+              },
+              open: async (c, z) => {
+                const k = ome.ifdOf(c, z);
+                if (k === null || k >= topLevel.length) {
+                  throw new SlideFormatError(`${filename} does not hold channel ${c + 1}, focal plane ${z + 1} in this file.`);
+                }
+                return createOmeTiffTileLoader(bytes, filename, { ...opts, ifd: k });
+              },
+            }
+          : undefined;
   const colour = await readColourProfile(fd);
 
   const meta: SlideMetadata = {
@@ -299,6 +343,7 @@ export async function createOmeTiffTileLoader(
     meta,
     ...(display ? { display } : {}),
     ...(associatedImages ? { associated: associatedImages } : {}),
+    ...(planes ? { planes } : {}),
     async readRegion(x0, y0, w, h, targetW, targetH, read) {
       const requested = Math.max(w / targetW, h / targetH);
       let lvl = levels[0]!;
@@ -401,7 +446,9 @@ const NDPI_Z_OFFSET = 65424;
  */
 async function keepOneNdpiPlane(
   images: GeoTIFFImage[],
-  associated: Set<GeoTIFFImage>
+  associated: Set<GeoTIFFImage>,
+  /** The plane to keep, by order of depth; by default the one at the scan focus. */
+  wanted?: number
 ): Promise<SlideFocalPlanes | null> {
   const zOf = new Map<GeoTIFFImage, number>();
   for (const image of images) {
@@ -411,20 +458,36 @@ async function keepOneNdpiPlane(
   }
   const depths = [...new Set(zOf.values())].sort((a, b) => a - b);
   if (depths.length < 2) return null;
-  const kept = depths.includes(0) ? 0 : (zOf.get(images[0]!) ?? depths[0]!);
+  const focus = depths.includes(0) ? 0 : (zOf.get(images[0]!) ?? depths[0]!);
+  const kept = wanted !== undefined && depths[wanted] !== undefined ? depths[wanted] : focus;
   for (const [image, z] of zOf) if (z !== kept) associated.add(image);
   return { count: depths.length, shown: depths.indexOf(kept) };
+}
+
+/** OME channels and planes, and the top-level IFD of each (A1). */
+interface OmeLayout {
+  channels?: SlideChannels;
+  focalPlanes?: SlideFocalPlanes;
+  /** IFD of channel c (0 when channels are not stored apart), focal plane z, time point 0. */
+  ifdOf(c: number, z: number): number | null;
+  /** Every IFD that holds a plane of the image. */
+  ifds: number[];
+}
+
+/** OME Color: a signed 32-bit RGBA integer. */
+function omeColour(v: string | undefined): [number, number, number] | null {
+  if (v === undefined || !/^-?\d+$/.test(v.trim())) return null;
+  const n = Number(v) >>> 0;
+  return [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255];
 }
 
 /**
  * Channels and focal planes from OME-XML. Channels count only when they are
  * stored as planes of their own (more samples than IFD 0 holds): an RGB image
- * described as three channels is one colour image, all of it shown.
+ * described as three channels is one colour image, all of it shown. The IFD of
+ * each plane follows the TiffData elements, else the DimensionOrder.
  */
-function omeStack(
-  desc: string | undefined,
-  samples: number
-): { channels?: SlideChannels; focalPlanes?: SlideFocalPlanes } | null {
+function omeStack(desc: string | undefined, samples: number): OmeLayout | null {
   if (!desc || !/<(\w+:)?OME[\s>]/.test(desc)) return null;
   let pixels;
   try {
@@ -436,11 +499,54 @@ function omeStack(
   const list = pixels.children.filter((c) => c.name === 'Channel');
   const stored = list.reduce((n, c) => n + (Number(c.attrs.SamplesPerPixel) || 1), 0);
   const sizeZ = Number(pixels.attrs.SizeZ);
+  const sizeT = Number(pixels.attrs.SizeT) || 1;
+  const apart = list.length > 1 && stored > samples;
+  const z = Number.isInteger(sizeZ) && sizeZ > 1 ? sizeZ : 1;
+  const sizes: Record<string, number> = { C: apart ? list.length : 1, Z: z, T: sizeT };
+  const order = (pixels.attrs.DimensionOrder ?? 'XYCZT').replace(/^XY/, '');
+  const stride: Record<string, number> = {};
+  let step = 1;
+  for (const d of order.length === 3 ? order : 'CZT') {
+    stride[d] = step;
+    step *= sizes[d] ?? 1;
+  }
+  const linear = (c: number, zz: number, t: number) => c * stride.C! + zz * stride.Z! + t * stride.T!;
+  const total = sizes.C! * sizes.Z! * sizes.T!;
+  // TiffData: IFD, FirstC/Z/T and PlaneCount map planes to IFDs (in this file).
+  const map = new Map<number, number>();
+  const tiffData = pixels.children.filter((c) => c.name === 'TiffData');
+  for (const td of tiffData) {
+    const ifd = Number(td.attrs.IFD ?? 0);
+    const from = linear(Number(td.attrs.FirstC ?? 0), Number(td.attrs.FirstZ ?? 0), Number(td.attrs.FirstT ?? 0));
+    const count = td.attrs.PlaneCount !== undefined ? Number(td.attrs.PlaneCount) : tiffData.length === 1 ? total : 1;
+    // A TiffData naming another file holds no plane of this one.
+    if (td.children.some((u) => u.name === 'UUID' && u.attrs.FileName)) continue;
+    for (let j = 0; j < count && from + j < total; j++) map.set(from + j, ifd + j);
+  }
+  const ifdOf = (c: number, zz: number): number | null => {
+    if (c < 0 || c >= sizes.C! || zz < 0 || zz >= sizes.Z!) return null;
+    const k = linear(c, zz, 0);
+    return tiffData.length > 0 ? (map.get(k) ?? null) : k;
+  };
+  const ifds: number[] = [];
+  for (let c = 0; c < sizes.C!; c++) for (let zz = 0; zz < sizes.Z!; zz++) {
+    const k = ifdOf(c, zz);
+    if (k !== null) ifds.push(k);
+  }
+  const colours = list.map((c) => omeColour(c.attrs.Color));
   return {
-    ...(list.length > 1 && stored > samples
-      ? { channels: { names: list.map((c, i) => c.attrs.Name?.trim() || `Channel ${i + 1}`), shown: [0] } }
+    ...(apart
+      ? {
+          channels: {
+            names: list.map((c, i) => c.attrs.Name?.trim() || `Channel ${i + 1}`),
+            shown: [0],
+            ...(colours.some((c) => c) ? { colours } : {}),
+          },
+        }
       : {}),
-    ...(Number.isInteger(sizeZ) && sizeZ > 1 ? { focalPlanes: { count: sizeZ, shown: 0 } } : {}),
+    ...(z > 1 ? { focalPlanes: { count: z, shown: 0 } } : {}),
+    ifdOf,
+    ifds,
   };
 }
 
