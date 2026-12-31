@@ -821,6 +821,17 @@ See [SAM.md](SAM.md) for the manifest format and compatible exports.
     with their area and perimeter. **Add from GeoJSON** reads such a file
     through the same reader as the overlays. An ellipse comes back as its
     outline and holes are left out.
+  - Annotation and overlay files made in another program are read only for
+    slide formats whose level-0 frame is checked against OpenSlide, the
+    reader most such programs use. MRXS is checked on a real slide (CMU-1,
+    CC0): the same size and the same pixels at the same coordinates, one
+    pixel off in any direction at least twice as different. SCN and CZI
+    files are refused with error 10: on a real SCN slide (Leica-1) TAMIAS's
+    level 0 is the slide's first image while OpenSlide's is the whole slide
+    around it, 10,778 px right and 35,096 px down of it, and a program may
+    use either; CZI is not checked yet against a reader that decodes JPEG
+    XR. The opt-in test is `tests/pathology.slide-frame.test.ts`
+    (`TAMIAS_REAL_SLIDES`, `scripts/real-slides/fetch.sh`).
 - **Turn left**, **Turn right** and **Mirror**: turn the slide 90° at a time
   and mirror it left to right. With the slide focused, `[` and `]` turn it
   and `M` mirrors it. The state is shown under the tools (for example
