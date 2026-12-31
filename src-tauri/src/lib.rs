@@ -168,9 +168,6 @@ pub fn run() {
             dicomweb::dicomweb_add_server,
             dicomweb::dicomweb_remove_server,
         ])
-        // The dialog that asks before a DICOMweb server is allowed (dicomweb.rs);
-        // the page has no access to it.
-        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_shell::init())

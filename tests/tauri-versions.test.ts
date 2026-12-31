@@ -85,9 +85,8 @@ describe('Tauri npm packages and crates', () => {
   it('every Tauri crate the app depends on has its npm package', () => {
     const direct = [...cargoToml.matchAll(/^(tauri(?:-plugin-[a-z-]+)?)\s*=/gm)].map((m) => m[1]!);
     expect(direct).toContain('tauri');
-    // Plugins with no JavaScript side: the dialog that asks before a DICOMweb
-    // server is allowed is opened by Rust only (src-tauri/src/dicomweb.rs).
-    const rustOnly: string[] = ['tauri-plugin-dialog'];
+    // A plugin with no JavaScript side (none today) would be listed here.
+    const rustOnly: string[] = [];
     for (const crate of direct.filter((c) => !rustOnly.includes(c))) {
       expect(pairs.map((p) => p.crate), `${crate} has no matching @tauri-apps package in package.json`).toContain(crate);
     }

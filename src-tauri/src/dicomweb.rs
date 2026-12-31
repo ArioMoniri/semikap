@@ -2,8 +2,9 @@
 //!
 //! The page may stream slides from the IDC (an allowed host of every build).
 //! Another server is added only through `dicomweb_add_server`, which shows a
-//! dialog of the operating system naming the server; the page cannot answer
-//! it. Allowed servers are kept in `dicomweb-servers.json` in the app's config
+//! dialog of the operating system naming the server (rfd, called from Rust;
+//! not tauri-plugin-dialog, whose init script would replace the page's
+//! window.alert and window.confirm, #234); the page cannot answer it. Allowed servers are kept in `dicomweb-servers.json` in the app's config
 //! folder, per profile. The asset server (localhost.rs) adds the origins
 //! allowed for any profile to `connect-src` of the page's Content-Security-
 //! Policy, so they apply from the next page load; the page offers only the
@@ -15,7 +16,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{OnceLock, RwLock};
 use tauri::{AppHandle, Manager, Runtime};
-use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+use rfd::{AsyncMessageDialog, MessageButtons, MessageDialogResult, MessageLevel};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Server {
@@ -158,17 +159,16 @@ pub async fn dicomweb_add_server<R: Runtime>(app: AppHandle<R>, profile: String,
     if profile.is_empty() || profile.len() > 200 {
         return Err("Choose a profile first.".into());
     }
-    let ok = app
-        .dialog()
-        .message(format!(
-            "Allow TAMIAS to open slides from this DICOMweb server for the current profile?\n\n{}\n{}\n\nOnly slides you open from it are read from it. Remove it in Pathology, DICOMweb, at any time.",
-            server.name, server.url
-        ))
-        .title("Allow a DICOMweb server")
-        .kind(MessageDialogKind::Warning)
-        .buttons(MessageDialogButtons::OkCancelCustom("Allow".into(), "Cancel".into()))
-        .blocking_show();
-    if !ok {
+    let text = format!(
+        "Allow TAMIAS to open slides from this DICOMweb server for the current profile?\n\n{}\n{}\n\nOnly slides you open from it are read from it. Remove it in Pathology, DICOMweb, at any time.",
+        server.name, server.url
+    );
+    // Waiting for the answer blocks: off the async runtime's threads.
+    let asker = app.clone();
+    let answer = tauri::async_runtime::spawn_blocking(move || ask(&asker, text))
+        .await
+        .unwrap_or(MessageDialogResult::Cancel);
+    if !allowed(&answer) {
         return Err("The server was not allowed.".into());
     }
     {
@@ -179,6 +179,34 @@ pub async fn dicomweb_add_server<R: Runtime>(app: AppHandle<R>, profile: String,
     }
     save()?;
     Ok(dicomweb_servers(profile))
+}
+
+const ALLOW: &str = "Allow";
+
+/// The user's answer: only the Allow button counts.
+fn allowed(answer: &MessageDialogResult) -> bool {
+    matches!(answer, MessageDialogResult::Custom(b) if b == ALLOW)
+}
+
+/// The native dialog, shown by the main thread (AppKit's and GTK's rule) and
+/// waited for on this one, as the move-to-Applications alert does.
+fn ask<R: Runtime>(app: &AppHandle<R>, text: String) -> MessageDialogResult {
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    let shown = app.run_on_main_thread(move || {
+        let pending = AsyncMessageDialog::new()
+            .set_level(MessageLevel::Warning)
+            .set_title("Allow a DICOMweb server")
+            .set_description(text)
+            .set_buttons(MessageButtons::OkCancelCustom(ALLOW.into(), "Cancel".into()))
+            .show();
+        std::thread::spawn(move || {
+            let _ = tx.send(tauri::async_runtime::block_on(pending));
+        });
+    });
+    if shown.is_err() {
+        return MessageDialogResult::Cancel;
+    }
+    rx.recv().unwrap_or(MessageDialogResult::Cancel)
 }
 
 #[tauri::command]
@@ -196,6 +224,14 @@ pub fn dicomweb_remove_server(profile: String, url: String) -> Result<Vec<Server
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_allow_allows() {
+        assert!(allowed(&MessageDialogResult::Custom("Allow".into())));
+        for other in [MessageDialogResult::Cancel, MessageDialogResult::Ok, MessageDialogResult::Yes, MessageDialogResult::Custom("Cancel".into())] {
+            assert!(!allowed(&other));
+        }
+    }
 
     #[test]
     fn checks_addresses() {
