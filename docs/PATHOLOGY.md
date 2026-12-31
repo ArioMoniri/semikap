@@ -220,7 +220,14 @@ Zeiss slide scanners store, are decoded by jxrlib, Microsoft's reference
 codec (BSD 2-Clause), compiled to WebAssembly by the `jpegxr` package
 (BSD-3-Clause, about 240 KB, loaded only for such a slide). It is checked on
 JPEG XR codestreams that jxrlib's own encoder wrote losslessly from real
-pixels: the decode gives back exactly the samples encoded. LZW subblocks and
+pixels: the decode gives back exactly the samples encoded. It is also checked
+on a real slide, SurGen SR1482_40X_HE_T015_01.czi (H&E, ZEISS Axioscan,
+719 JPEG XR subblocks; CC BY 4.0, BioImage Archive S-BIAD1285), against
+ZEISS's own reader (libCZI through pylibCZIrw): the same size (62,094 x
+49,856 px, its bounding box) and the same pixels at the same coordinates
+(mean difference 0.0 and 0.6; one pixel off, 2.8 to 3.3). Opt-in test:
+`tests/pathology.czi-real.test.ts` (`TAMIAS_REAL_SLIDES`,
+`scripts/real-slides/fetch-czi.sh`). LZW subblocks and
 CZI split over several files are refused with a message; convert them first:
 
 ```sh
