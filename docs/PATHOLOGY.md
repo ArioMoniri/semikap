@@ -411,7 +411,7 @@ output is meant to be checked on the slide.
 
 **Check slide quality** reads a low-power picture of the whole slide (8 µm
 per pixel, at most 2048 px on its longer side) and then the tissue tiles
-nearer full resolution (2 µm per pixel, or the slide's own if coarser). It
+nearer full resolution (0.5 µm per pixel, or the slide's own if coarser). It
 needs the slide's µm per pixel.
 
 - **Tissue**: pixels darker than bare glass (Otsu's threshold of the
@@ -422,12 +422,26 @@ needs the slide's µm per pixel.
 - **Fold**: tissue whose saturation minus value is well above the slide's
   own tissue (folded tissue is darker and more saturated).
 - **Bubble**: a round hole in the tissue with a darker rim. A weak rule.
-- **Blurred tile**: the variance of the Laplacian of the luminance over the
-  variance of the luminance, below 0.05, on the tile's tissue.
+- **Blurred tile**: the mean squared gradient of the luminance (Tenengrad,
+  in 8-bit units squared) on the tile's tissue, below 400. It also falls on
+  faintly stained tissue, so a flag means "look at this tile".
 - **Out of focus**: a quarter or more of the tissue tiles blurred.
 - **Evaluable**: at least 0.5 mm² of tissue, artefacts on at most half of
   it, and not out of focus. When a slide is not evaluable the reasons are
   listed.
+
+How well it does, on real images:
+
+- On the slide-QC blur test (real regions of the example section with tiles
+  blurred by construction, see `tests/fixtures/pathology-qc`) it flags all 9
+  blurred tiles and none of the others, and its flags file goes through the
+  slide-QC evaluation as a QC product.
+- On a sample of TCGA@Focus (CC BY 4.0: 113 in-focus and 53 out-of-focus
+  patches of TCGA slides, read in runs of consecutive patches, so from a few
+  dozen slides), it flags 40% of the out-of-focus patches and 3% of the
+  in-focus ones (AUC 0.81). It misses most mild defocus. Folds, pen marks and
+  bubbles were not measured against a reference: no openly licensed set with
+  those outlined was found.
 
 **Show the QC mask on the slide** lays the masks over the slide: tissue
 green, blurred tiles yellow, folds orange, bubbles cyan and pen marks
