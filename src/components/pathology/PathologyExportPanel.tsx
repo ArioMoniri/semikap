@@ -22,6 +22,7 @@ import {
 } from '../../lib/pathology/export';
 import type { Roi } from '../../lib/pathology/sam-roi';
 import { slideExportName } from '../../lib/pathology/neutral-name';
+import { PathologyReportFigure } from './PathologyReportFigure';
 import { BUNDLED_SLIDE_CREDIT, isBundledSlide } from '../../lib/fs/bundled-examples';
 import type { ModelResult, SlideCalibration } from './PathologyShell';
 
@@ -303,6 +304,7 @@ export function PathologyExportPanel({
         <ExportButton icon={<Camera />} disabled={!slide} onClick={saveView}>
           Current view PNG
         </ExportButton>
+        <PathologyReportFigure viewer={viewer} mppX={mpp?.x ?? null} result={result} caption={figureCaption} disabled={!slide} />
         {note ? <Hint>{note}</Hint> : null}
       </Group>
 
