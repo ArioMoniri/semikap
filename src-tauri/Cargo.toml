@@ -47,6 +47,23 @@ serde = { version = "1", features = ["derive"] }
 # every desktop target shipped, x86_64-apple-darwin included (as v0.16.2).
 # How it is linked is chosen by the `ort-static` / `ort-dynamic` features.
 ort = { version = "=2.0.0-rc.10", default-features = false, features = ["std"] }
+# Named directly only so that build.rs runs after ort-sys's build script (a `links` dependency),
+# once ONNX Runtime has been fetched: build.rs puts the libraries it needs at run time (Dawn on
+# Linux, DirectML.dll on Windows) next to the build output. ort's own `copy-dylibs` is not used:
+# with the build-directory layout of Cargo 1.101 it writes into a folder that does not exist.
+ort-sys = { version = "=2.0.0-rc.10", default-features = false }
+# CoreML's compiled-model cache key (native_ort.rs with_coreml_cache_key).
+sha2 = "0.10"
+
+# GPU providers (issue #40, src/accel.rs). Each is part of the ONNX Runtime build the
+# platform already links, so these add Rust glue, not libraries:
+#  - macOS: CoreML (Apple GPU), in pyke's macOS build.
+#  - Windows: DirectML (any DirectX 12 GPU), in pyke's Windows build; DirectML.dll from that
+#    build ships next to the executable (build.rs puts it there; tauri.windows-ort.conf.json).
+[target.'cfg(target_vendor = "apple")'.dependencies]
+ort = { version = "=2.0.0-rc.10", default-features = false, features = ["std", "coreml"] }
+[target.'cfg(windows)'.dependencies]
+ort = { version = "=2.0.0-rc.10", default-features = false, features = ["std", "directml"] }
 
 # The native "Move to Applications?" dialog at launch (src/move_to_applications.rs, #312): rfd,
 # the library tauri-plugin-dialog itself uses, called from Rust. Not the plugin: it would replace
@@ -73,3 +90,12 @@ ort-dynamic = ["ort/load-dynamic"]
 # executable. The installed app never downloads it; its licence notices ship
 # in the bundle (licenses/, see bundle.resources in tauri.conf.json).
 ort-static = ["ort/download-binaries"]
+# Linux x86_64 releases add this: pyke's ONNX Runtime build with its WebGPU provider (Dawn on
+# Vulkan: AMD, Intel and NVIDIA GPUs). It links libwebgpu_dawn.so, which ships next to the
+# executable (build.rs puts it there and adds the rpath; tauri.linux-ort.conf.json). Only for
+# x86_64 Linux and Windows: pyke has no WebGPU build for macOS or Linux arm64.
+ort-webgpu = ["ort/webgpu"]
+# Source builds for NVIDIA cards, instead of ort-webgpu (pyke has no build with both): the
+# CUDA and TensorRT provider bridge. The provider libraries themselves (~190 MB) are not
+# shipped; the app uses them only when they are installed next to it and a driver is present.
+ort-cuda = ["ort/cuda", "ort/tensorrt"]
