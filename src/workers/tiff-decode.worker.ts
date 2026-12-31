@@ -7,16 +7,23 @@
 import * as Comlink from 'comlink';
 import lcmsWasmUrl from 'lcms-wasm/dist/lcms.wasm?url';
 import { createSrgbTransform, MAX_WORKER_PROFILES, type SrgbTransform } from '../lib/pathology/colour-profile';
-import { decodeFrameImage, type FrameDecodeOptions, type FrameFormat } from '../lib/pathology/tilesources/frame-image';
+import {
+  decodeFrameImage,
+  decodeFrameSamples,
+  type FrameDecodeOptions,
+  type FrameFormat,
+  type FrameSamples,
+} from '../lib/pathology/tilesources/frame-image';
 import { decodeTiffTile } from '../lib/pathology/tilesources/tiff-decoders';
 import { resampleWindow } from '../lib/pathology/tilesources/resample';
-import type { DecodedImage, ResampleJob, TiffDecoderParameters } from '../lib/pathology/tilesources/tiff-decode-pool';
+import type { DecodedImage, ResampleJob, SampleFormat, TiffDecoderParameters } from '../lib/pathology/tilesources/tiff-decode-pool';
 
 export interface TiffDecodeWorkerApi {
   decode(compression: number, params: TiffDecoderParameters, buffer: ArrayBuffer): Promise<ArrayBuffer>;
   transformColour(key: string, profile: Uint8Array | null, rgba: ArrayBuffer): Promise<ArrayBuffer>;
   resample(job: ResampleJob, rgba: ArrayBuffer): Promise<ArrayBuffer>;
   decodeImage(format: FrameFormat, buffer: ArrayBuffer, opts: FrameDecodeOptions): Promise<DecodedImage>;
+  decodeSamples(format: SampleFormat, buffer: ArrayBuffer, opts: FrameDecodeOptions): Promise<FrameSamples>;
 }
 
 /** Colour transforms by profile key; a slide view holds one or two. */
@@ -50,6 +57,11 @@ const api: TiffDecodeWorkerApi = {
     const img = await decodeFrameImage(format, new Uint8Array(buffer), opts);
     const out = img.rgba.byteOffset === 0 && img.rgba.byteLength === img.rgba.buffer.byteLength ? (img.rgba.buffer as ArrayBuffer) : img.rgba.slice().buffer;
     return Comlink.transfer({ width: img.width, height: img.height, rgba: out }, [out]);
+  },
+  async decodeSamples(format, buffer, opts) {
+    const s = await decodeFrameSamples(format, new Uint8Array(buffer), opts);
+    const data = s.data.byteOffset === 0 && s.data.byteLength === s.data.buffer.byteLength ? s.data : s.data.slice();
+    return Comlink.transfer({ ...s, data }, [data.buffer as ArrayBuffer]);
   },
 };
 

@@ -2,7 +2,7 @@
 // with a message that names the problem instead of an ONNX or geotiff error
 // deep inside the patch walk.
 
-import type { DisplayRange, MppPair, PathologyManifest, PathologyROI, SlideFile, SlideMetadata } from '../../types';
+import type { DisplayRange, MppPair, PathologyManifest, PathologyROI, SlideFile, SlideMetadata, StackView } from '../../types';
 import { parsePathologyManifest } from './manifest';
 
 export interface PathologyRunInputs {
@@ -19,6 +19,9 @@ export interface PathologyRunInputs {
   /** Display window for slides with more than 8 bits per sample, so the
    *  model sees what the viewer shows. */
   displayRange?: DisplayRange | null;
+  /** Channels and focal plane shown (A1), so the model is given them. Checked
+   *  against the slide once the worker has opened it. */
+  stackView?: StackView | null;
 }
 
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);

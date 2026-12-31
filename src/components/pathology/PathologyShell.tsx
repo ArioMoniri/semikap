@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Crosshair } from 'lucide-react';
+import { flushSync } from 'react-dom';
+import { Columns2, Crosshair } from 'lucide-react';
+import { PathologyComparePane, type CompareLayer, type CompareSource } from './PathologyCompare';
 import { Button } from '../ui/Button';
 import { CollapsibleSection } from '../ui/Collapsible';
 import { KeyValue, Section } from '../ui/Panel';
@@ -12,6 +14,7 @@ import { useAppStore } from '../../lib/state/store';
 import { PathologySlidePicker } from './PathologySlidePicker';
 import { useSlideChooser } from './useSlideChooser';
 import { PathologyModelSection } from '../library/PathologyModelSection';
+import { PathologyRegistrationPanel } from './PathologyRegistrationPanel';
 import { useLibraryStore } from '../../lib/state/libraryStore';
 import { useBenchmarkStore } from '../../lib/state/benchmarkStore';
 import { noteModelUsed, rememberPathologyModel } from '../../lib/registry/library-actions';
@@ -35,9 +38,11 @@ function workId(o: object): number {
   return id;
 }
 import { PathologyExportPanel, type SamMaskRecord } from './PathologyExportPanel';
+import { PathologyLibraryCard } from './PathologyLibraryCard';
 import { PathologySamPanel, type SamMode } from './PathologySamPanel';
 import { PathologySamOverlay } from './PathologySamOverlay';
 import { PathologyViewer, type PathologyViewerHandle } from './PathologyViewer';
+import { PathologyDetectionReview } from './PathologyDetectionReview';
 import { PathologyOverlayLegend, PathologyOverlaysPanel, type RasterLayerView } from './PathologyOverlays';
 import {
   BRUSH_PALETTE,
@@ -45,10 +50,21 @@ import {
   cleanBrushName,
   defaultBrushNames,
   defaultRasterLooks,
+  drawnAlpha,
   type LayerLook,
   type RasterLayerKey,
 } from '../../lib/pathology/layers';
+import { PathologyAgreementLegend, PathologyAgreementPanel } from './PathologyAgreement';
+import { useAgreementMap, type AgreementSource } from './useAgreementMap';
 import { useSlideOverlays } from './useSlideOverlays';
+import { PathologyScaleBar } from './PathologyScaleBar';
+import type { FigureKey } from '../../lib/pathology/figure';
+import { useReviewerMarks } from './useReviewerMarks';
+import { PathologyMarkBar, PathologyMarkOverlay, PathologyMarksPanel } from './PathologyMarks';
+import { DEFAULT_MARK_SETTINGS, type MarkSettings } from '../../lib/pathology/reviewer-marks';
+import { saveBytes } from '../../lib/fs/filesystem';
+import { exportStem } from '../../lib/pathology/export';
+import { slideExportName } from '../../lib/pathology/neutral-name';
 import {
   formatLength,
   type DistanceMeasurement,
@@ -56,6 +72,8 @@ import {
   type ProbeReading,
 } from '../../lib/pathology/osd-viewer';
 import { labelBufferToRgba, resolveLabelColors } from '../../lib/pathology/overlay';
+import { heatmapToRgba, scoreAt, scoreText } from '../../lib/pathology/heatmap';
+import { HeatmapColourBar } from './HeatmapColourBar';
 import { roiAround } from '../../lib/pathology/sam-roi';
 import { sha256Streamed } from '../../lib/pathology/sha256';
 import { UPRIGHT, type Orientation } from '../../lib/pathology/view-transform';
@@ -66,11 +84,13 @@ import { revealed, useReviewSession } from '../../lib/state/review-session';
 import { itemSlides, onSlide, pathologyRegion, unitFindings, withinTime } from '../../lib/study/review-open';
 import { ReviewBar } from '../shell/ReviewBar';
 import { slideStackNotes } from '../../lib/pathology/slide-stack';
+import { stackLegend } from '../../lib/pathology/stack-view';
+import { SlideStackPanel } from './SlideStackPanel';
 import { buildModelRecord } from '../../lib/pathology/model-record';
 import { BUNDLED_SLIDE, bundledPathologyExample, isBundledSlide } from '../../lib/fs/bundled-examples';
 import { updateChecklist, withStepDone, type StepId } from '../../lib/ui/getting-started';
 import { detectPathologyFormat } from '../../types';
-import type { DisplayRange, PathologyRunOutput, PickedSlide, SlideMetadata } from '../../types';
+import type { DisplayRange, PathologyRunOutput, PickedSlide, SlideMetadata, StackView } from '../../types';
 import { EmptyState } from '../ui/EmptyState';
 import { DisplayWindowControls } from './DisplayWindowControls';
 import { SlideDisplayControls } from './SlideDisplayControls';
@@ -147,6 +167,8 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
   const [probe, setProbe] = useState<ProbeReading | null>(null);
   const [orientation, setOrientation] = useState<Orientation>(UPRIGHT);
   const [result, setResult] = useState<ModelResult | null>(null);
+  /** A heatmap's display threshold (#287 PV5): lower scores are hidden on screen only. */
+  const [heatThreshold, setHeatThreshold] = useState(0);
   const [samMode, setSamMode] = useState<SamMode>('off');
   const [samRoiSize, setSamRoiSize] = useState(2048);
   const [samMask, setSamMask] = useState<SamMaskRecord | null>(null);
@@ -165,6 +187,8 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
   );
   /** How the slide is shown (#286): display only, reset for each slide. */
   const [slideView, setSlideView] = useState<SlideDisplaySettings>({ ...DEFAULT_DISPLAY });
+  /** Channels and focal plane shown (A1); the viewer's meta follows it. */
+  const [stackView, setStackView] = useState<StackView | null>(null);
   const hashAbort = useRef<AbortController | null>(null);
   useEffect(() => () => hashAbort.current?.abort(), []);
 
@@ -177,6 +201,17 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
   const inferenceRef = useRef<PathologyInferenceHandle | null>(null);
   // Read-only reference and product outlines (#258 V2); never unsaved work.
   const overlays = useSlideOverlays(viewer, slide, meta, mpp);
+  // The agreement map of the review item open on this slide (#287 PV7).
+  const [agreementSource, setAgreementSource] = useState<AgreementSource | null>(null);
+  const agreement = useAgreementMap(
+    viewer,
+    agreementSource,
+    slide && meta ? { width: meta.width, height: meta.height, mppX: mpp?.x ?? null, mppY: mpp?.y ?? null, mppSource: mpp?.source ?? 'manual', format: slide.format } : null,
+    overlays
+  );
+  // The reviewer's marks (#287 PV3), on the Reviewer layer with the brush.
+  const marks = useReviewerMarks(viewer, slide, meta, mpp, rasterLooks.brush);
+  const [markSettings, setMarkSettings] = useState<MarkSettings>(DEFAULT_MARK_SETTINGS);
   // Review-queue items of a locked study open here (#258 Q2): on the slide shown when it is the item's
   // slide (its SHA-256 in the locked slide list), at the item's region, with its findings as the layers.
   const reviewState = useRef({ slide, meta, mpp, slideHash, overlays, viewer });
@@ -213,6 +248,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
         const prods = f.products.map((p) => onSlide(p, key, open));
         // The study's findings for this slide replace the layers; a slide without any keeps the layers opened by hand.
         if (ref.length + prods.flat().length > 0) await r.overlays.showFindings(shown ? ref : [], shown ? prods : prods.map(() => []), open);
+        setAgreementSource(unit && st.plan ? { plan: st.plan, unit, slideKey: key, findingKeys: st.findingKeys, shown } : null);
         v.goToRegion(at.region, 0);
         const g = at.region;
         const where = at.whole ? 'Whole slide: the study has no region for this item.' : `Region at ${Math.round(g.x)}, ${Math.round(g.y)} px, ${Math.round(g.width)} × ${Math.round(g.height)} px (level 0).`;
@@ -237,6 +273,8 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
     async (s: PickedSlide): Promise<boolean> => {
       setError(null);
       const handle = viewerRef.current;
+      // A second pane on this slide shares its tile loader: close it before the slide goes (#287 PV6).
+      flushSync(() => setCompare(null));
       if (!handle) return false;
       // While the next slide loads, a run on the open slide goes on; it stops once the next one is open (#178).
       slideOpening(s);
@@ -250,9 +288,11 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
       }
       slideOpened(s);
       setSlide(s);
+      setAgreementSource(null);
       setMeta({ ...v.meta });
       setDisplay(v.display ? { auto: v.display.auto, current: v.display.current() } : null);
       setSlideView({ ...DEFAULT_DISPLAY });
+      setStackView(v.stack ? v.stack.current() : null);
       // Slide checksum for export provenance, hashed in the background.
       hashAbort.current?.abort();
       const ctrl = new AbortController();
@@ -293,6 +333,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
       setMeasurement(null);
       setProbe(null);
       setResult(null);
+      setHeatThreshold(0);
       setSamMask(null);
       setSamMode('off');
       useAppStore
@@ -314,7 +355,9 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
     viewer()?.setDisplay(slideView);
   }, [viewer, slideView, slide]);
   const hasProfile = !!meta?.colourProfile;
-  const caption = displayCaption(hasProfile, slideView);
+  const caption = [displayCaption(hasProfile, slideView), meta && stackView ? stackLegend(stackView, meta) : '']
+    .filter(Boolean)
+    .join(' · ');
   // A review decision records how the open slide is shown (#286).
   useEffect(() => {
     useReviewSession.getState().setDisplay(meta ? displayRecord(hasProfile, slideView) : null);
@@ -332,6 +375,17 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
     [viewer]
   );
 
+  const handleStackView = useCallback(
+    async (next: StackView) => {
+      const v = viewer();
+      if (!v?.stack) return;
+      await v.stack.set(next);
+      v.refreshTiles();
+      setStackView(v.stack.current());
+    },
+    [viewer]
+  );
+
   const handleManualMpp = useCallback(
     (value: number) => {
       viewer()?.setCalibration(value, value);
@@ -345,6 +399,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
       setDragMode(mode);
       viewer()?.setDragMode(mode);
       if (mode !== 'pan') setSamMode('off');
+      setMarkSettings((m) => (m.tool ? { ...m, tool: null } : m));
     },
     [viewer]
   );
@@ -373,8 +428,16 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
     key: l.key,
     name: l.name,
     look: rasterLooks[l.key],
-    present: l.key === 'model' ? !!result : l.key === 'brush' ? brushPainted : !!samMask || samPreview,
+    present: l.key === 'model' ? !!result : l.key === 'brush' ? brushPainted || marks.marks.length > 0 : !!samMask || samPreview,
   }));
+  // The figure's key (#287 PV4): the layers drawn, by name only. A hidden
+  // layer, or one at 0 %, is not in the figure and so not in its key (PV2).
+  const figureKeys: FigureKey[] = [
+    ...overlays.layers
+      .filter((l) => l.status === 'shown' && drawnAlpha(l) > 0)
+      .map((l) => ({ name: l.name, line: l.style })),
+    ...rasters.filter((r) => r.present && drawnAlpha(r.look) > 0).map((r) => ({ name: r.name })),
+  ];
 
   const handleBrushRadius = useCallback(
     (r: number) => {
@@ -392,6 +455,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
         setDragMode('pan');
         viewer()?.setDragMode('pan');
       }
+      if (mode !== 'off') setMarkSettings((m) => (m.tool ? { ...m, tool: null } : m));
     },
     [dragMode, viewer]
   );
@@ -404,15 +468,11 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
       // "Run a model on it": on the example, the slide step 1 opened.
       if (isBundledSlide(slide)) markStep('run-model');
       resultFocus.current = true;
+      // A heatmap is drawn by the effect below, through its colour map and threshold.
+      if (output.kind === 'heatmap') return;
       const colors = resolveLabelColors(record.manifest.output);
       viewer()?.setOverlay('model', {
-        rgba: labelBufferToRgba(
-          output.buffer,
-          colors,
-          output.kind === 'heatmap' ? 'heatmap' : 'labels',
-          200,
-          output.transparentLabel
-        ),
+        rgba: labelBufferToRgba(output.buffer, colors, 'labels', 200, output.transparentLabel),
         width: output.resultWidth,
         height: output.resultHeight,
         level0: output.roi,
@@ -422,6 +482,25 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
     },
     [viewer, readyStep, slide]
   );
+
+  // A heatmap result in viridis, scores under the threshold clear (#287 PV5). Once a frame at most while the slider moves.
+  const heatOutput = result?.output.kind === 'heatmap' ? result.output : null;
+  useEffect(() => {
+    if (!heatOutput) return;
+    const id = requestAnimationFrame(() =>
+      viewer()?.setOverlay('model', {
+        rgba: heatmapToRgba(heatOutput.buffer, heatThreshold),
+        width: heatOutput.resultWidth,
+        height: heatOutput.resultHeight,
+        level0: heatOutput.roi,
+        // As for any model result, the layer panel sets its opacity (0.55 to start, #287 PV2).
+        opacity: 1,
+      })
+    );
+    return () => cancelAnimationFrame(id);
+  }, [heatOutput, heatThreshold, viewer]);
+  const heatLabel = result && result.model.manifest.output.type === 'heatmap' ? result.model.manifest.output.label : null;
+  const scoreHere = heatOutput && probe ? scoreAt(heatOutput, probe.px[0], probe.px[1]) : null;
 
   const handleModelLoaded = useCallback((m: PathologyModelRecord) => {
     setModel(m);
@@ -447,6 +526,29 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
   // Library's Details says "Try on the open slide" while one is open.
   const setSlideOpen = useLibraryStore((s) => s.setSlideOpen);
   useEffect(() => setSlideOpen(!!slide), [slide, setSlideOpen]);
+
+  /** A mark tool takes the mouse: the drag tools go back to Pan and SAM stops placing. */
+  const handleMarkSettings = useCallback(
+    (m: MarkSettings) => {
+      if (m.tool) {
+        setDragMode('pan');
+        viewer()?.setDragMode('pan');
+        setSamMode('off');
+      }
+      setMarkSettings(m);
+    },
+    [viewer]
+  );
+  const saveMarks = useCallback(
+    async (text: string) => {
+      if (!slide) return false;
+      const sha256 = slideHash ? await slideHash.catch(() => null) : null;
+      const name = exportStem([slideExportName(slide, sha256, { example: isBundledSlide(slide) }), 'marks']);
+      return saveBytes(new TextEncoder().encode(text), `${name}.geojson`, 'GeoJSON', '.geojson');
+    },
+    [slide, slideHash]
+  );
+  const markMpp = mpp ? { x: mpp.x, y: mpp.y } : null;
 
   const samPlacing = samMode === 'roi' || samMode === 'point' || samMode === 'box';
   const handleSamMiss = useCallback(() => setSamMissed((n) => n + 1), []);
@@ -536,9 +638,9 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
    */
   const unsavedWorkOn = useCallback((): string | null => {
     if (!slide || (isBundledSlide(slide) && model)) return null;
-    if (measurement || samMask) return slide.name;
+    if (measurement || samMask || marks.marks.length > 0) return slide.name;
     return viewer()?.getBrushBuffer().buffer.some((v) => v !== 0) ? slide.name : null;
-  }, [slide, model, measurement, samMask, viewer]);
+  }, [slide, model, measurement, samMask, viewer, marks.marks.length]);
   // Leaving or reloading asks first while the slide holds work not yet exported (#152).
   useEffect(() => {
     if (!slide) return;
@@ -582,6 +684,24 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
   const onSlidePicked = useCallback((s: PickedSlide) => void handleSlide(s), [handleSlide]);
   const onSlidePickError = useCallback((message: string) => setError(slideProblem(null, message)), []);
   const { pick: chooseSlide } = useSlideChooser({ onPicked: onSlidePicked, onError: onSlidePickError });
+  // The compare view (#287 PV6): this slide or another one in a second pane.
+  const [compare, setCompare] = useState<CompareSource | null>(null);
+  const [compareError, setCompareError] = useState<string | null>(null);
+  const { pick: chooseCompare } = useSlideChooser({
+    onPicked: (s) => {
+      setCompareError(null);
+      setCompare({ kind: 'other', slide: s });
+    },
+    onError: setCompareError,
+  });
+  const compareSame = useCallback(() => {
+    const loader = viewerRef.current?.loader();
+    if (loader) setCompare({ kind: 'same', loader });
+  }, []);
+  const compareLayers: CompareLayer[] = [
+    ...overlays.layers.filter((l) => l.status === 'shown').map((l) => ({ key: l.key, name: l.name, kind: 'vector' as const })),
+    ...(result ? [{ key: 'model', name: 'Model result', kind: 'model' as const }] : []),
+  ];
   const requestExample = useCallback(() => {
     const name = unsavedWorkOn();
     if (name === null) void openExample();
@@ -693,11 +813,53 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
               </p>
             ) : null}
             {slide ? (
+              <Section title="Slide library">
+                <PathologyLibraryCard slide={slide} meta={meta} mpp={mpp} slideHash={slideHash} result={result} />
+              </Section>
+            ) : null}
+            {slide ? (
               <Section title="Layers">
                 <PathologyOverlaysPanel overlays={overlays} hasSlide={!!slide} rasters={rasters} onRasterLook={handleRasterLook} />
               </Section>
             ) : null}
-            {display ? (
+            {slide ? (
+              <Section title="Review detections">
+                <PathologyDetectionReview overlays={overlays} viewer={viewer} />
+              </Section>
+            ) : null}
+            {slide ? (
+              <Section title="Agreement map">
+                <PathologyAgreementPanel state={agreement} />
+              </Section>
+            ) : null}
+            {slide ? (
+              <Section title="Compare">
+                <div className="space-y-2 text-body-sm">
+                  <p className="text-muted">Two panes side by side, moving together. Turn that off to move one alone.</p>
+                  <div className="flex flex-wrap gap-2">
+                    <Button size="sm" variant="secondary" className="gap-1.5" onClick={compareSame} aria-pressed={compare?.kind === 'same'}>
+                      <Columns2 className="h-3.5 w-3.5" />
+                      This slide twice
+                    </Button>
+                    <Button size="sm" variant="secondary" onClick={() => void chooseCompare()}>
+                      Another slide…
+                    </Button>
+                    {compare ? (
+                      <Button size="sm" variant="ghost" onClick={() => setCompare(null)}>
+                        Close the second pane
+                      </Button>
+                    ) : null}
+                  </div>
+                  {compareError ? <p role="alert" className="text-caption text-danger">{compareError}</p> : null}
+                </div>
+              </Section>
+            ) : null}
+            {meta && stackView && viewer()?.stack ? (
+              <Section title="Channels and focal planes">
+                <SlideStackPanel stack={viewer()!.stack!} meta={meta} onApply={handleStackView} />
+              </Section>
+            ) : null}
+            {display && !(meta?.channels && stackView) ? (
               <Section title="Display window">
                 <DisplayWindowControls auto={display.auto} current={display.current} onApply={handleDisplayRange} />
               </Section>
@@ -727,11 +889,21 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
                 slideHash={slideHash}
                 getVisibleRegion={() => viewer()?.getVisibleRegion() ?? null}
                 getDisplayRange={() => viewer()?.display?.current() ?? null}
+                getStackView={() => viewer()?.stack?.current() ?? null}
                 onResult={handleResult}
               />
             </Section>
             <Section title="Built-in tools">
               <PathologyBaselinePanel viewer={viewer} slide={slide} meta={meta} mpp={mpp} />
+            </Section>
+            <Section title="Serial section">
+              <PathologyRegistrationPanel
+                slide={slide}
+                meta={meta}
+                mpp={mpp}
+                getViewer={viewer}
+                result={result ? { output: result.output, name: `${result.model.manifest.name} ${result.model.manifest.version}` } : null}
+              />
             </Section>
           </div>
 
@@ -751,6 +923,11 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
             <p className="px-3 pb-3 text-caption text-muted">
               To paint a mask by hand, use the brush and eraser in the bar over the slide.
             </p>
+            {slide ? (
+              <Section title="Marks">
+                <PathologyMarksPanel marks={marks} mpp={markMpp} onExport={saveMarks} />
+              </Section>
+            ) : null}
           </div>
 
           <div {...tabPanelProps('path', 'export', step === 'export')}>
@@ -766,6 +943,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
                 viewer={viewer}
                 brushNames={brushLabelNames}
                 figureCaption={caption}
+                figureKeys={figureKeys}
               />
             </Section>
           </div>
@@ -773,6 +951,8 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
       </LeftPanel>
 
       <section className="dark relative flex-1 min-h-0 min-w-0 bg-viewer text-fg" aria-label="Whole-slide viewer">
+        {/* The first pane: the left half while a second pane is open (#287 PV6). */}
+        <div className="absolute inset-y-0 left-0" style={{ right: compare ? '50%' : 0 }} data-testid="first-pane">
         <PathologyViewer ref={viewerRef} />
         <ReviewBar domain="pathology" className="right-2 top-14" />
 
@@ -786,8 +966,23 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
           />
         ) : null}
 
+        {slide && meta ? (
+          <>
+            <PathologyMarkOverlay
+              viewer={viewer}
+              settings={markSettings}
+              marks={marks}
+              mpp={markMpp}
+              size={meta}
+              onStop={() => setMarkSettings((m) => ({ ...m, tool: null }))}
+            />
+            <PathologyMarkBar settings={markSettings} onSettings={handleMarkSettings} marks={marks} mpp={markMpp} />
+          </>
+        ) : null}
+
         {slide ? (
           <PathologyTools
+            noneActive={!!markSettings.tool}
             viewer={viewer}
             dragMode={dragMode}
             onDragMode={handleDragMode}
@@ -804,11 +999,13 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
         {/* Readouts sit bottom left, clear of the tool bar (top) and the navigator (bottom right). */}
         <div className="pointer-events-none absolute bottom-2 left-2 z-20 flex max-w-[60%] flex-col items-start gap-1">
           <PathologyOverlayLegend overlays={overlays} rasters={rasters} onRasterLook={handleRasterLook} />
+          <PathologyAgreementLegend state={agreement} />
           {samMissed > 0 && samPlacing && (
             <div role="status" className="rounded-sm border border-line bg-viewer px-2.5 py-1.5 text-caption text-danger">
               That click was outside the slide.
             </div>
           )}
+          {heatOutput && heatLabel !== null ? <HeatmapColourBar label={heatLabel} threshold={heatThreshold} onThreshold={setHeatThreshold} /> : null}
           {measurement && (
             <div
               className="rounded-sm border border-line bg-viewer px-2.5 py-1.5 text-caption text-warning"
@@ -834,8 +1031,10 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
                   µm
                 </span>
               ) : null}
+              {scoreHere !== null ? <span className="tabular-nums text-fg">Score {scoreText(scoreHere)}</span> : null}
             </div>
           )}
+          {meta && <PathologyScaleBar viewer={viewer} slideUm={mpp ? Math.min(mpp.x, mpp.y) : null} slideToken={meta} />}
           {meta && (
             <div
               className="max-w-full rounded-sm border border-line bg-viewer px-2.5 py-1.5 text-caption text-muted"
@@ -891,6 +1090,17 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
             </EmptyState>
           </div>
         )}
+        </div>
+        {compare && slide ? (
+          <PathologyComparePane
+            primary={viewer}
+            source={compare}
+            mppA={mpp ? { x: mpp.x, y: mpp.y } : null}
+            layers={compareLayers}
+            layersVersion={[overlays.layers, result]}
+            onClose={() => setCompare(null)}
+          />
+        ) : null}
       </section>
 
       {replaceAsk !== null && (
@@ -977,7 +1187,7 @@ function SlideInfo({
       {slideStackNotes(meta).length > 0 ? (
         <div>
           <dt className="inline text-subtle">Shown: </dt>
-          <dd className="inline text-warning">{slideStackNotes(meta).join('. ')}. Choosing another is not possible yet.</dd>
+          <dd className="inline text-warning">{slideStackNotes(meta).join('. ')}. Choose under Channels and focal planes.</dd>
         </div>
       ) : null}
       <div>

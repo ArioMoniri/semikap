@@ -13,6 +13,7 @@
  */
 
 import { describeFetchFailure, isHfHost } from '../foundation/hub';
+import { hubAuthHeaders } from '../foundation/hf-token';
 import { loadCachedModelBytes } from '../fs/opfs';
 import { ensembleDigestInput, parseManifest } from '../inference/manifest';
 import { asBytes, type Bytes, type ModelManifest } from '../../types';
@@ -26,6 +27,11 @@ export interface FetchPinnedOptions {
   onProgress?: (loaded: number) => void;
   /** The network (default: the browser's fetch). */
   fetchImpl?: FetchLike;
+  /**
+   * The user's Hugging Face token, for a gated or private repository: sent as
+   * an Authorization header to huggingface.co only (../foundation/hf-token.ts).
+   */
+  token?: string | null;
 }
 
 async function sha256Hex(bytes: Uint8Array): Promise<string> {
@@ -38,13 +44,14 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
  * "Failed to fetch" into a message naming the host when the Content-Security-Policy
  * blocked a redirect.
  */
-async function catalogueFetch(url: string, file: string, fetchImpl: FetchLike, signal?: AbortSignal): Promise<Response> {
+async function catalogueFetch(url: string, file: string, fetchImpl: FetchLike, signal?: AbortSignal, token?: string | null): Promise<Response> {
   const blocked: string[] = [];
   const onViolation = (e: SecurityPolicyViolationEvent) => blocked.push(e.blockedURI);
   const doc = typeof document !== 'undefined' ? document : null;
   doc?.addEventListener('securitypolicyviolation', onViolation);
   try {
-    return await fetchImpl(url, { signal, credentials: 'omit' });
+    const headers = hubAuthHeaders(url, token);
+    return await fetchImpl(url, { signal, credentials: 'omit', ...(Object.keys(headers).length ? { headers } : {}) });
   } catch (e) {
     await new Promise((r) => setTimeout(r, 0)); // violation events are queued as separate tasks
     throw new Error(describeFetchFailure(e, file, blocked));
@@ -56,7 +63,14 @@ async function catalogueFetch(url: string, file: string, fetchImpl: FetchLike, s
 /** One pinned file from huggingface.co: its bytes, once their size and SHA-256 are the pinned ones. */
 export async function fetchPinned(url: string, pin: PinnedFile, opts: FetchPinnedOptions = {}): Promise<Bytes> {
   if (new URL(url).host !== 'huggingface.co') throw new Error(`${pin.path}: catalogue files are read from huggingface.co only.`);
-  const res = await catalogueFetch(url, pin.path, opts.fetchImpl ?? ((u, i) => fetch(u, i)), opts.signal);
+  const res = await catalogueFetch(url, pin.path, opts.fetchImpl ?? ((u, i) => fetch(u, i)), opts.signal, opts.token);
+  if (res.status === 401 || res.status === 403) {
+    throw new Error(
+      opts.token
+        ? `${pin.path}: Hugging Face refused the access token (HTTP ${res.status}). Check that you accepted the model's terms with that account.`
+        : `${pin.path} is gated or private (HTTP ${res.status}). Accept its terms on huggingface.co and enter an access token.`
+    );
+  }
   if (!res.ok || !res.body) throw new Error(`Download of ${pin.path} failed (HTTP ${res.status}).`);
   const host = new URL(res.url || url).host;
   if (!isHfHost(host)) throw new Error(`Download of ${pin.path} was redirected to ${host}, which is not a Hugging Face host.`);
