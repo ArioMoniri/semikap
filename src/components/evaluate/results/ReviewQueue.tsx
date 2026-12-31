@@ -23,7 +23,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent }
 import { lockedAnalysis, type Study, type StudyContext } from '../../../lib/plan/study';
 import type { LoadedRows } from '../../../lib/results/reload';
 import { studyStore } from '../../../lib/state/study-store';
-import { revealed, useReviewSession } from '../../../lib/state/review-session';
+import { decisionItem, revealed, useReviewSession } from '../../../lib/state/review-session';
 import {
   afterReview,
   buildReviewQueue,
@@ -223,7 +223,9 @@ export function ReviewQueue({
       setBusy(true);
       setFailed(null);
       try {
-        const s = await studyStore().recordReview(profileId, studyRef.current.id, { itemId, version, decision, category }, { actor: ctx.actor });
+        // With the open slide's display settings (#286): the viewer's review bar records through this callback too.
+        const item = decisionItem(studyRef.current, version, itemId, decision, category);
+        const s = await studyStore().recordReview(profileId, studyRef.current.id, item, { actor: ctx.actor });
         // At once, not after the next render: the viewer reopens the item with its marks after a first look.
         useReviewSession.getState().setDone(dispositions(s, s.versions[version - 1]!.lockSha256));
         onStudy(s);

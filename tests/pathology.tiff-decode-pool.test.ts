@@ -28,6 +28,7 @@ function inProcessBackend(log: { calls: number }): TiffDecodeBackend {
     // Node has no canvas: these tests read stored levels at their own pixels.
     resample: () => Promise.reject(new Error('no canvas in Node')),
     transformColour: () => Promise.reject(new Error('not used')),
+    decodeImage: () => Promise.reject(new Error('not used')),
     terminate() {},
   };
 }
@@ -43,6 +44,7 @@ function gatedBackend() {
     },
     resample: () => Promise.reject(new Error('not used')),
     transformColour: () => Promise.reject(new Error('not used')),
+    decodeImage: () => Promise.reject(new Error('not used')),
     terminate() {},
   };
   return { backend, started };
@@ -183,10 +185,13 @@ describe('TIFF tile decode pool', () => {
   }, 60_000);
 });
 
-// The review's real Aperio AT2 slide (Zenodo 14225659, CC BY 4.0) and the
-// tiles it decoded with libjpeg-turbo (tifffile + imagecodecs, the review's
-// scripts/ref_tiles.py). Put 340DD_HE.svs, and the reference tiles in a
-// "ref" folder next to it, in E2E_WSI_DIR to run.
+// The review's real Aperio AT2 slide (Zenodo 14225659, CC BY 4.0) and three
+// of its tiles decoded with libjpeg-turbo (tifffile + imagecodecs) during that
+// review. The script that wrote them is not in this repository: each file is
+// one 240 x 240 tile as raw RGB bytes, named ref_p<page>_<x>_<y>.rgb for the
+// page and the level's pixel position, as `cases` below lists them. Put
+// 340DD_HE.svs, and the reference tiles in a "ref" folder next to it, in
+// E2E_WSI_DIR to run.
 describe('real Aperio AT2 slide against the libjpeg-turbo reference', () => {
   const dir = process.env.E2E_WSI_DIR ?? '';
   const svs = join(dir, '340DD_HE.svs');

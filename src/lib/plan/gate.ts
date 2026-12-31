@@ -142,7 +142,7 @@ function siteProblems(plan: AnalysisPlan): string[] {
 export function preLockChecklist(input: { plan: AnalysisPlan; dataBlocking: readonly string[]; hasData: boolean }): string[] {
   const { plan } = input;
   const out: string[] = [];
-  if (!input.hasData) out.push('Load the case list, the reference and each product’s outputs.');
+  if (!input.hasData) out.push(plan.domain === 'pathology' ? 'Load the slide list, the reference and each product’s scores.' : 'Load the case list, the reference and each product’s outputs.');
   out.push(...input.dataBlocking);
   const covered = new Set<string>();
   const need = (ok: boolean, text: string, ...problems: RegExp[]) => {
@@ -153,6 +153,7 @@ export function preLockChecklist(input: { plan: AnalysisPlan; dataBlocking: read
   need(plan.intendedUse.trim() !== '', 'Describe the intended use.', /^intendedUse /);
   need(plan.population.description.trim() !== '', 'Describe the population.', /^population\.description /);
   need(plan.population.sites.some((s) => s.trim() !== '') && plan.population.sites.every((s) => s.trim() !== ''), 'List at least one site.', /^population\.sites/);
+  plan.products.forEach((p, i) => need(p.name.trim() !== '', `Give product ${i + 1} a name.`, /^products\[\d+\]\.name /));
   plan.products.forEach((p) => need(p.version.trim() !== '', `Give the version of ${p.name}.`, /^products\[\d+\]\.version /));
   out.push(...siteProblems(plan));
   const withThreshold = new Set(plan.thresholds.map((t) => t.productId));
@@ -164,7 +165,7 @@ export function preLockChecklist(input: { plan: AnalysisPlan; dataBlocking: read
     title: plan.title.trim() || 'x',
     intendedUse: plan.intendedUse.trim() || 'x',
     population: { ...plan.population, description: plan.population.description.trim() || 'x', sites: ['x'] },
-    products: plan.products.map((p) => ({ ...p, version: p.version.trim() || 'x' })),
+    products: plan.products.map((p) => ({ ...p, name: p.name.trim() || `x${p.id}`, version: p.version.trim() || 'x' })),
   };
   const problems = validatePlan(filled);
   for (const m of problems) {

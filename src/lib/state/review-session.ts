@@ -6,6 +6,8 @@
  * dispositions live in the study's audit chain.
  */
 import { create } from 'zustand';
+import type { DisplayRecord } from '../pathology/display';
+import type { Study } from '../plan/study';
 import type { Disposition, ReviewQueue } from '../study/review-queue';
 import type { EvalUnit } from '../study/eval-unit';
 
@@ -31,6 +33,13 @@ export interface ReviewSession {
   openRequest: { index: number; seq: number } | null;
   /** What the last open did, for the review bar. */
   opened: { seq: number; index: number; ok: boolean; text: string; ms: number } | null;
+  /**
+   * How the slide open in the pathology viewer is shown (#286), set by the
+   * viewer; null while no slide is open. A decision records it. It belongs to
+   * the viewer, so clearing the queue keeps it.
+   */
+  display: DisplayRecord | null;
+  setDisplay(display: DisplayRecord | null): void;
   start(s: {
     queue: ReviewQueue;
     units: ReadonlyMap<string, EvalUnit>;
@@ -62,6 +71,8 @@ export const useReviewSession = create<ReviewSession>()((set, get) => ({
   profileId: null,
   openRequest: null,
   opened: null,
+  display: null,
+  setDisplay: (display) => set({ display }),
   start: ({ queue, units, record, findingKeys, slides, profileId }) => {
     const prev = get().queue;
     // The same queue again (a re-render, the files loaded again): keep the item in hand.
@@ -87,4 +98,21 @@ export const useReviewSession = create<ReviewSession>()((set, get) => ({
 /** Whether the item's kind, product and marks may be shown: not in blind mode, or once its first look is recorded. */
 export function revealed(blind: boolean, d: Disposition | undefined): boolean {
   return !blind || d?.firstLook != null || d?.category != null;
+}
+
+/**
+ * The item of a review decision. For a pathology study it carries the display
+ * settings of the open slide (#286), a copy, so a reviewer's view can be set
+ * up again; null for radiology or with no slide open.
+ */
+export function decisionItem(
+  study: Study,
+  version: number,
+  itemId: string,
+  decision: 'first-look' | 'category',
+  category: string,
+): { itemId: string; version: number; decision: 'first-look' | 'category'; category: string; display: DisplayRecord | null } {
+  const domain = study.versions[version - 1]?.plan.domain;
+  const shown = domain === 'pathology' ? useReviewSession.getState().display : null;
+  return { itemId, version, decision, category, display: shown ? { ...shown } : null };
 }

@@ -959,7 +959,32 @@ After the data checks, Evaluate › Product evaluation (#258 P2) takes the analy
 `src/components/evaluate/StudyPlan.tsx`, `PlanEditor.tsx`, `src/lib/plan/gate.ts` and
 `src/lib/plan/from-import.ts`.
 
-**Draft.** "Start the analysis plan" creates a study in the profile's study store. The form sets the
+**Draft.** "Start the analysis plan" creates a study in the profile's study store, once the case list,
+the reference and the outputs are read. "Start a plan for pathology slides" starts one with no import:
+the products are named in the form, the endpoint is yes or no at a threshold or scored (section 11), a
+yes/no plan can add cell detection by class (section 14) and any pathology plan a slide-QC product
+(section 15). The slide tables load under the form, in the "Data" block (`SlideFiles.tsx`): the slide
+list, the reference and each product's scores, and the files the plan's sections take (each reader's
+scores, the scoring region and positions, the cell point files, the QC reference and flags), read with
+`src/lib/pathology/eval/study-files.ts`, the same reader the results page uses to load a locked study's
+files again. Only counts are shown before the lock, and the data fingerprint is the one
+`joinSlideStudy` builds. The rows stay in memory: after a reload they are loaded again. A draft can
+still switch between radiology exams and pathology slides ("Evaluates").
+
+**Plan files.** "Save plan file" writes the plan as `analysis-plan.json`: the plan itself,
+`tamias.plan.v1`, in canonical key order and indented, with the lock fields (`appVersion`,
+`statsVersion`, `dataSha256`) null, so the file is always a draft (`src/lib/plan/plan-file.ts`). "Load a
+plan file" reads one strictly: JSON, one object, the plan schema id, every field the schema has (null
+when it does not apply), each of the right type and in range, and no other key. Each problem names the
+field ("Field alpha: Must be at most 0.5."). Empty text and empty lists are allowed, so a draft saved
+half-filled loads again as it was. The plan is then shown in short lines, with what the lock still
+needs, before "Use this plan" replaces the draft or starts a study. A file saved from a locked plan
+loads with its lock fields cleared, and says so: loading never gives a locked plan, and the lock is the
+app's, with the usual hashes. Saving, then loading, gives the same plan under `canonicalV2`, so the same
+plan hash (`tests/plan-file.test.ts`); `e2e/study-plan-form.spec.ts` sets up and locks a Ki-67 plan in
+the form and from a plan file, and gets the pinned results of section 11.
+
+**Draft fields.** The form sets the
 title, intended use, population and sites, each product's version and threshold (a typed number: no
 slider and no "best threshold" button), the product under test, the primary endpoint, how exams with
 no output count, and under "More plan settings" alpha, the bootstrap resamples, seed and cluster, and
@@ -1409,15 +1434,21 @@ pre-specified subgroup, the site case-mix standardisation (`caseMix`, #258 S5), 
 endpoint. A study can therefore never lock a scored plan that cannot produce its results; the engine
 keeps the same refusals as a guard. Yes/no plans are not affected.
 
-**The plan form and the scored fields (decided; UI test 2, finding 26).** In this version the scored
-endpoint (marker, scale, cut-offs and the primary one, the kappa weights, the differences, the scoring
-region and its outside rule, the readers) is read-only in the plan form: `ScoringSummary` shows it in
-words, with a note that the form cannot change it, so it can be checked before the lock. The plan's
-other fields (title, population, products and versions, endpoints and targets, failure rule, bootstrap,
-prevalences) are edited as for a yes/no plan. A scored plan therefore comes into a study already made
-(the e2e and unit fixtures make theirs in code); there is no form to build one, and no plan-file import,
-yet. A form for these fields is the follow-up; until then, an amendment cannot change them in the app
-either.
+**The plan form and the scored fields (#258).** The scored endpoint is set in the plan form
+(`ScoringInput.tsx`), before the lock and in an amendment: what is scored, the antibody clone (for an
+immunostain), the platform and protocol, the tissue, global or hot-spot scoring, the guideline, the scale
+(continuous or ordinal), the cut-offs and the primary one, the Bland–Altman differences (continuous) or
+the kappa weights (ordinal), the scoring region with its label, annotation SHA-256 and outside rule, and
+readers with the agreement measure they are compared by (Lin's CCC or ICC(A,1) on a continuous scale,
+weighted kappa on an ordinal one). A continuous scale's range is fixed by its measure (0 to 100, 0 to 300
+for the H-score), so the form shows it and does not ask for it. Choosing a guideline fills in its scale
+and cut-offs (`guidelineScale` in `scoring.ts`), which can still be changed; the lock checklist then says
+when they no longer follow it. Choosing a scored endpoint clears what a scored plan cannot be locked with
+(thresholds, matching, aggregation, vendor pairs, subgroup, case mix; `withScoring` in
+`src/lib/plan/plan-kinds.ts`). The plan in words (`ScoringSummary`) is shown under the boxes. The target,
+the failure rule and the prevalences are the form's usual fields. `tests/plan-kinds.test.ts` checks that
+each kind the form builds (Ki-67, HER2, readers, an annotated region, cell classes, slide QC) is the plan,
+to the plan hash, that the e2e fixtures lock.
 
 ## 12. PPV and NPV at a declared prevalence (#288 E10)
 
