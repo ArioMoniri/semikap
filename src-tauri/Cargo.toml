@@ -47,6 +47,10 @@ serde = { version = "1", features = ["derive"] }
 # every desktop target shipped, x86_64-apple-darwin included (as v0.16.2).
 # How it is linked is chosen by the `ort-static` / `ort-dynamic` features.
 ort = { version = "=2.0.0-rc.10", default-features = false, features = ["std"] }
+# The user's Hugging Face token in the system keychain, per profile
+# (src/secrets.rs): macOS Keychain, Windows Credential Manager, and the
+# Secret Service on Linux through zbus (pure Rust, no libdbus at build time).
+keyring = { version = "3.6", default-features = false, features = ["apple-native", "windows-native", "async-secret-service", "tokio", "crypto-rust"] }
 
 [features]
 default = ["custom-protocol", "ort-dynamic"]
