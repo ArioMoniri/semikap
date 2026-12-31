@@ -15,6 +15,7 @@ const PERF_SPECS = [
   /glass\.spec\.ts/,
   /instance-segmenter\.spec\.ts/,
   /nifti-worker\.spec\.ts/,
+  /pathology-cell-markers\.spec\.ts/,
   /pathology-overlays\.spec\.ts/,
   /pathology-tile-decode\.spec\.ts/,
   /radiology-sam-stub\.spec\.ts/,

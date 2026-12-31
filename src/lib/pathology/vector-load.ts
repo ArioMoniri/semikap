@@ -17,6 +17,7 @@ import { readTamiasBoxes } from '../geometry/tamias';
 import type { Finding } from '../geometry/types';
 import type { BoxGridParts } from '../geometry/grid';
 import { ShapeIndex, packFindings, scaleGeoJson, type PackedShapes } from './vector-layer';
+import { cellPart, cellTransfer, type CellPart } from './cell-markers';
 
 /** How a file writes its coordinates: level-0 pixels, or µm from the slide's top-left corner. */
 export type CoordinateUnits = 'px' | 'um';
@@ -43,6 +44,8 @@ export interface VectorLayerData {
   grid: BoxGridParts;
   /** The reader's messages, grouped (no ids, no file names). */
   issues: { severity: 'error' | 'warning'; text: string }[];
+  /** With many points: the points sorted for the GPU, and the other shapes for the 2D layer (#369). */
+  cells: CellPart | null;
 }
 
 export type VectorMessage = { type: 'done'; layer: VectorLayerData } | { type: 'error'; message: string };
@@ -61,7 +64,7 @@ function slideContext(s: OverlaySlide): SlideContext {
 
 function layer(findings: readonly Finding[], s: OverlaySlide, issues: VectorLayerData['issues']): VectorLayerData {
   const packed = packFindings(findings, s);
-  return { packed, grid: new ShapeIndex(packed).parts(), issues };
+  return { packed, grid: new ShapeIndex(packed).parts(), issues, cells: cellPart(packed) };
 }
 
 /** The file named "the file" in messages: its name may carry a product's name. */
@@ -123,5 +126,6 @@ export function layerTransfer(l: VectorLayerData): ArrayBuffer[] {
   const p = l.packed;
   const g = l.grid;
   const all = [p.boxes, p.points, p.polyRings, p.ringStart, p.coords, p.bounds, g.start, g.items, g.big, g.boxes].map((a) => a.buffer as ArrayBuffer);
+  if (l.cells) all.push(...cellTransfer(l.cells));
   return [...new Set(all)];
 }
