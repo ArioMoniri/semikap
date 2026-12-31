@@ -46,12 +46,15 @@ import {
   cleanBrushName,
   defaultBrushNames,
   defaultRasterLooks,
+  drawnAlpha,
   type LayerLook,
   type RasterLayerKey,
 } from '../../lib/pathology/layers';
 import { PathologyAgreementLegend, PathologyAgreementPanel } from './PathologyAgreement';
 import { useAgreementMap, type AgreementSource } from './useAgreementMap';
 import { useSlideOverlays } from './useSlideOverlays';
+import { PathologyScaleBar } from './PathologyScaleBar';
+import type { FigureKey } from '../../lib/pathology/figure';
 import { useReviewerMarks } from './useReviewerMarks';
 import { PathologyMarkBar, PathologyMarkOverlay, PathologyMarksPanel } from './PathologyMarks';
 import { DEFAULT_MARK_SETTINGS, type MarkSettings } from '../../lib/pathology/reviewer-marks';
@@ -405,6 +408,14 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
     look: rasterLooks[l.key],
     present: l.key === 'model' ? !!result : l.key === 'brush' ? brushPainted || marks.marks.length > 0 : !!samMask || samPreview,
   }));
+  // The figure's key (#287 PV4): the layers drawn, by name only. A hidden
+  // layer, or one at 0 %, is not in the figure and so not in its key (PV2).
+  const figureKeys: FigureKey[] = [
+    ...overlays.layers
+      .filter((l) => l.status === 'shown' && drawnAlpha(l) > 0)
+      .map((l) => ({ name: l.name, line: l.style })),
+    ...rasters.filter((r) => r.present && drawnAlpha(r.look) > 0).map((r) => ({ name: r.name })),
+  ];
 
   const handleBrushRadius = useCallback(
     (r: number) => {
@@ -882,6 +893,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
                 viewer={viewer}
                 brushNames={brushLabelNames}
                 figureCaption={caption}
+                figureKeys={figureKeys}
               />
             </Section>
           </div>
@@ -972,6 +984,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
               {scoreHere !== null ? <span className="tabular-nums text-fg">Score {scoreText(scoreHere)}</span> : null}
             </div>
           )}
+          {meta && <PathologyScaleBar viewer={viewer} slideUm={mpp ? Math.min(mpp.x, mpp.y) : null} slideToken={meta} />}
           {meta && (
             <div
               className="max-w-full rounded-sm border border-line bg-viewer px-2.5 py-1.5 text-caption text-muted"
