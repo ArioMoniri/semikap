@@ -30,7 +30,7 @@ export function PathologyScaleBar({ viewer, slideUm, slideToken }: Props) {
       setUm((prev) => (now === null || prev === null || Math.abs(now - prev) / prev > 1e-3 ? now : prev));
     };
     read();
-    return v.onViewChange(read);
+    return v.onViewDrawn(read);
   }, [viewer, slideToken, slideUm]);
 
   if (!slideUm || um === null) {
