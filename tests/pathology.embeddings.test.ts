@@ -163,8 +163,8 @@ describe('results as run outputs', () => {
     expect(Array.from(out.buffer)).toEqual([255, 0, 255, 255, 255, 1]);
     expect(out.transparentLabel).toBe(255);
     expect(out.patches).toEqual([
-      { x: 100, y: 0, width: 100, height: 100, label: 0, score: expect.closeTo(0.8, 6) },
-      { x: 200, y: 100, width: 100, height: 100, label: 1, score: expect.closeTo(0.7, 6) },
+      { x: 100, y: 0, width: 100, height: 100, label: 0, score: expect.closeTo(0.8, 6), probs: [expect.closeTo(0.8, 6), expect.closeTo(0.2, 6)] },
+      { x: 200, y: 100, width: 100, height: 100, label: 1, score: expect.closeTo(0.7, 6), probs: [expect.closeTo(0.3, 6), expect.closeTo(0.7, 6)] },
     ]);
     const probe = trainProbe(Float32Array.from([1, -1]), [0, 1], ['tumour', 'stroma']);
     const m = probeManifest(enc, probe);

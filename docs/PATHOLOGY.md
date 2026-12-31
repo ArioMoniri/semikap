@@ -432,6 +432,35 @@ TIAToolbox ResNet-18 Kather100K network (CC BY 4.0) on 180 CRC-VAL-HE-7K patches
 give a precision of 0.89 for the 10 nearest patches (chance 0.11), and a probe
 trained on 5 patches per class classifies the other 135 at 95.6 %.
 
+### Runs on this slide: confidence, regions to look at, comparing models
+
+**Run › Runs on this slide** lists every model run on the open slide (name,
+version and the first characters of its SHA-256), up to 12; **Show** draws a
+run again. The list is in memory and starts over with each slide.
+
+- **Show confidence layer:** where the chosen run is unsure, from its own
+  probabilities, 0 (certain) to 1 (as unsure as it can be): entropy
+  (−Σ p log p / log C), margin (1 − (p₁ − p₂)) or least confidence
+  ((1 − p_max) · C / (C − 1)). A heatmap's pixel is a probability of its one
+  class; a classification patch uses every class's probability, which runs
+  now keep. Segmentation keeps no probabilities and has no confidence layer.
+- **Find regions** then **Next suspicious region:** the ten regions to look at
+  first, by the most positive score or the most uncertainty, optionally only
+  inside the tissue of another run (a tissue model's). Heatmaps are scored in
+  windows of 8 result pixels, no two chosen next to each other; classification
+  patches one by one. Each press moves the view to the next region.
+- **Compare** two runs (two models, or two versions of one): both are read on
+  a common grid of the coarser run's pixels over the part both cover. When
+  either is a heatmap, or both have two labels, a cell is positive or not (a
+  heatmap at 0.5 or more; segmentation not background); otherwise labels are
+  compared by name. The panel gives the cells compared, the agreement, Cohen's
+  kappa with its 95 % interval and the table; the map shows red where only the
+  first run says positive and blue where only the second does.
+
+On the example slide, the example tissue model and CxTissueSeg agree on 0.895
+of 26,112 cells (kappa 0.784), and 519 of CxTissueSeg's 525 uncertain pixels
+(entropy above 0.5) lie within 80 µm of the edge of its tissue mask.
+
 ### Expected model outputs
 
 The model receives `[1, 3, patch_h, patch_w]` float32.

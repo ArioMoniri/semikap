@@ -184,7 +184,8 @@ export async function runTileInference(args: TileInferenceArgs): Promise<TileInf
         stitchHeatmap(out, activation, heatSum!, heatCount!, resultW, resultH, dstX, dstY, pw, ph);
       } else if (kind === 'classification') {
         const { label, score } = classify(out.data, activation);
-        patches.push({ x: srcX, y: srcY, width: pw / scaleX, height: ph / scaleY, label, score });
+        const probs = classProbabilities(out.data, activation);
+        patches.push({ x: srcX, y: srcY, width: pw / scaleX, height: ph / scaleY, label, score, ...(probs ? { probs } : {}) });
         fillRect(buffer, resultW, resultH, dstX, dstY, pw, ph, label);
       } else {
         const stride = out.dims[out.dims.length - 1] ?? 0;
@@ -483,6 +484,27 @@ function classify(
   }
   const v = values[best] as number;
   return { label: best, score: activation === 'sigmoid' ? sigmoid(v) : v };
+}
+
+/**
+ * Every class's probability, when the activation gives a distribution: the
+ * softmax over the outputs, or [1 - p, p] for a single sigmoid / probability
+ * output. Independent sigmoids over several outputs are not a distribution:
+ * none then.
+ */
+export function classProbabilities(values: Float32Array, activation: PathologyActivation): number[] | undefined {
+  if (values.length === 1) {
+    if (activation === 'softmax') return undefined;
+    const v = values[0] as number;
+    const p = clamp01(activation === 'sigmoid' ? sigmoid(v) : v);
+    return [1 - p, p];
+  }
+  if (activation !== 'softmax') return undefined;
+  let max = -Infinity;
+  for (const v of values) max = Math.max(max, v);
+  let denom = 0;
+  for (const v of values) denom += Math.exp(v - max);
+  return Array.from(values, (v) => Math.exp(v - max) / denom);
 }
 
 /** Index and softmax probability of the largest logit. */
