@@ -156,7 +156,7 @@ function SwipeHandle({ value, onValue, nameA, nameB }: { value: number; onValue(
   };
   return (
     <div ref={track} className="pointer-events-none absolute inset-0 z-20">
-      <div className="absolute inset-y-0 w-0.5 -translate-x-1/2 bg-white/90 shadow-overlay" style={{ left: `${value}%` }} aria-hidden="true" />
+      <div className="absolute inset-y-0 w-0.5 -translate-x-1/2 bg-fg shadow-overlay" style={{ left: `${value}%` }} aria-hidden="true" />
       <div className="absolute top-14 flex -translate-x-full items-center pr-3 text-caption text-fg" style={{ left: `${value}%` }} aria-hidden="true">
         <span className="rounded-sm border border-line bg-viewer px-1.5 py-0.5">{`◀ ${nameA}`}</span>
       </div>

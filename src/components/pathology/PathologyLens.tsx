@@ -127,7 +127,7 @@ export function PathologyLens({
       ref={canvas}
       data-testid="pathology-lens"
       aria-hidden="true"
-      className="pointer-events-none absolute z-30 rounded-full border-2 border-white/80 shadow-overlay"
+      className="pointer-events-none absolute z-30 rounded-full border-2 border-fg shadow-overlay"
       style={{
         width: 2 * LENS_RADIUS,
         height: 2 * LENS_RADIUS,
