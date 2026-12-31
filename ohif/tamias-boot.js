@@ -202,23 +202,60 @@
         },
       });
     });
+    // Sent to the real worker before it said anything: sent again to a new one if its script
+    // load was cut off after all (a stop between the fetch above and the worker's own request).
+    // Not when a message moved something (a transfer list): that cannot be sent twice.
+    var sent = [];
+    var replayable = true;
+    var heard = false;
+    var restarts = 0;
     facade.postMessage = function () {
       if (ended) return;
-      if (real) real.postMessage.apply(real, arguments);
-      else queue.push(arguments);
+      if (!real) {
+        queue.push(arguments);
+        return;
+      }
+      if (!heard) {
+        if (arguments.length > 1 && arguments[1] && (Array.isArray(arguments[1]) ? arguments[1].length : arguments[1].transfer && arguments[1].transfer.length)) replayable = false;
+        else if (sent.length < 100) sent.push(arguments);
+        else {
+          replayable = false;
+          sent = [];
+        }
+      }
+      real.postMessage.apply(real, arguments);
     };
     facade.terminate = function () {
       ended = true;
       queue = [];
+      sent = [];
       if (real) real.terminate();
     };
     function relay(e) {
       var copy;
       if (e.type === 'error') {
-        copy = typeof ErrorEvent === 'function' && e instanceof ErrorEvent
-          ? new ErrorEvent('error', { message: e.message, filename: e.filename, lineno: e.lineno, colno: e.colno, error: e.error, cancelable: true })
-          : new Event('error', { cancelable: true });
+        var loadFailed = !(typeof ErrorEvent === 'function' && e instanceof ErrorEvent);
+        // A worker whose script did not load says only "error", with nothing in it, and never
+        // starts: start a new one (as 10 asks again for a part) while nothing it was sent is lost.
+        if (loadFailed && !heard && replayable && !ended && restarts < RETRY_DELAYS_MS.length) {
+          if (e.cancelable) e.preventDefault();
+          var delay = RETRY_DELAYS_MS[restarts++];
+          var again = sent;
+          sent = [];
+          real.terminate();
+          real = null;
+          queue = again.concat(queue);
+          setTimeout(start, delay);
+          return;
+        }
+        copy = loadFailed
+          ? new Event('error', { cancelable: true })
+          : new ErrorEvent('error', { message: e.message, filename: e.filename, lineno: e.lineno, colno: e.colno, error: e.error, cancelable: true });
       } else {
+        if (e.type === 'message' && !heard) {
+          heard = true;
+          sent = [];
+        }
         copy = new MessageEvent(e.type, { data: e.data, ports: e.ports ? Array.prototype.slice.call(e.ports) : [] });
       }
       if (!facade.dispatchEvent(copy) && e.cancelable) e.preventDefault();
@@ -240,7 +277,7 @@
       var waiting = queue;
       queue = [];
       waiting.forEach(function (args) {
-        real.postMessage.apply(real, args);
+        facade.postMessage.apply(facade, args);
       });
     }
     return facade;

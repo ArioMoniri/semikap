@@ -165,6 +165,19 @@ describe('ohif/tamias-boot.js', () => {
       vi.useRealTimers();
     });
 
+    /** Node has no ErrorEvent: the browser's, as far as these tests use it. */
+    class ErrorEvent extends Event {
+      message: string;
+      filename = '';
+      lineno = 0;
+      colno = 0;
+      error: unknown = undefined;
+      constructor(type: string, init: EventInit & { message?: string } = {}) {
+        super(type, init);
+        this.message = init.message ?? '';
+      }
+    }
+
     interface FakeEl {
       tagName: string;
       src?: string;
@@ -243,6 +256,7 @@ describe('ohif/tamias-boot.js', () => {
         XMLHttpRequest: FakeXhr,
         EventTarget,
         Event,
+        ErrorEvent,
         MessageEvent,
         setInterval,
         clearInterval,
@@ -384,6 +398,52 @@ describe('ohif/tamias-boot.js', () => {
       second.terminate();
       await vi.advanceTimersByTimeAsync(10_000);
       expect(t.made).toHaveLength(1);
+    });
+
+    it('starts a new worker when the script load of the first was cut off after all, and sends it what the first was sent', async () => {
+      const t = setup();
+      const W = t.win.Worker as new (u: unknown, o?: unknown) => Worker;
+      const w = new W('http://app.test/ohif/histogram-worker.bundle.ec5f0cf05ce3909c.js', { name: 'histogram-worker' });
+      const heard: string[] = [];
+      w.addEventListener('message', (e) => heard.push(`message ${(e as MessageEvent).data}`));
+      w.addEventListener('error', () => heard.push('error'));
+      w.postMessage('compute');
+      await vi.advanceTimersByTimeAsync(0);
+      expect(t.made).toHaveLength(1);
+      w.postMessage('more');
+      // Its script did not load: a plain error event, before it said anything.
+      t.made[0]!.dispatchEvent(new Event('error', { cancelable: true }));
+      expect(t.made[0]!.terminated).toBe(true);
+      expect(heard).toEqual([]);
+      w.postMessage('meanwhile');
+      await vi.advanceTimersByTimeAsync(200);
+      expect(t.made).toHaveLength(2);
+      expect(t.made[1]!.posted).toEqual([['compute'], ['more'], ['meanwhile']]);
+      t.made[1]!.dispatchEvent(new MessageEvent('message', { data: 'done' }));
+      // Once it has answered, an error is the worker's own: said, not hidden.
+      t.made[1]!.dispatchEvent(new Event('error', { cancelable: true }));
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(t.made).toHaveLength(2);
+      expect(heard).toEqual(['message done', 'error']);
+    });
+
+    it('does not start it again when a message moved something to it, or the error is its own code\'s', async () => {
+      const t = setup();
+      const W = t.win.Worker as new (u: unknown, o?: unknown) => Worker;
+      const moved = new W('http://app.test/ohif/8547.bundle.b9477cca94f45255.js');
+      const heard: string[] = [];
+      moved.onerror = () => heard.push('moved: error');
+      await vi.advanceTimersByTimeAsync(0);
+      const buffer = new ArrayBuffer(8);
+      moved.postMessage(buffer, [buffer]);
+      t.made[0]!.dispatchEvent(new Event('error', { cancelable: true }));
+      const thrown = new W('http://app.test/ohif/1644.bundle.237f0ac59d5e9b04.js');
+      thrown.onerror = (e) => heard.push(`thrown: ${(e as ErrorEvent).message}`);
+      await vi.advanceTimersByTimeAsync(0);
+      t.made[1]!.dispatchEvent(new ErrorEvent('error', { message: 'x is not defined', cancelable: true }));
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(t.made).toHaveLength(2);
+      expect(heard).toEqual(['moved: error', 'thrown: x is not defined']);
     });
 
     it('makes plain workers outside the viewer, or where no service worker controls the document (the desktop app)', () => {

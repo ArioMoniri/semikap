@@ -47,7 +47,6 @@ import { useViewerPrewarm } from './shell/useViewerPrewarm';
 import { WorkspaceBoundary } from './shell/WorkspaceBoundary';
 import { UpdateBanner } from './UpdatePrompt';
 import { settingsGroupOf } from '../lib/ui/settings-pages';
-import { importWithRetry } from '../lib/offline/import-retry';
 
 /** One element for the top bar's study name: a new one each render would render the top bar again. */
 const studyContext = <StudyContext />;
@@ -55,16 +54,14 @@ const studyContext = <StudyContext />;
 /*
  * Each workspace is its own chunk (#160): Home, the page a first run lands
  * on, loads only the shell and itself. The service worker precaches every
- * chunk, so they all open offline as before. A load that fails (a stopped
- * service worker, #255) is asked again a few times before the workspace says
- * it could not be opened.
+ * chunk, so they all open offline as before.
  */
-const RadiologyWorkspace = lazy(() => importWithRetry(() => import('./shell/RadiologyWorkspace')).then((m) => ({ default: m.RadiologyWorkspace })));
-const PathologyShell = lazy(() => importWithRetry(() => import('./pathology/PathologyShell')).then((m) => ({ default: m.PathologyShell })));
-const BenchmarkWorkspace = lazy(() => importWithRetry(() => import('./BenchmarkWorkspace')).then((m) => ({ default: m.BenchmarkWorkspace })));
-const MonitorWorkspace = lazy(() => importWithRetry(() => import('./MonitorWorkspace')).then((m) => ({ default: m.MonitorWorkspace })));
-const LibraryWorkspace = lazy(() => importWithRetry(() => import('./library/LibraryWorkspace')).then((m) => ({ default: m.LibraryWorkspace })));
-const SettingsPage = lazy(() => importWithRetry(() => import('./SettingsPage')).then((m) => ({ default: m.SettingsPage })));
+const RadiologyWorkspace = lazy(() => import('./shell/RadiologyWorkspace').then((m) => ({ default: m.RadiologyWorkspace })));
+const PathologyShell = lazy(() => import('./pathology/PathologyShell').then((m) => ({ default: m.PathologyShell })));
+const BenchmarkWorkspace = lazy(() => import('./BenchmarkWorkspace').then((m) => ({ default: m.BenchmarkWorkspace })));
+const MonitorWorkspace = lazy(() => import('./MonitorWorkspace').then((m) => ({ default: m.MonitorWorkspace })));
+const LibraryWorkspace = lazy(() => import('./library/LibraryWorkspace').then((m) => ({ default: m.LibraryWorkspace })));
+const SettingsPage = lazy(() => import('./SettingsPage').then((m) => ({ default: m.SettingsPage })));
 
 /**
  * Focus an element once it is on screen: a command can open a view that
