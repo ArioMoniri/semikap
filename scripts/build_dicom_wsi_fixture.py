@@ -34,6 +34,10 @@ another decoder.
 Needs pydicom, numpy and Pillow built with OpenJPEG:
   pip install pydicom pillow numpy
 Run from the repository root:  python3 scripts/build_dicom_wsi_fixture.py [cache-folder]
+
+With --codecs it builds instead the fixtures of every other transfer syntax and
+of a 16-bit slide in tests/fixtures/pathology/dicom-wsi/codecs/ (see
+scripts/build_dicom_wsi_codec_fixtures.py; needs imagecodecs, DCMTK and cjxl).
 The source files are downloaded once into the cache folder (default
 ~/.cache/tamias-dicom-wsi) and checked against their SHA-256.
 """
@@ -55,6 +59,10 @@ BUCKET = "https://idc-open-data.s3.amazonaws.com"
 OUT = Path("tests/fixtures/pathology/dicom-wsi")
 
 SOURCES = {
+    "htan": dict(
+        key="6765a04c-dd2f-46f4-b5e8-8a62ff89f85b/067d02d2-9d0a-4ea3-9f99-4c04121a544a.dcm",
+        sha256="40f4c84d589126a28b60f6fa512d376d38b5be524e784a2926cf606ba41bcb83",
+    ),
     "gtex-l0": dict(
         key="0dd042f4-35ba-43ce-89f6-e1e07dafdab2/aaade107-15b5-4353-a923-cea4a6d215aa.dcm",
         sha256="6537dc0a3b0e538871de3ed99ff9d154b05f36bdcadf63474cbaef2507a7a6e0",
@@ -194,7 +202,13 @@ def cut(src: pydicom.Dataset, name: str, out: str, c0: int, r0: int, nc: int, nr
 
 
 def main() -> None:
-    cache = Path(sys.argv[1]) if len(sys.argv) > 1 else Path.home() / ".cache" / "tamias-dicom-wsi"
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    cache = Path(args[0]) if args else Path.home() / ".cache" / "tamias-dicom-wsi"
+    if "--codecs" in sys.argv:
+        import build_dicom_wsi_codec_fixtures as codecs  # noqa: E402  (needs imagecodecs, DCMTK, cjxl)
+
+        codecs.build(cache, fetch, SOURCES, uid_from, SENTINELS, KEEP)
+        return
     records = []
     for name, out, c0, r0, nc, nr in CUTS:
         src = pydicom.dcmread(fetch(cache, name))

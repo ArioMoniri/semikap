@@ -65,7 +65,7 @@ turn and mirror the slide, apply the colour profile the scanner embedded, and dr
 up to three products' findings over it from GeoJSON. Display settings change the view only: models
 and exports read the stored pixels. See [docs/PATHOLOGY.md](docs/PATHOLOGY.md).
 
-DICOM whole-slide images open too, from the files or the folder of one series, in JPEG baseline, JPEG 2000 or uncompressed; other DICOM compressions are refused by name.
+DICOM whole-slide images open too, from the files or the folder of one series, in JPEG (baseline, extended or lossless), JPEG-LS, JPEG 2000, High-Throughput JPEG 2000, JPEG XL, RLE or uncompressed (also deflated or big-endian), with up to 16 bits per sample.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/readme/pathology-slide-dark.png"><img src="docs/assets/screenshots/readme/pathology-slide-light.png" width="100%" alt="The example colon H&E slide with the tissue mask of the example model drawn in green, beside the Pathology panel"></picture>
 
