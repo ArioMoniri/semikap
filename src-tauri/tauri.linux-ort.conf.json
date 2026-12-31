@@ -1,0 +1,21 @@
+{
+  "bundle": {
+    "linux": {
+      "deb": {
+        "files": {
+          "/usr/lib/Tamias/libwebgpu_dawn.so": "target/x86_64-unknown-linux-gnu/release/libwebgpu_dawn.so"
+        }
+      },
+      "rpm": {
+        "files": {
+          "/usr/lib/Tamias/libwebgpu_dawn.so": "target/x86_64-unknown-linux-gnu/release/libwebgpu_dawn.so"
+        }
+      },
+      "appimage": {
+        "files": {
+          "/usr/lib/Tamias/libwebgpu_dawn.so": "target/x86_64-unknown-linux-gnu/release/libwebgpu_dawn.so"
+        }
+      }
+    }
+  }
+}
