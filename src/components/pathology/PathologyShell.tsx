@@ -65,6 +65,7 @@ import { revealed, useReviewSession } from '../../lib/state/review-session';
 import { itemSlides, onSlide, pathologyRegion, unitFindings, withinTime } from '../../lib/study/review-open';
 import { ReviewBar } from '../shell/ReviewBar';
 import { slideStackNotes } from '../../lib/pathology/slide-stack';
+import { SlideOverviewPanel } from './SlideOverviewPanel';
 import { buildModelRecord } from '../../lib/pathology/model-record';
 import { BUNDLED_SLIDE, bundledPathologyExample, isBundledSlide } from '../../lib/fs/bundled-examples';
 import { updateChecklist, withStepDone, type StepId } from '../../lib/ui/getting-started';
@@ -164,6 +165,8 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
   );
   /** How the slide is shown (#286): display only, reset for each slide. */
   const [slideView, setSlideView] = useState<SlideDisplaySettings>({ ...DEFAULT_DISPLAY });
+  /** Counts slides opened: the overview panel starts again for each (A2). */
+  const [slideSeq, setSlideSeq] = useState(0);
   const hashAbort = useRef<AbortController | null>(null);
   useEffect(() => () => hashAbort.current?.abort(), []);
 
@@ -252,6 +255,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
       setMeta({ ...v.meta });
       setDisplay(v.display ? { auto: v.display.auto, current: v.display.current() } : null);
       setSlideView({ ...DEFAULT_DISPLAY });
+      setSlideSeq((n) => n + 1);
       // Slide checksum for export provenance, hashed in the background.
       hashAbort.current?.abort();
       const ctrl = new AbortController();
@@ -690,6 +694,11 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
               >
                 {openedSlideText(lockedCheck)}
               </p>
+            ) : null}
+            {slide && meta && viewer() ? (
+              <Section title="Slide overview">
+                <SlideOverviewPanel key={slideSeq} viewer={viewer()!} meta={meta} mpp={mpp} />
+              </Section>
             ) : null}
             {slide ? (
               <Section title="Layers">

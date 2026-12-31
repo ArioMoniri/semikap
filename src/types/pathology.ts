@@ -139,6 +139,19 @@ export interface ColourProfileInfo {
   description: string | null;
 }
 
+/** Images of a slide file besides the slide itself (A2). A label or macro
+ *  image can show a patient name, a number or a barcode. */
+export type AssociatedImageKind = 'label' | 'macro' | 'overview' | 'thumbnail';
+
+/** The associated images a file holds. Listing them reads only their tags or
+ *  header; their pixels are decoded only by `read`, which the app calls only
+ *  while the user has turned the label and macro switch on. Never exported. */
+export interface SlideAssociatedImages {
+  kinds: AssociatedImageKind[];
+  /** Decode one, shrunk to at most `maxSide` pixels on its longer side. */
+  read(kind: AssociatedImageKind, maxSide: number): Promise<TileBitmap>;
+}
+
 /** A single image tile served by a `TileLoader`. RGBA pixels are flat
  *  packed in row-major order. */
 export interface TileBitmap {
@@ -170,6 +183,8 @@ export interface TileLoader {
   meta: SlideMetadata;
   /** Present only for slides with more than 8 bits per sample. */
   display?: SlideDisplayWindow;
+  /** Label, macro, overview or thumbnail images the file holds (A2). */
+  associated?: SlideAssociatedImages;
   /** Read a level-0 rectangle resampled to `targetW × targetH`. The loader
    *  picks the stored pyramid level that best matches the downsample.
    *  Parts of the rectangle outside the slide come back transparent.

@@ -282,6 +282,8 @@ export type {
   SlideFile,
   SlideChannels,
   SlideFocalPlanes,
+  SlideAssociatedImages,
+  AssociatedImageKind,
   SlideMetadata,
   TileBitmap,
   TileLoader,

@@ -242,6 +242,26 @@ A model is not run on such a slide unless its manifest names the channel
 (`inputChannel`) or focal plane (`inputFocalPlane`) it takes, and that is the
 one shown. The reason is said under **Run on whole slide**.
 
+### Slide overview, label and macro images
+
+**Slide overview** in the Open step shows the whole slide as a thumbnail
+(read once from the coarsest level, 240 px on its longer side) with the part
+on screen drawn on it; a click on the thumbnail moves the view there, at the
+same zoom. Under it are the slide's properties: size, resolution and its
+source, the area in mm, the format, every pyramid level with its size and
+downsample, channels, focal planes, the colour profile, and which label,
+macro, overview or thumbnail images the file holds.
+
+Those images are never levels of the slide and are not read when it opens:
+only their tags (TIFF ImageDescription "label" or "macro", NDPI SourceLens -1)
+or their DICOM ImageType (LABEL, OVERVIEW, THUMBNAIL) are. **Show the label
+and macro images** is off for every slide opened. It says that these images
+can show a patient name, a case number or a barcode. While it is on, they are
+decoded (at most 480 px on the longer side) and shown in the panel only: they
+are never drawn into the slide view, so no view export, overlay, result or
+report holds them. Turning the switch off, or opening another slide, clears
+them.
+
 ### More than 8 bits per sample
 
 Fluorescence and other 16-bit or floating-point slides are mapped to the

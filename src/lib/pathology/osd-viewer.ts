@@ -7,7 +7,7 @@
 // the tiles that leave the view (tile-queue.ts, #285).
 
 import OpenSeadragon from 'openseadragon';
-import type { SlideDisplayWindow, SlideMetadata, TileLoader } from '../../types';
+import type { SlideAssociatedImages, SlideDisplayWindow, SlideMetadata, TileLoader } from '../../types';
 import { drawerForRenderer, webglRendererName } from './osd-drawer';
 import {
   adjustmentTable,
@@ -165,6 +165,13 @@ export interface OsdViewer {
   /** Display window, for slides with more than 8 bits per sample. Call
    *  refreshTiles() after changing it. */
   display?: SlideDisplayWindow;
+  /** Label, macro and overview images of the file (A2). Read only while the
+   *  user has the label and macro switch on; never drawn into the view. */
+  associated?: SlideAssociatedImages;
+  /** The visible level-0 region after the view moved, at most once a frame (A2). */
+  onViewChange(listener: (region: LevelRect | null) => void): () => void;
+  /** Centre the view on a level-0 point, keeping the zoom (A2). */
+  panTo(level0X: number, level0Y: number): void;
   setDragMode(mode: DragMode): void;
   /** Measurement events: a finished line, or null when cleared. */
   onMeasure(listener: (m: DistanceMeasurement | null) => void): () => void;
@@ -382,6 +389,17 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
   const brushListeners = new Set<(painted: boolean) => void>();
   const probeListeners = new Set<(p: ProbeReading | null) => void>();
   const orientationListeners = new Set<(o: Orientation) => void>();
+  const viewListeners = new Set<(r: LevelRect | null) => void>();
+  let viewFrame = 0;
+  const emitView = () => {
+    if (viewFrame || viewListeners.size === 0) return;
+    viewFrame = requestAnimationFrame(() => {
+      viewFrame = 0;
+      if (destroyed) return;
+      const r = api.getVisibleRegion();
+      viewListeners.forEach((fn) => fn(r));
+    });
+  };
   let orientation: Orientation = UPRIGHT;
 
   let dragMode: DragMode = 'pan';
@@ -826,6 +844,8 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
   });
   sizeWatch.observe(viewer.canvas);
   viewer.addHandler('animation', repaintView);
+  viewer.addHandler('update-viewport', emitView);
+  viewer.addHandler('resize', emitView);
   viewer.addHandler('update-viewport', repaintView);
   viewer.addHandler('open', repaint);
   viewer.addHandler('rotate', repaint);
@@ -946,6 +966,15 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
   const api: OsdViewer = {
     meta,
     ...(loader.display ? { display: loader.display } : {}),
+    ...(loader.associated ? { associated: loader.associated } : {}),
+    onViewChange(fn) {
+      viewListeners.add(fn);
+      emitView();
+      return () => viewListeners.delete(fn);
+    },
+    panTo(x, y) {
+      viewer.viewport.panTo(viewer.viewport.imageToViewportCoordinates(x, y), false);
+    },
     setDragMode(mode) {
       dragMode = mode;
       // Tool modes own the mouse; OSD keeps drag-to-pan and wheel zoom
@@ -1207,6 +1236,8 @@ export function createOsdViewer(opts: { element: HTMLElement; loader: TileLoader
       if (vectorFrame) cancelAnimationFrame(vectorFrame);
       vectors.clear();
       orientationListeners.clear();
+      viewListeners.clear();
+      if (viewFrame) cancelAnimationFrame(viewFrame);
       hiddenWatch.disconnect();
       window.removeEventListener('resize', onWindowResize);
       sizeWatch.disconnect();
