@@ -16,4 +16,10 @@ get mirax/CMU-1/CMU-1.mrxs "$DIR/hf-erikgabr/mirax/CMU-1.mrxs"
 # OpenSlide test data): used here only, never committed. 292 MB.
 get scn/scn1/Leica-1.scn "$DIR/hf-erikgabr/scn/Leica-1.scn"
 echo "63a3c00fef5215497a9725cf19092a93f7f5ff855ce8561af74b087631831a97  $DIR/hf-erikgabr/scn/Leica-1.scn" | sha256sum -c -
+# Ventana-1.bif: human liver, trichrome, VENTANA DP 200. CC0 1.0, credit PathAI
+# (OpenSlide test data; the mirror's metadata.json gives source and licence). 227 MB.
+f="$DIR/hf-erikgabr/ventana_bif/Ventana-1.bif"
+get ventana_bif/Ventana-1/Ventana-1.bif "$f"
+echo "2eb05cd8f628c36408c3fde09beeeebaaae90181c4f840d5475ec7594bdcbbb6  $f" | sha256sum -c -
 python3 "$(dirname "$0")/frame_ref.py" "$DIR"
+python3 "$(dirname "$0")/bif_ref.py" "$f" "$DIR/hf-erikgabr"
