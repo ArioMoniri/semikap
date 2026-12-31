@@ -173,6 +173,10 @@ jobs:
       - name: Installer window background (macOS)
         if: runner.os == 'macOS'
         run: node scripts/build-dmg-background.mjs --tiff
+      # The release builds the frontend before this step; tauri needs frontendDist to exist for cargo build.
+      - name: Build frontend (Windows, before staging DirectML.dll), as the release does
+        if: runner.os == 'Windows'
+        run: npm run build
       - name: Stage ONNX Runtime's DirectML.dll (Windows), as the release does
         if: runner.os == 'Windows'
         shell: bash
