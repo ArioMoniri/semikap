@@ -74,7 +74,9 @@ class Harness implements NativeTransport {
   readonly stderr: string[] = [];
 
   constructor(path: string) {
-    this.child = spawn(path, [], { stdio: ['pipe', 'pipe', 'pipe'] });
+    // The CPU provider: this test asks for bit-identical results, which a GPU provider need not give.
+    // GPU providers are held to the owner's tolerances in tests/backend-parity.test.ts (issue #40).
+    this.child = spawn(path, [], { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, TAMIAS_NATIVE_EP: 'cpu' } });
     this.child.stderr.on('data', (d: Buffer) => this.stderr.push(d.toString()));
     this.child.stdout.on('data', (d: Buffer) => {
       this.buf = Buffer.concat([this.buf, d]);

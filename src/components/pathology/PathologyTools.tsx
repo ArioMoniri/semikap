@@ -14,6 +14,7 @@ import {
   RotateCwSquare,
   FlipHorizontal2,
   Search,
+  Scan,
 } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { cn } from '../../lib/ui/cn';
@@ -41,6 +42,8 @@ interface Props {
   orientation?: Orientation;
   /** The magnifier lens (#368): on or off, and its switch (L on the slide too). */
   lens?: { on: boolean; toggle(): void };
+  /** A mark tool has the mouse (#287 PV3): no drag tool shows as active. */
+  noneActive?: boolean;
 }
 
 interface Tool {
@@ -61,7 +64,7 @@ const ICON = 'h-3.5 w-3.5 stroke-[1.5]';
 
 /**
  * The slide's tools as a small floating bar over the viewer (UX spec §7.3):
- * pan, measure, brush and eraser; zoom, fit and 1:1; turn left, turn right
+ * pan, measure, brush and eraser; zoom, fit and slide pixels; turn left, turn right
  * and mirror (with [, ] and M on the focused slide); then reset, last. Settings for
  * the active tool (the brush label and radius, the ruler hint) open in a
  * popover under the bar. One Tab stop (WAI-ARIA toolbar): Left and Right move
@@ -81,6 +84,7 @@ export function PathologyTools({
   onBrushRadius,
   orientation = UPRIGHT,
   lens,
+  noneActive = false,
 }: Props) {
   const bar = useRef<HTMLDivElement>(null);
   const [focus, setFocus] = useState(0);
@@ -109,9 +113,10 @@ export function PathologyTools({
       { id: 'fit', label: 'Fit', icon: <Maximize2 className={ICON} />, onClick: () => viewer()?.fit() },
       {
         id: 'one-to-one',
-        label: '1:1',
-        title: 'One slide pixel per screen pixel',
-        icon: <span className="text-caption font-medium tabular-nums">1:1</span>,
+        // "1:1" said nothing about what is one to one (#287 PV4).
+        label: 'Slide pixels',
+        title: 'Slide pixels: one slide pixel per screen pixel',
+        icon: <Scan className={ICON} />,
         onClick: () => viewer()?.oneToOne(),
       },
       ...(lens
@@ -191,7 +196,7 @@ export function PathologyTools({
             {g > 0 && <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-line" />}
             {group.map((t) => {
               const i = index++;
-              const active = t.mode !== undefined ? dragMode === t.mode : t.pressed === true;
+              const active = t.mode !== undefined ? !noneActive && dragMode === t.mode : t.pressed === true;
               return (
                 <button
                   key={t.id}

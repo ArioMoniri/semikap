@@ -25,17 +25,19 @@ it opens.
 
 | Capability | Notes |
 |---|---|
-| Pyramidal viewer (pan, zoom, fit, 1:1, reset) | OpenSeadragon with an in-memory tile bridge; no tile ever touches the network |
+| Pyramidal viewer (pan, zoom, fit, slide pixels, reset) | OpenSeadragon with an in-memory tile bridge; no tile ever touches the network |
 | OME-TIFF, pyramidal TIFF, Aperio SVS, Hamamatsu NDPI | Pyramids as a top-level IFD chain or as SubIFDs (OME-TIFF 6); 2× and 4× level steps |
 | Leica SCN, 3DHISTECH MRXS, Zeiss CZI | Read natively; limits per format are in the table under [Opening your own slides](#opening-your-own-slides) |
 | JPEG 2000 | Aperio SVS tiles (compression 33003, 33005) and other JPEG 2000 TIFFs; stand-alone `.jp2` / `.j2k` images |
 | PNG and JPEG | Single level |
 | Scan resolution (µm/px) | Read from OME-XML, the Aperio description or the TIFF resolution tags; otherwise from a sidecar or entered by hand |
 | Cursor readout | Level-0 pixel and µm position |
+| Scale bar and zoom | A scale bar of a round length, and the zoom in µm per screen pixel with presets from 16 to 0.25 µm |
 | Ruler | Drag with **Measure**; the line and its length stay until the next measurement, **Reset** or a new slide |
 | Brush and eraser | Six labels, named by you, radius 1 to 256 px, 16-step undo, **Clear all** |
 | Compare | Two panes side by side, this slide twice (one tile loader) or another slide, moving together in µm, with a switch to move one alone and its own layers |
 | Layers | Reference, Product 1 to 3, Model result, Reviewer (the brush) and SAM, each with show or hide and opacity |
+| Marks | Count cells (Counted, Negative, Excluded), rectangle, ellipse, polygon, freehand and fixed-area counting regions with µm² area and perimeter, coded notes, undo and redo, QuPath-style GeoJSON out and in |
 | Tile inference | Segmentation, classification, heatmap and detection models, on the whole slide or on the visible area |
 | SAM | SAM 2.1 Tiny, SAM 2.1 Base+, MedSAM, SAM 3, custom URLs or local files; region, point and box prompts |
 | Export | Overlay PNG, label-mask PNG, result JSON, brush mask, SAM mask, current view PNG |
@@ -276,7 +278,11 @@ the stored pixels, whatever the display settings. `e2e/pathology-display.spec.ts
 checks this byte for byte, with the profile on and off and every slider moved.
 **Current view PNG**, a figure of the screen, has a caption band that states
 the settings it was made with, for example "Display: slide's colour profile
-applied; brightness +10 %, contrast 1.00, gamma 1.00."
+applied; brightness +10 %, contrast 1.00, gamma 1.00." Above the caption, a
+second row has a scale bar (when the slide's µm per pixel is known) and the
+key of the layers shown, by name only (the reference, products, model result,
+Reviewer and SAM; a hidden layer or one at 0 % is left out). The band is drawn on the figure's own
+canvas, not copied from the page, so no file name gets into it.
 
 A locked study plan says whether slides are shown through their colour
 profile (`slideDisplay` in the plan, see
@@ -352,7 +358,7 @@ leaves the previous model loaded.
 | `output.labels` | not for heatmap | at least one `"index": "name"` entry |
 | `output.colors` | no | `"index": "#rrggbb"`; uncoloured labels get a fixed palette, the same on screen and in exports |
 | `output.transparentLabel` | no | segmentation and classification: the label left clear on the overlay, or `null` to paint every label. Default `0` for segmentation, none for classification |
-| `output.color`, `output.label` | heatmap only | colour (`#rrggbb`) and name of a score of 1.0 |
+| `output.color`, `output.label` | heatmap only | name of the score (`output.label`, shown on the colour bar). `output.color` is still read but no longer used: heatmaps are drawn in one colour map |
 | `preferredEP` | no | `auto`, `webgpu`, `webnn` or `wasm` |
 | `sha256` | no | if present, the ONNX file must match it |
 | `inputChannel` | no | for slides with several channels: the channel the model takes, by name as the slide gives it (`"DAPI"` matches `DAPI 02`), or `"all"` for channels stored together in one colour image (3DHISTECH fluorescence). See [Channels and focal planes](#channels-and-focal-planes) |
@@ -372,7 +378,13 @@ The model receives `[1, 3, patch_h, patch_w]` float32.
   label 0 with 1 − p. `softmax` over a single output is refused.
 - **heatmap**: `[1, C, H, W]`, or `[1, C]` for one score per patch. The
   score is the last channel (the positive class) after `activation`;
-  overlapping patches are averaged.
+  overlapping patches are averaged. On the slide the score is drawn in
+  viridis, a colour map whose lightness rises with the score, also under
+  deuteranopia and protanopia. A colour bar beside the slide names the
+  score and shows 0 to 1. The cursor readout gives the score under the
+  cursor. **Show scores from** hides lower scores on screen only; the
+  score map PNG, the overlay PNG (every score, in the same colours) and
+  the JSON keep every score. A score of 0 (nothing read there) is left clear.
 - **detection**: rows of `[x, y, score, label?]` in patch pixels; each
   detection is listed in the JSON at level-0 coordinates and drawn as a
   5-pixel marker in its class colour. In the label mask, 255 means no
@@ -439,8 +451,14 @@ See [SAM.md](SAM.md) for the manifest format and compatible exports.
   brush mask's JSON gives each value its name, number and colour. The brush
   layer covers the whole slide at up to 4096 px on its long edge, so on a
   100 000 px slide one brush pixel is about 25 slide pixels.
-- **Zoom in**, **Zoom out**, **Fit**, **1:1** (one slide pixel per screen
-  pixel) and **Reset** (fit, turn upright and clear the measurement;
+- **Scale bar and zoom** (lower left, above the slide's details): a scale
+  bar of a round length (1, 2 or 5 × 10ⁿ µm) and the zoom in µm per screen
+  pixel, with presets from 16 µm to 0.25 µm, no finer than 8 screen pixels
+  per slide pixel. Both are read off the view transform, so they stay right
+  when the slide is turned or mirrored or its pixels are not square. Without
+  a µm per pixel, the bar says there is no scale.
+- **Zoom in**, **Zoom out**, **Fit**, **Slide pixels** (one slide pixel
+  per screen pixel; it was called 1:1) and **Reset** (fit, turn upright and clear the measurement;
   overlays and painting stay).
 - **Compare** (Open): **This slide twice** opens a second pane on the right
   on the same tile loader; **Another slide…** opens a second slide there
@@ -461,6 +479,34 @@ See [SAM.md](SAM.md) for the manifest format and compatible exports.
   each with a box to show or hide it. Show, hide and opacity change only
   what is drawn on screen and in the current view PNG, never an export's
   data.
+- **Mark tools** (the bar at the slide's top left; the list is under
+  **Segment › Marks**). They draw on the Reviewer layer, so its show, hide
+  and opacity apply to them.
+  - **Count cells**: click a cell to count it. `C`, `N` and `X` pick
+    Counted (circle), Negative (square) and Excluded (cross).
+  - **Rectangle** (`Q`) and **Ellipse** (`E`): drag. **Polygon** (`P`):
+    click each corner; double-click, `Enter` or a click on the first corner
+    closes it, `Backspace` takes the last corner back. **Freehand** (`L`):
+    drag round the area.
+  - **Counting region** (`G`): click to place a circle of a set area: breast
+    mitoses 1.96 mm² (10 fields 0.5 mm across), meningioma 1.6 mm², NET
+    2 mm², GIST 5 mm², or another area. It needs the slide's µm per pixel.
+    Field sizes differ between microscopes, so areas are given in mm².
+  - Each shape shows its area (µm², or mm² from 0.1 mm²), its perimeter and
+    the cells counted inside it. Areas and lengths are worked out with the
+    slide's µm per pixel along x and along y, so they are right for pixels
+    that are not square. Shapes are kept in level-0 pixels, so they stay on
+    their tissue when the slide is turned or mirrored.
+  - Notes are coded: Missed object, False alarm, Reference wrong, Artefact,
+    Out of focus or Unsure.
+  - `Ctrl+Z` (`⌘Z`) undoes, `Ctrl+Shift+Z` or `Ctrl+Y` redoes, `Escape`
+    puts the tool down, `Delete` removes the selected mark.
+  - **Save GeoJSON** writes QuPath-style annotations in level-0 pixels:
+    points as Point features classed Counted, Negative or Excluded, shapes
+    as closed Polygons (an ellipse as 128 corners) classed by their note,
+    with their area and perimeter. **Add from GeoJSON** reads such a file
+    through the same reader as the overlays. An ellipse comes back as its
+    outline and holes are left out.
 - **Turn left**, **Turn right** and **Mirror**: turn the slide 90° at a time
   and mirror it left to right. With the slide focused, `[` and `]` turn it
   and `M` mirrors it. The state is shown under the tools (for example
@@ -492,7 +538,7 @@ TAMIAS; nothing was sent anywhere."
 | Result JSON | slide size, SHA-256 and the resolution the run used with its source, model name, version, licence, SHA-256, settings (including activation and pad colour), labels and colours, the covered region, the transparent label, provider, duration, per-label pixel counts, classification or detection records, the measurement, and the names of the PNG files |
 | Brush mask and measurement | greyscale PNG with the brush labels (if anything was painted) and a JSON with its placement on the slide and the measurement |
 | SAM mask PNG and JSON | 0/255 mask over the SAM region, with the region, model name and prompts |
-| Current view PNG | the viewer as shown, including overlays, with a caption band stating the display settings |
+| Current view PNG | the viewer as shown, including overlays, with a band under it: scale bar and key, then the display settings |
 
 The result PNGs cover the region in the JSON (`result.roi`, level-0 pixels)
 at `result.mpp` on both axes. `result.slideMpp` gives the slide's resolution
