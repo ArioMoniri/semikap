@@ -36,6 +36,7 @@ function workId(o: object): number {
   return id;
 }
 import { PathologyExportPanel, type SamMaskRecord } from './PathologyExportPanel';
+import { PathologyLibraryCard } from './PathologyLibraryCard';
 import { PathologySamPanel, type SamMode } from './PathologySamPanel';
 import { PathologySamOverlay } from './PathologySamOverlay';
 import { PathologyViewer, type PathologyViewerHandle } from './PathologyViewer';
@@ -777,6 +778,11 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
               >
                 {openedSlideText(lockedCheck)}
               </p>
+            ) : null}
+            {slide ? (
+              <Section title="Slide library">
+                <PathologyLibraryCard slide={slide} meta={meta} mpp={mpp} slideHash={slideHash} result={result} />
+              </Section>
             ) : null}
             {slide ? (
               <Section title="Layers">
