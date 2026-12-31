@@ -608,6 +608,7 @@ TAMIAS; nothing was sent anywhere."
 | Brush mask and measurement | greyscale PNG with the brush labels (if anything was painted) and a JSON with its placement on the slide and the measurement |
 | SAM mask PNG and JSON | 0/255 mask over the SAM region, with the region, model name and prompts |
 | Current view PNG | the viewer as shown, including overlays, with a band under it: scale bar and key, then the display settings |
+| De-identified slide copy | the slide without its label, macro and overview images and without identifying metadata (below); a ZIP of the instances for a DICOM slide |
 | Add view to PDF report | keeps the view as shown, with its µm per pixel and the overlay's key, for the PDF report of a locked study (Evaluate, results page; [EVALUATION.md §18](EVALUATION.md#18-pdf-evaluation-report-379)) |
 
 The result PNGs cover the region in the JSON (`result.roi`, level-0 pixels)
@@ -617,6 +618,55 @@ are not square, each axis is resampled by its own value, and the screen shows
 both (for example `0.329 × 0.327 µm/px`). The slide SHA-256 is computed in the background when the
 slide opens, a few megabytes at a time, without a second copy of the file;
 an export made before it finishes waits for it.
+
+### De-identification on export
+
+Every file the Export step writes goes through a last check before it is
+saved: PNG text, time and EXIF chunks are dropped; JPEG EXIF, XMP, IPTC,
+vendor blocks and comments are dropped (JFIF, the ICC profile and Adobe colour
+stay); JSON keys that can carry a person's details (patient name, ID, birth
+date, sex, age, accession number, barcode, label text, container and specimen
+identifiers, record number, original file name or path, operator, institution,
+referring physician) are dropped at any depth.
+
+**De-identified slide copy** writes the open slide again, named
+`slide-<sha>__deidentified.<ext>`, never by its file name. The image tiles are
+copied byte for byte, so the copy opens and decodes like the original.
+
+- **TIFF-based slides** (pyramidal TIFF, OME-TIFF, SVS, NDPI, SCN): label,
+  macro and overview images are taken out of the image chain and their pixels
+  and text overwritten with zeros, by the rules the slide loader uses to set
+  them aside (a description line starting with label, macro or overview, a
+  non-zero NewSubfileType in a pipe-description file, an NDPI SourceLens of 0
+  or less, a transparency mask, an OME image named label, macro or overview).
+  DocumentName, PageName, DateTime, Artist, HostComputer, XMP, IPTC,
+  Photoshop, the EXIF text tags and every private text tag are zeroed. A
+  pipe-delimited description keeps its layout segment and the keys a viewer
+  needs (AppMag, MPP, StripeWidth, Left, Top, the line camera offsets, Focus
+  Offset, OriginalWidth and OriginalHeight, exposure, DisplayColor, Filtered,
+  Gamma, ICC Profile); file name, title, date, time, user, barcode, scanner
+  and image IDs go. OME and SCN XML lose dates, people, barcodes, serial and
+  lot numbers, file names, image names and free descriptions. Other free text
+  is zeroed.
+- **DICOM slides** (one ZIP, one file per instance): LABEL and OVERVIEW
+  instances are left out. Every name, date and time is emptied, as are the
+  patient, study and accession identifiers; the container and specimen
+  identifiers become the neutral name; descriptions, institution, station,
+  device serial number, label text, barcode, request and clinical trial
+  attributes and private attributes are dropped, inside sequences too.
+  Instance, series, study, frame of reference, pyramid and specimen UIDs are
+  replaced by `2.25` UIDs derived with a key made for this export, so the
+  instances still form one pyramid and cannot be linked back. Patient Identity
+  Removed is YES and De-identification Method says what was done.
+- **PNG and JPEG slides**: their metadata, as for derived files above.
+
+Other formats (MRXS, CZI, JPEG 2000) are not copied. The copy is made in
+memory: a slide needs about twice its size free. A DICOM slide over 4 GB
+cannot be written as one ZIP. Pixels are not changed: text burnt into the
+tissue image itself (a pen mark, a written note scanned with the slide) stays.
+Tests: `tests/pathology.deid.test.ts` (the IDC fixtures' SENTINEL markers,
+written marker files, the example slide and, with `E2E_WSI_DIR`, real SVS
+files with label and macro images) and `e2e/pathology-deid.spec.ts`.
 
 ## Slide library
 
