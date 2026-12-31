@@ -54,6 +54,8 @@ export type AuditKind =
   | 'study.superseded'
   /** A person decided a review-queue item. */
   | 'review.decided'
+  /** Corrections from review were saved as a new reference version; the locked one stays (#287 PV8). */
+  | 'reference.versioned'
   /** A study was set aside. It is kept and listed, never deleted. */
   | 'study.tombstoned';
 

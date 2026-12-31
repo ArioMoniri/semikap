@@ -162,9 +162,10 @@ export const SETTINGS = [
     label: 'Graphics card',
     page: 'compute',
     section: 'Compute',
-    description: 'Models use it through WebGPU when the browser offers it, else the CPU.',
-    keywords: ['compute', 'webgpu', 'gpu', 'acceleration', 'backend', 'wasm', 'adapter'],
+    description: 'Models use it when they can, else the CPU. Show says where each kind ran.',
+    keywords: ['compute', 'webgpu', 'gpu', 'acceleration', 'backend', 'wasm', 'adapter', 'coreml', 'directml', 'graphics card', 'cpu only', 'turn off gpu', 'models', 'provider', 'fallback', 'segmentation', 'sam', 'pathology', 'foundation'],
   },
+
   {
     id: 'cpu-threads',
     label: 'CPU threads',
