@@ -12,8 +12,8 @@
  *   (saturation minus value, as in the fold literature), in patches.
  * - Bubble: round holes in the tissue with a dark rim (the edge of trapped
  *   air under the coverslip). A weak rule: few bubbles are found by colour.
- * - Blur: per tile, the variance of the Laplacian of the luminance relative
- *   to the tile's own contrast, below a threshold.
+ * - Blur: per tile, the mean squared gradient of the luminance (Tenengrad)
+ *   read at 0.5 µm per pixel, below a threshold.
  * - Out of focus: a slide whose blurred share of tissue tiles is large.
  * - Evaluable: enough tissue, and artefacts cover at most a set share of it,
  *   and the slide is not out of focus. Each reason is given.
@@ -32,7 +32,7 @@ export interface QcSettings {
   minTissueMm2: number;
   /** Most of the tissue that artefacts (pen, fold, bubble, blurred tiles) may cover for an evaluable slide, 0..1. */
   maxArtefactShare: number;
-  /** A tile is blurred below this sharpness (Laplacian variance over contrast variance). */
+  /** A tile is blurred below this sharpness (mean squared luminance gradient, 8-bit units², read at 0.5 µm per pixel). */
   blurBelow: number;
   /** The slide is out of focus when at least this share of its tissue tiles is blurred, 0..1. */
   outOfFocusShare: number;
@@ -49,7 +49,7 @@ export interface QcSettings {
 export const QC_DEFAULTS: Readonly<QcSettings> = Object.freeze({
   minTissueMm2: 0.5,
   maxArtefactShare: 0.5,
-  blurBelow: 0.05,
+  blurBelow: 400,
   outOfFocusShare: 0.25,
   tileArtefactShare: 0.25,
   tileTissueShare: 0.1,
@@ -262,36 +262,36 @@ function tileTissueMask(p: Pick<QcPicture, 'rgba' | 'width' | 'height'>, glassBe
 }
 
 /**
- * The sharpness of a tile: the variance of the 4-neighbour Laplacian of the
- * luminance over the variance of the luminance, on the pixels `mask` keeps
- * (all when no mask). Near 0 for a blurred tile; higher for a sharp one.
- * Null when there are too few pixels or no contrast to judge.
+ * The sharpness of a tile: the mean squared gradient of the luminance
+ * (central differences across and down, the Tenengrad measure without its
+ * Sobel smoothing), on the pixels `mask` keeps (all when no mask). Low for a
+ * blurred tile; higher for a sharp one. Null when there are too few pixels
+ * or no contrast to judge. It depends on the resolution it is read at
+ * (see qc-run.ts) and on how strongly the slide is stained.
  */
 export function tileSharpness(p: Pick<QcPicture, 'rgba' | 'width' | 'height'>, mask?: Uint8Array): number | null {
   const { width: w, height: h, rgba } = p;
   const lum = new Float32Array(w * h);
   for (let i = 0; i < w * h; i++) lum[i] = 0.299 * rgba[i * 4]! + 0.587 * rgba[i * 4 + 1]! + 0.114 * rgba[i * 4 + 2]!;
   let n = 0;
-  let s = 0;
-  let s2 = 0;
+  let t = 0;
   let g = 0;
   let g2 = 0;
   for (let y = 1; y < h - 1; y++)
     for (let x = 1; x < w - 1; x++) {
       const i = y * w + x;
       if (mask && !mask[i]) continue;
-      const v = lum[i - 1]! + lum[i + 1]! + lum[i - w]! + lum[i + w]! - 4 * lum[i]!;
+      const gx = lum[i + 1]! - lum[i - 1]!;
+      const gy = lum[i + w]! - lum[i - w]!;
       n++;
-      s += v;
-      s2 += v * v;
+      t += gx * gx + gy * gy;
       g += lum[i]!;
       g2 += lum[i]! * lum[i]!;
     }
   if (n < 64) return null;
-  const lapVar = s2 / n - (s / n) ** 2;
   const lumVar = g2 / n - (g / n) ** 2;
   if (lumVar < 4) return null;
-  return lapVar / lumVar;
+  return t / n;
 }
 
 /** One tile on the QC grid: its top-left corner in level-0 pixels and what was found. */

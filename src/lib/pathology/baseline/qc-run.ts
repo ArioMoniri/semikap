@@ -25,7 +25,7 @@ export interface QcRunOptions {
   pictureMpp?: number;
   /** Longest side of the low-power picture, pixels. Default 2048. */
   pictureMax?: number;
-  /** µm per pixel at which sharpness is measured; at least the slide's own. Default 2. */
+  /** µm per pixel at which sharpness is measured; at least the slide’s own. Default 0.5. */
   sharpMpp?: number;
   signal?: AbortSignal;
   onProgress?(done: number, total: number): void;
@@ -74,7 +74,7 @@ export async function runSlideQc(read: RegionReader, slide: QcGeometry, compute:
     for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) t += masks.tissue[y * masks.width + x]!;
     return t / ((x1 - x0) * (y1 - y0)) >= settings.tileTissueShare;
   };
-  const sharpMpp = Math.max(opts.sharpMpp ?? 2, slide.mppX, slide.mppY);
+  const sharpMpp = Math.max(opts.sharpMpp ?? 0.5, slide.mppX, slide.mppY);
   const fx = slide.mppX / sharpMpp;
   const fy = slide.mppY / sharpMpp;
   const B = 8;

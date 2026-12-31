@@ -221,7 +221,7 @@ function QcSummary({ report }: { report: QcReport }) {
         <summary className="cursor-pointer">Rules used</summary>
         <ul className="mt-1 list-disc space-y-0.5 pl-5">
           <li>Evaluable: at least {s.minTissueMm2} mm² of tissue, artefacts on at most {pct(s.maxArtefactShare)} of it, and not out of focus.</li>
-          <li>Blurred tile: Laplacian variance over luminance variance below {s.blurBelow}, at 2 µm per pixel (or the slide’s own, if coarser).</li>
+          <li>Blurred tile: mean squared luminance gradient below {s.blurBelow}, at 0.5 µm per pixel (or the slide’s own, if coarser).</li>
           <li>Out of focus: {pct(s.outOfFocusShare)} or more of the tissue tiles blurred.</li>
           <li>Fold: saturation minus value at least {s.foldMargin} above the tissue’s median.</li>
           <li>Pen mark: green to blue hue with saturation of at least {s.penSaturation}, or near-black ink.</li>
