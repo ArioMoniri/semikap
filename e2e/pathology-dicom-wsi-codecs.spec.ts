@@ -158,7 +158,7 @@ test('JPEG-LS, High-Throughput JPEG 2000, JPEG XL and big-endian DICOM slides op
     await page.waitForTimeout(1000);
     await resetLongTasks();
     for (let i = 0; i < 6; i++) await page.getByRole('button', { name: 'Zoom in' }).click();
-    await page.getByRole('button', { name: '1:1', exact: true }).click();
+    await page.getByRole('button', { name: 'Slide pixels', exact: true }).click();
     await settled(page);
     expect(await longest(), `${file}: longest main-thread task while zooming (ms)`).toBeLessThan(LONG_TASK_MS);
     // The top left frame (96 × 96 px), at one slide pixel per screen pixel.
@@ -198,7 +198,7 @@ test('a 16-bit JPEG-LS DICOM slide shows through the display window, as its unco
   await expect(slideMeta(page)).toContainText('265 × 175 px · 1 level');
   await expect(window.getByLabel('Minimum')).toHaveValue(low);
   await expect(window.getByLabel('Maximum')).toHaveValue(high);
-  await page.getByRole('button', { name: '1:1', exact: true }).click();
+  await page.getByRole('button', { name: 'Slide pixels', exact: true }).click();
   await settled(page);
   const clip = await onScreen(page, 0, 0, 265, 175, 8);
   const auto = await meanOnScreen(page, clip);
