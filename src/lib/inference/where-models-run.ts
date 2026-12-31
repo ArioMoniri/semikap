@@ -131,3 +131,12 @@ export function modelLines(reports: Partial<Record<BackendKind, BackendReport>>)
     return { kind, text: d.line, detail: d.detail, status: d.status };
   });
 }
+
+/** One line for Settings › Compute: how many model kinds ran on the GPU and on the CPU. */
+export function modelSummary(reports: Partial<Record<BackendKind, BackendReport>>): string {
+  const ran = Object.values(reports).filter((r): r is BackendReport => !!r);
+  if (!ran.length) return 'Models: none run yet in this window';
+  const gpu = ran.filter((r) => r.gpu).length;
+  const cpu = ran.length - gpu;
+  return `Models: ${[gpu ? `${gpu} on the GPU` : '', cpu ? `${cpu} on the CPU` : ''].filter(Boolean).join(', ')}`;
+}

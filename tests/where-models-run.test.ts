@@ -4,7 +4,7 @@
  * the web view's WebGPU; the status bar has an item per model kind that ran.
  */
 import { describe, expect, it } from 'vitest';
-import { graphicsCard, modelLines, modelRuntimeItems, providerLabel } from '../src/lib/inference/where-models-run';
+import { graphicsCard, modelLines, modelRuntimeItems, modelSummary, providerLabel } from '../src/lib/inference/where-models-run';
 import type { BackendReport } from '../src/lib/inference/backend-plan';
 import type { NativeOrtStatus } from '../src/lib/inference/native-backend';
 import type { BackendInfo } from '../src/types';
@@ -111,5 +111,19 @@ describe('nativeGpuLabel and the first status-bar item', () => {
     expect(nativeGpuLabel(coreml)).toBe('CoreML');
     expect(backendItem(cpuWeb, 8, 'CoreML')).toMatchObject({ label: "Runs on this computer's graphics card", status: 'success' });
     expect(backendItem(cpuWeb, 8, null).label).toBe("Runs on this computer's CPU");
+  });
+});
+
+describe('modelSummary (the one line under Graphics card)', () => {
+  it('counts the kinds that ran on the GPU and on the CPU', () => {
+    expect(modelSummary({})).toBe('Models: none run yet in this window');
+    expect(modelSummary({ sam: report({ kind: 'sam', provider: 'webgpu', gpu: true }) })).toBe('Models: 1 on the GPU');
+    expect(
+      modelSummary({
+        sam: report({ kind: 'sam', provider: 'webgpu', gpu: true }),
+        segmentation: report({}),
+        pathology: report({ kind: 'pathology' }),
+      })
+    ).toBe('Models: 1 on the GPU, 2 on the CPU');
   });
 });

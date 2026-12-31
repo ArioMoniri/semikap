@@ -27,7 +27,6 @@ import {
   CrashReportsSection,
   FilesBrowserSection,
   GpuStatus,
-  ModelBackends,
   HuggingFaceTokenSection,
   ModelDownloadFolderSection,
   NetworkSummary,
@@ -287,9 +286,6 @@ function ComputerScreen() {
       <Section id="compute">
         <Row id="gpu">
           <GpuStatus />
-        </Row>
-        <Row id="model-backends">
-          <ModelBackends />
         </Row>
         <Row id="cpu-threads">
           <WasmIsolationStatus />
