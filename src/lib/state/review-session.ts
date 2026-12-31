@@ -10,6 +10,7 @@ import type { DisplayRecord } from '../pathology/display';
 import type { Study } from '../plan/study';
 import type { Disposition, ReviewQueue } from '../study/review-queue';
 import type { EvalUnit } from '../study/eval-unit';
+import type { AnalysisPlan } from '../plan/plan';
 
 export interface ReviewSession {
   queue: ReviewQueue | null;
@@ -29,6 +30,8 @@ export interface ReviewSession {
   slides: readonly { slideKey: string; sha256: string | null }[];
   /** The profile whose salt made the study's pseudonyms. */
   profileId: string | null;
+  /** The locked plan of the version under review: its match rule draws the agreement map (#287 PV7). */
+  plan: AnalysisPlan | null;
   /** An item to open in the viewer: set by the queue or the viewer's review bar, taken by the workspace of the domain. */
   openRequest: { index: number; seq: number } | null;
   /** What the last open did, for the review bar. */
@@ -47,6 +50,7 @@ export interface ReviewSession {
     findingKeys: readonly (string | null)[];
     slides: ReviewSession['slides'];
     profileId: string;
+    plan?: AnalysisPlan | null;
   }): void;
   /** Ask the workspace of the queue's domain to open an item (default: the item in hand). */
   requestOpen(index?: number): void;
@@ -69,15 +73,16 @@ export const useReviewSession = create<ReviewSession>()((set, get) => ({
   findingKeys: [],
   slides: [],
   profileId: null,
+  plan: null,
   openRequest: null,
   opened: null,
   display: null,
   setDisplay: (display) => set({ display }),
-  start: ({ queue, units, record, findingKeys, slides, profileId }) => {
+  start: ({ queue, units, record, findingKeys, slides, profileId, plan = null }) => {
     const prev = get().queue;
     // The same queue again (a re-render, the files loaded again): keep the item in hand.
     const same = prev && prev.lockSha256 === queue.lockSha256 && prev.order === queue.order && prev.items.length === queue.items.length;
-    set({ queue, units, record, findingKeys, slides, profileId, index: same ? Math.min(get().index, queue.items.length - 1) : 0 });
+    set({ queue, units, record, findingKeys, slides, profileId, plan, index: same ? Math.min(get().index, queue.items.length - 1) : 0 });
   },
   requestOpen: (index) => {
     const i = index ?? get().index;
@@ -92,7 +97,7 @@ export const useReviewSession = create<ReviewSession>()((set, get) => ({
   },
   move: (delta) => get().select(get().index + delta),
   setBlind: (blind) => set({ blind }),
-  clear: () => set({ queue: null, units: new Map(), index: 0, done: new Map(), record: null, findingKeys: [], slides: [], profileId: null, openRequest: null, opened: null }),
+  clear: () => set({ queue: null, units: new Map(), index: 0, done: new Map(), record: null, findingKeys: [], slides: [], profileId: null, plan: null, openRequest: null, opened: null }),
 }));
 
 /** Whether the item's kind, product and marks may be shown: not in blind mode, or once its first look is recorded. */
