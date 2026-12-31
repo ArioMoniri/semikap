@@ -63,7 +63,7 @@ export function SlideOverviewPanel({ viewer, meta, mpp }: Props) {
       live = false;
     };
   }, [viewer, meta.width, meta.height, size.width, size.height]);
-  useEffect(() => viewer.onViewChange(setView), [viewer]);
+  useEffect(() => viewer.onVisibleRegion(setView), [viewer]);
 
   const go = (e: React.MouseEvent<HTMLElement>) => {
     const box = e.currentTarget.getBoundingClientRect();
