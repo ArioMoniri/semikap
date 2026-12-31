@@ -40,11 +40,13 @@
 import { fromArrayBuffer, GeoTIFFImage, type Pool } from 'geotiff';
 import { isPlausibleMpp } from '../../../types/pathology';
 import type {
+  AssociatedImageKind,
   DisplayRange,
   MppIgnored,
   SlideChannels,
   SlideDisplayWindow,
   SlideFocalPlanes,
+  SlideAssociatedImages,
   SlideMetadata,
   SlidePlanes,
   TileBitmap,
@@ -201,6 +203,13 @@ export async function createOmeTiffTileLoader(
     for (const k of omeLayout.ifds) if (k !== firstIfd && topLevel[k]) associated.add(topLevel[k]);
   }
 
+  // Label, macro and overview images by kind (A2): only their tags are read here.
+  const extras = new Map<AssociatedImageKind, GeoTIFFImage>();
+  for (const image of associated) {
+    const kind = await associatedKind(image);
+    if (kind && !extras.has(kind)) extras.set(kind, image);
+  }
+
   const scn = await readScnLayout(images[0]!, filename);
   const ndpiPlanes = scn ? null : await keepOneNdpiPlane(images, associated, opts.ndpiPlane);
   const toLevel = (image: GeoTIFFImage): LevelInfo => {
@@ -306,6 +315,30 @@ export async function createOmeTiffTileLoader(
     ...(colour ? { colourProfile: colour.info } : {}),
   };
 
+  const associatedImages: SlideAssociatedImages | undefined =
+    extras.size > 0
+      ? {
+          kinds: [...extras.keys()],
+          async read(kind, maxSide) {
+            const image = extras.get(kind);
+            if (!image) throw new SlideFormatError(`${filename} has no ${kind} image.`);
+            const iw = image.getWidth();
+            const ih = image.getHeight();
+            const s = Math.min(1, maxSide / Math.max(iw, ih));
+            const width = Math.max(1, Math.round(iw * s));
+            const height = Math.max(1, Math.round(ih * s));
+            const rgb = (await image.readRGB({ interleave: true, width, height })) as unknown as ArrayLike<number>;
+            const rgba = new Uint8ClampedArray(width * height * 4);
+            for (let i = 0; i < width * height; i++) {
+              rgba[i * 4] = rgb[i * 3]!;
+              rgba[i * 4 + 1] = rgb[i * 3 + 1]!;
+              rgba[i * 4 + 2] = rgb[i * 3 + 2]!;
+              rgba[i * 4 + 3] = 255;
+            }
+            return { width, height, rgba };
+          },
+        }
+      : undefined;
   // Ventana BIF: camera tiles placed by the stitching XML of level 0 (ventana-bif.ts).
   const bif = await readBifLayout(base, filename);
   if (bif) {
@@ -324,6 +357,7 @@ export async function createOmeTiffTileLoader(
     };
     return {
       meta: bifMeta,
+      ...(associatedImages ? { associated: associatedImages } : {}),
       async readRegion(x0, y0, w, h, targetW, targetH, read) {
         if (read?.signal?.aborted) throw abortError();
         const tile = await mosaic.readRegion(x0, y0, w, h, targetW, targetH);
@@ -339,6 +373,7 @@ export async function createOmeTiffTileLoader(
   return {
     meta,
     ...(display ? { display } : {}),
+    ...(associatedImages ? { associated: associatedImages } : {}),
     ...(planes ? { planes } : {}),
     async readRegion(x0, y0, w, h, targetW, targetH, read) {
       const requested = Math.max(w / targetW, h / targetH);
@@ -417,6 +452,18 @@ async function isAssociatedImage(image: GeoTIFFImage, aperio: boolean): Promise<
   if (subfile & 4) return true;
   const lens = Number(firstOf(await fd.loadValue(NDPI_SOURCE_LENS)));
   return Number.isFinite(lens) && lens <= 0;
+}
+
+/** What an associated image is, by its tags: an ImageDescription that starts
+ *  a line with "label", "macro" or "overview" (Aperio), or NDPI SourceLens -1
+ *  (the macro). Null for others (an NDPI map, another OME series). */
+async function associatedKind(image: GeoTIFFImage): Promise<AssociatedImageKind | null> {
+  const fd = image.getFileDirectory();
+  const desc = await loadString(fd, 'ImageDescription');
+  const m = desc ? /(?:^|[\r\n|])\s*(label|macro|overview|thumbnail)\b/i.exec(desc) : null;
+  if (m) return m[1]!.toLowerCase() as AssociatedImageKind;
+  const lens = Number(firstOf(await fd.loadValue(NDPI_SOURCE_LENS)));
+  return lens === -1 ? 'macro' : null;
 }
 
 /** NDPI ZOffsetFromSlideCenter: the focus depth of a page, in nm. */

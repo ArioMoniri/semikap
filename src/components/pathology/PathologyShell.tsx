@@ -89,6 +89,7 @@ import { revealed, useReviewSession } from '../../lib/state/review-session';
 import { itemSlides, onSlide, pathologyRegion, unitFindings, withinTime } from '../../lib/study/review-open';
 import { ReviewBar } from '../shell/ReviewBar';
 import { slideStackNotes } from '../../lib/pathology/slide-stack';
+import { SlideOverviewPanel } from './SlideOverviewPanel';
 import { stackLegend } from '../../lib/pathology/stack-view';
 import { SlideStackPanel } from './SlideStackPanel';
 import { buildModelRecord } from '../../lib/pathology/model-record';
@@ -192,6 +193,8 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
   );
   /** How the slide is shown (#286): display only, reset for each slide. */
   const [slideView, setSlideView] = useState<SlideDisplaySettings>({ ...DEFAULT_DISPLAY });
+  /** Counts slides opened: the overview panel starts again for each (A2). */
+  const [slideSeq, setSlideSeq] = useState(0);
   /** Channels and focal plane shown (A1); the viewer's meta follows it. */
   const [stackView, setStackView] = useState<StackView | null>(null);
   const hashAbort = useRef<AbortController | null>(null);
@@ -303,6 +306,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
       setMeta({ ...v.meta });
       setDisplay(v.display ? { auto: v.display.auto, current: v.display.current() } : null);
       setSlideView({ ...DEFAULT_DISPLAY });
+      setSlideSeq((n) => n + 1);
       setStackView(v.stack ? v.stack.current() : null);
       // Slide checksum for export provenance, hashed in the background.
       hashAbort.current?.abort();
@@ -809,6 +813,11 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
               >
                 {openedSlideText(lockedCheck)}
               </p>
+            ) : null}
+            {slide && meta && viewer() ? (
+              <Section title="Slide overview">
+                <SlideOverviewPanel key={slideSeq} viewer={viewer()!} meta={meta} mpp={mpp} />
+              </Section>
             ) : null}
             {slide ? (
               <Section title="Slide library">

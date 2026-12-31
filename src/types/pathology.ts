@@ -171,6 +171,19 @@ export interface ColourProfileInfo {
   description: string | null;
 }
 
+/** Images of a slide file besides the slide itself (A2). A label or macro
+ *  image can show a patient name, a number or a barcode. */
+export type AssociatedImageKind = 'label' | 'macro' | 'overview' | 'thumbnail';
+
+/** The associated images a file holds. Listing them reads only their tags or
+ *  header; their pixels are decoded only by `read`, which the app calls only
+ *  while the user has turned the label and macro switch on. Never exported. */
+export interface SlideAssociatedImages {
+  kinds: AssociatedImageKind[];
+  /** Decode one, shrunk to at most `maxSide` pixels on its longer side. */
+  read(kind: AssociatedImageKind, maxSide: number): Promise<TileBitmap>;
+}
+
 /** How one channel is drawn in the channel view (A1). */
 export interface ChannelView {
   /** Name shown in the panel; the user may rename it. Starts as the file's. */
@@ -239,6 +252,8 @@ export interface TileLoader {
   meta: SlideMetadata;
   /** Present only for slides with more than 8 bits per sample. */
   display?: SlideDisplayWindow;
+  /** Label, macro, overview or thumbnail images the file holds (A2). */
+  associated?: SlideAssociatedImages;
   /** Present only for slides with several channels or focal planes whose
    *  reader can open each one (A1). */
   planes?: SlidePlanes;

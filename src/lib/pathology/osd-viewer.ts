@@ -7,7 +7,7 @@
 // the tiles that leave the view (tile-queue.ts, #285).
 
 import OpenSeadragon from 'openseadragon';
-import type { SlideDisplayWindow, SlideMetadata, SlideStackControl, TileLoader } from '../../types';
+import type { SlideAssociatedImages, SlideDisplayWindow, SlideMetadata, SlideStackControl, TileLoader } from '../../types';
 import { drawerForRenderer, webglRendererName } from './osd-drawer';
 import {
   adjustmentTable,
@@ -177,6 +177,13 @@ export interface OsdViewer {
   /** Display window, for slides with more than 8 bits per sample. Call
    *  refreshTiles() after changing it. */
   display?: SlideDisplayWindow;
+  /** Label, macro and overview images of the file (A2). Read only while the
+   *  user has the label and macro switch on; never drawn into the view. */
+  associated?: SlideAssociatedImages;
+  /** The visible level-0 region after the view moved, at most once a frame (A2). */
+  onVisibleRegion(listener: (region: LevelRect | null) => void): () => void;
+  /** Centre the view on a level-0 point, keeping the zoom (A2). */
+  panTo(level0X: number, level0Y: number): void;
   /** Channels and focal plane, for slides with several (A1). Call
    *  refreshTiles() after changing it. */
   stack?: SlideStackControl;
@@ -432,6 +439,17 @@ export function createOsdViewer(opts: {
   const brushListeners = new Set<(painted: boolean) => void>();
   const probeListeners = new Set<(p: ProbeReading | null) => void>();
   const orientationListeners = new Set<(o: Orientation) => void>();
+  const regionListeners = new Set<(r: LevelRect | null) => void>();
+  let viewFrame = 0;
+  const emitView = () => {
+    if (viewFrame || regionListeners.size === 0) return;
+    viewFrame = requestAnimationFrame(() => {
+      viewFrame = 0;
+      if (destroyed) return;
+      const r = api.getVisibleRegion();
+      regionListeners.forEach((fn) => fn(r));
+    });
+  };
   let orientation: Orientation = UPRIGHT;
 
   let dragMode: DragMode = 'pan';
@@ -978,12 +996,21 @@ export function createOsdViewer(opts: {
   });
   sizeWatch.observe(viewer.canvas);
   viewer.addHandler('animation', repaintView);
+  viewer.addHandler('update-viewport', emitView);
+  viewer.addHandler('resize', emitView);
   // The view moved (a compare pane follows it, #287 PV6).
   const viewListeners = new Set<() => void>();
   const viewChanged = () => viewListeners.forEach((fn) => fn());
   viewer.addHandler('viewport-change', viewChanged);
   viewer.addHandler('update-viewport', repaintView);
   viewer.addHandler('open', repaint);
+  // A view asked for before the slide opened (a compare pane, #287 PV6).
+  let pendingView: SlideViewState | null = null;
+  viewer.addHandler('open', () => {
+    const v = pendingView;
+    pendingView = null;
+    if (v) api.setView(v);
+  });
   viewer.addHandler('rotate', repaint);
   viewer.addHandler('flip', repaint);
   const onWindowResize = () => {
@@ -1102,6 +1129,15 @@ export function createOsdViewer(opts: {
   const api: OsdViewer = {
     meta,
     ...(loader.display ? { display: loader.display } : {}),
+    ...(loader.associated ? { associated: loader.associated } : {}),
+    onVisibleRegion(fn) {
+      regionListeners.add(fn);
+      emitView();
+      return () => regionListeners.delete(fn);
+    },
+    panTo(x, y) {
+      viewer.viewport.panTo(viewer.viewport.imageToViewportCoordinates(x, y), false);
+    },
     ...(loader.stack ? { stack: loader.stack } : {}),
     setDragMode(mode) {
       dragMode = mode;
@@ -1405,6 +1441,8 @@ export function createOsdViewer(opts: {
       cellKeys.clear();
       cellsPending.clear();
       orientationListeners.clear();
+      regionListeners.clear();
+      if (viewFrame) cancelAnimationFrame(viewFrame);
       hiddenWatch.disconnect();
       window.removeEventListener('resize', onWindowResize);
       sizeWatch.disconnect();
@@ -1427,6 +1465,13 @@ export function createOsdViewer(opts: {
     setView(v) {
       const vp = viewer.viewport;
       if (!(v.scale > 0) || !Number.isFinite(v.cx) || !Number.isFinite(v.cy)) return;
+      // Before the slide is open the viewport has no image to place the view
+      // on, and opening goes to the home view: keep it for then.
+      if (viewer.world.getItemCount() === 0) {
+        pendingView = v;
+        return;
+      }
+      pendingView = null;
       vp.zoomTo(vp.imageToViewportZoom(v.scale), undefined, true);
       vp.panTo(vp.imageToViewportCoordinates(new OpenSeadragon.Point(v.cx, v.cy)), true);
     },
