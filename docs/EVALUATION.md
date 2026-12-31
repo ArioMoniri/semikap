@@ -1727,6 +1727,33 @@ copy) add, after the product's scored results:
   that view's slides, as the cell-class results do. The verdict is still read from the plan's primary
   view only.
 
+## 18. PDF evaluation report (#379)
+
+The results page of a locked study has **PDF report** under the results. The PDF is written on the
+device (`buildEvaluationPdf`, `src/lib/report/evaluation-pdf.ts`) and saved like any export; nothing
+is sent anywhere. It holds:
+- the research-use-only statement under the title and in the footer of every page, with the page
+  number;
+- each locked version's plan SHA-256 and lock SHA-256 with its lock time, the study's audit chain
+  head (record number and hash) and each version's results digest;
+- every version on the page, as the page words it (`lib/results/page.ts`): scope, endpoint, the
+  verdict headline and detail, the interval note, then every block in the page's order (scored
+  endpoints, the region check, readers against the product with the readers' agreement, products,
+  vendor pairs, detection, subgroup, case mix, slide QC, cell classes), each number with its
+  interval, the other interval and its n, and the 2 × 2 tables;
+- the figures added from Pathology › Export › **Add view to PDF report**: the view as shown, as a
+  JPEG, with a scale bar (a round length, 1, 2 or 5 × 10^k µm, near a fifth of the figure's width,
+  from the slide's µm/px and the view's zoom) and a key to the model's overlay colours. Views are
+  kept in memory for the session (at most 8) and can be removed before the report is written.
+
+The PDF is made by a small writer of TAMIAS's own (`src/lib/report/pdf.ts`: PDF 1.4, the standard
+Helvetica fonts in WinAnsi encoding, lines, rectangles and JPEG images), not a library: no PDF
+library was in the repository, and none is added. Characters WinAnsi lacks are written out (κ as
+kappa, ≥ as >=, − as -). Tests: `tests/evaluation-pdf.test.ts` (the cross-reference table, text
+escaping and widths, the scale bar, and the report of the locked Ki-67 study with three readers read
+back with poppler's pdfinfo and pdftotext: every measure of its results page with its interval, the
+hashes, the statement on every page, no banned word), `e2e/evaluation-pdf.spec.ts`.
+
 ## Verification
 
 Reference values are hardcoded in the unit tests:
