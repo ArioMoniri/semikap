@@ -52,6 +52,8 @@ import {
   type LayerLook,
   type RasterLayerKey,
 } from '../../lib/pathology/layers';
+import { PathologyAgreementLegend, PathologyAgreementPanel } from './PathologyAgreement';
+import { useAgreementMap, type AgreementSource } from './useAgreementMap';
 import { useSlideOverlays } from './useSlideOverlays';
 import { PathologyScaleBar } from './PathologyScaleBar';
 import type { FigureKey } from '../../lib/pathology/figure';
@@ -193,6 +195,14 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
   const inferenceRef = useRef<PathologyInferenceHandle | null>(null);
   // Read-only reference and product outlines (#258 V2); never unsaved work.
   const overlays = useSlideOverlays(viewer, slide, meta, mpp);
+  // The agreement map of the review item open on this slide (#287 PV7).
+  const [agreementSource, setAgreementSource] = useState<AgreementSource | null>(null);
+  const agreement = useAgreementMap(
+    viewer,
+    agreementSource,
+    slide && meta ? { width: meta.width, height: meta.height, mppX: mpp?.x ?? null, mppY: mpp?.y ?? null, mppSource: mpp?.source ?? 'manual', format: slide.format } : null,
+    overlays
+  );
   // The reviewer's marks (#287 PV3), on the Reviewer layer with the brush.
   const marks = useReviewerMarks(viewer, slide, meta, mpp, rasterLooks.brush);
   const [markSettings, setMarkSettings] = useState<MarkSettings>(DEFAULT_MARK_SETTINGS);
@@ -232,6 +242,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
         const prods = f.products.map((p) => onSlide(p, key, open));
         // The study's findings for this slide replace the layers; a slide without any keeps the layers opened by hand.
         if (ref.length + prods.flat().length > 0) await r.overlays.showFindings(shown ? ref : [], shown ? prods : prods.map(() => []), open);
+        setAgreementSource(unit && st.plan ? { plan: st.plan, unit, slideKey: key, findingKeys: st.findingKeys, shown } : null);
         v.goToRegion(at.region, 0);
         const g = at.region;
         const where = at.whole ? 'Whole slide: the study has no region for this item.' : `Region at ${Math.round(g.x)}, ${Math.round(g.y)} px, ${Math.round(g.width)} × ${Math.round(g.height)} px (level 0).`;
@@ -271,6 +282,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
       }
       slideOpened(s);
       setSlide(s);
+      setAgreementSource(null);
       setMeta({ ...v.meta });
       setDisplay(v.display ? { auto: v.display.auto, current: v.display.current() } : null);
       setSlideView({ ...DEFAULT_DISPLAY });
@@ -791,6 +803,11 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
               </Section>
             ) : null}
             {slide ? (
+              <Section title="Agreement map">
+                <PathologyAgreementPanel state={agreement} />
+              </Section>
+            ) : null}
+            {slide ? (
               <Section title="Compare">
                 <div className="space-y-2 text-body-sm">
                   <p className="text-muted">Two panes side by side, moving together. Turn that off to move one alone.</p>
@@ -948,6 +965,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
         {/* Readouts sit bottom left, clear of the tool bar (top) and the navigator (bottom right). */}
         <div className="pointer-events-none absolute bottom-2 left-2 z-20 flex max-w-[60%] flex-col items-start gap-1">
           <PathologyOverlayLegend overlays={overlays} rasters={rasters} onRasterLook={handleRasterLook} />
+          <PathologyAgreementLegend state={agreement} />
           {samMissed > 0 && samPlacing && (
             <div role="status" className="rounded-sm border border-line bg-viewer px-2.5 py-1.5 text-caption text-danger">
               That click was outside the slide.
