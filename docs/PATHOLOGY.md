@@ -15,7 +15,8 @@ explanation is behind **Supported formats** or **What to try**. Links: `#/review
 `…/export`; the old `#/pathology` still works.
 
 DICOM whole-slide images open here, from the files or the folder of one
-series, in JPEG baseline, JPEG 2000 or uncompressed (see
+series, in JPEG, JPEG-LS, JPEG 2000, High-Throughput JPEG 2000, JPEG XL, RLE
+or uncompressed, with up to 16 bits per sample (see
 [DICOM whole-slide images](#dicom-whole-slide-images)). Radiology does not
 show them: no microscopy viewer is set up in it. Other DICOM files chosen here
 are sent to Radiology by name. This view uses OpenSeadragon for every format
@@ -25,13 +26,14 @@ it opens.
 
 | Capability | Notes |
 |---|---|
-| Pyramidal viewer (pan, zoom, fit, 1:1, reset) | OpenSeadragon with an in-memory tile bridge; no tile ever touches the network |
+| Pyramidal viewer (pan, zoom, fit, slide pixels, reset) | OpenSeadragon with an in-memory tile bridge; no tile ever touches the network |
 | OME-TIFF, pyramidal TIFF, Aperio SVS, Hamamatsu NDPI | Pyramids as a top-level IFD chain or as SubIFDs (OME-TIFF 6); 2× and 4× level steps |
 | Leica SCN, 3DHISTECH MRXS, Zeiss CZI | Read natively; limits per format are in the table under [Opening your own slides](#opening-your-own-slides) |
 | JPEG 2000 | Aperio SVS tiles (compression 33003, 33005) and other JPEG 2000 TIFFs; stand-alone `.jp2` / `.j2k` images |
 | PNG and JPEG | Single level |
 | Scan resolution (µm/px) | Read from OME-XML, the Aperio description or the TIFF resolution tags; otherwise from a sidecar or entered by hand |
 | Cursor readout | Level-0 pixel and µm position |
+| Scale bar and zoom | A scale bar of a round length, and the zoom in µm per screen pixel with presets from 16 to 0.25 µm |
 | Ruler | Drag with **Measure**; the line and its length stay until the next measurement, **Reset** or a new slide |
 | Brush and eraser | Six labels, named by you, radius 1 to 256 px, 16-step undo, **Clear all** |
 | Compare | Two panes side by side, this slide twice (one tile loader) or another slide, moving together in µm, with a switch to move one alone and its own layers |
@@ -119,11 +121,18 @@ these files is committed.
 | Leica SCN | the first brightfield image of the collection, its pyramid and pixel size | fluorescence images, and any further tissue regions of the slide (only one is shown) |
 | 3DHISTECH MRXS | JPEG, PNG and BMP camera images, all zoom levels, camera positions, slides with empty areas | JPEG XR or other image formats, a slide whose `Data*.dat` files are missing; label and macro images are not shown; the filters of a fluorescence slide are not shown one by one ([Channels and focal planes](#channels-and-focal-planes)) |
 | Zeiss CZI | uncompressed, JPEG and Zstandard subblocks; Gray8, Gray16, Bgr24, Bgr48, Bgra32; all scenes and mosaic tiles; pyramid subblocks | JPEG XR (the usual Zeiss scanner setting), LZW, floating-point and complex pixels, CZI split over several files; without a pyramid, slides over 256 megapixels |
-| DICOM whole-slide image | JPEG baseline, JPEG 2000 (also 4:2:2 YCbCr), uncompressed; TILED_FULL and TILED_SPARSE; 8-bit greyscale and colour; checked with real IDC slides, not only synthetic files ([DICOM whole-slide images](#dicom-whole-slide-images)) | JPEG-LS, JPEG XL, High-Throughput JPEG 2000, RLE, JPEG lossless and deflated transfer syntaxes; more than 8 bits per sample; label and overview images are not shown |
+| DICOM whole-slide image | JPEG baseline and extended, JPEG lossless (any predictor), JPEG-LS lossless and near-lossless, JPEG 2000 (also 4:2:2 YCbCr), High-Throughput JPEG 2000 (lossless, lossless RPCL, lossy), JPEG XL (lossless, JPEG recompression, lossy), RLE Lossless, uncompressed (Implicit and Explicit VR Little Endian, Deflated Explicit VR Little Endian, Explicit VR Big Endian); TILED_FULL and TILED_SPARSE; greyscale and colour, 8 to 16 bits per sample through the display window; checked with real IDC slides, not only synthetic files ([DICOM whole-slide images](#dicom-whole-slide-images)) | signed samples above 8 bits, more than 16 bits, 12-bit JPEG extended and JPEG XL above 8 bits; transfer syntaxes no slide uses (video, JPIP references, JPEG 2000 Part 2 multi-component); label and overview images are not shown |
 
-JPEG 2000 is decoded by OpenJPEG compiled to WebAssembly
-(`@cornerstonejs/codec-openjpeg`, BSD-2-Clause, about 260 KB), in up to four
-workers. When a JPEG 2000 slide cannot be decoded, the error appears when it
+JPEG 2000 and High-Throughput JPEG 2000 are decoded by OpenJPEG compiled to
+WebAssembly (`@cornerstonejs/codec-openjpeg`, BSD-2-Clause, about 260 KB), in
+up to four workers. DICOM whole-slide images in the other syntaxes use, in the
+same workers: CharLS for JPEG-LS (`@cornerstonejs/codec-charls`, BSD-3-Clause
+CharLS in an MIT package, about 145 KB of WebAssembly, precached for offline
+use), `jpeg-lossless-decoder-js` for JPEG lossless (MIT, about 15 KB of
+JavaScript), libjxl for JPEG XL (`@jsquash/jxl`, Apache-2.0 around libjxl's
+BSD-3-Clause, about 850 KB of WebAssembly, fetched the first time a JPEG XL
+slide opens and kept for offline use after that), and TAMIAS's own code for RLE.
+The browser inflates deflated files. When a JPEG 2000 slide cannot be decoded, the error appears when it
 opens, not as blank tiles. Zstandard in CZI uses `zstddec` (MIT and
 BSD-3-Clause), the decoder geotiff.js already uses for Zstandard TIFF.
 
@@ -163,14 +172,27 @@ are left out, and a selection with two series is refused; open one at a time.
 - **Resolution:** `PixelSpacing` of `SharedFunctionalGroupsSequence` ›
   `PixelMeasuresSequence`, in mm (row spacing first), converted to µm/px for
   each axis.
-- **Transfer syntaxes:** JPEG baseline and extended 8-bit (1.2.840.10008.1.2.4.50,
-  .51), decoded by the browser's image decoder in the tile decode workers;
-  JPEG 2000 and JPEG 2000 lossless (.90, .91), decoded by OpenJPEG in the same
-  workers, including the 4:2:2 YCbCr codestreams of converted Aperio scans;
-  Explicit and Implicit VR Little Endian (uncompressed). JPEG-LS, JPEG XL,
-  High-Throughput JPEG 2000, RLE, JPEG lossless and deflated files are refused
-  with a message that names the transfer syntax. 8-bit greyscale and colour
-  only.
+- **Transfer syntaxes:** all decoded in the tile decode workers.
+
+  | Transfer syntax | UID | Decoder |
+  |---|---|---|
+  | JPEG baseline, JPEG extended (8-bit) | 1.2.840.10008.1.2.4.50, .51 | the browser's image decoder |
+  | JPEG lossless, any predictor and first-order prediction | .4.57, .4.70 | `jpeg-lossless-decoder-js` |
+  | JPEG-LS lossless and near-lossless | .4.80, .4.81 | CharLS |
+  | JPEG 2000 lossless and lossy | .4.90, .4.91 | OpenJPEG, also the 4:2:2 YCbCr codestreams of converted Aperio scans |
+  | High-Throughput JPEG 2000 lossless, lossless RPCL, lossy | .4.201, .4.202, .4.203 | OpenJPEG |
+  | JPEG XL lossless, JPEG recompression, lossy | .4.110, .4.111, .4.112 | libjxl, 8 bits per sample |
+  | RLE Lossless | 1.2.840.10008.1.2.5 | TAMIAS |
+  | Implicit and Explicit VR Little Endian | 1.2.840.10008.1.2, .1.2.1 | read as stored |
+  | Deflated Explicit VR Little Endian | .1.2.1.99 | inflated by the browser, then read as stored |
+  | Explicit VR Big Endian | .1.2.2 | turned into little-endian in memory, then read as stored |
+
+  A transfer syntax not in this table is refused with a message that names its
+  UID. Greyscale and colour, 8 to 16 bits per sample: above 8 bits the slide
+  is shown through the display window ([More than 8 bits per sample](#more-than-8-bits-per-sample)).
+  Refused with the reason: signed samples above 8 bits, more than 16 bits,
+  12-bit JPEG extended (the browser's decoder reads 8-bit JPEG) and JPEG XL
+  above 8 bits (the JPEG XL decoder returns 8 bits per sample).
 - **Colour profile:** the ICC Profile (0028,2000) of the first optical path,
   applied as for the other formats ([Colour profile](#colour-profile-brightness-contrast-and-gamma)).
 - **Privacy:** only the image attributes are read into the slide; the
@@ -185,7 +207,14 @@ The tests use two real slides from IDC, cut to a few tiles with their
 compressed frames unchanged (`tests/fixtures/pathology/dicom-wsi`, CC BY 4.0):
 a GTEx slide in JPEG baseline with two levels and the CPTAC-COAD level the
 example comes from, in JPEG 2000. Each decoded tile is compared with Pillow's
-decoding of the same frame. With the two whole series in `E2E_WSI_DIR` (how to
+decoding of the same frame. IDC holds slides only in JPEG baseline, JPEG 2000
+and uncompressed, so for every other syntax the real pixels of that GTEx slide
+and of a 16-bit HTAN-OHSU immunofluorescence slide (CC BY 4.0) are encoded
+with reference encoders (DCMTK with CharLS, OpenJPH, libjxl) when the
+fixtures are built (`tests/fixtures/pathology/dicom-wsi/codecs`). Every
+lossless file must decode to exactly the source samples; the lossy ones must
+match a reference decoder's frame means and stay within its largest
+difference from the source (JPEG-LS near-lossless: within its NEAR value of 2). With the two whole series in `E2E_WSI_DIR` (how to
 get them is in that folder's README), the opt-in suite opens each from its
 folder.
 
@@ -249,7 +278,8 @@ one shown. The reason is said under **Run on whole slide**.
 Fluorescence and other 16-bit or floating-point slides are mapped to the
 screen through one display window for the whole slide, so neighbouring
 tiles match. The window starts at the 0.5th to 99.5th percentile of the
-coarsest pyramid level (16-bit CZI files work the same way). **Display window** in the Slide section shows it
+coarsest pyramid level (16-bit CZI files and DICOM whole-slide images work
+the same way). **Display window** in the Slide section shows it
 and accepts a manual minimum and maximum; **Automatic** restores the
 computed one. Inference reads the slide through the same window.
 
@@ -277,7 +307,11 @@ the stored pixels, whatever the display settings. `e2e/pathology-display.spec.ts
 checks this byte for byte, with the profile on and off and every slider moved.
 **Current view PNG**, a figure of the screen, has a caption band that states
 the settings it was made with, for example "Display: slide's colour profile
-applied; brightness +10 %, contrast 1.00, gamma 1.00."
+applied; brightness +10 %, contrast 1.00, gamma 1.00." Above the caption, a
+second row has a scale bar (when the slide's µm per pixel is known) and the
+key of the layers shown, by name only (the reference, products, model result,
+Reviewer and SAM; a hidden layer or one at 0 % is left out). The band is drawn on the figure's own
+canvas, not copied from the page, so no file name gets into it.
 
 A locked study plan says whether slides are shown through their colour
 profile (`slideDisplay` in the plan, see
@@ -446,8 +480,14 @@ See [SAM.md](SAM.md) for the manifest format and compatible exports.
   brush mask's JSON gives each value its name, number and colour. The brush
   layer covers the whole slide at up to 4096 px on its long edge, so on a
   100 000 px slide one brush pixel is about 25 slide pixels.
-- **Zoom in**, **Zoom out**, **Fit**, **1:1** (one slide pixel per screen
-  pixel) and **Reset** (fit, turn upright and clear the measurement;
+- **Scale bar and zoom** (lower left, above the slide's details): a scale
+  bar of a round length (1, 2 or 5 × 10ⁿ µm) and the zoom in µm per screen
+  pixel, with presets from 16 µm to 0.25 µm, no finer than 8 screen pixels
+  per slide pixel. Both are read off the view transform, so they stay right
+  when the slide is turned or mirrored or its pixels are not square. Without
+  a µm per pixel, the bar says there is no scale.
+- **Zoom in**, **Zoom out**, **Fit**, **Slide pixels** (one slide pixel
+  per screen pixel; it was called 1:1) and **Reset** (fit, turn upright and clear the measurement;
   overlays and painting stay).
 - **Compare** (Open): **This slide twice** opens a second pane on the right
   on the same tile loader; **Another slide…** opens a second slide there
@@ -527,7 +567,7 @@ TAMIAS; nothing was sent anywhere."
 | Result JSON | slide size, SHA-256 and the resolution the run used with its source, model name, version, licence, SHA-256, settings (including activation and pad colour), labels and colours, the covered region, the transparent label, provider, duration, per-label pixel counts, classification or detection records, the measurement, and the names of the PNG files |
 | Brush mask and measurement | greyscale PNG with the brush labels (if anything was painted) and a JSON with its placement on the slide and the measurement |
 | SAM mask PNG and JSON | 0/255 mask over the SAM region, with the region, model name and prompts |
-| Current view PNG | the viewer as shown, including overlays, with a caption band stating the display settings |
+| Current view PNG | the viewer as shown, including overlays, with a band under it: scale bar and key, then the display settings |
 
 The result PNGs cover the region in the JSON (`result.roi`, level-0 pixels)
 at `result.mpp` on both axes. `result.slideMpp` gives the slide's resolution
@@ -536,6 +576,33 @@ are not square, each axis is resampled by its own value, and the screen shows
 both (for example `0.329 × 0.327 µm/px`). The slide SHA-256 is computed in the background when the
 slide opens, a few megabytes at a time, without a second copy of the file;
 an export made before it finishes waits for it.
+
+## Slide library
+
+Library › Pathology slides (`#/library/slides`) keeps the slides you work on,
+per profile, on this device. Open a slide in Pathology and choose **Add to
+slide library** in the Open step. A slide is kept by its SHA-256 and its
+neutral name (`slide-` and the first 12 hex digits), with its format, file
+size, size in pixels and µm/px: never its file name, a path, or anything from
+its label or header.
+
+- **Studies and tags:** click a slide's name to set its study (a name you
+  type) and add or remove tags.
+- **Worklist status:** to do, in review or done, set in the list or in the
+  Open step while the slide is open.
+- **Search and filters:** by name, study or tag, and by study, tag and status.
+- **AI-based priority:** each model run on a slide in the library records a
+  score from 0 to 1 with the model's name, version and SHA-256 (a newer run of
+  the same version replaces it): the share of the region labelled for a label
+  mask, the highest score for patches, boxes or a heatmap. **Import result
+  JSON** reads the same score from a result JSON exported here (a heatmap's
+  scores are in its PNG, so it has none). Order by a model's score to put the
+  highest first; slides without a score from that model come last.
+- **Open in Pathology** asks for the file and checks it: the Open step says
+  whether the file opened is the slide chosen in the library, by SHA-256.
+
+Deleting the profile deletes its library. Tests:
+`tests/pathology.slide-library.test.ts`, `e2e/pathology-slide-library.spec.ts`.
 
 ## Slide lists for a product evaluation
 
@@ -597,9 +664,9 @@ after the lock is an amendment. See
   there is no focal-stack or channel selection (see
   [Channels and focal planes](#channels-and-focal-planes)). For Leica SCN that
   means the first brightfield image.
-- DICOM whole-slide images in JPEG-LS, JPEG XL, High-Throughput JPEG 2000,
-  RLE or deflated transfer syntaxes, with more than 8 bits per sample, are
-  refused by name; their label and overview images are not shown.
+- DICOM whole-slide images with signed samples above 8 bits, more than 16
+  bits, 12-bit JPEG or JPEG XL above 8 bits are refused with the reason; their
+  label and overview images are not shown.
 - There is no stain normalisation.
 - Segmentation overlap is last-write-wins (no soft blending).
 - The model overlay and the SAM overlay each hold one result; a new run
