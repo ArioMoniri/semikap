@@ -27,7 +27,7 @@ backend runs on this computer.
 - The native runtime cannot take a model whose weights are in separate files (external data):
   ONNX Runtime would open those files. Such models (large SAM encoders, some foundation encoders)
   run in the web view. Transformers.js models build their own sessions and also run in the web view.
-- Settings › Compute › Graphics card: **Off** keeps every model on the CPU (WASM in a browser,
+- Settings › Compute › Graphics card › Show › Use the graphics card: **Off** keeps every model on the CPU (WASM in a browser,
   the native CPU provider in the desktop app); the reports then say "CPU, because the graphics
   card is turned off in Settings".
 - `TAMIAS_NATIVE_EP=cpu` (or `coreml`, `directml`, `webgpu`, `cuda`, `tensorrt`) set before the
@@ -89,7 +89,7 @@ event metadata in the file:
   setting allows (Settings › Privacy & security › Diagnostics & feedback; organisations set it by
   policy). The app opens no connection for them and adds no host to its CSP or allow-lists.
   Whether Windows counts these events as required or optional diagnostic data was not determined.
-- To keep models off DirectML: Settings › Compute › Graphics card: Off. `DirectML.dll` is still
+- To keep models off DirectML: Settings › Compute › Graphics card › Show › Use the graphics card: Off. `DirectML.dll` is still
   loaded with the app (ONNX Runtime links it); whether it logs anything before a model uses it was
   not checked.
 - ONNX Runtime's own Windows telemetry is switched off by the app (`with_telemetry(false)`).
