@@ -1,7 +1,8 @@
 import { useCallback, useMemo, useState } from 'react';
 import { Camera, FileJson, Image as ImageIcon, Layers, PenTool, Shapes } from 'lucide-react';
 import { Button } from '../ui/Button';
-import { saveBytes } from '../../lib/fs/filesystem';
+import { saveBytes } from '../../lib/pathology/deid/save';
+import { PathologyDeidExport } from './PathologyDeidExport';
 import { markWorkSaved, PATHOLOGY_WORK } from '../../lib/state/unsaved-work';
 import { asBytes } from '../../types';
 import type { PathologyManifest, PickedSlide, SlideMetadata } from '../../types';
@@ -22,6 +23,7 @@ import {
 } from '../../lib/pathology/export';
 import type { Roi } from '../../lib/pathology/sam-roi';
 import { slideExportName } from '../../lib/pathology/neutral-name';
+import { PathologyReportFigure } from './PathologyReportFigure';
 import { BUNDLED_SLIDE_CREDIT, isBundledSlide } from '../../lib/fs/bundled-examples';
 import type { ModelResult, SlideCalibration } from './PathologyShell';
 
@@ -303,7 +305,12 @@ export function PathologyExportPanel({
         <ExportButton icon={<Camera />} disabled={!slide} onClick={saveView}>
           Current view PNG
         </ExportButton>
+        <PathologyReportFigure viewer={viewer} mppX={mpp?.x ?? null} result={result} caption={figureCaption} disabled={!slide} />
         {note ? <Hint>{note}</Hint> : null}
+      </Group>
+
+      <Group title="Slide">
+        <PathologyDeidExport slide={slide} slideHash={slideHash} />
       </Group>
 
       <p className="text-caption text-muted">{RUO_STATEMENT}</p>

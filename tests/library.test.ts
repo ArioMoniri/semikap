@@ -147,8 +147,14 @@ describe('kind filter and search', () => {
 });
 
 describe('page list', () => {
-  it('lists Models, Datasets and Label lists, in that order', () => {
-    expect(panelNav('library').map((p) => p.label)).toEqual(['Models', 'Datasets', 'Label lists']);
+  it('lists Models, Datasets, Pathology slides and Label lists, in that order', () => {
+    expect(panelNav('library').map((p) => p.label)).toEqual(['Models', 'Datasets', 'Pathology slides', 'Label lists']);
+  });
+
+  it('opens Pathology slides from its address (#377)', () => {
+    const nav = navFromHash(defaultNav(), '#/library/slides');
+    expect(nav.view).toBe('library');
+    expect(navToHash(nav)).toBe('#/library/slides');
   });
 
   it('opens Label lists from its address, its old Settings address and the palette', () => {

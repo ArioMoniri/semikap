@@ -18,6 +18,7 @@ import { isJ2kCodestream, isJp2File } from './jp2k';
 import { createMrxsTileLoader, isMrxsSlidedat } from './mrxs';
 import { createOmeTiffTileLoader } from './ome-tiff';
 import { createSingleFileTileLoader } from './single-file';
+import { withStackView } from '../stack-view';
 
 export type SlideContainer = 'dicom' | 'tiff' | 'png' | 'jpeg' | 'jp2' | 'mrxs' | 'czi' | 'unknown';
 
@@ -71,7 +72,8 @@ export async function openSlide(args: {
   /** The other files of a multi-file slide (MRXS). */
   files?: SlideFile[];
 }): Promise<TileLoader> {
-  return withPlausibleMpp(await openAnySlide(args));
+  // Slides with several channels or focal planes show what the channel panel chooses (A1).
+  return withStackView(withPlausibleMpp(await openAnySlide(args)));
 }
 
 async function openAnySlide({
