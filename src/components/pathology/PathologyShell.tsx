@@ -37,6 +37,7 @@ import { PathologyExportPanel, type SamMaskRecord } from './PathologyExportPanel
 import { PathologySamPanel, type SamMode } from './PathologySamPanel';
 import { PathologySamOverlay } from './PathologySamOverlay';
 import { PathologyViewer, type PathologyViewerHandle } from './PathologyViewer';
+import { PathologyDetectionReview } from './PathologyDetectionReview';
 import { PathologyOverlayLegend, PathologyOverlaysPanel, type RasterLayerView } from './PathologyOverlays';
 import {
   BRUSH_PALETTE,
@@ -694,6 +695,11 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
             {slide ? (
               <Section title="Layers">
                 <PathologyOverlaysPanel overlays={overlays} hasSlide={!!slide} rasters={rasters} onRasterLook={handleRasterLook} />
+              </Section>
+            ) : null}
+            {slide ? (
+              <Section title="Review detections">
+                <PathologyDetectionReview overlays={overlays} viewer={viewer} />
               </Section>
             ) : null}
             {display ? (

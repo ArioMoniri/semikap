@@ -87,6 +87,8 @@ export interface SlideOverlays {
    * drawn. Resolves with the shapes drawn per layer.
    */
   showFindings(reference: readonly Finding[], products: readonly (readonly Finding[])[], slideKey: string): Promise<Record<string, number>>;
+  /** A layer's shapes, as their level-0 boxes (x0, y0, x1, y1 each), for the detection review (#370); null for a layer not shown. */
+  items(key: string): Float64Array | null;
 }
 
 export function useSlideOverlays(
@@ -97,6 +99,8 @@ export function useSlideOverlays(
 ): SlideOverlays {
   const [layers, setLayers] = useState<OverlayLayerView[]>([]);
   const files = useRef(new Map<string, LayerFile>());
+  /** Each shown layer's item boxes (#370). */
+  const itemBoxes = useRef(new Map<string, Float64Array>());
   /** Bumped when the slide changes, so a file read for the last one is dropped. */
   const generation = useRef(0);
   const target = useRef<OverlaySlide | null>(null);
@@ -118,6 +122,7 @@ export function useSlideOverlays(
   useEffect(() => {
     generation.current++;
     files.current.clear();
+    itemBoxes.current.clear();
     setLayers([]);
   }, [slide]);
 
@@ -138,6 +143,7 @@ export function useSlideOverlays(
         const v = viewer();
         const index = key === 'reference' ? 0 : Number(key.slice('product-'.length));
         v?.setShapes(key, shapes, styleFor(index));
+        itemBoxes.current.set(key, layer.packed.bounds.subarray(0, 4 * layer.packed.count));
         const n = layer.packed.notShown;
         patch(key, {
           status: 'shown',
@@ -200,6 +206,7 @@ export function useSlideOverlays(
   const remove = useCallback(
     (key: string) => {
       files.current.delete(key);
+      itemBoxes.current.delete(key);
       viewer()?.setShapes(key, null);
       setLayers((ls) => ls.filter((l) => l.key !== key));
     },
@@ -263,7 +270,8 @@ export function useSlideOverlays(
     [patch, viewer],
   );
 
-  return { layers, open, remove, setVisible, setLook, fitAll, showFindings };
+  const items = useCallback((key: string) => itemBoxes.current.get(key) ?? null, []);
+  return { layers, open, remove, setVisible, setLook, fitAll, showFindings, items };
 }
 
 const order = (key: string) => (key === 'reference' ? 0 : Number(key.slice('product-'.length)));
