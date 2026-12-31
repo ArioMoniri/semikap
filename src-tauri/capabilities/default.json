@@ -12,6 +12,7 @@
     "process:allow-restart",
     "allow-take-native-crashes",
     "allow-native-ort",
+    "allow-hf-token",
     {
       "identifier": "shell:allow-open",
       "allow": [

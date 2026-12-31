@@ -270,8 +270,16 @@ export interface BackendItem {
  * One plain status-bar item for where models run. The names a developer
  * would look for (WebGPU, WASM, the thread count) are in the tooltip.
  */
-export function backendItem(backend: BackendInfo, threads: number): BackendItem {
+export function backendItem(backend: BackendInfo, threads: number, nativeGpu?: string | null): BackendItem {
   const threadWords = `${threads} CPU ${threads === 1 ? 'thread' : 'threads'}`;
+  // The desktop app's own runtime runs most models on the graphics card (issue #40).
+  if (nativeGpu) {
+    return {
+      label: "Runs on this computer's graphics card",
+      help: `ONNX Runtime in the app with ${nativeGpu}; the web view has ${backend.provider === 'webgpu' ? 'WebGPU' : 'no WebGPU'}.`,
+      status: 'success',
+    };
+  }
   if (backend.provider === 'webgpu') {
     const adapter = backend.adapter?.description || (backend.adapter?.vendor !== 'unknown' ? backend.adapter?.vendor : '') || '';
     return {

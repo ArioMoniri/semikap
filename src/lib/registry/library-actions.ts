@@ -41,6 +41,7 @@ import {
   pathologySidecarFits,
   registerPathologyModel,
   removePathologyModel,
+  type PathologyModelSource,
 } from './pathology-models';
 import { forgetModelUse, markModelUsed, type LibraryModel } from './library';
 import type { DownloadedCatalogueModel } from '../catalogue/download';
@@ -137,10 +138,17 @@ function ensembleMemberHashes(profileId: string): Set<string> {
 export async function addPathologyModel(
   profileId: string,
   record: PathologyModelRecord,
-  validation: OnnxValidation = validateOnnx(record.bytes)
+  validation: OnnxValidation = validateOnnx(record.bytes),
+  source?: PathologyModelSource
 ): Promise<void> {
   await cachePathologyModel(asBytes(record.bytes), record.manifest).catch(() => false);
-  registerPathologyModel(profileId, { hash: record.hash, manifest: record.manifest, validation, sizeBytes: record.bytes.byteLength });
+  registerPathologyModel(profileId, {
+    hash: record.hash,
+    manifest: record.manifest,
+    validation,
+    sizeBytes: record.bytes.byteLength,
+    ...(source ? { source } : {}),
+  });
   addProfileModel(profileId, record.hash);
 }
 

@@ -12,6 +12,7 @@ import { CONFIRM_SETTINGS, loadPathologyModel } from '../../lib/registry/library
 import type { LibraryModel } from '../../lib/registry/library';
 import type { PathologyModelRecord } from '../../lib/pathology/model-record';
 import { RunModelPicker } from './RunModelPicker';
+import { PathologyModelCatalog } from '../pathology/PathologyModelCatalog';
 
 export function PathologyModelSection({
   current,
@@ -66,6 +67,7 @@ export function PathologyModelSection({
   }, [added, seenAdded, onLoaded]);
 
   return (
+    <>
     <RunModelPicker
       viewer="pathology"
       currentKey={current?.hash ?? null}
@@ -86,5 +88,7 @@ export function PathologyModelSection({
         )
       }
     />
+    <PathologyModelCatalog onLoaded={onLoaded} />
+    </>
   );
 }

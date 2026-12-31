@@ -29,6 +29,7 @@ function inProcessBackend(log: { calls: number }): TiffDecodeBackend {
     resample: () => Promise.reject(new Error('no canvas in Node')),
     transformColour: () => Promise.reject(new Error('not used')),
     decodeImage: () => Promise.reject(new Error('not used')),
+    decodeSamples: () => Promise.reject(new Error('not used')),
     terminate() {},
   };
 }
@@ -45,6 +46,7 @@ function gatedBackend() {
     resample: () => Promise.reject(new Error('not used')),
     transformColour: () => Promise.reject(new Error('not used')),
     decodeImage: () => Promise.reject(new Error('not used')),
+    decodeSamples: () => Promise.reject(new Error('not used')),
     terminate() {},
   };
   return { backend, started };
