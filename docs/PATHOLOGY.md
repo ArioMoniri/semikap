@@ -35,6 +35,7 @@ OpenSeadragon for every format it opens.
 | Cursor readout | Level-0 pixel and µm position |
 | Ruler | Drag with **Measure**; the line and its length stay until the next measurement, **Reset** or a new slide |
 | Brush and eraser | Six labels, radius 1 to 256 px, 16-step undo, **Clear all** |
+| Compare | Two panes side by side, this slide twice (one tile loader) or another slide, moving together in µm, with a switch to move one alone and its own layers |
 | Tile inference | Segmentation, classification, heatmap and detection models, on the whole slide or on the visible area |
 | SAM | SAM 2.1 Tiny, SAM 2.1 Base+, MedSAM, SAM 3, custom URLs or local files; region, point and box prompts |
 | Export | Overlay PNG, label-mask PNG, result JSON, brush mask, SAM mask, current view PNG |
@@ -389,6 +390,18 @@ See [SAM.md](SAM.md) for the manifest format and compatible exports.
 - **Zoom in**, **Zoom out**, **Fit**, **1:1** (one slide pixel per screen
   pixel) and **Reset** (fit, turn upright and clear the measurement;
   overlays and painting stay).
+- **Compare** (Open): **This slide twice** opens a second pane on the right
+  on the same tile loader; **Another slide…** opens a second slide there
+  (for example a serial section). The panes pan, zoom, turn and mirror
+  together while **Move together** is on, linked in µm when both slides
+  have a resolution (so slides scanned at other resolutions, or with pixels
+  that are not square, show the same tissue size), else in pixels. Either
+  pane can lead. Turn **Move together** off to move one pane alone (it then
+  has its own turn and mirror buttons); turn it on again and the two keep
+  the offset they had, so two sections can be lined up by hand. The second
+  pane shows the first pane's layers you tick in its corner, so one slide
+  can be shown with two layer sets. Opening another slide in the first pane
+  closes the second.
 - **Turn left**, **Turn right** and **Mirror**: turn the slide 90° at a time
   and mirror it left to right. With the slide focused, `[` and `]` turn it
   and `M` mirrors it. The state is shown under the tools (for example

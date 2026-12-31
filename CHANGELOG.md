@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- Pathology compare view (#287, PV6): Open › Compare shows this slide twice (on one tile loader) or another slide in a second pane. The panes pan, zoom, turn and mirror together, linked in µm, so slides at other resolutions or with non-square pixels show the same tissue size; either pane can lead. Move together can be turned off to line two sections up by hand, and the offset stays when it is on again. The second pane shows the layers ticked in it, so one slide can be compared with two layer sets.
 - The analysis plan form sets up pathology plans (#258): yes or no at a threshold, or scored (marker, antibody clone, platform, tissue, guideline, scale and its fixed range, cut-offs and the primary one, Bland–Altman differences or kappa weights, scoring region, and readers with Lin's CCC, ICC(A,1) or weighted kappa), plus cell detection by class and a slide-QC product. A pathology study starts from the plan, with its products named there and its slide tables loaded beside it. Save plan file writes the plan as JSON (`tamias.plan.v1`, a draft) and Load a plan file reads one strictly, naming the field of each problem, and shows it in short lines before it is used; a loaded plan is always a draft and is locked in the app.
 
 ### Changed
