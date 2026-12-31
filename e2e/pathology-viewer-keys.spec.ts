@@ -117,7 +117,10 @@ test('R, F, J and K leave the tissue, the mask, the cursor readout and the ruler
   const pixels = await settled(page);
   const readout = await readoutAt(page, ...probe);
   const rulerStart = await readoutAt(page, ...a);
-  const clip = { x: cx - 300, y: cy - 150, width: 600, height: 300 };
+  // The tissue around the ruler, above the readouts at the bottom left: with the
+  // scale bar there (#287 PV4) the layer key reaches up to about 120 px under the
+  // centre, and its see-through panel may differ by one level between two frames.
+  const clip = { x: cx - 300, y: cy - 150, width: 600, height: 260 };
   await page.mouse.move(box.x + 4, box.y + 4);
   const view = await picture(page, clip);
 
@@ -142,7 +145,7 @@ test('the arrow keys still pan the slide and + zooms it', async ({ page }) => {
   const box = (await viewer(page).boundingBox())!;
   const at: [number, number] = [box.x + box.width / 2, box.y + box.height / 2];
   // Zoom in first so there is room to pan.
-  await page.getByRole('button', { name: '1:1' }).click();
+  await page.getByRole('button', { name: 'Slide pixels' }).click();
   await page.waitForTimeout(1500);
   const before = await readoutAt(page, ...at);
   await slide(page).focus();

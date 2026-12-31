@@ -124,6 +124,7 @@ import { useLastShown } from './useSteady';
 import { answerReport } from '../lib/benchmark/answer';
 import { ANSWER_ANCHOR, ComparisonAnswer } from './ComparisonAnswer';
 import { CollapsibleSection } from './ui/Collapsible';
+import { ReaderStudyPanel } from './evaluate/ReaderStudyPanel';
 import { TraceEvalPanel } from './TraceEvalPanel';
 import { Term } from './ui/Term';
 import { LeftPanel } from './shell/LeftPanel';
@@ -1528,6 +1529,16 @@ export function BenchmarkWorkspace({
               records={records}
               dataset={dicomDataset}
             />
+          </Block>
+        </Page>
+
+        <Page
+          active={page === 'reader-study'}
+          title="Reader study"
+          description="Readers read the same slides unaided and, after a washout, with the AI's read; agreement, accuracy and time."
+        >
+          <Block title="Reader study">
+            <ReaderStudyPanel />
           </Block>
         </Page>
 

@@ -354,8 +354,9 @@ test('example kit: open, navigate, run the tissue model, measure and export', as
   expect(annJson.mask.level0).toEqual({ x: 0, y: 0, width: SLIDE_W, height: SLIDE_H });
 
   // Current view PNG: the slide and its layers as on screen, at the
-  // viewer's size in device pixels (DPR 1 here), and under it a 28 px
-  // caption band with the display settings (#286).
+  // viewer's size in device pixels (DPR 1 here), and under it a band of two
+  // 28 px rows: the scale bar and the key (#287 PV4), then the caption with
+  // the display settings (#286). e2e/pathology-scale.spec.ts measures the bar.
   await page.mouse.move(box.x + 2, box.y + 2);
   await page.waitForTimeout(400);
   const screen = await page.screenshot({ clip: box, animations: 'disabled' });
@@ -370,7 +371,7 @@ test('example kit: open, navigate, run the tissue model, measure and export', as
     return { width: Math.round(r.width * devicePixelRatio), height: Math.round(r.height * devicePixelRatio) };
   });
   expect(viewPng.readUInt32BE(16)).toBe(viewSize.width);
-  expect(viewPng.readUInt32BE(20)).toBe(viewSize.height + 28);
+  expect(viewPng.readUInt32BE(20)).toBe(viewSize.height + 56);
   // Its middle (clear of the tool bar, the readouts and the navigator) is
   // the picture on screen, pixel for pixel, and holds tissue.
   const match = await page.evaluate(
@@ -566,7 +567,7 @@ test('a z-stack says which focal plane is shown, and a model runs only if it nam
   await expect(meta).toContainText('128 × 96 px · 1 level · 4.002 µm/px');
   await expect(meta).toContainText('Focal plane 1 of 2 shown');
   await page.getByRole('button', { name: 'Show details' }).click();
-  await expect(page.getByText('Focal plane 1 of 2 shown. Choosing another is not possible yet.')).toBeVisible();
+  await expect(page.getByText('Focal plane 1 of 2 shown. Choose under Channels and focal planes.')).toBeVisible();
   await page.getByRole('button', { name: 'Hide details' }).click();
 
   // The example model does not say which plane it takes: not run, and the reason is given.
@@ -588,6 +589,14 @@ test('a z-stack says which focal plane is shown, and a model runs only if it nam
   await expect(page.getByTestId('pathology-model-current')).toContainText('Tissue mask, plane 1');
   await expect(run).toBeEnabled();
   await expect(page.getByText(/This slide has 2 focal planes/)).toHaveCount(0);
+
+  // Another plane shown (A1): the model that takes plane 1 is not run, and says which to choose.
+  await step(page, 'Open');
+  await page.getByLabel('Focal plane', { exact: true }).selectOption({ label: 'Plane 2 of 2' });
+  await expect(meta).toContainText('Focal plane 2 of 2 shown');
+  await step(page, 'Run');
+  await expect(run).toBeDisabled();
+  await expect(page.getByText(/takes focal plane 1, but plane 2 is shown\. Choose plane 1 under Focal plane/)).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -926,7 +935,7 @@ test.describe('real slides', () => {
   }
 
   // MRXS slides (the .mrxs file with its data folder) and CZI files found in
-  // the folder. A CZI with JPEG XR subblocks must be refused by name.
+  // the folder. One that cannot be opened must say why.
   const found = dir && existsSync(dir) ? readdirSync(dir) : [];
   for (const file of found.filter((f) => /\.(mrxs|czi)$/i.test(f))) {
     test(`${file} opens or is refused with a reason`, async ({ page }) => {
@@ -945,7 +954,7 @@ test.describe('real slides', () => {
       }
       await expect(meta.or(page.getByRole('alert').first())).toBeVisible({ timeout: 60_000 });
       if (await page.getByRole('alert').first().isVisible()) {
-        await expect(page.getByRole('alert').first()).toContainText(/JPEG XR/);
+        await expect(page.getByRole('alert').first()).toContainText(/could not|does not|TAMIAS/);
         return;
       }
       await expect(meta).toContainText('µm/px');

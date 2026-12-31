@@ -1,0 +1,54 @@
+{
+  "v04": {
+    "s0": {
+      "shape": [
+        3,
+        192,
+        256
+      ],
+      "sha256": "8dabd05631eb9248e4e53a9ba3fb467e30163f8a47f3b2cdaecb19cb53532406"
+    },
+    "s1": {
+      "shape": [
+        3,
+        96,
+        128
+      ],
+      "sha256": "3acc264f4f6ff8d05b43b574aa4d446622f8c574dfc88fed9f18b9f032e5fdca"
+    },
+    "s2": {
+      "shape": [
+        3,
+        48,
+        64
+      ],
+      "sha256": "d1941c178e2f8462ebc34dfe50c7cdfb2d20edc1996ee39d2f5c576d8b3c4861"
+    }
+  },
+  "v05": {
+    "s0": {
+      "shape": [
+        3,
+        192,
+        256
+      ],
+      "sha256": "8dabd05631eb9248e4e53a9ba3fb467e30163f8a47f3b2cdaecb19cb53532406"
+    },
+    "s1": {
+      "shape": [
+        3,
+        96,
+        128
+      ],
+      "sha256": "3acc264f4f6ff8d05b43b574aa4d446622f8c574dfc88fed9f18b9f032e5fdca"
+    },
+    "s2": {
+      "shape": [
+        3,
+        48,
+        64
+      ],
+      "sha256": "d1941c178e2f8462ebc34dfe50c7cdfb2d20edc1996ee39d2f5c576d8b3c4861"
+    }
+  }
+}

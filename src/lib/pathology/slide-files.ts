@@ -8,6 +8,7 @@
 // largest first (the full-resolution level); other files are left out.
 
 import { detectPathologyFormat, type Bytes, type PickedSlide } from '../../types';
+import { omeZarrRoot } from './tilesources/ome-zarr-root';
 
 export interface SlideInputFile {
   name: string;
@@ -48,6 +49,19 @@ export function slideFromFiles(files: SlideInputFile[]): PickedSlide | null {
       files: files
         .filter((f) => f !== slidedat && dirOf(pathOf(f)) === dir)
         .map((f) => ({ path: pathOf(f), bytes: f.bytes })),
+    };
+  }
+  // An OME-Zarr image (A5): the folder whose metadata names multiscales, and every file in it.
+  const zarrRoot = omeZarrRoot(files.map((f) => ({ path: pathOf(f), bytes: f.bytes })));
+  if (zarrRoot) {
+    const inside = files.filter((f) => !zarrRoot.dir || pathOf(f).startsWith(`${zarrRoot.dir}/`));
+    const folder = baseOf(zarrRoot.dir) || 'image';
+    return {
+      name: /\.zarr$/i.test(folder) ? folder : `${folder}.zarr`,
+      bytes: zarrRoot.meta as Bytes,
+      format: 'ome-zarr',
+      hint: zarrRoot.dir || 'OME-Zarr folder',
+      files: inside.map((f) => ({ path: pathOf(f), bytes: f.bytes })),
     };
   }
   const dicom = files.filter((f) => isPart10(f.bytes));

@@ -89,6 +89,7 @@ export const PATHOLOGY_WORK = {
   brush: 'pathology:brush',
   measurement: 'pathology:measurement',
   sam: 'pathology:sam',
+  marks: 'pathology:marks',
 } as const;
 
 // ------------------------------------------------- radiology segmentations

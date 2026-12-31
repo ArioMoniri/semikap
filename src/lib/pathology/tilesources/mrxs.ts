@@ -34,7 +34,7 @@
 // once an image spans several photos it is cut into per-photo pieces, each
 // placed at its photo's position.
 
-import type { SlideChannels, SlideFile, SlideMetadata, TileLoader } from '../../../types';
+import type { SlideChannels, SlideFile, SlideMetadata, SlidePlanes, TileLoader } from '../../../types';
 import { SlideFormatError } from './errors';
 import { createMosaic, type MosaicLevel, type MosaicPiece } from './mosaic';
 import { decodeRasterImage, type RasterFormat } from './raster';
@@ -129,8 +129,17 @@ export async function createMrxsTileLoader(
     if (!ini.has(name)) throw fail(`Slidedat.ini has no [${name}] section.`);
     const format = get(name, 'IMAGE_FORMAT');
     const fmt: RasterFormat | null =
-      format === 'JPEG' ? 'jpeg' : format === 'PNG' ? 'png' : format === 'BMP24' ? 'bmp' : null;
-    if (!fmt) throw fail(`its tiles use image format ${format}; only JPEG, PNG and BMP24 are supported.`);
+      format === 'JPEG'
+        ? 'jpeg'
+        : format === 'PNG'
+          ? 'png'
+          : format === 'BMP24'
+            ? 'bmp'
+            : // JPEG XR (A5): the name not confirmed on a real slide; both likely spellings are taken.
+              format === 'JPEGXR' || format === 'JXR'
+              ? 'jpegxr'
+              : null;
+    if (!fmt) throw fail(`its tiles use image format ${format}; only JPEG, PNG, BMP24 and JPEG XR are supported.`);
     const s: LevelSection = {
       concatExponent: num(name, 'IMAGE_CONCAT_FACTOR'),
       overlapX: num(name, 'OVERLAP_X'),
@@ -147,7 +156,8 @@ export async function createMrxsTileLoader(
     sections.push(s);
   }
 
-  const channels = filterChannels(ini);
+  const filters = filterChannels(ini);
+  const channels = filters?.channels ?? null;
 
   const byName = fileIndex(files);
   const indexName = get('HIERARCHICAL', 'INDEXFILE');
@@ -346,9 +356,38 @@ export async function createMrxsTileLoader(
     sourceName: filename,
     ...(channels ? { channels } : {}),
   };
+  const readRegion: TileLoader['readRegion'] = (x0, y0, w, h, tw, th) => mosaic.readRegion(x0, y0, w, h, tw, th);
+  // Filters stored together in the colour channels of one image each open as
+  // that colour channel, in grey (A1). Filters in filter levels of their own
+  // are listed but not read.
+  const component = (c: number): number | null => {
+    const storing = filters?.storing[c];
+    return channels?.shown.includes(c) && storing !== undefined && storing >= 0 && storing <= 2 ? 2 - storing : null;
+  };
+  const planes: SlidePlanes | undefined =
+    channels && channels.shown.length > 1
+      ? {
+          readable: (c, z) => z === 0 && component(c) !== null,
+          open: async (c) => {
+            const k = component(c);
+            if (k === null) throw new SlideFormatError(`${filename}: the filter ${channels.names[c]} is stored in a filter level TAMIAS does not read yet.`);
+            return {
+              meta: { ...meta, channels: { ...channels, shown: [c] } },
+              async readRegion(x0, y0, w, h, tw, th) {
+                const tile = await readRegion(x0, y0, w, h, tw, th);
+                const p = tile.rgba;
+                for (let i = 0; i < p.length; i += 4) p[i] = p[i + 1] = p[i + 2] = p[i + k]!;
+                return tile;
+              },
+              dispose: () => undefined,
+            };
+          },
+        }
+      : undefined;
   return {
     meta,
-    readRegion: (x0, y0, w, h, tw, th) => mosaic.readRegion(x0, y0, w, h, tw, th),
+    ...(planes ? { planes } : {}),
+    readRegion,
     dispose: () => mosaic.clearCache(),
   };
 }
@@ -359,7 +398,7 @@ export async function createMrxsTileLoader(
  * when its data is in that level (3DHISTECH stores up to three filters in the
  * colour channels of one image, as STORING_CHANNEL_NUMBER says).
  */
-function filterChannels(ini: Ini): SlideChannels | null {
+function filterChannels(ini: Ini): { channels: SlideChannels; storing: number[] } | null {
   const h = ini.get('HIERARCHICAL');
   if (!h) return null;
   const count = Number(h.get('HIER_COUNT') ?? 0);
@@ -370,13 +409,25 @@ function filterChannels(ini: Ini): SlideChannels | null {
     const firstLevel = h.get(`HIER_${k}_VAL_0`);
     const names: string[] = [];
     const shown: number[] = [];
+    const storing: number[] = [];
+    const colours: Array<[number, number, number] | null> = [];
     for (let i = 0; i < n; i++) {
       const section = ini.get(h.get(`HIER_${k}_VAL_${i}_SECTION`) ?? '');
       names.push(section?.get('FILTER_NAME') || `Channel ${i + 1}`);
       const level = section?.get('DATA_IN_THIS_FILTER_LEVEL');
       if (level === undefined ? i === 0 : level === firstLevel) shown.push(i);
+      storing.push(Number(section?.get('STORING_CHANNEL_NUMBER') ?? -1));
+      const rgb = ['COLOR_R', 'COLOR_G', 'COLOR_B'].map((key) => Number(section?.get(key)));
+      colours.push(rgb.every((v) => Number.isInteger(v) && v >= 0 && v <= 255) ? (rgb as [number, number, number]) : null);
     }
-    return { names, shown: shown.length > 0 ? shown : [0] };
+    return {
+      channels: {
+        names,
+        shown: shown.length > 0 ? shown : [0],
+        ...(colours.some((c) => c) ? { colours } : {}),
+      },
+      storing,
+    };
   }
   return null;
 }

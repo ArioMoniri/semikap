@@ -50,7 +50,8 @@ describe('inference worker and the native runtime', () => {
   it('asks createSession for the native runtime, with the manifest preference', async () => {
     await h.api.run(inputs, () => {});
     expect(h.calls[0]![1]).toBe('auto');
-    expect(h.calls[0]![2]).toEqual({ native: true });
+    // The model kind goes with it, for the report Settings › Compute and the status bar show (issue #40).
+    expect(h.calls[0]![2]).toEqual({ native: true, kind: 'segmentation' });
   });
 
   it('returns why the native runtime was not used, with the provider that ran', async () => {

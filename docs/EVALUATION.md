@@ -16,6 +16,7 @@ of it runs on the device; nothing is uploaded.
 | Are the probabilities too extreme or systematically too low? | Calibration slope and intercept | `src/lib/eval/calibration.ts` | same, next to S_ν |
 | Where in its reasoning does a diagnostic agent fail, and what is the cheapest fix? | Step-level trace scoring | `src/lib/eval/trace.ts`, `trace-schema.ts` | Evaluate → Diagnostic reasoning traces |
 | How much do readers agree, what is the reference when there are several, and is a model within reader variability? | Pairwise Dice, Fleiss' kappa, Gwet's AC1, Krippendorff's alpha, ICC; majority, STAPLE; reader range | `src/lib/agreement/`, `src/lib/consensus/` | Evaluate → Score cases → Readers ([§4](#4-readers-consensus-and-reader-variability)) |
+| Do pathologists read slides better with the AI's read shown, and how much do they agree? | Reader study: blinded order, unaided then aided after a washout, Fleiss' kappa, ICC, sensitivity and specificity, aided minus unaided, Readers vs AI, reading time | `src/lib/pathology/reader-study/` | Evaluate → Reader study ([§17](#17-pathology-reader-study-376)) |
 
 ## 1. Paired comparison on the same cases
 
@@ -1296,6 +1297,20 @@ digest is the same after every item is reviewed. The "after review (secondary, n
 table counts the decisions per product and kind, and how many references the reviewer called wrong in
 each direction. It recomputes nothing: a corrected reference is a new dataset, which needs a new study.
 
+**Reference versions** (#287 PV8). Version 1 is the locked reference; it never changes and every
+locked number uses it. "Save as reference version 2" (under the after-review table) saves what the
+review now says is wrong as the next version: a `reference.versioned` record in the study's audit
+chain (`recordReferenceVersion`) with the lock hash, the version's number, the SHA-256 of the version
+before (the lock hash for version 2), every correction against the locked reference, and its own
+SHA-256 over those. A correction turns a unit's reference positive to negative or back, removes a
+reference object a miss pointed at, or adds a product finding a false alarm pointed at. Items that
+disagree about one unit or finding are left out and counted. Each version holds every correction so
+far, so it reads on its own, and saving the same corrections twice is refused. `verifyStudy` checks
+the numbering, the links and each version's hash. "Download" saves a version with every unit's
+corrected reference (`tamias.reference-version.v1`, pseudonymous ids only), as the reference for an
+after-review analysis or a new study. `tests/review-queue.test.ts` checks the locked versions, the units
+and the results digest are unchanged after a version is saved.
+
 **Opening an item** ("Open in Radiology" or "Open in Pathology"; the bar over the viewer has the item,
 its categories, Previous (K), Next (J), each of which opens the item at once, and "Back to the review
 queue"):
@@ -1726,6 +1741,79 @@ copy) add, after the product's scored results:
   reference flags) also carries the product − readers' mean comparisons, from the same engine run on
   that view's slides, as the cell-class results do. The verdict is still read from the plan's primary
   view only.
+
+## 17. Pathology reader study (#376)
+
+Evaluate → Reader study runs a reader study on this device. Each reader reads the same slides
+twice: session 1 unaided, session 2 with the AI's read shown, and session 2 opens only after the
+washout has passed since that reader finished session 1.
+
+**Design.** A title; the question, either categories with the one counted as positive, or a number on
+a scale (minimum, maximum, unit) with an optional cut-off at or above which a read is positive; the
+number of readers, who are "Reader 1", "Reader 2" and so on, never named; the washout in days; the
+AI's name and version; and the slides, each added by file and kept by its SHA-256 only, listed to
+readers as "Case 1", "Case 2". Each slide may carry a reference read (never shown to a reader) and the
+AI's read (shown in session 2 only). A design may name the lock hash of a locked analysis plan in
+the profile (`planLockSha256`); it is recorded, and the plan and its results are not changed.
+
+**Lock.** The design is hashed (SHA-256 over its canonical JSON, `canonicalV2`, the lock left out)
+and locked before the first read. No read is taken before the lock, and the lock hash is shown with
+the study; a design that no longer hashes to its lock says so.
+
+**Blinding and order.** Each reader's order in each session is a Fisher–Yates shuffle seeded from
+the lock hash, the reader and the session (MD5 of the three, first 32 bits, `mulberry32`): fixed by
+the locked design, different between readers and sessions, and not chosen by anyone after the lock.
+Cases are read in that order; the reader sees the case's pseudonym and the slide's neutral name.
+
+**Timing.** Each read records when the case was started and when the read was recorded; the time per
+case is the difference.
+
+**Results** (`analyseReaderStudy`, `src/lib/pathology/reader-study/analysis.ts`), from the existing
+engines:
+- Agreement between the readers, per session: Fleiss' kappa (`fleissKappa`, §4) with Gwet's interval,
+  on the categories, or on the reads at the cut-off for a numeric scale; ICC(2,1) and ICC(3,1)
+  (`intraclassCorrelation`, §4) on a numeric scale, on the cases every reader read.
+- Each reader against the reference, per session: sensitivity and specificity with Wilson 95%
+  intervals, on the cases the reader read that have a reference.
+- Aided minus unaided, per reader who finished both sessions, on the cases read in both: sensitivity
+  and specificity with Newcombe's interval for paired proportions (method 10), the median time per
+  case, and the mean over the readers.
+- Readers against the AI, per session, by Readers vs AI (§4: against the reference when there is
+  one, else each reader against the majority of the others), with its interval.
+- Reading time per reader and session: reads, median, mean and total.
+
+Until two readers have read a case, agreement is not shown. These are the readers in this study only:
+it is not a multi-reader multi-case analysis, and the aided session follows the unaided one for every
+reader (no crossover), so a learning effect is not separated from the AI's. Tests:
+`tests/pathology.reader-study.test.ts` (kappa, Wilson and Newcombe intervals, ICC and the aided
+differences worked out by hand), `e2e/pathology-reader-study.spec.ts`.
+
+## 18. PDF evaluation report (#379)
+
+The results page of a locked study has **PDF report** under the results. The PDF is written on the
+device (`buildEvaluationPdf`, `src/lib/report/evaluation-pdf.ts`) and saved like any export; nothing
+is sent anywhere. It holds:
+- the research-use-only statement under the title and in the footer of every page, with the page
+  number;
+- each locked version's plan SHA-256 and lock SHA-256 with its lock time, the study's audit chain
+  head (record number and hash) and each version's results digest;
+- every version on the page, as the page words it (`lib/results/page.ts`): scope, endpoint, the
+  verdict headline and detail, the interval note, then every block in the page's order (scored
+  endpoints, the region check, readers against the product with the readers' agreement, products,
+  vendor pairs, detection, subgroup, case mix, slide QC, cell classes), each number with its
+  interval, the other interval and its n, and the 2 × 2 tables;
+- the figures added from Pathology › Export › **Add view to PDF report**: the view as shown, as a
+  JPEG, with a scale bar (a round length, 1, 2 or 5 × 10^k µm, near a fifth of the figure's width,
+  from the slide's µm/px and the view's zoom) and a key to the model's overlay colours. Views are
+  kept in memory for the session (at most 8) and can be removed before the report is written.
+
+The PDF is made by a small writer of TAMIAS's own (`src/lib/report/pdf.ts`: PDF 1.4, the standard
+Helvetica fonts in WinAnsi encoding, lines, rectangles and JPEG images), not a library: no PDF
+library was in the repository, and none is added. Characters WinAnsi lacks are written out (κ as
+kappa, ≥ as >=, − as -). Tests: `tests/evaluation-pdf.test.ts` (the cross-reference table, text
+escaping and widths, the scale bar, and the report of the locked Ki-67 study with three readers read
+back with poppler's pdfinfo and pdftotext: every measure of its results page with its interval, the
+hashes, the statement on every page, no banned word), `e2e/evaluation-pdf.spec.ts`.
 
 ## Verification
 
