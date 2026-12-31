@@ -23,6 +23,7 @@ import {
 } from '../../lib/pathology/export';
 import type { Roi } from '../../lib/pathology/sam-roi';
 import { slideExportName } from '../../lib/pathology/neutral-name';
+import { SlideDicomExports } from './SlideDicomExports';
 import { PathologyReportFigure } from './PathologyReportFigure';
 import { BUNDLED_SLIDE_CREDIT, isBundledSlide } from '../../lib/fs/bundled-examples';
 import type { ModelResult, SlideCalibration } from './PathologyShell';
@@ -307,6 +308,20 @@ export function PathologyExportPanel({
         </ExportButton>
         <PathologyReportFigure viewer={viewer} mppX={mpp?.x ?? null} result={result} caption={figureCaption} disabled={!slide} />
         {note ? <Hint>{note}</Hint> : null}
+      </Group>
+
+      <Group title="DICOM">
+        <SlideDicomExports
+          result={result}
+          meta={meta}
+          mpp={mpp}
+          measurement={measurement}
+          samMask={samMask}
+          slideHash={slideHash}
+          viewer={viewer}
+          brushNames={brushNames}
+          stemOf={(what) => stemOf(what)}
+        />
       </Group>
 
       <Group title="Slide">
