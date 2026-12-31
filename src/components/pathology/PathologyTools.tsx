@@ -1,4 +1,4 @@
-import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import {
   Hand,
   Ruler,
@@ -13,6 +13,7 @@ import {
   RotateCcwSquare,
   RotateCwSquare,
   FlipHorizontal2,
+  Search,
   Scan,
 } from 'lucide-react';
 import { Button } from '../ui/Button';
@@ -24,6 +25,7 @@ import {
   orientationText,
   type Orientation,
 } from '../../lib/pathology/view-transform';
+import { LENS_KEY } from '../../lib/pathology/lens';
 import { BRUSH_NAME_MAX, BRUSH_PALETTE, cleanBrushName } from '../../lib/pathology/layers';
 
 interface Props {
@@ -39,6 +41,8 @@ interface Props {
   onBrushRadius(r: number): void;
   /** How the slide is shown now (turned, mirrored). */
   orientation?: Orientation;
+  /** The magnifier lens (#368): on or off, and its switch (Z on the slide too). */
+  lens?: { on: boolean; toggle(): void };
   /** A mark tool has the mouse (#287 PV3): no drag tool shows as active. */
   noneActive?: boolean;
 }
@@ -80,10 +84,23 @@ export function PathologyTools({
   brushRadius,
   onBrushRadius,
   orientation = UPRIGHT,
+  lens,
   noneActive = false,
 }: Props) {
   const bar = useRef<HTMLDivElement>(null);
   const [focus, setFocus] = useState(0);
+  // Z on the focused slide switches the lens (#368), as [, ] and M turn and mirror it.
+  const lensToggle = useRef(lens?.toggle);
+  lensToggle.current = lens?.toggle;
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (e.key.toLowerCase() !== LENS_KEY || e.ctrlKey || e.metaKey || e.altKey || t?.getAttribute('aria-label') !== 'Slide') return;
+      lensToggle.current?.();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, []);
   const groups: Tool[][] = [
     [
       { id: 'pan', label: 'Pan', icon: <Hand className={ICON} />, mode: 'pan' },
@@ -103,6 +120,9 @@ export function PathologyTools({
         icon: <Scan className={ICON} />,
         onClick: () => viewer()?.oneToOne(),
       },
+      ...(lens
+        ? [{ id: 'lens', label: 'Magnifier lens', title: `Magnifier lens (${LENS_KEY.toUpperCase()})`, keys: LENS_KEY.toUpperCase(), pressed: lens.on, icon: <Search className={ICON} />, onClick: lens.toggle }]
+        : []),
     ],
     [
       {
