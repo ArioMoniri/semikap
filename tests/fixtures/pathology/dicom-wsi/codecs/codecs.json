@@ -1,0 +1,1164 @@
+{
+ "schema": "tamias.dicom-wsi-codec-fixtures.v1",
+ "fixtures": [
+  {
+   "file": "he/jpeg-ls.dcm",
+   "source": "gtex",
+   "transfer_syntax": "1.2.840.10008.1.2.4.80",
+   "encoded_by": "DCMTK dcmcjpls +el",
+   "tile": [
+    96,
+    96
+   ],
+   "size": [
+    180,
+    170
+   ],
+   "frames": 4,
+   "samples": 3,
+   "bits": 8,
+   "photometric": "RGB",
+   "lossless": true,
+   "bytes": 72306,
+   "sha256": "d36cb991843e69fc1776d1067d9a4263373d93424df3f2669894f5922836b508",
+   "source_frames_sha256": [
+    "4a0349d32fda5c4e1a2eb1487de396b1988952459173bf2eb2a8354f1487b1c4",
+    "2d218bf018725a7fc7c35eba136058fdadc2bacfeb800e7ead8075644cf2aee1",
+    "0586ffe640811925df22dbccb435bac4f11f2dd74274f7feadcb342937c8113a",
+    "eb2602271dcf3db0eec74bb9feeedc5b0e58b49002b97f1bf869897c91b856a7"
+   ],
+   "source_frame_mean": [
+    [
+     216.983,
+     133.858,
+     165.7
+    ],
+    [
+     213.83,
+     134.861,
+     166.173
+    ],
+    [
+     217.973,
+     129.971,
+     162.445
+    ],
+    [
+     215.317,
+     132.103,
+     163.944
+    ]
+   ],
+   "reference_frame_mean": [
+    [
+     216.983,
+     133.858,
+     165.7
+    ],
+    [
+     213.83,
+     134.861,
+     166.173
+    ],
+    [
+     217.973,
+     129.971,
+     162.445
+    ],
+    [
+     215.317,
+     132.103,
+     163.944
+    ]
+   ],
+   "reference_max_abs_diff": 0
+  },
+  {
+   "file": "he/jpeg-ls-near.dcm",
+   "source": "gtex",
+   "transfer_syntax": "1.2.840.10008.1.2.4.81",
+   "encoded_by": "DCMTK dcmcjpls +en +md 2 +un",
+   "tile": [
+    96,
+    96
+   ],
+   "size": [
+    180,
+    170
+   ],
+   "frames": 4,
+   "samples": 3,
+   "bits": 8,
+   "photometric": "RGB",
+   "lossless": false,
+   "bytes": 41458,
+   "sha256": "8bb627b1b1acf20b2addb498be688fb852aff7a76cfd4cd2cedc9bf484c2d21b",
+   "source_frames_sha256": [
+    "4a0349d32fda5c4e1a2eb1487de396b1988952459173bf2eb2a8354f1487b1c4",
+    "2d218bf018725a7fc7c35eba136058fdadc2bacfeb800e7ead8075644cf2aee1",
+    "0586ffe640811925df22dbccb435bac4f11f2dd74274f7feadcb342937c8113a",
+    "eb2602271dcf3db0eec74bb9feeedc5b0e58b49002b97f1bf869897c91b856a7"
+   ],
+   "source_frame_mean": [
+    [
+     216.983,
+     133.858,
+     165.7
+    ],
+    [
+     213.83,
+     134.861,
+     166.173
+    ],
+    [
+     217.973,
+     129.971,
+     162.445
+    ],
+    [
+     215.317,
+     132.103,
+     163.944
+    ]
+   ],
+   "reference_frame_mean": [
+    [
+     216.991,
+     133.861,
+     165.692
+    ],
+    [
+     213.818,
+     134.839,
+     166.163
+    ],
+    [
+     217.979,
+     129.977,
+     162.438
+    ],
+    [
+     215.3,
+     132.087,
+     163.954
+    ]
+   ],
+   "reference_max_abs_diff": 2
+  },
+  {
+   "file": "he/jpeg-lossless-sv1.dcm",
+   "source": "gtex",
+   "transfer_syntax": "1.2.840.10008.1.2.4.70",
+   "encoded_by": "DCMTK dcmcjpeg +e1",
+   "tile": [
+    96,
+    96
+   ],
+   "size": [
+    180,
+    170
+   ],
+   "frames": 4,
+   "samples": 3,
+   "bits": 8,
+   "photometric": "RGB",
+   "lossless": true,
+   "bytes": 79880,
+   "sha256": "36a568a0373296c860aefd495adaedbbabbb36d358165d9841748b74fa08105b",
+   "source_frames_sha256": [
+    "4a0349d32fda5c4e1a2eb1487de396b1988952459173bf2eb2a8354f1487b1c4",
+    "2d218bf018725a7fc7c35eba136058fdadc2bacfeb800e7ead8075644cf2aee1",
+    "0586ffe640811925df22dbccb435bac4f11f2dd74274f7feadcb342937c8113a",
+    "eb2602271dcf3db0eec74bb9feeedc5b0e58b49002b97f1bf869897c91b856a7"
+   ],
+   "source_frame_mean": [
+    [
+     216.983,
+     133.858,
+     165.7
+    ],
+    [
+     213.83,
+     134.861,
+     166.173
+    ],
+    [
+     217.973,
+     129.971,
+     162.445
+    ],
+    [
+     215.317,
+     132.103,
+     163.944
+    ]
+   ],
+   "reference_frame_mean": [
+    [
+     216.983,
+     133.858,
+     165.7
+    ],
+    [
+     213.83,
+     134.861,
+     166.173
+    ],
+    [
+     217.973,
+     129.971,
+     162.445
+    ],
+    [
+     215.317,
+     132.103,
+     163.944
+    ]
+   ],
+   "reference_max_abs_diff": 0
+  },
+  {
+   "file": "he/jpeg-lossless-sv6.dcm",
+   "source": "gtex",
+   "transfer_syntax": "1.2.840.10008.1.2.4.57",
+   "encoded_by": "DCMTK dcmcjpeg +el +sv 6",
+   "tile": [
+    96,
+    96
+   ],
+   "size": [
+    180,
+    170
+   ],
+   "frames": 4,
+   "samples": 3,
+   "bits": 8,
+   "photometric": "RGB",
+   "lossless": true,
+   "bytes": 77084,
+   "sha256": "e2673c5bd5eca22499479b5954b516fed375acb3e70767b61a6e61981001dcb6",
+   "source_frames_sha256": [
+    "4a0349d32fda5c4e1a2eb1487de396b1988952459173bf2eb2a8354f1487b1c4",
+    "2d218bf018725a7fc7c35eba136058fdadc2bacfeb800e7ead8075644cf2aee1",
+    "0586ffe640811925df22dbccb435bac4f11f2dd74274f7feadcb342937c8113a",
+    "eb2602271dcf3db0eec74bb9feeedc5b0e58b49002b97f1bf869897c91b856a7"
+   ],
+   "source_frame_mean": [
+    [
+     216.983,
+     133.858,
+     165.7
+    ],
+    [
+     213.83,
+     134.861,
+     166.173
+    ],
+    [
+     217.973,
+     129.971,
+     162.445
+    ],
+    [
+     215.317,
+     132.103,
+     163.944
+    ]
+   ],
+   "reference_frame_mean": [
+    [
+     216.983,
+     133.858,
+     165.7
+    ],
+    [
+     213.83,
+     134.861,
+     166.173
+    ],
+    [
+     217.973,
+     129.971,
+     162.445
+    ],
+    [
+     215.317,
+     132.103,
+     163.944
+    ]
+   ],
+   "reference_max_abs_diff": 0
+  },
+  {
+   "file": "he/rle.dcm",
+   "source": "gtex",
+   "transfer_syntax": "1.2.840.10008.1.2.5",
+   "encoded_by": "DCMTK dcmcrle",
+   "tile": [
+    96,
+    96
+   ],
+   "size": [
+    180,
+    170
+   ],
+   "frames": 4,
+   "samples": 3,
+   "bits": 8,
+   "photometric": "RGB",
+   "lossless": true,
+   "bytes": 113488,
+   "sha256": "216c5e7fcbb22b824a1e47985e40fccc3f846e776b06b81f11b1fa7bd9f66ed6",
+   "source_frames_sha256": [
+    "4a0349d32fda5c4e1a2eb1487de396b1988952459173bf2eb2a8354f1487b1c4",
+    "2d218bf018725a7fc7c35eba136058fdadc2bacfeb800e7ead8075644cf2aee1",
+    "0586ffe640811925df22dbccb435bac4f11f2dd74274f7feadcb342937c8113a",
+    "eb2602271dcf3db0eec74bb9feeedc5b0e58b49002b97f1bf869897c91b856a7"
+   ],
+   "source_frame_mean": [
+    [
+     216.983,
+     133.858,
+     165.7
+    ],
+    [
+     213.83,
+     134.861,
+     166.173
+    ],
+    [
+     217.973,
+     129.971,
+     162.445
+    ],
+    [
+     215.317,
+     132.103,
+     163.944
+    ]
+   ],
+   "reference_frame_mean": [
+    [
+     216.983,
+     133.858,
+     165.7
+    ],
+    [
+     213.83,
+     134.861,
+     166.173
+    ],
+    [
+     217.973,
+     129.971,
+     162.445
+    ],
+    [
+     215.317,
+     132.103,
+     163.944
+    ]
+   ],
+   "reference_max_abs_diff": 0
+  },
+  {
+   "file": "he/deflated.dcm",
+   "source": "gtex",
+   "transfer_syntax": "1.2.840.10008.1.2.1.99",
+   "encoded_by": "DCMTK dcmconv +td",
+   "tile": [
+    96,
+    96
+   ],
+   "size": [
+    180,
+    170
+   ],
+   "frames": 4,
+   "samples": 3,
+   "bits": 8,
+   "photometric": "RGB",
+   "lossless": true,
+   "bytes": 102076,
+   "sha256": "b2a200ce648c85507c8ccf71e44260de4aead45bb17a080bd6059d02d8763109",
+   "source_frames_sha256": [
+    "4a0349d32fda5c4e1a2eb1487de396b1988952459173bf2eb2a8354f1487b1c4",
+    "2d218bf018725a7fc7c35eba136058fdadc2bacfeb800e7ead8075644cf2aee1",
+    "0586ffe640811925df22dbccb435bac4f11f2dd74274f7feadcb342937c8113a",
+    "eb2602271dcf3db0eec74bb9feeedc5b0e58b49002b97f1bf869897c91b856a7"
+   ],
+   "source_frame_mean": [
+    [
+     216.983,
+     133.858,
+     165.7
+    ],
+    [
+     213.83,
+     134.861,
+     166.173
+    ],
+    [
+     217.973,
+     129.971,
+     162.445
+    ],
+    [
+     215.317,
+     132.103,
+     163.944
+    ]
+   ],
+   "reference_frame_mean": [
+    [
+     216.983,
+     133.858,
+     165.7
+    ],
+    [
+     213.83,
+     134.861,
+     166.173
+    ],
+    [
+     217.973,
+     129.971,
+     162.445
+    ],
+    [
+     215.317,
+     132.103,
+     163.944
+    ]
+   ],
+   "reference_max_abs_diff": 0
+  },
+  {
+   "file": "he/big-endian.dcm",
+   "source": "gtex",
+   "transfer_syntax": "1.2.840.10008.1.2.2",
+   "encoded_by": "DCMTK dcmconv +tb",
+   "tile": [
+    96,
+    96
+   ],
+   "size": [
+    180,
+    170
+   ],
+   "frames": 4,
+   "samples": 3,
+   "bits": 8,
+   "photometric": "RGB",
+   "lossless": true,
+   "bytes": 112062,
+   "sha256": "824bdb5c5042140a3b735768bfe9e9f1d0c2f6d98330e79f7fc85897ac481278",
+   "source_frames_sha256": [
+    "4a0349d32fda5c4e1a2eb1487de396b1988952459173bf2eb2a8354f1487b1c4",
+    "2d218bf018725a7fc7c35eba136058fdadc2bacfeb800e7ead8075644cf2aee1",
+    "0586ffe640811925df22dbccb435bac4f11f2dd74274f7feadcb342937c8113a",
+    "eb2602271dcf3db0eec74bb9feeedc5b0e58b49002b97f1bf869897c91b856a7"
+   ],
+   "source_frame_mean": [
+    [
+     216.983,
+     133.858,
+     165.7
+    ],
+    [
+     213.83,
+     134.861,
+     166.173
+    ],
+    [
+     217.973,
+     129.971,
+     162.445
+    ],
+    [
+     215.317,
+     132.103,
+     163.944
+    ]
+   ],
+   "reference_frame_mean": [
+    [
+     216.983,
+     133.858,
+     165.7
+    ],
+    [
+     213.83,
+     134.861,
+     166.173
+    ],
+    [
+     217.973,
+     129.971,
+     162.445
+    ],
+    [
+     215.317,
+     132.103,
+     163.944
+    ]
+   ],
+   "reference_max_abs_diff": 0
+  },
+  {
+   "file": "he/htj2k.dcm",
+   "source": "gtex",
+   "transfer_syntax": "1.2.840.10008.1.2.4.201",
+   "encoded_by": "imagecodecs htj2k_encode (OpenJPH), reversible",
+   "tile": [
+    96,
+    96
+   ],
+   "size": [
+    180,
+    170
+   ],
+   "frames": 4,
+   "samples": 3,
+   "bits": 8,
+   "photometric": "YBR_RCT",
+   "lossless": true,
+   "bytes": 73288,
+   "sha256": "b2bc050e039763690ba1e9ecc890ed73d007439ec0e09023956b239e148334ad",
+   "source_frames_sha256": [
+    "4a0349d32fda5c4e1a2eb1487de396b1988952459173bf2eb2a8354f1487b1c4",
+    "2d218bf018725a7fc7c35eba136058fdadc2bacfeb800e7ead8075644cf2aee1",
+    "0586ffe640811925df22dbccb435bac4f11f2dd74274f7feadcb342937c8113a",
+    "eb2602271dcf3db0eec74bb9feeedc5b0e58b49002b97f1bf869897c91b856a7"
+   ],
+   "source_frame_mean": [
+    [
+     216.983,
+     133.858,
+     165.7
+    ],
+    [
+     213.83,
+     134.861,
+     166.173
+    ],
+    [
+     217.973,
+     129.971,
+     162.445
+    ],
+    [
+     215.317,
+     132.103,
+     163.944
+    ]
+   ],
+   "reference_frame_mean": [
+    [
+     216.983,
+     133.858,
+     165.7
+    ],
+    [
+     213.83,
+     134.861,
+     166.173
+    ],
+    [
+     217.973,
+     129.971,
+     162.445
+    ],
+    [
+     215.317,
+     132.103,
+     163.944
+    ]
+   ],
+   "reference_max_abs_diff": 0
+  },
+  {
+   "file": "he/htj2k-rpcl.dcm",
+   "source": "gtex",
+   "transfer_syntax": "1.2.840.10008.1.2.4.202",
+   "encoded_by": "imagecodecs htj2k_encode (OpenJPH), reversible, RPCL, TLM",
+   "tile": [
+    96,
+    96
+   ],
+   "size": [
+    180,
+    170
+   ],
+   "frames": 4,
+   "samples": 3,
+   "bits": 8,
+   "photometric": "YBR_RCT",
+   "lossless": true,
+   "bytes": 73332,
+   "sha256": "4ac03ffd658c632d076f985c650b2c95ad17391fa1838c289b7cc706879641fe",
+   "source_frames_sha256": [
+    "4a0349d32fda5c4e1a2eb1487de396b1988952459173bf2eb2a8354f1487b1c4",
+    "2d218bf018725a7fc7c35eba136058fdadc2bacfeb800e7ead8075644cf2aee1",
+    "0586ffe640811925df22dbccb435bac4f11f2dd74274f7feadcb342937c8113a",
+    "eb2602271dcf3db0eec74bb9feeedc5b0e58b49002b97f1bf869897c91b856a7"
+   ],
+   "source_frame_mean": [
+    [
+     216.983,
+     133.858,
+     165.7
+    ],
+    [
+     213.83,
+     134.861,
+     166.173
+    ],
+    [
+     217.973,
+     129.971,
+     162.445
+    ],
+    [
+     215.317,
+     132.103,
+     163.944
+    ]
+   ],
+   "reference_frame_mean": [
+    [
+     216.983,
+     133.858,
+     165.7
+    ],
+    [
+     213.83,
+     134.861,
+     166.173
+    ],
+    [
+     217.973,
+     129.971,
+     162.445
+    ],
+    [
+     215.317,
+     132.103,
+     163.944
+    ]
+   ],
+   "reference_max_abs_diff": 0
+  },
+  {
+   "file": "he/htj2k-lossy.dcm",
+   "source": "gtex",
+   "transfer_syntax": "1.2.840.10008.1.2.4.203",
+   "encoded_by": "imagecodecs htj2k_encode (OpenJPH), quality 90",
+   "tile": [
+    96,
+    96
+   ],
+   "size": [
+    180,
+    170
+   ],
+   "frames": 4,
+   "samples": 3,
+   "bits": 8,
+   "photometric": "YBR_ICT",
+   "lossless": false,
+   "bytes": 16628,
+   "sha256": "38527de0a068604c79d769a5033e04d1a2128a17b7eb87ca480e5c417359e308",
+   "source_frames_sha256": [
+    "4a0349d32fda5c4e1a2eb1487de396b1988952459173bf2eb2a8354f1487b1c4",
+    "2d218bf018725a7fc7c35eba136058fdadc2bacfeb800e7ead8075644cf2aee1",
+    "0586ffe640811925df22dbccb435bac4f11f2dd74274f7feadcb342937c8113a",
+    "eb2602271dcf3db0eec74bb9feeedc5b0e58b49002b97f1bf869897c91b856a7"
+   ],
+   "source_frame_mean": [
+    [
+     216.983,
+     133.858,
+     165.7
+    ],
+    [
+     213.83,
+     134.861,
+     166.173
+    ],
+    [
+     217.973,
+     129.971,
+     162.445
+    ],
+    [
+     215.317,
+     132.103,
+     163.944
+    ]
+   ],
+   "reference_frame_mean": [
+    [
+     216.972,
+     133.784,
+     165.674
+    ],
+    [
+     213.718,
+     134.873,
+     166.119
+    ],
+    [
+     217.931,
+     129.978,
+     162.446
+    ],
+    [
+     215.327,
+     132.077,
+     163.924
+    ]
+   ],
+   "reference_max_abs_diff": 30
+  },
+  {
+   "file": "he/jpeg-xl.dcm",
+   "source": "gtex",
+   "transfer_syntax": "1.2.840.10008.1.2.4.110",
+   "encoded_by": "imagecodecs jpegxl_encode (libjxl), lossless",
+   "tile": [
+    96,
+    96
+   ],
+   "size": [
+    180,
+    170
+   ],
+   "frames": 4,
+   "samples": 3,
+   "bits": 8,
+   "photometric": "RGB",
+   "lossless": true,
+   "bytes": 65924,
+   "sha256": "924347089c26256dd20c4075142eb09ddde19d390251bc3fb9dfc69db3cf55e2",
+   "source_frames_sha256": [
+    "4a0349d32fda5c4e1a2eb1487de396b1988952459173bf2eb2a8354f1487b1c4",
+    "2d218bf018725a7fc7c35eba136058fdadc2bacfeb800e7ead8075644cf2aee1",
+    "0586ffe640811925df22dbccb435bac4f11f2dd74274f7feadcb342937c8113a",
+    "eb2602271dcf3db0eec74bb9feeedc5b0e58b49002b97f1bf869897c91b856a7"
+   ],
+   "source_frame_mean": [
+    [
+     216.983,
+     133.858,
+     165.7
+    ],
+    [
+     213.83,
+     134.861,
+     166.173
+    ],
+    [
+     217.973,
+     129.971,
+     162.445
+    ],
+    [
+     215.317,
+     132.103,
+     163.944
+    ]
+   ],
+   "reference_frame_mean": [
+    [
+     216.983,
+     133.858,
+     165.7
+    ],
+    [
+     213.83,
+     134.861,
+     166.173
+    ],
+    [
+     217.973,
+     129.971,
+     162.445
+    ],
+    [
+     215.317,
+     132.103,
+     163.944
+    ]
+   ],
+   "reference_max_abs_diff": 0
+  },
+  {
+   "file": "he/jpeg-xl-lossy.dcm",
+   "source": "gtex",
+   "transfer_syntax": "1.2.840.10008.1.2.4.112",
+   "encoded_by": "imagecodecs jpegxl_encode (libjxl), distance 1.0",
+   "tile": [
+    96,
+    96
+   ],
+   "size": [
+    180,
+    170
+   ],
+   "frames": 4,
+   "samples": 3,
+   "bits": 8,
+   "photometric": "RGB",
+   "lossless": false,
+   "bytes": 13488,
+   "sha256": "9b286c2ca467c3b9d0de40fc83d5c9824712d4d55f31d0afc2646e992a46283d",
+   "source_frames_sha256": [
+    "4a0349d32fda5c4e1a2eb1487de396b1988952459173bf2eb2a8354f1487b1c4",
+    "2d218bf018725a7fc7c35eba136058fdadc2bacfeb800e7ead8075644cf2aee1",
+    "0586ffe640811925df22dbccb435bac4f11f2dd74274f7feadcb342937c8113a",
+    "eb2602271dcf3db0eec74bb9feeedc5b0e58b49002b97f1bf869897c91b856a7"
+   ],
+   "source_frame_mean": [
+    [
+     216.983,
+     133.858,
+     165.7
+    ],
+    [
+     213.83,
+     134.861,
+     166.173
+    ],
+    [
+     217.973,
+     129.971,
+     162.445
+    ],
+    [
+     215.317,
+     132.103,
+     163.944
+    ]
+   ],
+   "reference_frame_mean": [
+    [
+     217.032,
+     133.874,
+     165.811
+    ],
+    [
+     213.875,
+     134.871,
+     166.325
+    ],
+    [
+     217.988,
+     129.999,
+     162.538
+    ],
+    [
+     215.317,
+     132.122,
+     164.054
+    ]
+   ],
+   "reference_max_abs_diff": 33
+  },
+  {
+   "file": "he-jxl-jpeg/jpeg-xl-jpeg.dcm",
+   "source": "gtex",
+   "transfer_syntax": "1.2.840.10008.1.2.4.111",
+   "encoded_by": "cjxl (libjxl) --lossless_jpeg=1 of the original JPEG frames; compared with Pillow's decoding of them",
+   "tile": [
+    240,
+    240
+   ],
+   "size": [
+    480,
+    240
+   ],
+   "frames": 2,
+   "samples": 3,
+   "bits": 8,
+   "photometric": "RGB",
+   "lossless": false,
+   "bytes": 51962,
+   "sha256": "528671cc2d15e2323ba00ffe007263d6ab0b05489b84930c132f2124e4ac9191",
+   "source_frames_sha256": [
+    "24a8a2751465e915b1160ba4126faacec99c48f00702a8b1e59fffec74682abe",
+    "c29bbac6b0d157cfc9ef357629ad50f25abfba2af16aa670b61534e3eeea4e77"
+   ],
+   "source_frame_mean": [
+    [
+     215.84,
+     131.246,
+     163.593
+    ],
+    [
+     214.588,
+     140.803,
+     169.96
+    ]
+   ],
+   "reference_frame_mean": [
+    [
+     215.342,
+     130.742,
+     163.093
+    ],
+    [
+     214.085,
+     140.297,
+     169.456
+    ]
+   ],
+   "reference_max_abs_diff": 15
+  },
+  {
+   "file": "fl16/uncompressed.dcm",
+   "source": "htan",
+   "transfer_syntax": "1.2.840.10008.1.2.1",
+   "encoded_by": "the source's pixel data, unchanged",
+   "tile": [
+    265,
+    175
+   ],
+   "size": [
+    265,
+    175
+   ],
+   "frames": 1,
+   "samples": 1,
+   "bits": 16,
+   "photometric": "MONOCHROME2",
+   "lossless": true,
+   "bytes": 94352,
+   "sha256": "688f078814459ae43ea818fd0f925b1fdd09076c04bebd568a15dc79cf2e49af",
+   "source_frames_sha256": [
+    "79bf27e702fd4a2b1d56d696e3b822fb95770a88eea86860b28b9ba6de72f6e8"
+   ],
+   "source_frame_mean": [
+    [
+     1043.263
+    ]
+   ],
+   "reference_frame_mean": [
+    [
+     1043.263
+    ]
+   ],
+   "reference_max_abs_diff": 0
+  },
+  {
+   "file": "fl16/jpeg-ls.dcm",
+   "source": "htan",
+   "transfer_syntax": "1.2.840.10008.1.2.4.80",
+   "encoded_by": "DCMTK dcmcjpls +el",
+   "tile": [
+    265,
+    175
+   ],
+   "size": [
+    265,
+    175
+   ],
+   "frames": 1,
+   "samples": 1,
+   "bits": 16,
+   "photometric": "MONOCHROME2",
+   "lossless": true,
+   "bytes": 37422,
+   "sha256": "785fc572b27e8dd9f21ab8bb3cfe7dff6ea82e9be91ac47a7fb37e65a01e7f23",
+   "source_frames_sha256": [
+    "79bf27e702fd4a2b1d56d696e3b822fb95770a88eea86860b28b9ba6de72f6e8"
+   ],
+   "source_frame_mean": [
+    [
+     1043.263
+    ]
+   ],
+   "reference_frame_mean": [
+    [
+     1043.263
+    ]
+   ],
+   "reference_max_abs_diff": 0
+  },
+  {
+   "file": "fl16/jpeg-lossless-sv1.dcm",
+   "source": "htan",
+   "transfer_syntax": "1.2.840.10008.1.2.4.70",
+   "encoded_by": "DCMTK dcmcjpeg +e1",
+   "tile": [
+    265,
+    175
+   ],
+   "size": [
+    265,
+    175
+   ],
+   "frames": 1,
+   "samples": 1,
+   "bits": 16,
+   "photometric": "MONOCHROME2",
+   "lossless": true,
+   "bytes": 44594,
+   "sha256": "c7d9a7ecc1e26b112b5a181eba0df89a5fc90e62b7d45d3bae71456bfad3f6d1",
+   "source_frames_sha256": [
+    "79bf27e702fd4a2b1d56d696e3b822fb95770a88eea86860b28b9ba6de72f6e8"
+   ],
+   "source_frame_mean": [
+    [
+     1043.263
+    ]
+   ],
+   "reference_frame_mean": [
+    [
+     1043.263
+    ]
+   ],
+   "reference_max_abs_diff": 0
+  },
+  {
+   "file": "fl16/rle.dcm",
+   "source": "htan",
+   "transfer_syntax": "1.2.840.10008.1.2.5",
+   "encoded_by": "DCMTK dcmcrle",
+   "tile": [
+    265,
+    175
+   ],
+   "size": [
+    265,
+    175
+   ],
+   "frames": 1,
+   "samples": 1,
+   "bits": 16,
+   "photometric": "MONOCHROME2",
+   "lossless": true,
+   "bytes": 45404,
+   "sha256": "4f3f5b47c499654897edc14b1885d43e700ca60a03f80c40170c7fbbabd50b62",
+   "source_frames_sha256": [
+    "79bf27e702fd4a2b1d56d696e3b822fb95770a88eea86860b28b9ba6de72f6e8"
+   ],
+   "source_frame_mean": [
+    [
+     1043.263
+    ]
+   ],
+   "reference_frame_mean": [
+    [
+     1043.263
+    ]
+   ],
+   "reference_max_abs_diff": 0
+  },
+  {
+   "file": "fl16/big-endian.dcm",
+   "source": "htan",
+   "transfer_syntax": "1.2.840.10008.1.2.2",
+   "encoded_by": "DCMTK dcmconv +tb",
+   "tile": [
+    265,
+    175
+   ],
+   "size": [
+    265,
+    175
+   ],
+   "frames": 1,
+   "samples": 1,
+   "bits": 16,
+   "photometric": "MONOCHROME2",
+   "lossless": true,
+   "bytes": 94258,
+   "sha256": "028217e749dda88206b2af06f25b1080b295c55f87dee7bc18db6287a43946a3",
+   "source_frames_sha256": [
+    "79bf27e702fd4a2b1d56d696e3b822fb95770a88eea86860b28b9ba6de72f6e8"
+   ],
+   "source_frame_mean": [
+    [
+     1043.263
+    ]
+   ],
+   "reference_frame_mean": [
+    [
+     1043.263
+    ]
+   ],
+   "reference_max_abs_diff": 0
+  },
+  {
+   "file": "fl16/jpeg2000-lossless.dcm",
+   "source": "htan",
+   "transfer_syntax": "1.2.840.10008.1.2.4.90",
+   "encoded_by": "imagecodecs jpeg2k_encode (OpenJPEG), reversible",
+   "tile": [
+    265,
+    175
+   ],
+   "size": [
+    265,
+    175
+   ],
+   "frames": 1,
+   "samples": 1,
+   "bits": 16,
+   "photometric": "MONOCHROME2",
+   "lossless": true,
+   "bytes": 39438,
+   "sha256": "aa322201f02a6c9de3e6969247ef7dca0ee5673c52f221073940bdb227041ff0",
+   "source_frames_sha256": [
+    "79bf27e702fd4a2b1d56d696e3b822fb95770a88eea86860b28b9ba6de72f6e8"
+   ],
+   "source_frame_mean": [
+    [
+     1043.263
+    ]
+   ],
+   "reference_frame_mean": [
+    [
+     1043.263
+    ]
+   ],
+   "reference_max_abs_diff": 0
+  },
+  {
+   "file": "fl16/htj2k.dcm",
+   "source": "htan",
+   "transfer_syntax": "1.2.840.10008.1.2.4.201",
+   "encoded_by": "imagecodecs htj2k_encode (OpenJPH), reversible",
+   "tile": [
+    265,
+    175
+   ],
+   "size": [
+    265,
+    175
+   ],
+   "frames": 1,
+   "samples": 1,
+   "bits": 16,
+   "photometric": "MONOCHROME2",
+   "lossless": true,
+   "bytes": 40930,
+   "sha256": "3671009d670db9bd94bc3e2bbc510a81df41c7cdae188e95ed1ce66a41d265bd",
+   "source_frames_sha256": [
+    "79bf27e702fd4a2b1d56d696e3b822fb95770a88eea86860b28b9ba6de72f6e8"
+   ],
+   "source_frame_mean": [
+    [
+     1043.263
+    ]
+   ],
+   "reference_frame_mean": [
+    [
+     1043.263
+    ]
+   ],
+   "reference_max_abs_diff": 0
+  }
+ ]
+}

@@ -39,8 +39,9 @@ const config: KnipConfig = {
     // Target of the onnxruntime-node / sharp overrides in package.json.
     'tools/stubs/empty/index.js',
   ],
-  // System tools scripts/build-dmg-background.mjs calls (macOS tiffutil, else ImageMagick).
-  ignoreBinaries: ['tiffutil', 'convert'],
+  // System tools scripts/build-dmg-background.mjs calls (macOS tiffutil, else ImageMagick),
+  // and poppler's pdfinfo and pdftotext, which the PDF report tests read the report back with when installed.
+  ignoreBinaries: ['tiffutil', 'convert', 'pdfinfo', 'pdftotext'],
   // Static design mockups (docs/design/mockups/*.html link their own CSS), the
   // Pages site (a static page whose index.html loads its own CSS and scripts), and
   // the README launch video: video/ is its own package (Remotion), outside the app build.
