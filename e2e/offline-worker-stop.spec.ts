@@ -1,4 +1,4 @@
-import { expect, test, type CDPSession, type Page } from '@playwright/test';
+import { expect, test, type CDPSession, type Page, type Request } from '@playwright/test';
 import { EXAMPLE_CT } from './fixtures/example-ct';
 import { ohifFrame, viewportInk } from './fixtures/ohif';
 
@@ -46,31 +46,62 @@ async function saveForOffline(page: Page): Promise<void> {
 const within = <T>(p: Promise<T>, ms: number) => Promise.race([p, new Promise<undefined>((r) => setTimeout(() => r(undefined), ms))]);
 
 /**
- * Stop the service worker at each of `atMs` after the first request for a numbered part of the
- * viewer (a chunk) made after this is called. Returns the viewer requests that failed.
+ * From the first request for a numbered part of the viewer (a chunk) made after this is called,
+ * stop the service worker every `everyMs`, until one of the viewer's requests has failed or `forMs`
+ * has passed. Returns the viewer requests that failed; `dispose` stops listening.
  */
-function stopWorkerWhileViewerLoads(page: Page, cdp: CDPSession, atMs: readonly number[]) {
+function stopWorkerWhileViewerLoads(page: Page, cdp: CDPSession, o: { everyMs: number; forMs: number }) {
   const failed: string[] = [];
   let started = false;
   let done: () => void = () => {};
   const finished = new Promise<void>((r) => (done = r));
-  page.on('requestfailed', (r) => {
+  const onFailed = (r: Request) => {
     const path = new URL(r.url()).pathname;
     if (VIEWER_PART.test(path)) failed.push(`${path} ${r.failure()?.errorText ?? '?'}`);
-  });
-  page.on('request', (r) => {
+  };
+  const onRequest = (r: Request) => {
     if (started || r.serviceWorker() || !/^\/ohif\/\d+\.[\w.]*(js|css)$/.test(new URL(r.url()).pathname)) return;
     started = true;
     const t0 = Date.now();
     void (async () => {
-      for (const at of atMs) {
-        await new Promise((res) => setTimeout(res, Math.max(0, t0 + at - Date.now())));
+      while (failed.length === 0 && Date.now() - t0 < o.forMs) {
+        await within(cdp.send('ServiceWorker.stopAllWorkers').catch(() => undefined), 5_000);
+        await new Promise((res) => setTimeout(res, o.everyMs));
+      }
+      // A few more once one has failed: the viewer meets more than one cut-off load.
+      for (let i = 0; i < 3; i++) {
+        await new Promise((res) => setTimeout(res, o.everyMs));
         await within(cdp.send('ServiceWorker.stopAllWorkers').catch(() => undefined), 5_000);
       }
       done();
     })();
-  });
-  return { failed, finished };
+  };
+  page.on('requestfailed', onFailed);
+  page.on('request', onRequest);
+  const dispose = () => {
+    page.off('requestfailed', onFailed);
+    page.off('request', onRequest);
+  };
+  return { failed, finished, dispose };
+}
+
+/**
+ * Reload until a viewer document has had some of its loads cut off by the stops, at most
+ * `attempts` times: whether a stop lands while the worker answers a request is a matter of timing
+ * (#360: on CI once, none did). The document left on screen is the one whose loads were cut off.
+ */
+async function viewerWithCutOffLoads(page: Page, cdp: CDPSession, attempts: number) {
+  const tried: string[] = [];
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    const stopper = stopWorkerWhileViewerLoads(page, cdp, { everyMs: 50, forMs: 3_000 });
+    await page.reload();
+    await expect(checklist(page)).toBeVisible();
+    const asked = await within(stopper.finished.then(() => true), 60_000);
+    stopper.dispose();
+    tried.push(`attempt ${attempt}: ${asked ? `${stopper.failed.length} failed` : 'the viewer asked for none of its parts'}`);
+    if (stopper.failed.length > 0) return { failed: stopper.failed, tried };
+  }
+  return { failed: [] as string[], tried };
 }
 
 test.describe('offline: the browser stops the service worker while the viewer loads (#255)', () => {
@@ -84,16 +115,15 @@ test.describe('offline: the browser stops the service worker while the viewer lo
     await context.setOffline(true);
     const cdp = await context.newCDPSession(page);
     await cdp.send('ServiceWorker.enable');
-    // As the browser may on its own, but often: every 100 ms for the first 1.2 s of the viewer's parts.
-    const stopper = stopWorkerWhileViewerLoads(page, cdp, Array.from({ length: 13 }, (_, i) => i * 100));
+    let cut: { failed: string[]; tried: string[] } = { failed: [], tried: [] };
     try {
       await page.goto('/#/home');
-      await page.reload();
-      await expect(checklist(page)).toBeVisible();
-      await expect(within(stopper.finished.then(() => true), 60_000), 'the viewer asked for none of its parts').resolves.toBe(true);
+      // As the browser may on its own, but often: every 50 ms while the viewer asks for its parts.
+      cut = await viewerWithCutOffLoads(page, cdp, 6);
+      console.log(`viewer documents tried: ${cut.tried.join('; ')}`);
       // The stops did end some of the viewer's loads (ERR_ABORTED, or ERR_FAILED while the worker
       // started again): otherwise this test would show nothing.
-      expect(stopper.failed.length, `failed viewer requests: ${JSON.stringify(stopper.failed)}`).toBeGreaterThan(0);
+      expect(cut.failed.length, `failed viewer requests: ${JSON.stringify(cut)}`).toBeGreaterThan(0);
 
       // The viewer starts.
       await expect
@@ -112,13 +142,13 @@ test.describe('offline: the browser stops the service worker while the viewer lo
       await expect(page.getByRole('status', { name: 'Study' })).toContainText(EXAMPLE_CT.fileName, { timeout: 60_000 });
       const frame = await ohifFrame(page);
       await expect
-        .poll(() => viewportInk(frame), { timeout: 60_000, message: `the CT did not draw; page errors ${JSON.stringify(errors)}; failed requests ${JSON.stringify(stopper.failed)}` })
+        .poll(() => viewportInk(frame), { timeout: 60_000, message: `the CT did not draw; page errors ${JSON.stringify(errors)}; failed requests ${JSON.stringify(cut.failed)}` })
         .toBeGreaterThan(2000);
       await expect(page.getByText('Connect once to download the viewer and model runtime')).toHaveCount(0);
       await expect(page.getByText('The viewer did not start')).toHaveCount(0);
     } finally {
       await context.setOffline(false);
     }
-    expect(errors.filter((e) => CHUNK_FAILED.test(e)), `viewer requests that failed: ${JSON.stringify(stopper.failed)}`).toEqual([]);
+    expect(errors.filter((e) => CHUNK_FAILED.test(e)), `viewer requests that failed: ${JSON.stringify(cut.failed)}`).toEqual([]);
   });
 });
