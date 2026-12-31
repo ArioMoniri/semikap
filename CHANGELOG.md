@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- Pathology agreement map (#287, PV7): with a review item of a locked study open on its slide, Open › Agreement map shows where a product and the reference agree (Agree), where the product marks what the reference does not (False alarm) and where it misses a reference finding (Missed), under the study's locked match rule at the product's operating point. It uses the same matching as the results, so its misses and false alarms are the ones the result counts. Colours safe for red-green colour blindness, each with its own line and marker, and a key with the counts.
 - The analysis plan form sets up pathology plans (#258): yes or no at a threshold, or scored (marker, antibody clone, platform, tissue, guideline, scale and its fixed range, cut-offs and the primary one, Bland–Altman differences or kappa weights, scoring region, and readers with Lin's CCC, ICC(A,1) or weighted kappa), plus cell detection by class and a slide-QC product. A pathology study starts from the plan, with its products named there and its slide tables loaded beside it. Save plan file writes the plan as JSON (`tamias.plan.v1`, a draft) and Load a plan file reads one strictly, naming the field of each problem, and shows it in short lines before it is used; a loaded plan is always a draft and is locked in the app.
 
 ### Changed

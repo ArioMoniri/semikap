@@ -478,6 +478,30 @@ with that setting, and the switch under Display is locked to it. Changing it
 after the lock is an amendment. See
 [Colour profile, brightness, contrast and gamma](#colour-profile-brightness-contrast-and-gamma).
 
+### Agreement map
+
+With a review item of a locked study open on its slide, **Open › Agreement
+map** colours the chosen product's findings and the reference's on the
+slide, after the item's first look:
+
+- **Agree** (green, solid line, circle): a product finding matched to a
+  reference finding.
+- **False alarm** (orange, dashed line, triangle): a product finding that
+  matched nothing.
+- **Missed** (sky blue, dotted line, square): a reference finding nothing
+  matched.
+
+The matching is the study's own: the locked match rule at the product's
+operating point, with the plan's failure rule and cell-class rule, chosen
+as the results choose them and run by the same matcher, so the Missed and
+False alarm findings are the ones the result counts for that slide (a test
+checks this on every slide of a cell study). Findings the rule
+does not count (duplicates, below the operating point, with an ignored label
+or outside the region) are not drawn; the key on the slide says how many
+there are. The three colours differ by ΔE ≥ 40 under deuteranopia and
+protanopia, and each has its own line and marker. The reference and product
+outlines are hidden while the map is on and come back when it is off.
+
 ## Limits
 
 - Slides are read into browser memory; very large SVS or NDPI files may

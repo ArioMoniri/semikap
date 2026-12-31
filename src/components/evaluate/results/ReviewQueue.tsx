@@ -242,8 +242,8 @@ export function ReviewQueue({
   const findingKeys = useMemo(() => findingKeysOf(locked.plan.products, rows.units), [locked, rows]);
   const slides = useMemo(() => (locked.data.slides ?? []).map((x) => ({ slideKey: x.slideKey, sha256: x.sha256 })), [locked]);
   useEffect(() => {
-    if (queue) useReviewSession.getState().start({ queue, units, record, findingKeys, slides, profileId });
-  }, [queue, units, record, findingKeys, slides, profileId]);
+    if (queue) useReviewSession.getState().start({ queue, units, record, findingKeys, slides, profileId, plan: locked.plan });
+  }, [queue, units, record, findingKeys, slides, profileId, locked]);
   useEffect(() => useReviewSession.getState().setDone(done), [done]);
   useEffect(() => () => useReviewSession.getState().clear(), []);
 
