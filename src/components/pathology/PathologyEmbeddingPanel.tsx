@@ -32,6 +32,7 @@ import { watchWorker } from '../../lib/diagnostics/crash-log';
 import { sha256Hex } from '../../lib/fs/opfs';
 import { probeBytes, probeManifest, probeOutput, similarityManifest, similarityOutput, type EncoderInfo } from '../../lib/pathology/embeddings/results';
 import { Button } from '../ui/Button';
+import { FilePicker } from '../ui/FilePicker';
 import { Checkbox, Field, Input, Select } from '../ui/Input';
 import { InlineMessage } from '../ui/Panel';
 import { Progress } from '../ui/Progress';
@@ -246,16 +247,14 @@ export function PathologyEmbeddingPanel({ slide, meta, mpp, getViewer, onResult 
           ))}
         </Select>
       </Field>
-      <Field label="Or its manifest (.json) and ONNX file">
-        <input
-          type="file"
-          multiple
-          accept=".json,.onnx,.onnx_data"
-          className="text-body-sm"
-          onChange={(e) => void chooseFiles([...(e.target.files ?? [])])}
-          data-testid="embedding-encoder-files"
-        />
-      </Field>
+      <FilePicker
+        label="Or its manifest (.json) and ONNX file"
+        buttonLabel="Choose encoder files…"
+        multiple
+        accept=".json,.onnx,.onnx_data"
+        onFiles={(files) => void chooseFiles(files)}
+        testId="embedding-encoder-files"
+      />
       {encoder && (
         <div className="text-body-sm text-muted" data-testid="embedding-encoder">
           <span className="font-medium text-fg">{encoder.manifest.name}</span> {encoder.manifest.version} · {encoder.manifest.output.dim}-d ·{' '}
