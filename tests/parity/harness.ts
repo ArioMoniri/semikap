@@ -51,7 +51,7 @@ export class Harness implements NativeTransport {
       case 'available':
         return json(this.send({ op: 'available' }));
       case 'create':
-        return json(this.send({ op: 'create' }, op.model));
+        return json(this.send({ op: 'create', ...(op.cpuOnly ? { cpu_only: true } : {}) }, op.model));
       case 'run': {
         const bytes = new Uint8Array(op.data.buffer, op.data.byteOffset, op.data.byteLength);
         return decodeTensor(ab(await this.send({ op: 'run', id: op.id, input: op.input, dims: op.dims }, bytes))) as T;

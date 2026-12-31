@@ -9,7 +9,7 @@ use std::sync::Mutex;
 
 use tamias_lib::accel::Accel;
 use tamias_lib::native_ort::{
-    available, check_model_size, create_session, create_session_with, decode_named, encode_named,
+    available, check_model_size, create_session, create_session_cpu_only, create_session_with, decode_named, encode_named,
     open_sessions, parse_dims, release_all, release_session, run_named, run_session, scrub_paths,
     session_report, NamedTensor, MAX_MODEL_BYTES, MAX_SESSIONS,
 };
@@ -362,4 +362,25 @@ fn the_shipped_example_model_marks_voxels_over_the_threshold() {
         let (bg, fg) = (data[i], data[8 + i]);
         assert_eq!(fg > bg, *x > 0.5, "voxel {i}: input {x}, scores {bg} {fg}");
     }
+}
+
+/// Settings › Compute › Graphics card: Off. The CPU provider runs the model, and the report says
+/// the GPU providers this computer has were left out because of the setting.
+#[test]
+fn the_graphics_card_turned_off_in_settings_keeps_sessions_on_the_cpu() {
+    if !runtime_or_skip() {
+        return;
+    }
+    let _g = serial();
+    let (id, info) = create_session_cpu_only(TINY_ADD_ONNX).expect("create");
+    assert_eq!(info.ep.provider, Accel::Cpu);
+    assert!(info.ep.fallbacks.is_empty());
+    let gpus: Vec<Accel> = available().providers.into_iter().filter(|a| a.is_gpu()).collect();
+    for a in &gpus {
+        assert!(info.ep.skipped.iter().any(|s| s.provider == *a && s.reason == "the graphics card is turned off in Settings"));
+    }
+    assert_eq!(session_report(id).unwrap(), info.ep);
+    let (_, data) = decode(&run_session(id, "x", vec![1, 1, 2, 2], &tile(&[1.0, 2.0, 3.0, -4.0])).expect("run"));
+    release_session(id);
+    assert_eq!(data, vec![2.0, 4.0, 6.0, -8.0]);
 }

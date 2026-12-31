@@ -399,3 +399,15 @@ describe('named tensors: models with several or integer inputs and outputs (issu
     expect(Array.from(out.y!.data as Float32Array)).toEqual([3]);
   });
 });
+
+describe('Settings › Compute › Graphics card: Off', () => {
+  it('the bridge asks the Rust side for the CPU provider only', async () => {
+    vi.stubGlobal('window', { __TAURI_INTERNALS__: {} });
+    vi.stubGlobal('location', DESKTOP);
+    const invoke = fakeInvoke();
+    startNativeOrtBridge({ invoke });
+    const s = await createNativeSession(new Uint8Array([1]), { cpuOnly: true });
+    expect(s).not.toBeNull();
+    expect(invoke.mock.calls.find((c) => c[0] === 'ort_create')![2]).toEqual({ headers: { 'x-ort-provider': 'cpu' } });
+  });
+});

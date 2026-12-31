@@ -108,10 +108,20 @@ const NO_ADAPTER = 'the graphics card was not available';
 const NO_WEBGPU = 'this browser does not offer WebGPU';
 const CPU_ASKED = 'the model asks to run on the CPU';
 
+export const GPU_OFF = 'the graphics card is turned off in Settings';
+
 /** onnxruntime-web backends to try, best first, and why WebGPU was left out. Always ends with WASM. */
-export function webChain(preferred: Preferred, gpu: GpuState): { chain: WebBackend[]; skipped: BackendFallback[] } {
+export function webChain(
+  preferred: Preferred,
+  gpu: GpuState,
+  opts: { gpuOff?: boolean } = {}
+): { chain: WebBackend[]; skipped: BackendFallback[] } {
   const skipped: BackendFallback[] = [];
   const chain: WebBackend[] = [];
+  if (opts.gpuOff) {
+    skipped.push({ backend: 'webgpu', reason: GPU_OFF });
+    return { chain: ['wasm'], skipped };
+  }
   if (preferred === 'wasm') {
     skipped.push({ backend: 'webgpu', reason: CPU_ASKED });
     return { chain: ['wasm'], skipped };

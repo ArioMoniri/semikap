@@ -27,6 +27,9 @@ backend runs on this computer.
 - The native runtime cannot take a model whose weights are in separate files (external data):
   ONNX Runtime would open those files. Such models (large SAM encoders, some foundation encoders)
   run in the web view. Transformers.js models build their own sessions and also run in the web view.
+- Settings › Compute › Graphics card: **Off** keeps every model on the CPU (WASM in a browser,
+  the native CPU provider in the desktop app); the reports then say "CPU, because the graphics
+  card is turned off in Settings".
 - `TAMIAS_NATIVE_EP=cpu` (or `coreml`, `directml`, `webgpu`, `cuda`, `tensorrt`) set before the
   desktop app starts limits native sessions to that provider and the CPU, to compare backends.
 
@@ -57,7 +60,7 @@ message as detail. Settings › Compute and the status bar show the latest repor
 | Installer | Adds | Size |
 |---|---|---|
 | macOS (both) | CoreML glue in the app (the CoreML provider is in ONNX Runtime's macOS build) | not measured; Rust glue only |
-| Windows | `DirectML.dll` next to `tamias.exe` (Microsoft's redistributable, from ONNX Runtime 1.22's Windows build; `licenses/DIRECTML-NOTICE.txt`) | +18.5 MB installed, about +9 MB compressed |
+| Windows | `DirectML.dll` next to `tamias.exe` (Microsoft's DirectML 1.15.4 redistributable, from ONNX Runtime 1.22's Windows build, with its licence `DirectML-LICENSE.txt` and `DirectML-ThirdPartyNotices.txt` next to it, verbatim from the Microsoft.AI.DirectML 1.15.4 package) | +18.5 MB installed, about +9 MB compressed |
 | Linux deb, rpm, AppImage | `libwebgpu_dawn.so` in `/usr/lib/Tamias` (Dawn, from ONNX Runtime 1.22's WebGPU build); ONNX Runtime's WebGPU provider in the app | +13.4 MB and +2.1 MB installed, about +4 MB compressed |
 
 Not shipped: ONNX Runtime's CUDA provider (about 190 MB, plus CUDA 12 and cuDNN 9, which the user
@@ -67,6 +70,29 @@ features and bundle files of each target differ (`tauri-release.yml` matrix).
 
 CoreML keeps compiled models in the app's cache folder (`compiled-models/coreml`, keyed by the
 model's SHA-256); TensorRT keeps engines next to them when used. Nothing else is written.
+
+## DirectML and Windows diagnostic data
+
+DirectML's licence (§2a) says it "may collect information about you and your use of the
+software, and send that to Microsoft". What `DirectML.dll` 1.15.4 does, from its imports and the
+event metadata in the file:
+
+- It has no network code of its own: it imports no socket, HTTP or WinINet API (its only URLs are
+  in its code-signing certificates). It imports the event-tracing API (`EventRegister`,
+  `EventWriteTransfer`): Windows TraceLogging.
+- Its providers are `Microsoft.Windows.AI.MachineLearning.Dml` and `…Dml.Diagnostics`. The events
+  carry: DirectML's version and whether it is the redistributable (`ProcessInfo`), which
+  meta-commands (vendor GPU kernels) it could or could not create, with their GUID and the GPU
+  adapter's locally unique id (`MetaCommandCreationOK`, `…Fail`, `…NotSupported`), and error codes.
+  None carries tensor data, images, model inputs or outputs, file names or anything from the case.
+- Such events reach Microsoft only through Windows' own diagnostic data service, as the Windows
+  setting allows (Settings › Privacy & security › Diagnostics & feedback; organisations set it by
+  policy). The app opens no connection for them and adds no host to its CSP or allow-lists.
+  Whether Windows counts these events as required or optional diagnostic data was not determined.
+- To keep models off DirectML: Settings › Compute › Graphics card: Off. `DirectML.dll` is still
+  loaded with the app (ONNX Runtime links it); whether it logs anything before a model uses it was
+  not checked.
+- ONNX Runtime's own Windows telemetry is switched off by the app (`with_telemetry(false)`).
 
 ## Server and cluster runtimes (not used)
 
