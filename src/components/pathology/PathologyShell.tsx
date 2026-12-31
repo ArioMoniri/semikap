@@ -48,6 +48,12 @@ import {
   type RasterLayerKey,
 } from '../../lib/pathology/layers';
 import { useSlideOverlays } from './useSlideOverlays';
+import { useReviewerMarks } from './useReviewerMarks';
+import { PathologyMarkBar, PathologyMarkOverlay, PathologyMarksPanel } from './PathologyMarks';
+import { DEFAULT_MARK_SETTINGS, type MarkSettings } from '../../lib/pathology/reviewer-marks';
+import { saveBytes } from '../../lib/fs/filesystem';
+import { exportStem } from '../../lib/pathology/export';
+import { slideExportName } from '../../lib/pathology/neutral-name';
 import {
   formatLength,
   type DistanceMeasurement,
@@ -180,6 +186,9 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
   const inferenceRef = useRef<PathologyInferenceHandle | null>(null);
   // Read-only reference and product outlines (#258 V2); never unsaved work.
   const overlays = useSlideOverlays(viewer, slide, meta, mpp);
+  // The reviewer's marks (#287 PV3), on the Reviewer layer with the brush.
+  const marks = useReviewerMarks(viewer, slide, meta, mpp, rasterLooks.brush);
+  const [markSettings, setMarkSettings] = useState<MarkSettings>(DEFAULT_MARK_SETTINGS);
   // Review-queue items of a locked study open here (#258 Q2): on the slide shown when it is the item's
   // slide (its SHA-256 in the locked slide list), at the item's region, with its findings as the layers.
   const reviewState = useRef({ slide, meta, mpp, slideHash, overlays, viewer });
@@ -349,6 +358,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
       setDragMode(mode);
       viewer()?.setDragMode(mode);
       if (mode !== 'pan') setSamMode('off');
+      setMarkSettings((m) => (m.tool ? { ...m, tool: null } : m));
     },
     [viewer]
   );
@@ -377,7 +387,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
     key: l.key,
     name: l.name,
     look: rasterLooks[l.key],
-    present: l.key === 'model' ? !!result : l.key === 'brush' ? brushPainted : !!samMask || samPreview,
+    present: l.key === 'model' ? !!result : l.key === 'brush' ? brushPainted || marks.marks.length > 0 : !!samMask || samPreview,
   }));
 
   const handleBrushRadius = useCallback(
@@ -396,6 +406,7 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
         setDragMode('pan');
         viewer()?.setDragMode('pan');
       }
+      if (mode !== 'off') setMarkSettings((m) => (m.tool ? { ...m, tool: null } : m));
     },
     [dragMode, viewer]
   );
@@ -466,6 +477,29 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
   // Library's Details says "Try on the open slide" while one is open.
   const setSlideOpen = useLibraryStore((s) => s.setSlideOpen);
   useEffect(() => setSlideOpen(!!slide), [slide, setSlideOpen]);
+
+  /** A mark tool takes the mouse: the drag tools go back to Pan and SAM stops placing. */
+  const handleMarkSettings = useCallback(
+    (m: MarkSettings) => {
+      if (m.tool) {
+        setDragMode('pan');
+        viewer()?.setDragMode('pan');
+        setSamMode('off');
+      }
+      setMarkSettings(m);
+    },
+    [viewer]
+  );
+  const saveMarks = useCallback(
+    async (text: string) => {
+      if (!slide) return false;
+      const sha256 = slideHash ? await slideHash.catch(() => null) : null;
+      const name = exportStem([slideExportName(slide, sha256, { example: isBundledSlide(slide) }), 'marks']);
+      return saveBytes(new TextEncoder().encode(text), `${name}.geojson`, 'GeoJSON', '.geojson');
+    },
+    [slide, slideHash]
+  );
+  const markMpp = mpp ? { x: mpp.x, y: mpp.y } : null;
 
   const samPlacing = samMode === 'roi' || samMode === 'point' || samMode === 'box';
   const handleSamMiss = useCallback(() => setSamMissed((n) => n + 1), []);
@@ -555,9 +589,9 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
    */
   const unsavedWorkOn = useCallback((): string | null => {
     if (!slide || (isBundledSlide(slide) && model)) return null;
-    if (measurement || samMask) return slide.name;
+    if (measurement || samMask || marks.marks.length > 0) return slide.name;
     return viewer()?.getBrushBuffer().buffer.some((v) => v !== 0) ? slide.name : null;
-  }, [slide, model, measurement, samMask, viewer]);
+  }, [slide, model, measurement, samMask, viewer, marks.marks.length]);
   // Leaving or reloading asks first while the slide holds work not yet exported (#152).
   useEffect(() => {
     if (!slide) return;
@@ -767,6 +801,11 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
             <p className="px-3 pb-3 text-caption text-muted">
               To paint a mask by hand, use the brush and eraser in the bar over the slide.
             </p>
+            {slide ? (
+              <Section title="Marks">
+                <PathologyMarksPanel marks={marks} mpp={markMpp} onExport={saveMarks} />
+              </Section>
+            ) : null}
           </div>
 
           <div {...tabPanelProps('path', 'export', step === 'export')}>
@@ -802,8 +841,23 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
           />
         ) : null}
 
+        {slide && meta ? (
+          <>
+            <PathologyMarkOverlay
+              viewer={viewer}
+              settings={markSettings}
+              marks={marks}
+              mpp={markMpp}
+              size={meta}
+              onStop={() => setMarkSettings((m) => ({ ...m, tool: null }))}
+            />
+            <PathologyMarkBar settings={markSettings} onSettings={handleMarkSettings} marks={marks} mpp={markMpp} />
+          </>
+        ) : null}
+
         {slide ? (
           <PathologyTools
+            noneActive={!!markSettings.tool}
             viewer={viewer}
             dragMode={dragMode}
             onDragMode={handleDragMode}

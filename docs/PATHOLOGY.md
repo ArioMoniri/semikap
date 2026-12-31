@@ -35,6 +35,7 @@ it opens.
 | Ruler | Drag with **Measure**; the line and its length stay until the next measurement, **Reset** or a new slide |
 | Brush and eraser | Six labels, named by you, radius 1 to 256 px, 16-step undo, **Clear all** |
 | Layers | Reference, Product 1 to 3, Model result, Reviewer (the brush) and SAM, each with show or hide and opacity |
+| Marks | Count cells (Counted, Negative, Excluded), rectangle, ellipse, polygon, freehand and fixed-area counting regions with µm² area and perimeter, coded notes, undo and redo, QuPath-style GeoJSON out and in |
 | Tile inference | Segmentation, classification, heatmap and detection models, on the whole slide or on the visible area |
 | SAM | SAM 2.1 Tiny, SAM 2.1 Base+, MedSAM, SAM 3, custom URLs or local files; region, point and box prompts |
 | Export | Overlay PNG, label-mask PNG, result JSON, brush mask, SAM mask, current view PNG |
@@ -454,6 +455,34 @@ See [SAM.md](SAM.md) for the manifest format and compatible exports.
   each with a box to show or hide it. Show, hide and opacity change only
   what is drawn on screen and in the current view PNG, never an export's
   data.
+- **Mark tools** (the bar at the slide's top left; the list is under
+  **Segment › Marks**). They draw on the Reviewer layer, so its show, hide
+  and opacity apply to them.
+  - **Count cells**: click a cell to count it. `C`, `N` and `X` pick
+    Counted (circle), Negative (square) and Excluded (cross).
+  - **Rectangle** (`Q`) and **Ellipse** (`E`): drag. **Polygon** (`P`):
+    click each corner; double-click, `Enter` or a click on the first corner
+    closes it, `Backspace` takes the last corner back. **Freehand** (`L`):
+    drag round the area.
+  - **Counting region** (`G`): click to place a circle of a set area: breast
+    mitoses 1.96 mm² (10 fields 0.5 mm across), meningioma 1.6 mm², NET
+    2 mm², GIST 5 mm², or another area. It needs the slide's µm per pixel.
+    Field sizes differ between microscopes, so areas are given in mm².
+  - Each shape shows its area (µm², or mm² from 0.1 mm²), its perimeter and
+    the cells counted inside it. Areas and lengths are worked out with the
+    slide's µm per pixel along x and along y, so they are right for pixels
+    that are not square. Shapes are kept in level-0 pixels, so they stay on
+    their tissue when the slide is turned or mirrored.
+  - Notes are coded: Missed object, False alarm, Reference wrong, Artefact,
+    Out of focus or Unsure.
+  - `Ctrl+Z` (`⌘Z`) undoes, `Ctrl+Shift+Z` or `Ctrl+Y` redoes, `Escape`
+    puts the tool down, `Delete` removes the selected mark.
+  - **Save GeoJSON** writes QuPath-style annotations in level-0 pixels:
+    points as Point features classed Counted, Negative or Excluded, shapes
+    as closed Polygons (an ellipse as 128 corners) classed by their note,
+    with their area and perimeter. **Add from GeoJSON** reads such a file
+    through the same reader as the overlays. An ellipse comes back as its
+    outline and holes are left out.
 - **Turn left**, **Turn right** and **Mirror**: turn the slide 90° at a time
   and mirror it left to right. With the slide focused, `[` and `]` turn it
   and `M` mirrors it. The state is shown under the tools (for example
