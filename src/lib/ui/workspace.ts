@@ -58,7 +58,7 @@ export const PANELS = {
   // address only (ROUTE_PANELS): the setup and one saved comparison.
   evaluate: ['comparisons', 'score', 'import', 'study', 'leaderboard', 'many-models', 'tasks', 'analysis', 'traces', 'new', 'result'],
   // One list of every model (UX spec §3.5); `?kind=` filters it (library-route.ts).
-  library: ['models', 'datasets', 'labels'],
+  library: ['models', 'datasets', 'slides', 'labels'],
   monitor: ['overview', 'agreement', 'inputs', 'alerts', 'subgroups'],
 } as const satisfies Record<WorkspaceId, readonly string[]>;
 
