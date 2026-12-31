@@ -60,9 +60,15 @@ jobs:
     # The full Playwright suite against the build above (scripts/serve.mjs
     # serves dist/, as locally). Opt-in specs (real slides, SAM weights,
     # README / review screenshots) skip themselves without their env vars.
+    # Split in two by spec file (Playwright --shard): the whole suite on one runner reached the
+    # 60-minute limit on busy runners. Each half keeps that limit; both must pass.
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@v4
 
@@ -114,14 +120,15 @@ jobs:
           key: e2e-idc-${{ hashFiles('e2e/idc-seg.spec.ts', 'e2e/idc-panel.spec.ts', 'e2e/fixtures/idc-recording.ts') }}
 
       - name: End-to-end tests (Playwright)
-        run: npx playwright test --trace off --reporter=list,html
+        run: npx playwright test --trace off --reporter=list,html --shard=${{ matrix.shard }}/2
         env:
           PLAYWRIGHT_HTML_OPEN: never
           E2E_EXAMPLE_CACHE: .cache/e2e-examples
           E2E_IDC_CACHE: .cache/e2e-idc
 
       - name: Save the recorded public archive (IDC) answers
-        if: always() && steps.idc-cache.outputs.cache-hit != 'true'
+        # Only the shard that ran the public archive specs has recorded anything to save.
+        if: always() && steps.idc-cache.outputs.cache-hit != 'true' && hashFiles('.cache/e2e-idc/**') != ''
         uses: actions/cache/save@v4
         with:
           path: .cache/e2e-idc
@@ -131,7 +138,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.shard }}
           path: |
             playwright-report
             test-results
