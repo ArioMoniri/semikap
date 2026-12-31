@@ -148,6 +148,9 @@ export default defineConfig({
           'assets/*.woff2',
           'assets/colon_he_cptac_coad-*.jpg', // the example tissue slide (about 490 KB)
           '**/openjpegwasm_decode-*.wasm',
+          // CharLS (about 145 KB), for JPEG-LS DICOM whole-slide images. The
+          // JPEG XL decoder (about 850 KB) is cached on first use instead.
+          '**/charlswasm_decode-*.wasm',
           // LittleCMS (about 316 KB) for the slide's colour profile (#286).
           '**/lcms-*.wasm',
           'assets/*.nii-*.gz',

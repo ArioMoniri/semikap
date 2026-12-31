@@ -77,6 +77,7 @@ function inProcessBackend(): TiffDecodeBackend {
     // Node has no canvas: these tests read stored levels at their own pixels.
     resample: () => Promise.reject(new Error('no canvas in Node')),
     decodeImage: () => Promise.reject(new Error('not used')),
+    decodeSamples: () => Promise.reject(new Error('not used')),
     async transformColour(key, profile, rgba) {
       if (profile) transforms.set(key, createSrgbTransform(profile));
       return (await transforms.get(key)!).apply(new Uint8Array(rgba)).buffer as ArrayBuffer;
