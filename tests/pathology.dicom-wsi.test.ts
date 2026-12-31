@@ -471,19 +471,48 @@ describe('the real fixtures', () => {
 
 describe('transfer syntaxes', () => {
   it('names a transfer syntax it cannot decode', async () => {
+    // MPEG-2 video: a DICOM transfer syntax, never a slide's.
     const file = synth({
       size: [2, 2],
       tile: [2, 2],
       frames: [solid(2, 2, [0, 0, 0])],
-      transferSyntax: '1.2.840.10008.1.2.4.80',
+      transferSyntax: '1.2.840.10008.1.2.4.100',
     });
-    const err = await createDicomWsiTileLoader(file, 'ls.dcm', [], { decodePool: null }).catch(
+    const err = await createDicomWsiTileLoader(file, 'v.dcm', [], { decodePool: null }).catch(
       (e: Error) => e
     );
     expect(err.message).toMatch(
-      /ls\.dcm is a DICOM whole-slide image in JPEG-LS Lossless \(1\.2\.840\.10008\.1\.2\.4\.80\)/
+      /v\.dcm is a DICOM whole-slide image in a transfer syntax TAMIAS does not know \(1\.2\.840\.10008\.1\.2\.4\.100\)/
     );
-    expect(err.message).toMatch(/JPEG baseline, JPEG 2000 and uncompressed/);
+    expect(err.message).toMatch(/JPEG \(baseline, extended and lossless\), JPEG-LS, JPEG 2000/);
+  });
+
+  it('refuses samples it cannot show, saying why', async () => {
+    const wide = (transferSyntax: string, extra: Record<string, unknown>) =>
+      synth({
+        size: [2, 2],
+        tile: [2, 2],
+        samples: 1,
+        frames: [new Uint8Array(8)],
+        transferSyntax,
+        extra: { BitsAllocated: 16, BitsStored: 16, HighBit: 15, PixelRepresentation: 0, ...extra },
+      });
+    const why = async (file: Uint8Array) =>
+      ((await createDicomWsiTileLoader(file, 's.dcm', [], { decodePool: null }).catch(
+        (e: Error) => e
+      )) as Error).message;
+    expect(await why(wide(EXPLICIT_LE, { PixelRepresentation: 1 }))).toMatch(
+      /s\.dcm is a DICOM whole-slide image with signed 16-bit samples\. TAMIAS reads unsigned samples/
+    );
+    expect(await why(wide('1.2.840.10008.1.2.4.110', {}))).toMatch(
+      /16-bit samples in JPEG XL\. The JPEG XL decoder in TAMIAS returns 8 bits per sample/
+    );
+    expect(await why(wide('1.2.840.10008.1.2.4.51', { BitsStored: 12, HighBit: 11 }))).toMatch(
+      /12-bit samples in JPEG extended, which the browser's JPEG decoder does not read/
+    );
+    expect(await why(wide(EXPLICIT_LE, { BitsAllocated: 32, BitsStored: 32, HighBit: 31 }))).toMatch(
+      /one sample of 32 bits per pixel\. TAMIAS reads greyscale and colour DICOM whole-slide images of 8 to 16 bits per sample/
+    );
   });
 
   it('opens real JPEG baseline levels (GTEx, IDC) with the tiles Pillow decodes', async () => {
@@ -579,11 +608,12 @@ describe('routing and privacy', () => {
       size: [2, 2],
       tile: [2, 2],
       frames: [solid(2, 2, [0, 0, 0])],
-      transferSyntax: '1.2.840.10008.1.2.4.80',
+      transferSyntax: '1.2.840.10008.1.2.4.100',
     });
     const err = (await openSlide({ bytes: broken, filename: 'b.dcm' }).catch(
       (e: Error) => e
     )) as Error;
+    expect(err).toBeInstanceOf(Error);
     const said = [
       JSON.stringify(loader.meta),
       err.message,
