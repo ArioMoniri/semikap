@@ -45,6 +45,8 @@ describe('the slide turn and mirror keys (#287 PV1)', () => {
     const mirrorKeys = list.find((s) => s.keys.join() === 'M');
     expect(turnKeys?.what).toMatch(/turn the slide/i);
     expect(mirrorKeys?.what).toMatch(/mirror the slide/i);
+    // The lens is Z (#368); L is the Freehand mark tool.
+    expect(list.find((s) => s.keys.join() === 'Z')?.what).toMatch(/magnifier lens/i);
     for (const s of list) {
       for (const k of ['R', 'F', 'J', 'K']) {
         // Ctrl/Cmd+K is the command palette; a bare K is reserved.
