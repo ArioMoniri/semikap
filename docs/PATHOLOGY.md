@@ -15,7 +15,8 @@ explanation is behind **Supported formats** or **What to try**. Links: `#/review
 `…/export`; the old `#/pathology` still works.
 
 DICOM whole-slide images open here, from the files or the folder of one
-series, in JPEG baseline, JPEG 2000 or uncompressed (see
+series, in JPEG, JPEG-LS, JPEG 2000, High-Throughput JPEG 2000, JPEG XL, RLE
+or uncompressed, with up to 16 bits per sample (see
 [DICOM whole-slide images](#dicom-whole-slide-images)). Radiology does not
 show them: no microscopy viewer is set up in it. Other DICOM files chosen here
 are sent to Radiology by name. This view uses OpenSeadragon for every format
@@ -120,11 +121,18 @@ these files is committed.
 | Leica SCN | the first brightfield image of the collection, its pyramid and pixel size | fluorescence images, and any further tissue regions of the slide (only one is shown) |
 | 3DHISTECH MRXS | JPEG, PNG and BMP camera images, all zoom levels, camera positions, slides with empty areas | JPEG XR or other image formats, a slide whose `Data*.dat` files are missing; label and macro images are not shown; the filters of a fluorescence slide are not shown one by one ([Channels and focal planes](#channels-and-focal-planes)) |
 | Zeiss CZI | uncompressed, JPEG and Zstandard subblocks; Gray8, Gray16, Bgr24, Bgr48, Bgra32; all scenes and mosaic tiles; pyramid subblocks | JPEG XR (the usual Zeiss scanner setting), LZW, floating-point and complex pixels, CZI split over several files; without a pyramid, slides over 256 megapixels |
-| DICOM whole-slide image | JPEG baseline, JPEG 2000 (also 4:2:2 YCbCr), uncompressed; TILED_FULL and TILED_SPARSE; 8-bit greyscale and colour; checked with real IDC slides, not only synthetic files ([DICOM whole-slide images](#dicom-whole-slide-images)) | JPEG-LS, JPEG XL, High-Throughput JPEG 2000, RLE, JPEG lossless and deflated transfer syntaxes; more than 8 bits per sample; label and overview images are not shown |
+| DICOM whole-slide image | JPEG baseline and extended, JPEG lossless (any predictor), JPEG-LS lossless and near-lossless, JPEG 2000 (also 4:2:2 YCbCr), High-Throughput JPEG 2000 (lossless, lossless RPCL, lossy), JPEG XL (lossless, JPEG recompression, lossy), RLE Lossless, uncompressed (Implicit and Explicit VR Little Endian, Deflated Explicit VR Little Endian, Explicit VR Big Endian); TILED_FULL and TILED_SPARSE; greyscale and colour, 8 to 16 bits per sample through the display window; checked with real IDC slides, not only synthetic files ([DICOM whole-slide images](#dicom-whole-slide-images)) | signed samples above 8 bits, more than 16 bits, 12-bit JPEG extended and JPEG XL above 8 bits; transfer syntaxes no slide uses (video, JPIP references, JPEG 2000 Part 2 multi-component); label and overview images are not shown |
 
-JPEG 2000 is decoded by OpenJPEG compiled to WebAssembly
-(`@cornerstonejs/codec-openjpeg`, BSD-2-Clause, about 260 KB), in up to four
-workers. When a JPEG 2000 slide cannot be decoded, the error appears when it
+JPEG 2000 and High-Throughput JPEG 2000 are decoded by OpenJPEG compiled to
+WebAssembly (`@cornerstonejs/codec-openjpeg`, BSD-2-Clause, about 260 KB), in
+up to four workers. DICOM whole-slide images in the other syntaxes use, in the
+same workers: CharLS for JPEG-LS (`@cornerstonejs/codec-charls`, BSD-3-Clause
+CharLS in an MIT package, about 145 KB of WebAssembly, precached for offline
+use), `jpeg-lossless-decoder-js` for JPEG lossless (MIT, about 15 KB of
+JavaScript), libjxl for JPEG XL (`@jsquash/jxl`, Apache-2.0 around libjxl's
+BSD-3-Clause, about 850 KB of WebAssembly, fetched the first time a JPEG XL
+slide opens and kept for offline use after that), and TAMIAS's own code for RLE.
+The browser inflates deflated files. When a JPEG 2000 slide cannot be decoded, the error appears when it
 opens, not as blank tiles. Zstandard in CZI uses `zstddec` (MIT and
 BSD-3-Clause), the decoder geotiff.js already uses for Zstandard TIFF.
 
@@ -164,14 +172,27 @@ are left out, and a selection with two series is refused; open one at a time.
 - **Resolution:** `PixelSpacing` of `SharedFunctionalGroupsSequence` ›
   `PixelMeasuresSequence`, in mm (row spacing first), converted to µm/px for
   each axis.
-- **Transfer syntaxes:** JPEG baseline and extended 8-bit (1.2.840.10008.1.2.4.50,
-  .51), decoded by the browser's image decoder in the tile decode workers;
-  JPEG 2000 and JPEG 2000 lossless (.90, .91), decoded by OpenJPEG in the same
-  workers, including the 4:2:2 YCbCr codestreams of converted Aperio scans;
-  Explicit and Implicit VR Little Endian (uncompressed). JPEG-LS, JPEG XL,
-  High-Throughput JPEG 2000, RLE, JPEG lossless and deflated files are refused
-  with a message that names the transfer syntax. 8-bit greyscale and colour
-  only.
+- **Transfer syntaxes:** all decoded in the tile decode workers.
+
+  | Transfer syntax | UID | Decoder |
+  |---|---|---|
+  | JPEG baseline, JPEG extended (8-bit) | 1.2.840.10008.1.2.4.50, .51 | the browser's image decoder |
+  | JPEG lossless, any predictor and first-order prediction | .4.57, .4.70 | `jpeg-lossless-decoder-js` |
+  | JPEG-LS lossless and near-lossless | .4.80, .4.81 | CharLS |
+  | JPEG 2000 lossless and lossy | .4.90, .4.91 | OpenJPEG, also the 4:2:2 YCbCr codestreams of converted Aperio scans |
+  | High-Throughput JPEG 2000 lossless, lossless RPCL, lossy | .4.201, .4.202, .4.203 | OpenJPEG |
+  | JPEG XL lossless, JPEG recompression, lossy | .4.110, .4.111, .4.112 | libjxl, 8 bits per sample |
+  | RLE Lossless | 1.2.840.10008.1.2.5 | TAMIAS |
+  | Implicit and Explicit VR Little Endian | 1.2.840.10008.1.2, .1.2.1 | read as stored |
+  | Deflated Explicit VR Little Endian | .1.2.1.99 | inflated by the browser, then read as stored |
+  | Explicit VR Big Endian | .1.2.2 | turned into little-endian in memory, then read as stored |
+
+  A transfer syntax not in this table is refused with a message that names its
+  UID. Greyscale and colour, 8 to 16 bits per sample: above 8 bits the slide
+  is shown through the display window ([More than 8 bits per sample](#more-than-8-bits-per-sample)).
+  Refused with the reason: signed samples above 8 bits, more than 16 bits,
+  12-bit JPEG extended (the browser's decoder reads 8-bit JPEG) and JPEG XL
+  above 8 bits (the JPEG XL decoder returns 8 bits per sample).
 - **Colour profile:** the ICC Profile (0028,2000) of the first optical path,
   applied as for the other formats ([Colour profile](#colour-profile-brightness-contrast-and-gamma)).
 - **Privacy:** only the image attributes are read into the slide; the
@@ -186,7 +207,14 @@ The tests use two real slides from IDC, cut to a few tiles with their
 compressed frames unchanged (`tests/fixtures/pathology/dicom-wsi`, CC BY 4.0):
 a GTEx slide in JPEG baseline with two levels and the CPTAC-COAD level the
 example comes from, in JPEG 2000. Each decoded tile is compared with Pillow's
-decoding of the same frame. With the two whole series in `E2E_WSI_DIR` (how to
+decoding of the same frame. IDC holds slides only in JPEG baseline, JPEG 2000
+and uncompressed, so for every other syntax the real pixels of that GTEx slide
+and of a 16-bit HTAN-OHSU immunofluorescence slide (CC BY 4.0) are encoded
+with reference encoders (DCMTK with CharLS, OpenJPH, libjxl) when the
+fixtures are built (`tests/fixtures/pathology/dicom-wsi/codecs`). Every
+lossless file must decode to exactly the source samples; the lossy ones must
+match a reference decoder's frame means and stay within its largest
+difference from the source (JPEG-LS near-lossless: within its NEAR value of 2). With the two whole series in `E2E_WSI_DIR` (how to
 get them is in that folder's README), the opt-in suite opens each from its
 folder.
 
@@ -250,7 +278,8 @@ one shown. The reason is said under **Run on whole slide**.
 Fluorescence and other 16-bit or floating-point slides are mapped to the
 screen through one display window for the whole slide, so neighbouring
 tiles match. The window starts at the 0.5th to 99.5th percentile of the
-coarsest pyramid level (16-bit CZI files work the same way). **Display window** in the Slide section shows it
+coarsest pyramid level (16-bit CZI files and DICOM whole-slide images work
+the same way). **Display window** in the Slide section shows it
 and accepts a manual minimum and maximum; **Automatic** restores the
 computed one. Inference reads the slide through the same window.
 
@@ -577,6 +606,33 @@ those tests were also read with highdicom 0.29.1 (SEG total pixel matrix,
 annotation groups with their measurements, and the SR as a TID 1500 report
 with a planar ROI group for the ruler).
 
+## Slide library
+
+Library › Pathology slides (`#/library/slides`) keeps the slides you work on,
+per profile, on this device. Open a slide in Pathology and choose **Add to
+slide library** in the Open step. A slide is kept by its SHA-256 and its
+neutral name (`slide-` and the first 12 hex digits), with its format, file
+size, size in pixels and µm/px: never its file name, a path, or anything from
+its label or header.
+
+- **Studies and tags:** click a slide's name to set its study (a name you
+  type) and add or remove tags.
+- **Worklist status:** to do, in review or done, set in the list or in the
+  Open step while the slide is open.
+- **Search and filters:** by name, study or tag, and by study, tag and status.
+- **AI-based priority:** each model run on a slide in the library records a
+  score from 0 to 1 with the model's name, version and SHA-256 (a newer run of
+  the same version replaces it): the share of the region labelled for a label
+  mask, the highest score for patches, boxes or a heatmap. **Import result
+  JSON** reads the same score from a result JSON exported here (a heatmap's
+  scores are in its PNG, so it has none). Order by a model's score to put the
+  highest first; slides without a score from that model come last.
+- **Open in Pathology** asks for the file and checks it: the Open step says
+  whether the file opened is the slide chosen in the library, by SHA-256.
+
+Deleting the profile deletes its library. Tests:
+`tests/pathology.slide-library.test.ts`, `e2e/pathology-slide-library.spec.ts`.
+
 ## Slide lists for a product evaluation
 
 A locked-plan product evaluation (#258) of a pathology product reads three
@@ -637,9 +693,9 @@ after the lock is an amendment. See
   there is no focal-stack or channel selection (see
   [Channels and focal planes](#channels-and-focal-planes)). For Leica SCN that
   means the first brightfield image.
-- DICOM whole-slide images in JPEG-LS, JPEG XL, High-Throughput JPEG 2000,
-  RLE or deflated transfer syntaxes, with more than 8 bits per sample, are
-  refused by name; their label and overview images are not shown.
+- DICOM whole-slide images with signed samples above 8 bits, more than 16
+  bits, 12-bit JPEG or JPEG XL above 8 bits are refused with the reason; their
+  label and overview images are not shown.
 - There is no stain normalisation.
 - Segmentation overlap is last-write-wins (no soft blending).
 - The model overlay and the SAM overlay each hold one result; a new run

@@ -15,7 +15,7 @@ import * as Comlink from 'comlink';
 import { watchWorker } from '../../diagnostics/crash-log';
 import { MAX_WORKER_PROFILES } from '../colour-profile';
 import type { TiffDecodeWorkerApi } from '../../../workers/tiff-decode.worker';
-import type { FrameDecodeOptions, FrameFormat } from './frame-image';
+import type { FrameDecodeOptions, FrameFormat, FrameSamples } from './frame-image';
 import type { RgbaImage } from './mosaic';
 
 /** What geotiff hands a decoder: tile size, bits, predictor and codec tables. */
@@ -29,10 +29,15 @@ export interface TiffDecodeBackend {
   transformColour(key: string, profile: Uint8Array | null, rgba: ArrayBuffer): Promise<ArrayBuffer>;
   /** Resample an RGBA window into a target tile (see `ResampleJob`). */
   resample(job: ResampleJob, rgba: ArrayBuffer): Promise<ArrayBuffer>;
-  /** Decode one JPEG or JPEG 2000 frame of a DICOM whole-slide image to RGBA. */
+  /** Decode one compressed frame of a DICOM whole-slide image to RGBA. */
   decodeImage(format: FrameFormat, buffer: ArrayBuffer, opts: FrameDecodeOptions): Promise<DecodedImage>;
+  /** Decode one compressed frame (not JPEG baseline) to its samples. */
+  decodeSamples(format: SampleFormat, buffer: ArrayBuffer, opts: FrameDecodeOptions): Promise<FrameSamples>;
   terminate(): void;
 }
+
+/** The frame formats whose samples can be read (all but JPEG baseline). */
+export type SampleFormat = Exclude<FrameFormat, 'jpeg'>;
 
 /** A decoded image as it crosses from a worker: RGBA bytes and their size. */
 export interface DecodedImage {
@@ -82,6 +87,8 @@ export interface TiffDecodePool {
   resample(job: ResampleJob, rgba: Uint8ClampedArray, signal?: AbortSignal): Promise<Uint8ClampedArray<ArrayBuffer>>;
   /** Decode a DICOM frame on a free worker; `bytes` is copied. */
   decodeImage(format: FrameFormat, bytes: Uint8Array, opts?: FrameDecodeOptions, signal?: AbortSignal): Promise<RgbaImage>;
+  /** Decode a DICOM frame to its samples on a free worker; `bytes` is copied. */
+  decodeSamples(format: SampleFormat, bytes: Uint8Array, opts?: FrameDecodeOptions, signal?: AbortSignal): Promise<FrameSamples>;
   /** A geotiff `pool` option whose tiles are all tied to `signal`. */
   forRead(signal?: AbortSignal): GeotiffDecoderPool;
   /** Tiles waiting for a worker plus tiles being decoded. */
@@ -250,6 +257,10 @@ export function createTiffDecodePool(opts: {
       const out = await submit((slot) => slot.backend.decodeImage(format, copy.buffer, opts), signal);
       return { width: out.width, height: out.height, rgba: new Uint8ClampedArray(out.rgba) };
     },
+    async decodeSamples(format, bytes, opts = {}, signal) {
+      const copy = bytes.slice();
+      return submit((slot) => slot.backend.decodeSamples(format, copy.buffer, opts), signal);
+    },
     forRead(signal) {
       return {
         bindParameters(compression, params) {
@@ -294,6 +305,7 @@ function spawnWorker(): TiffDecodeBackend {
     transformColour: (key, profile, rgba) => api.transformColour(key, profile, Comlink.transfer(rgba, [rgba])),
     resample: (job, rgba) => api.resample(job, Comlink.transfer(rgba, [rgba])),
     decodeImage: (format, buffer, opts) => api.decodeImage(format, Comlink.transfer(buffer, [buffer]), opts),
+    decodeSamples: (format, buffer, opts) => api.decodeSamples(format, Comlink.transfer(buffer, [buffer]), opts),
     terminate: () => worker.terminate(),
   };
 }
