@@ -171,15 +171,17 @@ describe('the 15 errors of decision 3', () => {
     wellFormed(p, 'row 3', 'mpp');
   });
 
-  it('10. frame not verified for SCN, CZI and MRXS slides: the file is refused', async () => {
-    for (const format of ['scn', 'czi', 'mrxs']) {
+  it('10. frame not verified for SCN and CZI slides: the file is refused; MRXS is verified', async () => {
+    for (const format of ['scn', 'czi']) {
       const i = await refused(readGeoJson(json('e10-frame-not-verified.geojson'), { ...opts('e10-frame-not-verified.geojson'), fileName: 'x.geojson', slide: { ...COLON, format } }));
       expect(i.code).toBe('frame-not-verified');
       expect(i.message).toContain(`(${format.toUpperCase()})`);
       wellFormed(i, null);
     }
-    const ok = await readGeoJson(json('e10-frame-not-verified.geojson'), { ...opts('e10-frame-not-verified.geojson'), fileName: 'x.geojson', slide: { ...COLON, format: 'svs' } });
-    expect(ok.findings).toHaveLength(1);
+    for (const format of ['svs', 'mrxs']) {
+      const ok = await readGeoJson(json('e10-frame-not-verified.geojson'), { ...opts('e10-frame-not-verified.geojson'), fileName: 'x.geojson', slide: { ...COLON, format } });
+      expect(ok.findings).toHaveLength(1);
+    }
   });
 
   it('11. a 3D box needs its series’ geometry, and the same Frame of Reference', async () => {
