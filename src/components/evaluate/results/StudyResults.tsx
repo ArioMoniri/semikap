@@ -37,6 +37,7 @@ import { InlineMessage } from '../../ui/Panel';
 import { ReloadFiles } from './ReloadFiles';
 import { ReviewQueue } from './ReviewQueue';
 import { VersionPending, VersionResults } from './VersionResults';
+import { ReportPdfButton } from './ReportPdfButton';
 
 /** The import still on the page (radiology, the same visit as the lock). */
 export interface LiveRows {
@@ -219,6 +220,7 @@ export function StudyResults({
       {computed
         ? computed.map((c) => <VersionResults key={c.page.version} page={c.page} digest={c.digest} />)
         : view.order.map((v) => <VersionPending key={v.version} version={v.version} label={v.label} banner={v.banner} primary={v.primary} />)}
+      {computed && <ReportPdfButton study={study} computed={computed} appVersion={ctx.appVersion} />}
       {/* The review queue of the primary version (#258 Q1): a separate layer, below the locked results. */}
       {rows && computed && primary && <ReviewQueue study={study} version={primary.version} rows={rows} profileId={profileId} ctx={ctx} onStudy={onStudy} />}
     </div>
