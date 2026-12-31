@@ -15,6 +15,8 @@ import * as Comlink from 'comlink';
 import { watchWorker } from '../../diagnostics/crash-log';
 import { MAX_WORKER_PROFILES } from '../colour-profile';
 import type { TiffDecodeWorkerApi } from '../../../workers/tiff-decode.worker';
+import type { FrameDecodeOptions, FrameFormat } from './frame-image';
+import type { RgbaImage } from './mosaic';
 
 /** What geotiff hands a decoder: tile size, bits, predictor and codec tables. */
 export type TiffDecoderParameters = Record<string, unknown>;
@@ -27,7 +29,16 @@ export interface TiffDecodeBackend {
   transformColour(key: string, profile: Uint8Array | null, rgba: ArrayBuffer): Promise<ArrayBuffer>;
   /** Resample an RGBA window into a target tile (see `ResampleJob`). */
   resample(job: ResampleJob, rgba: ArrayBuffer): Promise<ArrayBuffer>;
+  /** Decode one JPEG or JPEG 2000 frame of a DICOM whole-slide image to RGBA. */
+  decodeImage(format: FrameFormat, buffer: ArrayBuffer, opts: FrameDecodeOptions): Promise<DecodedImage>;
   terminate(): void;
+}
+
+/** A decoded image as it crosses from a worker: RGBA bytes and their size. */
+export interface DecodedImage {
+  width: number;
+  height: number;
+  rgba: ArrayBuffer;
 }
 
 /** A colour profile, with a key that names it for the workers. */
@@ -69,6 +80,8 @@ export interface TiffDecodePool {
   transformColour(profile: PoolColourProfile, rgba: Uint8ClampedArray, signal?: AbortSignal): Promise<Uint8ClampedArray>;
   /** Resample a read window into its tile on a free worker (#285). */
   resample(job: ResampleJob, rgba: Uint8ClampedArray, signal?: AbortSignal): Promise<Uint8ClampedArray<ArrayBuffer>>;
+  /** Decode a DICOM frame on a free worker; `bytes` is copied. */
+  decodeImage(format: FrameFormat, bytes: Uint8Array, opts?: FrameDecodeOptions, signal?: AbortSignal): Promise<RgbaImage>;
   /** A geotiff `pool` option whose tiles are all tied to `signal`. */
   forRead(signal?: AbortSignal): GeotiffDecoderPool;
   /** Tiles waiting for a worker plus tiles being decoded. */
@@ -77,9 +90,9 @@ export interface TiffDecodePool {
 }
 
 interface Job {
-  run(slot: Slot): Promise<ArrayBuffer>;
+  run(slot: Slot): Promise<unknown>;
   signal?: AbortSignal;
-  resolve(v: ArrayBuffer): void;
+  resolve(v: unknown): void;
   reject(e: unknown): void;
   onAbort?: () => void;
 }
@@ -186,11 +199,11 @@ export function createTiffDecodePool(opts: {
     }
   };
 
-  const submit = (run: Job['run'], signal?: AbortSignal): Promise<ArrayBuffer> => {
+  const submit = <T>(run: (slot: Slot) => Promise<T>, signal?: AbortSignal): Promise<T> => {
     if (destroyed) return Promise.reject(new Error('The tile decoder was stopped.'));
     if (signal?.aborted) return Promise.reject(abortError());
-    return new Promise<ArrayBuffer>((resolve, reject) => {
-      const job: Job = { run, resolve, reject };
+    return new Promise<T>((resolve, reject) => {
+      const job: Job = { run, resolve: resolve as (v: unknown) => void, reject };
       if (signal) {
         job.signal = signal;
         job.onAbort = () => {
@@ -231,6 +244,11 @@ export function createTiffDecodePool(opts: {
       const copy = rgba.buffer instanceof ArrayBuffer && rgba.byteOffset === 0 && rgba.byteLength === rgba.buffer.byteLength ? rgba : rgba.slice();
       const out = await submit((slot) => slot.backend.resample(job, copy.buffer as ArrayBuffer), signal);
       return new Uint8ClampedArray(out);
+    },
+    async decodeImage(format, bytes, opts = {}, signal) {
+      const copy = bytes.slice();
+      const out = await submit((slot) => slot.backend.decodeImage(format, copy.buffer, opts), signal);
+      return { width: out.width, height: out.height, rgba: new Uint8ClampedArray(out.rgba) };
     },
     forRead(signal) {
       return {
@@ -275,6 +293,7 @@ function spawnWorker(): TiffDecodeBackend {
       api.decode(compression, params, Comlink.transfer(buffer, [buffer])),
     transformColour: (key, profile, rgba) => api.transformColour(key, profile, Comlink.transfer(rgba, [rgba])),
     resample: (job, rgba) => api.resample(job, Comlink.transfer(rgba, [rgba])),
+    decodeImage: (format, buffer, opts) => api.decodeImage(format, Comlink.transfer(buffer, [buffer]), opts),
     terminate: () => worker.terminate(),
   };
 }

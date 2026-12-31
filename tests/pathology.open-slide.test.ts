@@ -34,11 +34,11 @@ describe('openSlide', () => {
     expect(sniffSlideContainer(dicomHeader(WSI, []))).toBe('dicom');
   });
 
-  it('says a DICOM whole-slide image is not supported yet, without a codec error', async () => {
+  it('reads a DICOM whole-slide image as DICOM, without a TIFF codec error', async () => {
+    // Only the file meta group: the reader says the file holds no image data.
     const err = await openSlide({ bytes: dicomHeader(WSI), filename: 'slide.dcm' }).catch((e) => e);
-    expect(err.message).toMatch(/^slide\.dcm is a DICOM whole-slide image\. TAMIAS does not open DICOM whole-slide images yet/);
+    expect(err.message).toMatch(/^slide\.dcm is a DICOM whole-slide image that could not be read/);
     expect(err.message).not.toMatch(/JPEG 2000|compression|decoded/);
-    expect(err.message).toMatch(/OME-TIFF/);
   });
 
   it('sends other DICOM files to Radiology', async () => {
