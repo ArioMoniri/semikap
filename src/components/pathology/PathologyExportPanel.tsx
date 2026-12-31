@@ -1,7 +1,8 @@
 import { useCallback, useMemo, useState } from 'react';
 import { Camera, FileJson, Image as ImageIcon, Layers, PenTool, Shapes } from 'lucide-react';
 import { Button } from '../ui/Button';
-import { saveBytes } from '../../lib/fs/filesystem';
+import { saveBytes } from '../../lib/pathology/deid/save';
+import { PathologyDeidExport } from './PathologyDeidExport';
 import { markWorkSaved, PATHOLOGY_WORK } from '../../lib/state/unsaved-work';
 import { asBytes } from '../../types';
 import type { PathologyManifest, PickedSlide, SlideMetadata } from '../../types';
@@ -306,6 +307,10 @@ export function PathologyExportPanel({
         </ExportButton>
         <PathologyReportFigure viewer={viewer} mppX={mpp?.x ?? null} result={result} caption={figureCaption} disabled={!slide} />
         {note ? <Hint>{note}</Hint> : null}
+      </Group>
+
+      <Group title="Slide">
+        <PathologyDeidExport slide={slide} slideHash={slideHash} />
       </Group>
 
       <p className="text-caption text-muted">{RUO_STATEMENT}</p>

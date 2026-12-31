@@ -1,0 +1,18 @@
+{
+ "file": "colon-tiled.jp2",
+ "source": "examples/pathology/colon_he_cptac_coad.jpg",
+ "source_sha256": "1c9ab3217dfbb760918e9cbdfb4d77e47d732f05db0abcffa84e29f9e7b93dea",
+ "licence": "CC BY 4.0 (CPTAC-COAD, via IDC; see examples/pathology/README.md)",
+ "size": [
+  2500,
+  1000
+ ],
+ "tile": [
+  512,
+  512
+ ],
+ "decompositions": 5,
+ "encoded_by": "opj_compress (OpenJPEG 2.5.0) -t 512,512 -n 6 -r 60 -I",
+ "bytes": 124153,
+ "sha256": "2cd9fd950cfced889ec207613fac94cde8b793cf04bee8ef073df6ba550e4759"
+}
