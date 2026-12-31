@@ -18,6 +18,7 @@ import { useAppStore } from '../../lib/state/store';
 import { PathologySlidePicker } from './PathologySlidePicker';
 import { useSlideChooser } from './useSlideChooser';
 import { PathologyModelSection } from '../library/PathologyModelSection';
+import { PathologyEmbeddingPanel } from './PathologyEmbeddingPanel';
 import { PathologyRegistrationPanel } from './PathologyRegistrationPanel';
 import { useLibraryStore } from '../../lib/state/libraryStore';
 import { useBenchmarkStore } from '../../lib/state/benchmarkStore';
@@ -472,9 +473,10 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
 
   const handleResult = useCallback(
     // Only a run on the slide open now gets here (run-state.ts).
-    (output: PathologyRunOutput, record: PathologyModelRecord) => {
+    (output: PathologyRunOutput, record: PathologyModelRecord, opts?: { stay?: boolean }) => {
       setResult({ output, model: record });
-      readyStep('export');
+      // A similarity map or probe keeps the Run step open: the user goes on from there (#373).
+      if (!opts?.stay) readyStep('export');
       // "Run a model on it": on the example, the slide step 1 opened.
       if (isBundledSlide(slide)) markStep('run-model');
       resultFocus.current = true;
@@ -881,6 +883,9 @@ export function PathologyShell({ step, onStep, readyStep, width, onWidth, collap
                 getStackView={() => viewer()?.stack?.current() ?? null}
                 onResult={handleResult}
               />
+            </Section>
+            <Section title="Similar regions and probe">
+              <PathologyEmbeddingPanel slide={slide} meta={meta} mpp={mpp} getViewer={viewer} onResult={handleResult} />
             </Section>
             <Section title="Built-in tools">
               <PathologyBaselinePanel viewer={viewer} slide={slide} meta={meta} mpp={mpp} />

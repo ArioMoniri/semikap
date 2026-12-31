@@ -513,6 +513,43 @@ derivatives and gated are shown as tags). Nothing is downloaded until you ask.
   Windows, the Secret Service on Linux) for the profile; without a keychain the
   app keeps it for the session and says so. **Forget token** removes it.
 
+### Similar regions and a linear probe
+
+**Run › Similar regions and probe** uses a patch encoder to find regions that
+look alike and to train a small classifier on regions you label. Everything
+runs on this device, in a worker; the encoder, the embeddings and the labels
+are never sent anywhere.
+
+1. **Patch encoder:** one kept in Library, or its manifest (`.json`) and ONNX
+   file, for example from `scripts/export_pathology_onnx.py`. Any
+   `tamias.foundation.v1` image encoder that runs with ONNX Runtime works; its
+   `mpp` says the µm/px it reads at (asked for when the manifest has none). A
+   non-commercial encoder asks for its licence acceptance first. ViT-L class
+   encoders (about 300 M parameters) run in a browser; larger ones belong in the
+   desktop app.
+2. **Embed the region on screen** or **the whole slide:** square patches of the
+   encoder's input size at its µm/px, edge to edge. Patches that are mostly bare
+   glass (less than a quarter of pixels with saturation above 0.07 or brightness
+   below 0.8) are skipped.
+3. **Find regions like the one on screen:** the mean embedding of the patches in
+   view is compared with every embedded patch by cosine similarity. The map
+   shows it scaled to the slide's range (lowest 0, highest 1), and the list
+   gives the ten best patches outside the view; each moves the view to it.
+4. **Linear probe:** name two or more classes, add the region on screen to a
+   class as often as you like, then **Train and show**. A multinomial logistic
+   regression (L2 penalty 0.001, each class weighted the same, trained to
+   convergence from zero, so the same labels always give the same probe)
+   classifies every embedded patch, with its probability.
+
+Both results are shown and exported like a model's result. Their "model"
+records the encoder's name, version and µm/px, and a SHA-256 over the
+encoder's SHA-256 and the probe's numbers.
+
+Checked with a real pathology encoder (opt-in tests): the features of the
+TIAToolbox ResNet-18 Kather100K network (CC BY 4.0) on 180 CRC-VAL-HE-7K patches
+give a precision of 0.89 for the 10 nearest patches (chance 0.11), and a probe
+trained on 5 patches per class classifies the other 135 at 95.6 %.
+
 ### Serial sections: registration and carrying marks across
 
 **Run › Serial section** registers another section of the same block (for
