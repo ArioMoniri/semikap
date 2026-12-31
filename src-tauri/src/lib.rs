@@ -20,6 +20,7 @@
 
 mod dicomweb;
 mod localhost;
+mod move_to_applications;
 pub mod native_ort;
 mod onnx_scan;
 
@@ -151,6 +152,9 @@ pub fn run() {
             // DICOMweb servers the user allowed, before the first page is served (A3).
             dicomweb::init(app.handle());
             create_main_window(app)?;
+            // Run from outside Applications (the disk image, Downloads): offer once to move there (#312).
+            #[cfg(target_os = "macos")]
+            move_to_applications::offer(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
