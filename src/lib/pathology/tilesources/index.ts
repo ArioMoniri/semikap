@@ -3,9 +3,11 @@
 // pyramidal TIFF, Aperio SVS including JPEG 2000, Hamamatsu NDPI, Leica SCN)
 // go through geotiff.js, stand-alone JPEG 2000 through OpenJPEG, 3DHISTECH
 // MRXS (Slidedat.ini plus its folder) through mrxs.ts, Zeiss CZI through
-// czi.ts, PNG / JPEG through the browser's image decoder. DICOM files are
-// refused by name (#283): checked first, since a DICOM whole-slide image from
-// IDC holds a TIFF header in its preamble and would otherwise be read as TIFF.
+// czi.ts, PNG / JPEG through the browser's image decoder, DICOM whole-slide
+// images (one file per level) through dicom-wsi.ts. DICOM is checked first
+// (#283): a DICOM whole-slide image from IDC holds a TIFF header in its
+// preamble and would otherwise be read as TIFF. Other DICOM files are sent to
+// Radiology by name.
 
 import { detectPathologyFormat, isPlausibleMpp } from '../../../types';
 import type { SlideFile, TileLoader } from '../../../types';
@@ -83,7 +85,12 @@ async function openAnySlide({
   files?: SlideFile[];
 }): Promise<TileLoader> {
   const container = sniffSlideContainer(bytes);
-  if (container === 'dicom') throw dicomError(bytes, filename);
+  if (container === 'dicom') {
+    if (!isDicomWsi(bytes)) throw dicomError(filename);
+    // dcmjs and the DICOM reader load only when a DICOM slide is opened.
+    const { createDicomWsiTileLoader } = await import('./dicom-wsi');
+    return createDicomWsiTileLoader(bytes, filename, files);
+  }
   if (container === 'mrxs') return createMrxsTileLoader(bytes, filename, files);
   if (detectPathologyFormat(filename) === 'mrxs') {
     throw new SlideFormatError(
@@ -107,24 +114,16 @@ async function openAnySlide({
   }
   throw new Error(
     `${filename} is not a supported slide. TAMIAS opens OME-TIFF, pyramidal TIFF, ` +
-      `Aperio SVS, Hamamatsu NDPI, Leica SCN, 3DHISTECH MRXS, Zeiss CZI, JPEG 2000, PNG and ` +
-      `JPEG. DICOM whole-slide images are not supported yet. Other vendor formats need ` +
+      `Aperio SVS, Hamamatsu NDPI, Leica SCN, 3DHISTECH MRXS, Zeiss CZI, DICOM whole-slide images, ` +
+      `JPEG 2000, PNG and JPEG. Other vendor formats need ` +
       `converting to OME-TIFF first, for example with bioformats2raw and raw2ometiff.`
   );
 }
 
-/** A DICOM file in the slide view (#283). No view of TAMIAS opens a DICOM
- *  whole-slide image yet: Radiology's viewer shows nothing for one. */
-function dicomError(bytes: Uint8Array, filename: string): SlideFormatError {
-  if (!isDicomWsi(bytes)) {
-    return new SlideFormatError(
-      `${filename} is a DICOM file, not a slide. Open it in Radiology, which reads DICOM series.`
-    );
-  }
+/** A DICOM file that is not a whole-slide image, in the slide view (#283). */
+function dicomError(filename: string): SlideFormatError {
   return new SlideFormatError(
-    `${filename} is a DICOM whole-slide image. TAMIAS does not open DICOM whole-slide images yet, ` +
-      `here or in Radiology.\n\nConvert the slide to OME-TIFF and open that here, for example in ` +
-      `QuPath (File > Export > OME-TIFF) or with bioformats2raw and raw2ometiff.`
+    `${filename} is a DICOM file, not a slide. Open it in Radiology, which reads DICOM series.`
   );
 }
 

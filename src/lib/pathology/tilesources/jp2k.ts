@@ -23,6 +23,9 @@ export interface J2kHeader {
   subsampled: boolean;
   /** Wavelet decomposition levels (COD), or null when the marker is missing. */
   decompositions: number | null;
+  /** The COD marker names a multiple component transform (the decoder
+   *  returns RGB from YCbCr-transformed data itself). */
+  mct: boolean;
   /** Image area offset on the reference grid (XOsiz, YOsiz). */
   offsetX: number;
   offsetY: number;
@@ -34,6 +37,10 @@ export interface Jp2kDecodeOptions {
   ycbcr?: boolean;
   /** Decode at 1 / 2^reduce of the full resolution. */
   reduce?: number;
+  /** Accept three components with subsampled colour (4:2:2, 4:2:0), as
+   *  DICOM whole-slide images from Aperio scans hold. OpenJPEG upsamples
+   *  them and converts YCbCr to RGB itself, so `ycbcr` must not be set. */
+  allowSubsampled?: boolean;
 }
 
 export interface Jp2kImage {
@@ -104,10 +111,12 @@ export function readJ2kHeader(cs: Uint8Array): J2kHeader {
         signed: (ssiz & 0x80) !== 0,
         subsampled,
         decompositions: null,
+        mct: false,
         offsetX: xo,
         offsetY: yo,
       };
     } else if (marker === COD && header && len >= 12) {
+      header.mct = cs[s + 4] === 1;
       header.decompositions = cs[s + 5]!;
     }
     p += 2 + len;
@@ -211,7 +220,7 @@ function loadCodec(): Promise<CodecModule> {
 export async function decodeJp2k(input: Uint8Array, opts: Jp2kDecodeOptions = {}): Promise<Jp2kImage> {
   const cs = isJp2File(input) ? readJp2(input).codestream : input;
   const header = readJ2kHeader(cs);
-  if (header.subsampled) {
+  if (header.subsampled && !(opts.allowSubsampled && header.components === 3)) {
     throw new Jp2kError(
       'JPEG 2000 data with subsampled colour components (for example 4:2:0) is not supported.'
     );

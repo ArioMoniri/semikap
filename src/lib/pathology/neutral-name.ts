@@ -31,6 +31,7 @@ const FORMAT_LABEL: Record<string, string> = {
   mrxs: 'MRXS',
   czi: 'CZI',
   jp2: 'JPEG 2000',
+  dicom: 'DICOM',
   tiff: 'TIFF',
   png: 'PNG',
   jpeg: 'JPEG',
