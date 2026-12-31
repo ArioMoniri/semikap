@@ -1,4 +1,4 @@
-import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import {
   Hand,
   Ruler,
@@ -13,6 +13,7 @@ import {
   RotateCcwSquare,
   RotateCwSquare,
   FlipHorizontal2,
+  Search,
 } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { cn } from '../../lib/ui/cn';
@@ -34,6 +35,8 @@ interface Props {
   onBrushRadius(r: number): void;
   /** How the slide is shown now (turned, mirrored). */
   orientation?: Orientation;
+  /** The magnifier lens (#368): on or off, and its switch (L on the slide too). */
+  lens?: { on: boolean; toggle(): void };
 }
 
 interface Tool {
@@ -71,9 +74,22 @@ export function PathologyTools({
   brushRadius,
   onBrushRadius,
   orientation = UPRIGHT,
+  lens,
 }: Props) {
   const bar = useRef<HTMLDivElement>(null);
   const [focus, setFocus] = useState(0);
+  // L on the focused slide switches the lens (#368), as [, ] and M turn and mirror it.
+  const lensToggle = useRef(lens?.toggle);
+  lensToggle.current = lens?.toggle;
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (e.key.toLowerCase() !== 'l' || e.ctrlKey || e.metaKey || e.altKey || t?.getAttribute('aria-label') !== 'Slide') return;
+      lensToggle.current?.();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, []);
   const groups: Tool[][] = [
     [
       { id: 'pan', label: 'Pan', icon: <Hand className={ICON} />, mode: 'pan' },
@@ -92,6 +108,9 @@ export function PathologyTools({
         icon: <span className="text-caption font-medium tabular-nums">1:1</span>,
         onClick: () => viewer()?.oneToOne(),
       },
+      ...(lens
+        ? [{ id: 'lens', label: 'Magnifier lens', title: 'Magnifier lens (L)', keys: 'L', pressed: lens.on, icon: <Search className={ICON} />, onClick: lens.toggle }]
+        : []),
     ],
     [
       {
