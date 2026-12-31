@@ -1,7 +1,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
 import { createOsdViewer, type OsdViewer } from '../../lib/pathology/osd-viewer';
 import { openSlide } from '../../lib/pathology/tilesources/index';
-import type { PickedSlide } from '../../types';
+import type { PickedSlide, TileLoader } from '../../types';
 
 export interface PathologyViewerHandle {
   /** Open the slide and replace the current one. If the file cannot be
@@ -9,11 +9,14 @@ export interface PathologyViewerHandle {
   loadSlide(slide: PickedSlide): Promise<OsdViewer>;
   /** The live viewer, or null before the first slide. */
   viewer(): OsdViewer | null;
+  /** The open slide's tile loader, for a compare pane on the same slide (#287 PV6). */
+  loader(): TileLoader | null;
 }
 
 export const PathologyViewer = forwardRef<PathologyViewerHandle>(function PathologyViewer(_, ref) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewerRef = useRef<OsdViewer | null>(null);
+  const loaderRef = useRef<TileLoader | null>(null);
 
   useEffect(() => {
     return () => {
@@ -35,10 +38,14 @@ export const PathologyViewer = forwardRef<PathologyViewerHandle>(function Pathol
         // OSD cannot swap our custom tile source in place: rebuild.
         viewerRef.current?.destroy();
         viewerRef.current = createOsdViewer({ element: hostRef.current, loader });
+        loaderRef.current = loader;
         return viewerRef.current;
       },
       viewer() {
         return viewerRef.current;
+      },
+      loader() {
+        return loaderRef.current;
       },
     })
   );
