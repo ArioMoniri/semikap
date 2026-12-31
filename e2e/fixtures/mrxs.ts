@@ -27,7 +27,7 @@ export interface MrxsOptions {
   pixel: (x: number, y: number) => number[];
   /** Encode one tile; defaults to BMP24. */
   encode?: (w: number, h: number, pixel: (x: number, y: number) => number[]) => Uint8Array;
-  format?: 'BMP24' | 'JPEG' | 'PNG';
+  format?: 'BMP24' | 'JPEG' | 'PNG' | 'JPEGXR';
   /** Camera photo positions, row by row. */
   positions?: Array<[number, number]>;
   /** How the positions are stored. */

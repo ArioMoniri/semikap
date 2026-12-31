@@ -1,0 +1,23 @@
+{
+  "bgr24_a": {
+    "width": 128,
+    "height": 96,
+    "samples": 3,
+    "bits": 8,
+    "sha256": "a1478c865b69f42232ced0fa3079a8b857b09c32226fba487dba87593d180ad1"
+  },
+  "bgr24_b": {
+    "width": 128,
+    "height": 96,
+    "samples": 3,
+    "bits": 8,
+    "sha256": "c91cc88f82377ee51b1ec0f4b37b7c23cb8e607293251446653217612466aa0e"
+  },
+  "gray16": {
+    "width": 128,
+    "height": 96,
+    "samples": 1,
+    "bits": 16,
+    "sha256": "bf2068fbde8b5579df58fc14a8d9d90cf86e5a36886b9f0b3a23afd01a4d6b5f"
+  }
+}

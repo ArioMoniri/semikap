@@ -12,10 +12,10 @@
 // metadata says so (#284), with the channel names from the XML metadata. Without pyramid subblocks only the full-resolution
 // level exists and zoomed-out views are computed from it.
 //
-// Decoded here: uncompressed, JPEG and Zstandard (both CZI variants)
-// subblocks in Gray8, Gray16, Bgr24, Bgr48 and Bgra32. JPEG XR, the usual
-// compression of Zeiss scanners, has no decoder that runs here, so those
-// files get a message with the conversion to use.
+// Decoded here: uncompressed, JPEG, JPEG XR (jpegxr.ts, the usual
+// compression of Zeiss scanners) and Zstandard (both CZI variants) subblocks
+// in Gray8, Gray16, Bgr24, Bgr48 and Bgra32. LZW gets a message with the
+// conversion to use.
 
 import { ZSTDDecoder } from 'zstddec/stream';
 import type {
@@ -28,6 +28,7 @@ import type {
 } from '../../../types';
 import { SlideFormatError } from './errors';
 import { createMosaic, type MosaicLevel, type MosaicPiece, type RgbaImage } from './mosaic';
+import { decodeJpegXr } from './jpegxr';
 import { decodeRasterImage } from './raster';
 import { child, descendantsNamed, parseXml, type XmlElement } from './xml';
 
@@ -189,13 +190,8 @@ export async function createCziTileLoader(bytes: Uint8Array, filename: string): 
   }
   if (plane.some((e) => e.pixelType !== pixelType)) throw fail('its images mix pixel types.');
   const compressions = new Set(plane.map((e) => e.compression));
-  if (compressions.has(4)) {
-    throw new SlideFormatError(
-      `${what} uses JPEG XR compression, which TAMIAS cannot decode in the browser. ${convert}`
-    );
-  }
   for (const c of compressions) {
-    if (![0, 1, 5, 6].includes(c)) {
+    if (![0, 1, 4, 5, 6].includes(c)) {
       const name = COMPRESSION[c] ?? `compression ${c}`;
       throw new SlideFormatError(`${what} uses ${name} compression, which TAMIAS does not decode. ${convert}`);
     }
@@ -274,6 +270,7 @@ export async function createCziTileLoader(bytes: Uint8Array, filename: string): 
     const w = e.dims.get('X')!.stored;
     const h = e.dims.get('Y')!.stored;
     const expected = w * h * layout!.samples * layout!.bytes;
+    if (e.compression === 4) return jpegXrSamples(data, w, h);
     let raw: Uint8Array;
     if (e.compression === 0) raw = data;
     else if (e.compression === 5) raw = await zstd(data, expected);
@@ -294,6 +291,25 @@ export async function createCziTileLoader(bytes: Uint8Array, filename: string): 
     const out = new Uint16Array(expected / 2);
     const view = new DataView(raw.buffer, raw.byteOffset, expected);
     for (let i = 0; i < out.length; i++) out[i] = view.getUint16(i * 2, true);
+    return out;
+  }
+
+  async function jpegXrSamples(data: Uint8Array, w: number, h: number): Promise<Uint8Array | Uint16Array> {
+    let img;
+    try {
+      img = await decodeJpegXr(data);
+    } catch (e) {
+      throw fail(`a JPEG XR subblock could not be decoded (${(e as Error).message}).`);
+    }
+    if (img.width < w || img.height < h) throw fail('a JPEG XR subblock is smaller than its size says.');
+    const bits = img.data instanceof Uint16Array ? 2 : 1;
+    if (img.samples !== layout!.samples || bits !== layout!.bytes) {
+      throw fail(`a JPEG XR subblock holds ${img.samples} samples of ${bits * 8} bits, not the subblock's pixel type.`);
+    }
+    if (img.width === w && img.height === h) return img.data;
+    // Cropped to the subblock's stored size.
+    const out = bits === 1 ? new Uint8Array(w * h * img.samples) : new Uint16Array(w * h * img.samples);
+    for (let y = 0; y < h; y++) out.set(img.data.subarray(y * img.width * img.samples, (y * img.width + w) * img.samples), y * w * img.samples);
     return out;
   }
 

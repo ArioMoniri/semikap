@@ -53,7 +53,7 @@ export function PathologySlidePicker({ onPicked, onError, current }: Props) {
         </Button>
       </div>
       <p className="text-caption text-subtle" data-testid="pathology-slide-formats">
-        OME-TIFF, TIFF, SVS, NDPI, SCN, MRXS, CZI, DICOM, JPEG 2000, PNG, JPEG
+        OME-TIFF, TIFF, SVS, NDPI, SCN, MRXS, CZI, DICOM, OME-Zarr (folder), JPEG 2000, PNG, JPEG
       </p>
       {current ? (
         <div

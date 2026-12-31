@@ -129,8 +129,17 @@ export async function createMrxsTileLoader(
     if (!ini.has(name)) throw fail(`Slidedat.ini has no [${name}] section.`);
     const format = get(name, 'IMAGE_FORMAT');
     const fmt: RasterFormat | null =
-      format === 'JPEG' ? 'jpeg' : format === 'PNG' ? 'png' : format === 'BMP24' ? 'bmp' : null;
-    if (!fmt) throw fail(`its tiles use image format ${format}; only JPEG, PNG and BMP24 are supported.`);
+      format === 'JPEG'
+        ? 'jpeg'
+        : format === 'PNG'
+          ? 'png'
+          : format === 'BMP24'
+            ? 'bmp'
+            : // JPEG XR (A5): the name not confirmed on a real slide; both likely spellings are taken.
+              format === 'JPEGXR' || format === 'JXR'
+              ? 'jpegxr'
+              : null;
+    if (!fmt) throw fail(`its tiles use image format ${format}; only JPEG, PNG, BMP24 and JPEG XR are supported.`);
     const s: LevelSection = {
       concatExponent: num(name, 'IMAGE_CONCAT_FACTOR'),
       overlapX: num(name, 'OVERLAP_X'),

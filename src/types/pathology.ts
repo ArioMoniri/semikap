@@ -35,6 +35,7 @@ export type PathologyFormat =
   | 'czi'
   | 'jp2'
   | 'dicom'
+  | 'ome-zarr'
   | 'unknown';
 
 export function detectPathologyFormat(filename: string): PathologyFormat {
@@ -47,6 +48,7 @@ export function detectPathologyFormat(filename: string): PathologyFormat {
   if (f.endsWith('.czi')) return 'czi';
   if (f.endsWith('.jp2') || f.endsWith('.j2k') || f.endsWith('.j2c') || f.endsWith('.jpx')) return 'jp2';
   if (f.endsWith('.dcm') || f.endsWith('.dicom')) return 'dicom';
+  if (f.endsWith('.zarr') || f.endsWith('.ome.zarr')) return 'ome-zarr';
   if (f.endsWith('.tif') || f.endsWith('.tiff')) return 'tiff';
   if (f.endsWith('.png')) return 'png';
   if (f.endsWith('.jpg') || f.endsWith('.jpeg')) return 'jpeg';

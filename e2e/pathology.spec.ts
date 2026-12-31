@@ -926,7 +926,7 @@ test.describe('real slides', () => {
   }
 
   // MRXS slides (the .mrxs file with its data folder) and CZI files found in
-  // the folder. A CZI with JPEG XR subblocks must be refused by name.
+  // the folder. One that cannot be opened must say why.
   const found = dir && existsSync(dir) ? readdirSync(dir) : [];
   for (const file of found.filter((f) => /\.(mrxs|czi)$/i.test(f))) {
     test(`${file} opens or is refused with a reason`, async ({ page }) => {
@@ -945,7 +945,7 @@ test.describe('real slides', () => {
       }
       await expect(meta.or(page.getByRole('alert').first())).toBeVisible({ timeout: 60_000 });
       if (await page.getByRole('alert').first().isVisible()) {
-        await expect(page.getByRole('alert').first()).toContainText(/JPEG XR/);
+        await expect(page.getByRole('alert').first()).toContainText(/could not|does not|TAMIAS/);
         return;
       }
       await expect(meta).toContainText('µm/px');

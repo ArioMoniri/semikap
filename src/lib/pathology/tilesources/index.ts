@@ -18,6 +18,7 @@ import { isJ2kCodestream, isJp2File } from './jp2k';
 import { createMrxsTileLoader, isMrxsSlidedat } from './mrxs';
 import { createOmeTiffTileLoader } from './ome-tiff';
 import { createSingleFileTileLoader } from './single-file';
+import { omeZarrRoot } from './ome-zarr-root';
 
 export type SlideContainer = 'dicom' | 'tiff' | 'png' | 'jpeg' | 'jp2' | 'mrxs' | 'czi' | 'unknown';
 
@@ -84,6 +85,17 @@ async function openAnySlide({
   /** The other files of a multi-file slide (MRXS). */
   files?: SlideFile[];
 }): Promise<TileLoader> {
+  // An OME-Zarr folder (A5): `bytes` is its root metadata, `files` the store.
+  if (detectPathologyFormat(filename) === 'ome-zarr' || (files.length > 0 && omeZarrRoot(files))) {
+    const root = omeZarrRoot(files);
+    if (!root) {
+      throw new SlideFormatError(
+        `OME-Zarr image ${filename} needs its whole folder: use Open folder and choose the .zarr folder, or drop it.`
+      );
+    }
+    const { createOmeZarrTileLoader } = await import('./ome-zarr');
+    return createOmeZarrTileLoader(files, root.dir, filename);
+  }
   const container = sniffSlideContainer(bytes);
   if (container === 'dicom') {
     if (!isDicomWsi(bytes)) throw dicomError(filename);
