@@ -6,6 +6,8 @@ import { describeWritePath, listSamBlobs, deleteSamBlob } from '../lib/sam/cache
 import { revealPath } from '../lib/fs/reveal';
 import { useAppStore } from '../lib/state/store';
 import { graphicsCard, modelLines } from '../lib/inference/where-models-run';
+import { readGpuPref, writeGpuPref, type GpuPref } from '../lib/inference/compute-pref';
+import { Segmented } from './ui/Tabs';
 import { ActionButton, Button } from './ui/Button';
 import { Input } from './ui/Input';
 import { InlineMessage } from './ui/Panel';
@@ -151,16 +153,39 @@ const RESOURCE_BUFFER = 250;
 export function GpuStatus() {
   const backend = useAppStore((s) => s.backend);
   const native = useAppStore((s) => s.nativeOrt);
-  if (!backend && !native) return <p className="text-body-sm text-muted">Checking</p>;
+  const [pref, setPref] = useState<GpuPref>(readGpuPref);
   // The desktop app follows its own runtime (CoreML, DirectML, WebGPU); a browser, its WebGPU (issue #40).
-  const g = graphicsCard(backend, native);
+  const g = backend || native ? graphicsCard(backend, native) : null;
   return (
-    <div className="space-y-0.5">
-      <div className="flex items-center gap-2 text-body text-fg" data-testid="graphics-card">
-        <StatusDot status={g.status} />
-        {g.text}
-      </div>
-      {g.detail && <p className="text-body-sm text-muted">{g.detail}</p>}
+    <div className="space-y-1.5">
+      {g ? (
+        <div className="space-y-0.5">
+          <div className="flex items-center gap-2 text-body text-fg" data-testid="graphics-card">
+            <StatusDot status={g.status} />
+            {g.text}
+          </div>
+          {g.detail && <p className="text-body-sm text-muted">{g.detail}</p>}
+        </div>
+      ) : (
+        <p className="text-body-sm text-muted">Checking</p>
+      )}
+      <Segmented
+        label="Use the graphics card"
+        items={[
+          { id: 'auto', label: 'When available' },
+          { id: 'off', label: 'Off (CPU only)' },
+        ]}
+        value={pref}
+        onChange={(p) => {
+          setPref(p);
+          writeGpuPref(p);
+        }}
+      />
+      {pref === 'off' && (
+        <p className="text-body-sm text-muted" data-testid="gpu-off-note">
+          Models run on the CPU from the next time one is loaded, which is slower.
+        </p>
+      )}
     </div>
   );
 }

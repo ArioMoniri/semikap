@@ -162,7 +162,7 @@ export const SETTINGS = [
     page: 'compute',
     section: 'Compute',
     description: 'Models use it when they can: WebGPU in a browser; CoreML, DirectML or WebGPU in the desktop app. Else the CPU.',
-    keywords: ['compute', 'webgpu', 'gpu', 'acceleration', 'backend', 'wasm', 'adapter', 'coreml', 'directml', 'graphics card'],
+    keywords: ['compute', 'webgpu', 'gpu', 'acceleration', 'backend', 'wasm', 'adapter', 'coreml', 'directml', 'graphics card', 'cpu only', 'turn off gpu'],
   },
   {
     id: 'model-backends',

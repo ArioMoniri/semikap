@@ -45,3 +45,24 @@ test('Settings › Compute and the status bar say where each kind of model ran, 
   await expect(page.getByTestId('model-backend-segmentation')).toHaveText('Segmentation: CPU, because the graphics card was not available');
   await expect(page.getByTestId('model-backend-sam')).toHaveText('SAM: not run yet');
 });
+
+test('Graphics card: Off keeps models on the CPU, and the status bar says why', async ({ page }) => {
+  test.setTimeout(300_000);
+  await page.goto('/#/settings/compute');
+  const choice = page.getByRole('radiogroup', { name: 'Use the graphics card' });
+  await choice.getByRole('radio', { name: 'Off (CPU only)' }).click();
+  await expect(page.getByTestId('gpu-off-note')).toBeVisible();
+  await page.goto('/#/radiology/model');
+  await waitForViewer(page);
+  const runSection = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Run', exact: true }) });
+  await runSection.getByRole('button', { name: 'Try with example data' }).click();
+  await expect(study(page)).toContainText(EXAMPLE_CT.fileName, { timeout: 120_000 });
+  await page.getByRole('button', { name: 'Run model on this series' }).click();
+  await expect(page.getByRole('tab', { name: 'Export', selected: true })).toBeVisible({ timeout: 180_000 });
+  await expect(statusBar(page).getByTestId('model-runtime')).toHaveText('Segmentation: CPU, because the graphics card is turned off in Settings');
+  // Back to automatic: kept across a reload.
+  await page.goto('/#/settings/compute');
+  await expect(choice.getByRole('radio', { name: 'Off (CPU only)' })).toHaveAttribute('aria-checked', 'true');
+  await choice.getByRole('radio', { name: 'When available' }).click();
+  await expect(page.getByTestId('gpu-off-note')).toHaveCount(0);
+});
