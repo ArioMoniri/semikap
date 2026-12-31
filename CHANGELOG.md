@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- Mac app: opened from outside Applications (the disk image, Downloads or another folder), it asks once in a native dialog whether to move itself to Applications (#312). Yes copies it to /Applications, or to ~/Applications when /Applications is not writable, keeps its signature and quarantine flag, opens the new copy, quits the old one and ejects the disk image it ran from. "Not now" is remembered and it does not ask again. Not on Windows or Linux.
 - Evaluate › Reader study for pathology (#376): a design with slides kept by SHA-256 and listed as Case 1, 2…, readers as labels, a washout and the reference and AI reads, locked by its SHA-256 (and optionally tied to a locked analysis plan's lock hash) before the first read. Each reader reads a seeded, per-reader order unaided, then, after the washout, with the AI's read shown, timed per case. Results: Fleiss' kappa and ICC per session, each reader's sensitivity and specificity with Wilson intervals, aided minus unaided with Newcombe's paired interval, readers against the AI, and reading time.
 - Pathology layer panel (#287, PV2): the reference, each product, the model result, the reviewer's brush and the SAM mask each have show or hide and an opacity slider (the model result still opens at 55 %). The key on the slide also lists the brush and SAM once they hold something. The reference is drawn as a double line. Brush labels go by name: rename a label in the brush settings, and the brush mask's JSON names each value by it.
 - Pathology opens DICOM whole-slide images (#283): the files or the folder of one series, one file per level, read on the device. The levels are the series' VOLUME images, TILED_FULL or TILED_SPARSE, with the µm/px from the header's pixel spacing and its ICC profile. JPEG baseline frames are decoded by the browser's image decoder and JPEG 2000 frames (also the 4:2:2 YCbCr of converted Aperio scans) by OpenJPEG, both in the tile decode workers; uncompressed frames are read as stored. Other transfer syntaxes are refused by name. Label, overview and thumbnail images are never decoded, and the patient's name, ID and accession number are never kept, shown or logged. Tested on real IDC slides from GTEx and CPTAC-COAD (CC BY 4.0), cut to a few tiles in `tests/fixtures/pathology/dicom-wsi`.
@@ -29,6 +30,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Removed
 
 - Repository clean-up: two source modules left without a caller (`inference/model-files.ts`, `datasets/nifti-volume.ts`) and their tests, 51 old review screenshots under `docs/design/screenshots/` that nothing links to, two stale ignore entries, a product comparison note under `docs/research/` and the links to it, and the removed foundation panel from `docs/FOUNDATION_MODELS.md`. No change to the app.
+
+### Fixed
+
+- Offline, a viewer saved for offline use could fail to load one of its own parts ("Loading chunk N failed"), and a study could then never draw (#255). The cause was the browser stopping the service worker while it answered the viewer's requests: every request it was answering ends then, though the file is in the cache. The viewer now asks again for a script, stylesheet or worker of its own whose load failed, a few times over about 5 s.
 
 ## [0.22.0] — Product evaluation with a locked plan, scored slide endpoints, a fuller slide viewer
 
